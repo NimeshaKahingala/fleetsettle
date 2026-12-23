@@ -1209,3 +1209,57 @@ test("GAP-158: Book trip is present for arrangement A too — occupancy on the r
 
   expect(onBookTrip).toHaveBeenCalledOnce();
 });
+
+const manager = { userId: "u1", businessId: "b1", role: "manager" as const };
+
+function renderOverview(api: Parameters<typeof renderWithProviders>[1], withRole = true) {
+  return renderWithProviders(
+    <VehicleOverviewScreen
+      vehicleId="v1"
+      onBack={() => {}}
+      onViewCalendar={() => {}}
+      onSelectLease={() => {}}
+      onSelectIncident={() => {}}
+      onStartDailyLease={() => undefined}
+      onBookTrip={() => undefined}
+    />,
+    api,
+    undefined,
+    withRole ? manager : undefined,
+  );
+}
+
+/** GAP-239/F-1.12: a mistyped registration is correctable from the vehicle's own actions menu. */
+test("GAP-239: Edit details, via the Vehicle actions menu, PATCHes only the corrected registration", async () => {
+  const user = userEvent.setup();
+  const patch = vi.fn().mockResolvedValue({ ...baseVehicle, registration: "CAB-1243" });
+  renderOverview({ get: baseGet(), patch });
+
+  await user.click(await screen.findByRole("button", { name: "Vehicle actions" }));
+  await user.click(await screen.findByRole("button", { name: "Edit details" }));
+  const registration = await screen.findByLabelText("Registration");
+  expect(registration).toHaveValue("CAB-1234");
+  await user.clear(registration);
+  await user.type(registration, "CAB-1243");
+  await user.click(screen.getByRole("button", { name: "Save vehicle details" }));
+
+  await vi.waitFor(() =>
+    expect(patch).toHaveBeenCalledWith("/api/vehicle/v1", { registration: "CAB-1243" }),
+  );
+});
+
+test("GAP-239: Edit details is absent for an archived vehicle and without a manageEntities role", async () => {
+  const user = userEvent.setup();
+  const { unmount } = renderOverview({
+    get: baseGet({ "/api/vehicle/v1": { ...baseVehicle, lifecycle: "archived" } }),
+  });
+  await user.click(await screen.findByRole("button", { name: "Vehicle actions" }));
+  expect(await screen.findByRole("button", { name: "Unarchive vehicle" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit details" })).toBeNull();
+  unmount();
+
+  renderOverview({ get: baseGet() }, false);
+  await user.click(await screen.findByRole("button", { name: "Vehicle actions" }));
+  expect(await screen.findByRole("button", { name: "Archive vehicle" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit details" })).toBeNull();
+});

@@ -70,6 +70,24 @@ export type VehicleResponse = z.infer<typeof vehicleResponseSchema>;
 
 export const listVehiclesResponseSchema = z.array(vehicleResponseSchema);
 
+/**
+ * GAP-239/F-1.12. Correct a vehicle's registration or type after creation.
+ * Arrangement (F-1.2), documents (UC-92), service interval (F-3.5),
+ * purchase cost (F-12.1) and lifecycle (archive) each keep their own flow —
+ * `.strict()` refuses them here rather than offering a second door. A
+ * registration already used by another vehicle in this business is a 409
+ * (`VEHICLE_ALREADY_EXISTS`, DM §4's UNIQUE), never a 500.
+ */
+export const updateVehicleRequestSchema = z
+  .object({
+    registration: z.string().trim().min(1).max(50),
+    vehicleType: vehicleTypeSchema,
+  })
+  .partial()
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: "Nothing to change" });
+export type UpdateVehicleRequest = z.infer<typeof updateVehicleRequestSchema>;
+
 /** F-3.5/UC-13/GAP-68: "editable on the vehicle's own page" — `null` clears it. */
 export const changeVehicleServiceIntervalRequestSchema = z.object({
   // eslint-disable-next-line no-restricted-syntax -- kilometres, not money

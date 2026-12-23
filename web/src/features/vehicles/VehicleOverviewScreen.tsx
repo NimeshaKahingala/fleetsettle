@@ -3,6 +3,7 @@ import type {
   ExpenseListRow,
   IncidentResponse,
   LeaseDayExceptionResponse,
+  SessionResponse,
   VehicleDailyLeaseHistoryRow,
   VehicleDocumentResponse,
   VehicleLeaseHistoryRow,
@@ -18,6 +19,7 @@ import {
   ChevronRight,
   FileText,
   MoreVertical,
+  Pencil,
   PiggyBank,
   Receipt,
   RefreshCw,
@@ -44,6 +46,8 @@ import { Screen } from "../../design/primitives/Screen.js";
 import { Section } from "../../design/primitives/Section.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { can } from "../../lib/capabilities.js";
+import { resolveSelectedMembership } from "../../lib/selectedMembership.js";
 import { ARRANGEMENT_BADGE_VARIANT, ARRANGEMENT_LABEL } from "../../lib/arrangementLabel.js";
 import {
   INCIDENT_STATUS_BADGE_VARIANT,
@@ -54,6 +58,7 @@ import { VEHICLE_DOC_TYPE_LABEL } from "../../lib/vehicleDocumentLabel.js";
 import { ChangeVehicleArrangementSheet } from "./ChangeVehicleArrangementSheet.js";
 import { ChangeDailyLeaseDriverSheet } from "./ChangeDailyLeaseDriverSheet.js";
 import { ChangeDailyLeaseRateSheet } from "./ChangeDailyLeaseRateSheet.js";
+import { EditVehicleSheet } from "./EditVehicleSheet.js";
 import { EndDailyLeaseSheet } from "./EndDailyLeaseSheet.js";
 import { MarkVehicleUnavailableSheet } from "./MarkVehicleUnavailableSheet.js";
 import { RenewVehicleDocumentSheet } from "./RenewVehicleDocumentSheet.js";
@@ -164,6 +169,12 @@ export function VehicleOverviewScreen({
   const [serviceIntervalOpen, setServiceIntervalOpen] = useState(false);
   const [markUnavailableOpen, setMarkUnavailableOpen] = useState(false);
   const [archiveVehicleOpen, setArchiveVehicleOpen] = useState(false);
+  const [editVehicleOpen, setEditVehicleOpen] = useState(false);
+  // GAP-239: the same `manageEntities` gate `PATCH /api/vehicle/{id}` checks —
+  // `<Can>`'s own rule (absent, never disabled) for an action-sheet entry.
+  const session = queryClient.getQueryData<SessionResponse>(["session"]);
+  const selectedRole = session !== undefined ? resolveSelectedMembership(session)?.role : undefined;
+  const canEditDetails = selectedRole !== undefined && can(selectedRole, "manageEntities");
   const [selectedDocument, setSelectedDocument] = useState<VehicleDocumentResponse | null>(null);
   const [selectedLeaseDayException, setSelectedLeaseDayException] =
     useState<LeaseDayExceptionResponse | null>(null);
@@ -254,6 +265,18 @@ export function VehicleOverviewScreen({
 
   const vehicleActions: ActionSheetAction[] = [
     { key: "calendar", label: "View calendar", icon: CalendarDays, onSelect: onViewCalendar },
+    // GAP-239/F-1.12: active vehicles only — the API refuses an archived one
+    // (VEHICLE_ARCHIVED), so it is not offered rather than offered and refused.
+    ...(canEditDetails && vehicle?.lifecycle === "active"
+      ? [
+          {
+            key: "edit-vehicle",
+            label: "Edit details",
+            icon: Pencil,
+            onSelect: () => setEditVehicleOpen(true),
+          },
+        ]
+      : []),
     {
       key: "paperwork",
       label: "Renew paperwork",
@@ -660,6 +683,11 @@ export function VehicleOverviewScreen({
               today={today}
             />
           ) : null}
+          <EditVehicleSheet
+            open={editVehicleOpen}
+            onOpenChange={setEditVehicleOpen}
+            vehicle={vehicle}
+          />
           <SetServiceIntervalSheet
             open={serviceIntervalOpen}
             onOpenChange={setServiceIntervalOpen}

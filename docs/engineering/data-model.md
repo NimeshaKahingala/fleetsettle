@@ -1,6 +1,8 @@
 # Data Model
 
-**Status:** v1.1.21 — **§11.1 specifies what P14 adds to the messaging schema, 13 Sept 2026 — for migration `0041`, not yet written.** `0001` shipped §11's four tables with no code behind them. Sizing the build against `use-cases.md` W-71–W-73 and `user-flows.md` INV-46–INV-50 found what they cannot hold: one mutable status cannot record a retried send, so attempts get their own table with an immutable snapshot (D-18); a delivery report can arrive before its send is recorded, so reports get an inbox; `message_event`'s `CHECK` cannot name the new transitions (D-19); and **`messaging_config`'s `UNIQUE` has never bound at business scope** — `scope_id` is NULL there and Postgres treats NULLs as distinct (D-20). **INV-11 is restated**: `one_message_per_trigger` guarantees a row, not a delivery. §17 gains D-18 to D-21, and **D-21 is decided by the owner: each business sends from its own WhatsApp account (W-74)** — `business_whatsapp_account` holds the connection, and webhook events route by the receiving number (INV-51). No money table changes; the golden fixtures are untouched.
+**Status:** v1.1.22 — **`driver`, `customer` and `vehicle` join the audit trail, 23 Dec 2026 (GAP-239, migration `0041`).** `user-flows.md` v1.1.23's F-1.12 makes them editable after creation, and §12's hand-attachment note came due: the three get `write_audit_log()` by hand, as `business_member` did, and stay outside `assert_period_open()`'s array — master data, not money. `0041` was the number §11.1 had pencilled in for P14's messaging migration; that one takes the next free number. Golden fixtures unmoved — no money table is touched.
+
+**v1.1.21** — **§11.1 specifies what P14 adds to the messaging schema, 13 Sept 2026 — for migration `0041`, not yet written.** `0001` shipped §11's four tables with no code behind them. Sizing the build against `use-cases.md` W-71–W-73 and `user-flows.md` INV-46–INV-50 found what they cannot hold: one mutable status cannot record a retried send, so attempts get their own table with an immutable snapshot (D-18); a delivery report can arrive before its send is recorded, so reports get an inbox; `message_event`'s `CHECK` cannot name the new transitions (D-19); and **`messaging_config`'s `UNIQUE` has never bound at business scope** — `scope_id` is NULL there and Postgres treats NULLs as distinct (D-20). **INV-11 is restated**: `one_message_per_trigger` guarantees a row, not a delivery. §17 gains D-18 to D-21, and **D-21 is decided by the owner: each business sends from its own WhatsApp account (W-74)** — `business_whatsapp_account` holds the connection, and webhook events route by the receiving number (INV-51). No money table changes; the golden fixtures are untouched.
 
 **v1.1.20** — **D-5 closed and GAP-187's residual gap closed, 12 Sept 2026.** Migration `0040` adds `driver.settlement_weekday`, paired with `settlement_rhythm` by a `CHECK`; `confirmDay`'s `daily_amount` obligation now derives `effective_due_on` for real, and `SETTLEMENT_RHYTHM_UNSUPPORTED` retires with it — §17's D-5 row and §10.6's `opening_balance_entry` note both carry the full account. Golden fixtures unmoved — neither closure touches a table any of G-1/G-2/G-3 reads.
 
@@ -23,7 +25,7 @@
 **v1.1.10** — **a platform tier above `business`, and `business_member` no longer capped at one row per user.** §3's own comment calling multi-business membership undescribed anywhere (`one_active_business_per_user`'s header) is corrected — it is now described, in `use-cases.md` Group L and `user-flows.md` §2.4/F-0.3/F-0.4/F-11. That index is **dropped**; `business_member_active_pair` alone now enforces "not the same business twice." New: `app_user.business_allowance`, `platform_admin`, `business_creation_request`, `platform_audit_log`; `driver.linked_user_id` becomes business-scoped. New triggers `platform_admin_audit` and `assert_platform_has_admin()`, mirroring `business_member_audit`/`assert_business_has_owner()` one level up. **§13.1's trigger count was found stale while adding these** — it read "expect 18" against a live schema carrying 43 (measured against QA 18 Aug 2026, not assumed); corrected to the measured figure, now 45 with the two added here. Mechanises `use-cases.md` W-63 to W-67/UC-102 to UC-105 and `user-flows.md` INV-38 to INV-42. Decided 17-18 Aug 2026.
 **v1.1.9** — **D-5 guarded.** The unbuilt `effective_due_on` derivation is now unreachable rather than merely known: `confirmDay` refuses a non-`'daily'` driver (`SETTLEMENT_RHYTHM_UNSUPPORTED`, 409) instead of writing a due date it cannot derive, so FL F-4.5's "a weekly settler is not in arrears on Thursday" can no longer be violated silently — it fails loudly instead. Deliberately **not** a `CHECK` pinning `settlement_rhythm` to `'daily'`: UC-31/UC-37/F-4.5 describe weekly settlement as a real arrangement, and constraining it away would put the schema in contradiction with the product. GAP-135 stays open as the feature it always was. Decided 17 Aug 2026.
 **v1.1.8** — **D-5** resolved: "worth confirming" is now confirmed negative. `confirmDay.ts` (the driver-side obligation write path) sets `effective_due_on` unconditionally to the business date and never reads `driver.settlement_rhythm`; the column itself is written by no endpoint and read nowhere in the codebase. Filed as **GAP-135**, found investigating an unrelated PR review comment on the customer-side ageing chip
-**Date:** 13 September 2026
+**Date:** 23 December 2026
 **Derived from:** `use-cases.md` v1.2.8 · `user-flows.md` v1.1.9
 **Platform:** Neon Postgres — see `tech-stack.md` §7 for the four constraints that shaped this
 
@@ -1570,6 +1572,8 @@ CREATE TABLE messaging_config (
 
 ### 11.1 What P14 adds — specified 13 September 2026, for migration `0041`
 
+> **⚑ Number taken, 23 Dec 2026.** `0041` is now GAP-239's audit-trigger migration (`0041_audit_parties_and_vehicles.sql`, §12). P14's messaging migration takes the next free number when it is written; read every `0041` in this section as "P14's migration". The SQL below is unchanged otherwise.
+
 **Not yet a migration.** §11 above is what `0001` created, and nothing has ever written to it. This is the shape the build migrates to; `use-cases.md` W-71–W-73 and `user-flows.md` ST-8 and INV-46–INV-50 own the behaviour, and `docs/evaluations/P14-MESSAGING-PLAN-2026-09-13.md` the sequencing.
 
 **Three layers, each answering one question.**
@@ -1824,6 +1828,14 @@ CREATE INDEX attachment_subject_live
 CREATE TRIGGER business_member_audit
   AFTER INSERT OR UPDATE ON business_member
   FOR EACH ROW EXECUTE FUNCTION write_audit_log();
+```
+
+**The note above came due, 23 Dec 2026 (GAP-239, migration `0041`).** `driver`, `customer` and `vehicle` carry no `posted_period_id`, so the loop never covered them either — harmless while nothing ever changed a name, a number or a registration after creation, a real gap the moment FL F-1.12 made them editable: a corrected NIC would have left no record of what it used to say, or who changed it. The same hand-written attachment, once per table, `AFTER INSERT OR UPDATE`. **Not** added to `assert_period_open()`'s array — these are master data, not money facts, and correcting a name in December must still work after November has closed; the §13 drift query checks only `posted_period_id` tables, so it is unaffected. Rows created before `0041` have no insert entry: their trail starts at their first edit. `auditedTableNameSchema` (the audit-log route's own table list) gains the three names, so the trail is readable from the record (FL F-8.6).
+
+```sql
+CREATE TRIGGER driver_audit   AFTER INSERT OR UPDATE ON driver   FOR EACH ROW EXECUTE FUNCTION write_audit_log();
+CREATE TRIGGER customer_audit AFTER INSERT OR UPDATE ON customer FOR EACH ROW EXECUTE FUNCTION write_audit_log();
+CREATE TRIGGER vehicle_audit  AFTER INSERT OR UPDATE ON vehicle  FOR EACH ROW EXECUTE FUNCTION write_audit_log();
 ```
 
 ---
@@ -2390,6 +2402,7 @@ Every flow in `user-flows.md` §6, and the tables it reads or writes. A flow wit
 | F-1.7 set up daily lease | `daily_lease`, `daily_lease_rate` |
 | F-1.8 link driver account | `driver_link_invite`, `driver.linked_user_id` |
 | F-1.9 mileage packages | `mileage_package`, copied to `lease` |
+| F-1.12 correct details | `driver`, `customer` (`number_verified_at` cleared when the mobile changes) or `vehicle` — one row; `audit_log` via `0041`'s triggers. No money table |
 | F-2.1 start rental | `lease`, `customer`, `billing_period`, `odometer_reading`, `deposit`, `attachment`, `vehicle_day_allocation` |
 | F-2.2 collect rent | `payment`, `payment_allocation`, `obligation`, `message` |
 | F-2.3 odometer & excess | `odometer_reading`, `mileage_assessment`, `mileage_assessment_split`, `obligation` |

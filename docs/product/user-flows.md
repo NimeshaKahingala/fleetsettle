@@ -1,6 +1,8 @@
 # Key User Flows
 
-**Status:** v1.1.22 — **F-10's messaging mechanics specified for build (P14), 13 Sept 2026: ST-8 redrawn, INV-46 to INV-51 added, F-8.2's re-arm given a mechanism, A-34 to A-42 added.** Carries `use-cases.md` v1.2.20's W-71 (the verification hold), W-72 (no automatic resend of an attempt that may have arrived), W-73 (reversal rounds) and W-74 (each business sends from its own WhatsApp account; F-11.3 connects one). Owner answers on the template wording add UC-110's driver receipt to F-10.3 and drop the odometer-photo request from the rent reminder. **INV-11 is restated as what a unique index can actually promise** — one message *row* — with the delivery-side guarantee moved to INV-46, because a queue that delivers at least once can turn one row into two sends. Confirmations no longer depend on the 15-minute dispatcher (EC-09-004). Schema: `data-model.md` v1.1.21 §11.1. No golden-fixture figure moves.
+**Status:** v1.1.23 — **F-1.12 added, 23 Dec 2026 (GAP-239): correct a driver's, customer's or vehicle's details after creation.** F-8.5 already licensed editing non-money fields with the change in the audit trail; nothing did it. The editable field list is decided here (⚑), with what is deliberately left out and why — chiefly a driver's settlement rhythm, which needs an effective-dated history before it can safely change. An archived record is refused rather than edited. `data-model.md` v1.1.22 attaches the audit trigger to `driver`, `customer` and `vehicle` (migration `0041`). No golden-fixture figure moves — no money table is written.
+
+**v1.1.22** — **F-10's messaging mechanics specified for build (P14), 13 Sept 2026: ST-8 redrawn, INV-46 to INV-51 added, F-8.2's re-arm given a mechanism, A-34 to A-42 added.** Carries `use-cases.md` v1.2.20's W-71 (the verification hold), W-72 (no automatic resend of an attempt that may have arrived), W-73 (reversal rounds) and W-74 (each business sends from its own WhatsApp account; F-11.3 connects one). Owner answers on the template wording add UC-110's driver receipt to F-10.3 and drop the odometer-photo request from the rent reminder. **INV-11 is restated as what a unique index can actually promise** — one message *row* — with the delivery-side guarantee moved to INV-46, because a queue that delivers at least once can turn one row into two sends. Confirmations no longer depend on the 15-minute dispatcher (EC-09-004). Schema: `data-model.md` v1.1.21 §11.1. No golden-fixture figure moves.
 
 **v1.1.21** — **F-4.5's weekly-settler criterion is built, GAP-135 closed, 12 Sept 2026.** `driver.settlement_weekday` derives `effective_due_on` for real now (`data-model.md` D-5); `SETTLEMENT_RHYTHM_UNSUPPORTED` retires. **F-9.3's PDF deferral is re-recorded, not lifted**: `tech-stack.md` §7 now records an off-Worker rendering option, so the deferral's original runtime-limits premise no longer settles the question by itself — it now rests on its stronger, always-true reason instead: nothing has asked for a document, and the spreadsheet plus a printed screen already get the numbers out. Also corrects a stale citation this note carried since 17 Aug 2026: `TS §7` ("Platform constraints"), not `TS §8` (the environment-bindings table). Neither closure moves a golden fixture.
 
@@ -17,7 +19,7 @@
 **v1.1.14** — **three flows given honest delivery status, none weakened.** **F-6.6** splits: the printed slip is phase 1, the no-login share link phase 2 — it would be the first route in the client outside the login, carrying a full financial position, so it earns W-49's isolation class and its own expiry and revocation tests rather than a corner of a release. "Not optional" stands; print satisfies it, and F-6.8/UC-59 already gives a linked driver the same figures. **F-9.3** splits the same way: CSV ships, PDF defers — no renderer has a home in this runtime (`TS §8`), and the alternatives are a dependency inside the money-write runtime or an outside service that would see every figure. **F-4.5's weekly-settler criterion is recorded as unmet**: nothing derives `effective_due_on` from `driver.settlement_rhythm`, so confirming a day for a non-`'daily'` driver now **refuses** (`SETTLEMENT_RHYTHM_UNSUPPORTED`) rather than writing a due date that reads as overdue — W-56's rule applied to a write. All three criteria stay as written; what changed is that the documents now say which are built. Mirrors `use-cases.md` v1.2.13; see `data-model.md` D-5. Decided 17 Aug 2026.
 **v1.1.13** — **F-4.8** added, arrangement B's own closure flow, with a new **INV-37**: ending a daily-lease assignment never refuses on an open driver balance, unlike F-1.11's archive — the debt stays exactly where it was, on the driver's own page. Mechanises `use-cases.md`'s **W-62**/**UC-101**, closing GAP-25 for Wave 5 Track 5A. **F-3.5** corrected the same sitting: the maintenance prompt's own mechanism is now specified — an optional per-vehicle service interval, prompting on the vehicle's own page only once one is set, never a guessed figure. Mechanises `use-cases.md`'s corrected **UC-13**, closing GAP-68 for Wave 5 Track 5B. §8's traceability updated to match. Both decided 15 Aug 2026, ahead of Wave 5's remaining build.
 **v1.1.12** — **INV-36** and **F-8.5** extended: the nine remaining void-cascade tables (`adjustment`, `offset_record`, `deposit_movement`, `advance`, `advance_settlement`, `write_off`, `write_off_recovery`, `incident_recovery`, `obligation`) each get their exact mechanics — which cascade, which recompute a status, which refuse and on what, naming the blocking rows. Mechanises `use-cases.md`'s **W-61**, closing GAP-12 for Wave 5 Track 5B — the nine void endpoints are unblocked by this. §8's traceability updated to match. Decided 14 Aug 2026. **v1.1.11** — **F-1.11** corrected: its Steps and Writes now say a reason is required, matching `use-cases.md` v1.2.10's UC-100 correction — migration `0023`'s own `CHECK` on `driver`/`customer` already required it (`voided_at` set with `voided_reason` null or empty is refused), the flow just hadn't said so. **v1.1.10** added **INV-35** and **F-1.11** themselves: archiving a driver or customer is refused while any obligation, deposit or (driver only) advance tied to him is still open, naming every open figure separately and never netting a driver's two balances (INV-3). §8's traceability updated to match. Mechanises `use-cases.md`'s **W-60**/**UC-100**, closing GAP-36's Step 0 — Wave 5 Track 5B's A9b archive endpoints are unblocked by this. Decided 14 Aug 2026
-**Date:** 13 September 2026
+**Date:** 23 December 2026
 **Purpose:** the validation spine. Every entity, every screen and every test is checked against this file.
 
 > **What changed in v1.1.** Every flow now cites a real use case — v1.0 had nine marked *(new)* because the behaviour existed only here. All nine open questions are resolved and carry the decision that settled them. Four invariants were added, two flows written, the report catalogue built out, and the phasing corrections in §11.2 became confirmations once v1.2 adopted them. §13 lists it all.
@@ -536,6 +538,30 @@ Voided rows (`voided_at IS NOT NULL`) never count — a voided obligation was al
 · An archived driver or customer still resolves by id — a voided expense that names him, a closed month's rent that names him, keeps rendering exactly as before (W-58); archiving removes him from pickers and "new record" lists, it does not touch anything already written
 · A closed month's totals never move because someone archived a driver or customer afterward — nothing about archiving is a money write against any period
 · Archiving is never offered as "Delete" (U-6) — the interface says which one it means.
+
+#### F-1.12 Correct a driver's, customer's or vehicle's details
+*Actor:* Manager (any role holding the capability that adds the record — owner, owner-manager, manager) · *Source:* UC-01, UC-04, UC-10, UC-96, U-5, W-50 · *Phase:* 1 *(new, GAP-239, 23 Dec 2026)*
+F-8.5 already said "non-money fields may be edited with the change captured in the audit trail (F-8.6)", and U-5 says nothing is a one-shot decision — but there was no way to change a driver, a customer or a vehicle after creating one. A mistyped name, phone number, NIC or registration stayed wrong forever, and a renewed driving licence kept its old expiry on Home's paperwork warnings (F-10.1) with no way to clear it. ⚑ The field list below is this flow's own decision; nothing upstream named one.
+**Steps** From the record's own page, **Edit details** → the form opens filled in with what is on file → change what is wrong → save. Only the fields that changed are sent and written.
+**Editable**
+· **Driver** — name, mobile, licence expiry (set, change or remove), **driver day fee** and **driver trip fee**. The two fees are defaults that pre-fill what is entered from now on — a trip keeps its own copy of the fee from the moment it is booked, and nothing posted ever reads the driver's default again — so changing one never moves a recorded figure.
+· **Customer** — name, mobile, address, and the identity fields of its own type: **NIC** for a person; **registration number** and **contact person** for an organisation. A person must keep an NIC or a mobile, an organisation its registration number (DM §5's two `CHECK`s), checked against the record as it will be after the edit, not the request alone.
+· **Vehicle** — registration and type.
+**Not editable here, and why**
+· **A driver's settlement rhythm and weekday** (F-1.6, F-4.5). The column is a plain current value with no history, and a day's due date is derived from the rhythm in force when the day is *confirmed* — so changing it today would silently re-date the dues of any day confirmed late for a business date before the change. F-4.5 already records that gap as acceptable only while the rhythm never changes; making it editable needs an effective-dated rhythm first, which is its own change.
+· **A customer's type.** A person does not become an organisation; that is a second customer.
+· **A vehicle's arrangement, documents, service interval, purchase cost and lifecycle** — each already has its own flow (F-1.2, UC-92's renew paperwork, F-3.5, F-12.1, archive), and a second door into any of them would bypass that flow's own rules.
+· **Linking, messaging consent and the archive trio** — F-1.8, F-10, F-1.11.
+**Writes** the one `driver`, `customer` or `vehicle` row, and its `audit_log` entry (who, when, from what to what — F-8.6). A changed mobile number also clears `number_verified_at` — a new number is unverified (A-39).
+**Alternates** · **Refused — archived.** An archived driver or customer, or an archived vehicle, is not edited: unarchive, change, archive again (F-1.11). The conservative reading of F-1.11's "removes him from pickers and new-record lists" is that his details are frozen with him; the remedy is always available, since nothing can be charged to an archived party (W-60) and re-archiving therefore cannot newly fail · **Refused — duplicate registration.** Another vehicle in the same business already has it; the message says so in those words.
+**Accept**
+· An edit writes exactly the changed fields, and an edit that changes nothing writes nothing — no empty entry in the audit trail
+· The audit trail records the actor, the old values and the new ones, readable from the record itself (F-8.6)
+· **No money row moves** — every `obligation`, `payment` and allocation, and both of a driver's balances, are identical before and after any edit, including an edit to a default fee
+· A linked driver cannot edit any record, his own included (W-3) — and cannot read the trail an edit leaves
+· Another business's record is 404, never 403 (CLAUDE.md → Tenancy); a role without the capability is 403
+· A rule the edit would break is refused in words a non-technical person can act on — never a raw constraint failure
+· After saving, no screen keeps the old name or number — lists, detail pages, pickers, Home's cards and the reports all re-read.
 
 ---
 
@@ -1221,10 +1247,10 @@ Because the source document's usability contract is about *where* things live, n
 7. **Trips in progress**
 
 The ordering principle: *things that are silently getting worse* come before *things that are merely waiting*. A failed message and a lapsed insurance both degrade while unattended; an open trip does not.
-| **Vehicle** | F-1.5 calendar, F-3.x costs, F-7.1 month | U-2 (three levels) |
+| **Vehicle** | F-1.5 calendar, F-1.12 edit details, F-3.x costs, F-7.1 month | U-2 (three levels) |
 | **Lease** | F-2.1 → F-2.8 | U-5, U-8 |
 | **Trip** | F-5.1 → F-5.5 | U-2, U-7 (INV-17 is the one hard block) |
-| **Driver** | F-6.1 → F-6.8 | U-6 (no accounting vocabulary) |
+| **Driver** | F-6.1 → F-6.8, F-1.12 edit details | U-6 (no accounting vocabulary) |
 | **Incident** | F-3.4 | §6.6 container |
 | **Money/cash** | F-7.2, F-7.4, F-7.5 | U-6 |
 | **Reports** | F-9.2, F-9.3 | degradation rule §6.9 |
@@ -1272,6 +1298,7 @@ The ordering principle: *things that are silently getting worse* come before *th
 | F-10.2–F-10.4 | UC-80…UC-87, UC-110 | W-71, W-72, W-74, INV-46, INV-47, INV-48, INV-50, INV-51 — *added v1.1.22* |
 | F-11.3 | UC-86 | W-74, INV-38, INV-51 — *added v1.1.22* |
 | F-8.2 | UC-93 | W-73, INV-49 — *added v1.1.22* |
+| F-1.12 | UC-01, UC-04, UC-10, UC-96 | U-5, W-3, W-50, W-60 — *added v1.1.23* |
 
 **Use cases with no flow:** none.
 **Flows with no use case:** none. In v1.0 there were nine; v1.2 of the use-case document wrote them all up, so both directions now close.

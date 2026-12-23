@@ -127,6 +127,46 @@ export async function setVehicleServiceInterval(
     .where(and(eq(vehicle.id, vehicleId), eq(vehicle.businessId, businessId)));
 }
 
+/**
+ * GAP-239/F-1.12: `FOR UPDATE` on the vehicle row alone. Not through
+ * `findVehicleForBusiness` — its `LEFT JOIN vehicle_arrangement` puts that
+ * table on the nullable side of an outer join, where Postgres refuses
+ * `FOR UPDATE` outright. Locking first is what keeps a concurrent archive
+ * from landing between the lifecycle check and the edit.
+ */
+export async function lockVehicleForUpdate(
+  db: Tx,
+  businessId: string,
+  vehicleId: string,
+): Promise<{ lifecycle: "active" | "archived" | "disposed" } | undefined> {
+  const rows = await db
+    .select({ lifecycle: vehicle.lifecycle })
+    .from(vehicle)
+    .where(and(eq(vehicle.id, vehicleId), eq(vehicle.businessId, businessId)))
+    .limit(1)
+    .for("update");
+  return rows[0] as { lifecycle: "active" | "archived" | "disposed" } | undefined;
+}
+
+/** GAP-239/F-1.12: registration and type only — every other column has its own flow. */
+export interface VehicleDetailsPatch {
+  registration?: string;
+  vehicleType?: string;
+}
+
+/** GAP-239/F-1.12 — `businessId` in the `WHERE`, the same discipline as `setVehicleLifecycle` above. A duplicate registration surfaces as the UNIQUE violation the caller maps to 409. */
+export async function updateVehicleRow(
+  db: WriteDb,
+  businessId: string,
+  vehicleId: string,
+  patch: VehicleDetailsPatch,
+): Promise<void> {
+  await db
+    .update(vehicle)
+    .set(patch)
+    .where(and(eq(vehicle.id, vehicleId), eq(vehicle.businessId, businessId)));
+}
+
 /** GAP-185/UC-106: "purchase price" is entered alongside a loan (F-12.1) but lives on the vehicle itself, never required (U-2). */
 export async function setVehiclePurchaseCost(
   db: WriteDb,

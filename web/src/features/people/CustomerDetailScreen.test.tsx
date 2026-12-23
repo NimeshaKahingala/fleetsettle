@@ -565,3 +565,40 @@ test("GAP-147: View recoveries opens the recoveries sheet for the right write-of
   expect(await screen.findByText("No recoveries recorded yet.")).toBeInTheDocument();
   expect(get.mock.calls.some((call) => call[0] === "/api/write-off/wo1/recovery")).toBe(true);
 });
+
+/** GAP-239/F-1.12: "Edit details" in Customer actions for a STAFF role — prefilled, PATCHes only the change. */
+test("GAP-239: a manager edits an organisation's details from Customer actions", async () => {
+  const user = userEvent.setup();
+  const patch = vi.fn().mockResolvedValue({ ...customer, registrationNo: "PV-124" });
+  renderWithProviders(
+    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
+    { get: baseGet(), patch },
+    undefined,
+    manager,
+  );
+
+  expect(await screen.findByText("Active")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Customer actions" }));
+  await user.click(await screen.findByRole("button", { name: "Edit details" }));
+  const registration = await screen.findByLabelText("Registration number");
+  expect(registration).toHaveValue("PV-123");
+  await user.clear(registration);
+  await user.type(registration, "PV-124");
+  await user.click(screen.getByRole("button", { name: "Save customer details" }));
+
+  await vi.waitFor(() =>
+    expect(patch).toHaveBeenCalledWith("/api/customer/c1", { registrationNo: "PV-124" }),
+  );
+});
+
+test("GAP-239: Edit details is not offered without a manageEntities role", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(<CustomerDetailScreen customerId="c1" onBack={vi.fn()} />, {
+    get: baseGet(),
+  });
+
+  expect(await screen.findByText("Active")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Customer actions" }));
+  expect(await screen.findByRole("button", { name: "Archive customer" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit details" })).toBeNull();
+});

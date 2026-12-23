@@ -99,6 +99,9 @@ export const ERROR_CODES = [
   // N5 (evaluation, GAP-190): archiving a vehicle refuses while an open loan
   // still finances it.
   "VEHICLE_HAS_OPEN_LOAN",
+  // GAP-239/F-1.12: an edit to an archived (or disposed) vehicle's details.
+  // The driver/customer equivalent reuses PARTY_ARCHIVED.
+  "VEHICLE_ARCHIVED",
   // M-10, 31 Aug 2026: a second `taken` deposit while one is already `held`
   // — closer to DM §10.4's one-deposit-per-party-per-lease shape than
   // summing across two rows, and the actual bug it closes: the driver's own

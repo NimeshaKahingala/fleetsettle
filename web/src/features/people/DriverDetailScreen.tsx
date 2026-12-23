@@ -20,6 +20,7 @@ import {
   HandCoins,
   Link2,
   MoreVertical,
+  Pencil,
   PiggyBank,
   Unlink,
   Wallet,
@@ -47,6 +48,7 @@ import { AdvanceSheet } from "./AdvanceSheet.js";
 import { DepositMovementSheet } from "./DepositMovementSheet.js";
 import { DepositSheet } from "./DepositSheet.js";
 import { DriverActivitySections } from "./DriverActivitySections.js";
+import { EditDriverSheet } from "./EditDriverSheet.js";
 import { OffsetSheet } from "./OffsetSheet.js";
 import { PayDriverSheet } from "./PayDriverSheet.js";
 import { SettleAdvanceSheet } from "./SettleAdvanceSheet.js";
@@ -112,6 +114,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
   const [recoveryTarget, setRecoveryTarget] = useState<WriteOffListRow | null>(null);
   const [voidWriteOffTarget, setVoidWriteOffTarget] = useState<WriteOffListRow | null>(null);
   const [recoveriesTarget, setRecoveriesTarget] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
 
   const driverQuery = useQuery({
     queryKey: ["driver", driverId],
@@ -136,6 +139,10 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
   const canRecordRecovery = selectedRole !== undefined && can(selectedRole, "dailyOperations");
   const canWriteOff =
     selectedRole !== undefined && can(selectedRole, "writeOffOrWaiveAboveThreshold");
+  // GAP-239: the same `manageEntities` gate `PATCH /api/driver/{id}` checks —
+  // `<Can>`'s own rule (absent, never disabled), applied to an action-sheet
+  // entry rather than a JSX child.
+  const canEditDetails = selectedRole !== undefined && can(selectedRole, "manageEntities");
   const writeOffsQuery = useQuery({
     queryKey: ["write-off", "driver", driverId],
     queryFn: () =>
@@ -226,7 +233,22 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
     },
   });
 
+  const isArchived =
+    driverQuery.data?.archivedAt !== null && driverQuery.data?.archivedAt !== undefined;
   const driverActions: ActionSheetAction[] = [
+    // GAP-239/F-1.12: an archived driver's details are frozen with him (the
+    // API refuses with PARTY_ARCHIVED) — unarchive first, so the action is
+    // simply not offered rather than offered and refused.
+    ...(canEditDetails && !isArchived
+      ? [
+          {
+            key: "edit-driver",
+            label: "Edit details",
+            icon: Pencil,
+            onSelect: () => setEditOpen(true),
+          },
+        ]
+      : []),
     ...(onViewStatement !== undefined
       ? [
           {
@@ -419,6 +441,14 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
         title="Driver actions"
         actions={driverActions}
       />
+      {driverQuery.data !== undefined ? (
+        <EditDriverSheet
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          driver={driverQuery.data}
+          today={today}
+        />
+      ) : null}
       <Sheet open={linkInviteOpen} onOpenChange={setLinkInviteOpen} title="Driver account link">
         <div className="flex flex-col gap-4">
           {linkInviteMutation.isPending ? (
