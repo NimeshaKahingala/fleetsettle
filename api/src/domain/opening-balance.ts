@@ -11,6 +11,7 @@ import {
   insertDepositMovement,
   insertDepositMovements,
   insertDeposits,
+  listDepositMovementsForDeposit,
   sumDepositMovements,
   updateDepositStatus,
   voidAdvanceById,
@@ -30,6 +31,7 @@ import {
   OpeningBalanceLockedError,
   PartyArchivedError,
   PeriodClosedError,
+  VoidBlockedError,
 } from "../errors/app-error.js";
 import {
   findActivePostingsForBatch,
@@ -333,6 +335,33 @@ async function reverseOpeningBalancePostings(
         // does. The correction reverses an opening balance while a draw
         // against the same deposit may be in flight.
         await findDepositForBusiness(tx, businessId, posting.depositId, true);
+        // Second-round review of GAP-232 (5): the refund below takes back the
+        // original posting's amount. If part of that money has already been
+        // applied, refunded, retained or reduced, refunding it again would
+        // leave the deposit below zero and overwrite its real final status
+        // with `released` — the one way left around GAP-234's rule. Refused,
+        // naming the draws (INV-36): void those first if they were the
+        // mistake. Opening balances stay correctable until the first period
+        // closes, which is long enough for this to happen.
+        const heldNow = await sumDepositMovements(tx, posting.depositId);
+        if (heldNow - amount < 0n) {
+          const history = await listDepositMovementsForDeposit(tx, businessId, posting.depositId);
+          throw new VoidBlockedError(
+            "Money has already been drawn out of this opening-balance deposit — void those movements first, then correct the opening balance",
+            history
+              .filter(
+                (m) =>
+                  m.voidedAt === null &&
+                  m.movementType !== "taken" &&
+                  m.movementType !== "topped_up",
+              )
+              .map((m) => ({
+                kind: "deposit_movement",
+                id: m.id,
+                amountMinor: m.amountMinor.toString(),
+              })),
+          );
+        }
         depositLinkage ??= await resolvePeriodLinkage(tx, businessId, priorGoLiveDate);
         if (!depositLinkage) {
           throw new PeriodClosedError("No accounting period covers this business date yet");

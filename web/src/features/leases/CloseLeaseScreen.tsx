@@ -1,4 +1,4 @@
-import { parse, toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
+import { format, parse, toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type {
   ClosedLeaseFinalPeriodResponse,
   closeLeaseRequestSchema,
@@ -85,6 +85,32 @@ function formatShortDate(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
+const FINISHED_STATUS_WORD: Record<string, string> = {
+  released: "paid back",
+  applied: "applied to unpaid dues",
+  retained: "retained",
+};
+
+/**
+ * Second-round review (4d): what the deposit step says when there is nothing
+ * for it to settle — keyed on the live balance, never on the status alone.
+ * A deposit whose status says finished but which still has money recorded in
+ * it is not "nothing left": that money is excluded from every held-deposit
+ * figure (INV-4 reads `held`/`hold_window` only), so it is named plainly
+ * rather than hidden behind a tidy sentence.
+ */
+function depositStandingCopy(deposit: LeaseDepositResponse): string {
+  const held = parse(deposit.heldMinor);
+  if (held <= 0n) return "Nothing is left to settle on this deposit.";
+  if (deposit.status === "hold_window") {
+    return deposit.holdReleaseDate !== null
+      ? `This deposit is on hold until ${formatShortDate(deposit.holdReleaseDate)}. Release it from Deposits to release — early, if you need to.`
+      : "This deposit is on hold. Release it from Deposits to release.";
+  }
+  const word = FINISHED_STATUS_WORD[deposit.status] ?? deposit.status;
+  return `This deposit is marked ${word}, but Rs ${format(held)} is still recorded in it and is not counted as money held. It needs correcting.`;
+}
+
 /**
  * F-2.6/UC-16, W-26/W-29/W-30 — "the order is the feature." One route
  * (`/leases/:id/close`), an in-screen stepper rather than seven routes
@@ -94,12 +120,15 @@ function formatShortDate(date: string): string {
  * bundles "stop the clock," the final period's treatment and the closing
  * odometer together) — so this wizard's own step 0 is that one form.
  *
- * **Back stops working after step 0 succeeds.** Once the close call lands,
- * the lease is really `closing` — a fact posted to the ledger, not a
+ * **There is no stepping back over a posted step.** Once the close call
+ * lands, the lease is really `closing` — a fact posted to the ledger, not a
  * screen the manager is still drafting. A "step back" from step 2 to step
  * 0 would either resubmit a close that already happened or silently do
- * nothing, both worse than removing the affordance. Recorded here rather
- * than guessed at silently.
+ * nothing, both worse than removing the affordance. **The header's Back
+ * always leaves the flow** (back to the lease), on every step: leaving is
+ * safe because a `closing` lease resumes at the closure summary when the
+ * screen is opened again (GAP-233), so it never strands the manager inside
+ * a half-finished closure. Recorded here rather than guessed at silently.
  */
 export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeaseScreenProps) {
   const api = useApi();
@@ -107,9 +136,11 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
   const [step, setStep] = useState(0);
   const [finalPeriod, setFinalPeriod] = useState<ClosedLeaseFinalPeriodResponse | null>(null);
 
-  // allow: leaseQuery.data is never rendered, only feeds customerQuery's
-  // queryKey/enabled below — a failure here just leaves customerQuery
-  // disabled, which already degrades safely to the title fallback.
+  // The lease read decides where the flow starts (a `closing` lease resumes
+  // at the summary — GAP-233), so no step renders until it settles: a
+  // pending read shows a loading line and a failed one the standard failure
+  // notice with a retry (`leaseState` below). Never a live "Stop the clock"
+  // on a lease this screen has not yet read.
   const leaseQuery = useLeaseQuery(leaseId);
   // allow: title fallback only ("Close the lease"); the flow's real content
   // (unpaid dues, deposit) is summaryQuery/depositQuery, both wrapped below.
@@ -145,10 +176,11 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
   const [odometerSource, setOdometerSource] = useState<OdometerSource | null>(null);
 
   // Step 3 — settle the deposit.
-  // GAP-232 review (C): `null` after a partial retain — no action is chosen
-  // for the rest, so a second tap on the same "Settle deposit" spot cannot
-  // pay anything out until the manager picks one deliberately.
-  const [depositAction, setDepositAction] = useState<"refund" | "retain" | "hold" | null>("refund");
+  // GAP-232 review: `null` on arrival and again after a partial retain — no
+  // action is pre-chosen, so Next → Next → a third tap on the same spot (or
+  // a second tap after a partial retain) cannot pay anything out until the
+  // manager picks one deliberately.
+  const [depositAction, setDepositAction] = useState<"refund" | "retain" | "hold" | null>(null);
   const [retainAmountMinor, setRetainAmountMinor] = useState<Minor | null>(null);
   const [depositReason, setDepositReason] = useState("");
   const [depositOccurredOn, setDepositOccurredOn] = useState<BusinessDate>(today);
@@ -225,6 +257,7 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
     onSuccess: (lease) => onClosed(lease.vehicleId),
   });
 
+  const leaseState = useQueryState(leaseQuery);
   const summaryState = useQueryState(summaryQuery);
   const depositState = useQueryState(depositQuery);
 
@@ -277,10 +310,28 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
                 disabled: closeOutMutation.isPending,
               };
 
+  // The lease read must settle before any step shows (see `leaseQuery`), and
+  // a `closing` lease must have been moved on to the summary first — so the
+  // live "Stop the clock" either. Keyed on the data, not the state: a
+  // background refetch that fails after the lease has loaded (the
+  // invalidation after "Stop the clock") must not throw the manager out of
+  // a closure already under way.
+  if (leaseQuery.data === undefined || (leaseStatus === "closing" && step === 0)) {
+    return (
+      <Screen title={customerQuery.data?.name ?? "Close the lease"} onBack={onBack}>
+        {leaseState.kind === "error" ? (
+          <QueryStateFailure error={leaseState.error} retry={leaseState.retry} of="this lease" />
+        ) : (
+          <p className="text-body-sm text-ink-muted">Loading…</p>
+        )}
+      </Screen>
+    );
+  }
+
   return (
     <Screen
       title={customerQuery.data?.name ?? "Close the lease"}
-      {...(step === 0 ? { onBack } : {})}
+      onBack={onBack}
       primaryAction={primaryAction}
     >
       <div className="flex flex-col gap-4">
@@ -477,11 +528,7 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
             ) : !hasDeposit ? (
               <p className="text-body text-ink-secondary">No deposit was taken on this lease.</p>
             ) : !depositToSettle ? (
-              <p className="text-body text-ink-secondary">
-                {deposit.status === "hold_window" && deposit.holdReleaseDate !== null
-                  ? `This deposit is on hold until ${formatShortDate(deposit.holdReleaseDate)}. Release it from Deposits to release.`
-                  : "Nothing is left to settle on this deposit."}
-              </p>
+              <p className="text-body text-ink-secondary">{depositStandingCopy(deposit)}</p>
             ) : (
               <>
                 <Card className="flex items-center justify-between gap-4">

@@ -3,10 +3,11 @@ import {
   listAdvancesForDriver,
   listDepositMovementsForDeposit,
   listOffsetsForDriver,
-  findHeldDepositForDriver,
+  findCurrentOrLastDepositForDriver,
   sumDepositMovements,
   type AdvanceRow,
   type DepositMovementHistoryRow,
+  type DepositRow,
   type OffsetRecordRow,
 } from "../queries/driver-money.js";
 import { listDayRecordsForDriver, type DriverViewDayRow } from "../queries/day-record.js";
@@ -26,7 +27,13 @@ export interface DriverOwnView {
   trips: DriverViewTripRow[];
   advances: AdvanceRow[];
   offsets: OffsetRecordRow[];
-  deposit: { id: string; heldMinor: bigint; movements: DepositMovementHistoryRow[] } | null;
+  /** His current deposit, or — holding none — his most recent finished one; `status` says which (second-round review of GAP-232). */
+  deposit: {
+    id: string;
+    status: DepositRow["status"];
+    heldMinor: bigint;
+    movements: DepositMovementHistoryRow[];
+  } | null;
   owedToUsObligations: OutstandingObligation[];
 }
 
@@ -46,23 +53,28 @@ export async function getDriverOwnView(
   from: string,
   to: string,
 ): Promise<DriverOwnView> {
-  const [balances, days, trips, advances, offsets, heldDeposit, owedToUsObligations] =
+  const [balances, days, trips, advances, offsets, shownDeposit, owedToUsObligations] =
     await Promise.all([
       sumOutstandingByDirectionForDriver(db, businessId, driverId),
       listDayRecordsForDriver(db, businessId, driverId, from, to),
       listClosedTripsForDriver(db, businessId, driverId, from, to),
       listAdvancesForDriver(db, businessId, driverId, from, to),
       listOffsetsForDriver(db, businessId, driverId, from, to),
-      findHeldDepositForDriver(db, businessId, driverId),
+      findCurrentOrLastDepositForDriver(db, businessId, driverId),
       findOutstandingObligationsForDriver(db, businessId, driverId, "owed_to_us"),
     ]);
 
   const deposit =
-    heldDeposit !== undefined
+    shownDeposit !== undefined
       ? await Promise.all([
-          sumDepositMovements(db, heldDeposit.id),
-          listDepositMovementsForDeposit(db, businessId, heldDeposit.id),
-        ]).then(([heldMinor, movements]) => ({ id: heldDeposit.id, heldMinor, movements }))
+          sumDepositMovements(db, shownDeposit.id),
+          listDepositMovementsForDeposit(db, businessId, shownDeposit.id),
+        ]).then(([heldMinor, movements]) => ({
+          id: shownDeposit.id,
+          status: shownDeposit.status,
+          heldMinor,
+          movements,
+        }))
       : null;
 
   return {

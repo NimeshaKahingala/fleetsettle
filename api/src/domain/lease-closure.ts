@@ -402,6 +402,12 @@ export async function settleLeaseDeposit(
     // concurrent deposit movement make `remaining` stale by the time the
     // loop below spends it.
     const lastResult = await writer.transaction(async (tx) => {
+      // Second-round review of GAP-232 (3): the deposit is locked first, then
+      // the balance read, then the obligations locked — the same order the
+      // generic record, the void and `releaseHeldDeposit`'s apply take, so a
+      // settle-apply racing a void of an earlier `applied` movement queues
+      // rather than deadlocks.
+      await findDepositForBusiness(tx, input.businessId, dep.id, true);
       const heldBefore = await sumDepositMovements(tx, dep.id);
       if (heldBefore <= 0n) {
         throw new ValidationError("Nothing is held on this deposit to apply");

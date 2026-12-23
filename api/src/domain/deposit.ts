@@ -15,6 +15,7 @@ import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import {
   findDepositForBusiness,
   findDepositMovementForBusiness,
+  findHeldDepositForDriver,
   findNewestLiveDrawMovement,
   insertDeposit,
   insertDepositMovement,
@@ -110,6 +111,11 @@ export interface RecordedDepositMovement {
 }
 
 const ADDS = new Set(["topped_up"]);
+
+/** Second-round review of GAP-232 (2): what a void that would reopen an older driver deposit beside a newer `held` one says instead of a raw 500. */
+const NEWER_DEPOSIT_HELD =
+  "He already holds a newer deposit, so this one cannot be put back as held. Settle the newer deposit first, then void this.";
+
 /**
  * GAP-232 follow-up: the final status each kind of draw gives a deposit it
  * empties. Every draw is here — the first GAP-232 pass left `applied` and
@@ -141,9 +147,16 @@ const TERMINAL: Record<
  * liability report with no action left that could move it.
  *
  * Whichever draw empties it decides the name (`TERMINAL`) — an apply that
- * takes the last of it gives `applied`, so an emptied deposit never sits open
- * at Rs 0 (and, for a driver, never holds `deposit_one_held_per_driver`
- * against his next deposit). A partial apply still leaves it open.
+ * takes the last of it gives `applied`, so a deposit emptied *by a draw* never
+ * sits open at Rs 0 (and, for a driver, never holds
+ * `deposit_one_held_per_driver` against his next deposit). A partial apply
+ * still leaves it open. **One Rs 0 open deposit does remain, deliberately:**
+ * one whose only `taken` was voided and that has no draws (`newestDraw`
+ * undefined) stays `held` at Rs 0. That is acceptable — nothing was drawn,
+ * so there is no draw to name its end. For a driver it does still answer a
+ * fresh `takeDriverDeposit` with `DriverAlreadyHoldingDepositError` (the
+ * `deposit_one_held_per_driver` index), but the open deposit is reusable —
+ * a top-up puts money back into it — so nothing is stranded.
  *
  * Used both forward (`recordDepositMovementTx`, where the draw just written
  * is the newest) and on a void (`voidDepositMovement`, where it is the newest
@@ -456,6 +469,20 @@ export async function voidDepositMovement(
         newestDraw?.movementType,
         dep.holdReleaseDate !== null ? "hold_window" : "held",
       );
+      // Second-round review of GAP-232 (2): reopening a finished driver
+      // deposit as `held` collides with `deposit_one_held_per_driver` if he
+      // has since taken a newer one — a raw 23505 before. Refused here, in
+      // words he can act on, naming the newer deposit; the catch below maps
+      // the constraint itself too, should a concurrent take slip past this.
+      if (newStatus === "held" && dep.status !== "held" && dep.partyDriverId !== null) {
+        const newer = await findHeldDepositForDriver(tx, input.businessId, dep.partyDriverId);
+        if (newer !== undefined && newer.id !== dep.id) {
+          const newerHeld = await sumDepositMovements(tx, newer.id);
+          throw new VoidBlockedError(NEWER_DEPOSIT_HELD, [
+            { kind: "deposit", id: newer.id, amountMinor: newerHeld.toString() },
+          ]);
+        }
+      }
       if (newStatus !== dep.status) {
         await updateDepositStatus(tx, movement.depositId, newStatus);
       }
@@ -469,6 +496,9 @@ export async function voidDepositMovement(
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
+    if (isUniqueViolation(err, "deposit_one_held_per_driver")) {
+      throw new VoidBlockedError(NEWER_DEPOSIT_HELD, []);
+    }
     throw err;
   }
 }

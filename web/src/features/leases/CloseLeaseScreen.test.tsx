@@ -106,8 +106,11 @@ test("the happy path: no deposit, no closing reading, straight through to close-
   expect(await screen.findByText("Step 2 of 5 · Closure summary")).toBeInTheDocument();
   expect(screen.getByText("This final period")).toBeInTheDocument();
   expect(screen.getByText("Rs 9,000")).toBeInTheDocument();
-  // Back stops working the moment the lease is really `closing` (W-26).
-  expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+  // There is no stepping back over the posted stop — but the header's Back
+  // still leaves the flow (second-round review 4f): a `closing` lease resumes
+  // at this summary when reopened (GAP-233), so leaving never strands it.
+  expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Stop the clock" })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Next" }));
   expect(await screen.findByText("Step 3 of 5 · Condition")).toBeInTheDocument();
@@ -512,6 +515,7 @@ test("GAP-233 — a lease already closing resumes at the closure summary, and it
   await user.click(screen.getByRole("button", { name: "Next" }));
   expect(await screen.findByText("Rs 25,000")).toBeInTheDocument();
 
+  await user.click(screen.getByRole("button", { name: "Refund" }));
   await user.click(screen.getByRole("button", { name: "Settle deposit" }));
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith("/api/lease/l1/settle-deposit", {
@@ -545,7 +549,7 @@ test("GAP-233 — resumed with the deposit already on hold, the deposit step say
   await user.click(screen.getByRole("button", { name: "Next" }));
   expect(
     await screen.findByText(
-      "This deposit is on hold until 9 Aug 2026. Release it from Deposits to release.",
+      "This deposit is on hold until 9 Aug 2026. Release it from Deposits to release — early, if you need to.",
     ),
   ).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Settle deposit" })).not.toBeInTheDocument();
@@ -553,4 +557,115 @@ test("GAP-233 — resumed with the deposit already on hold, the deposit step say
   await user.click(screen.getByRole("button", { name: "Next" }));
   expect(await screen.findByText("Step 5 of 5 · Close out")).toBeInTheDocument();
   expect(post).not.toHaveBeenCalled();
+});
+
+/** Second-round review (4a): no step renders — and "Stop the clock" is never live — until the lease read settles. */
+test("nothing but a loading line shows until the lease read settles", async () => {
+  const get = baseGet();
+  const baseImpl = get.getMockImplementation() as (path: string) => Promise<unknown>;
+  get.mockImplementation((path: string) =>
+    path === "/api/lease/l1" ? new Promise(() => {}) : baseImpl(path),
+  );
+  renderWithProviders(
+    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
+    { get, post: vi.fn() },
+  );
+
+  expect(await screen.findByText("Loading…")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Stop the clock" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Step 1 of 5/)).not.toBeInTheDocument();
+});
+
+/** Second-round review (4b): a failed lease read is the standard failure notice with a retry, never a silent step 0. */
+test("a failed lease read shows the failure notice with a retry, not step 0", async () => {
+  const user = userEvent.setup();
+  const get = baseGet();
+  const baseImpl = get.getMockImplementation() as (path: string) => Promise<unknown>;
+  let fail = true;
+  get.mockImplementation((path: string) => {
+    if (path === "/api/lease/l1" && fail) {
+      return Promise.reject(new ApiError(500, "INTERNAL_ERROR", "boom", "req-1"));
+    }
+    return baseImpl(path);
+  });
+  renderWithProviders(
+    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
+    { get, post: vi.fn() },
+  );
+
+  const failure = await screen.findByLabelText("Couldn't load this lease", {}, { timeout: 4000 });
+  expect(failure).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Stop the clock" })).not.toBeInTheDocument();
+
+  fail = false;
+  await user.click(screen.getByRole("button", { name: /Try again/ }));
+  expect(await screen.findByRole("button", { name: "Stop the clock" })).toBeInTheDocument();
+});
+
+/** Second-round review (4e): the deposit step opens with nothing chosen, so Next → Next → a third tap on the same spot cannot record a refund. */
+test("the deposit step opens with no action chosen and Settle deposit disabled", async () => {
+  const user = userEvent.setup();
+  const get = baseGet({
+    "/api/lease/l1/deposit": {
+      id: "d1",
+      status: "held",
+      heldMinor: "3000000",
+      holdReleaseDate: null,
+    } satisfies LeaseDepositResponse,
+  });
+  const post = vi
+    .fn()
+    .mockImplementation((path: string) =>
+      path === "/api/lease/l1/close"
+        ? Promise.resolve({ finalPeriod })
+        : Promise.reject(new Error(`unexpected POST ${path}`)),
+    );
+  renderWithProviders(
+    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
+    { get, post },
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+  await user.click(await screen.findByRole("button", { name: "Next" }));
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText("Rs 30,000")).toBeInTheDocument();
+
+  for (const name of ["Refund", "Retain", "Hold"]) {
+    expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
+  }
+  expect(screen.getByRole("button", { name: "Settle deposit" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Settle deposit" }));
+  expect(post).toHaveBeenCalledTimes(1); // the close only
+});
+
+/** Second-round review (4d, 4f): a resumed closure can be left, and a deposit marked finished but still holding money says so in words. */
+test("a resumed closure has a way back, and a finished-status deposit with money still in it is not hidden", async () => {
+  const user = userEvent.setup();
+  const onBack = vi.fn();
+  const get = baseGet({
+    "/api/lease/l1": { ...lease, status: "closing", endDate: "2026-07-10" },
+    "/api/lease/l1/deposit": {
+      id: "d1",
+      status: "retained",
+      heldMinor: "1500000",
+      holdReleaseDate: null,
+    } satisfies LeaseDepositResponse,
+  });
+  renderWithProviders(
+    <CloseLeaseScreen leaseId="l1" today={today} onBack={onBack} onClosed={() => {}} />,
+    { get, post: vi.fn() },
+  );
+
+  expect(await screen.findByText("Step 2 of 5 · Closure summary")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  expect(onBack).toHaveBeenCalledTimes(1);
+
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(
+    await screen.findByText(
+      "This deposit is marked retained, but Rs 15,000 is still recorded in it and is not counted as money held. It needs correcting.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Nothing is left to settle on this deposit.")).not.toBeInTheDocument();
 });

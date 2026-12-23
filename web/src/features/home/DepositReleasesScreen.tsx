@@ -40,7 +40,12 @@ function formatShortDate(date: string): string {
  * tell the reader anything Home does not.
  *
  * Reads `GET /api/home/deposit-releases`, the same endpoint Home uses, so
- * the two can never disagree about which deposits are due back.
+ * the two can never disagree about which deposits are due back — with
+ * `include=upcoming` (GAP-232 second-round review, 4c), because an early
+ * release is allowed (F-2.7) and before this the only screen with a Release
+ * action could not reach a deposit whose date had not come. Those sit in
+ * their own group below the due ones, labelled "On hold, not due yet", with
+ * the same Release action; Home's alert stays due-only.
  *
  * **A held deposit is money you hold, never income** — every figure here is
  * a liability. GAP-230, 13 Sept 2026, the owner's own answer on where the
@@ -56,12 +61,65 @@ export function DepositReleasesScreen({
 }: Readonly<DepositReleasesScreenProps>) {
   const api = useApi();
   const query = useQuery({
-    queryKey: ["home", "deposit-releases"],
-    queryFn: () => api.get<DepositReleaseRow[]>("/api/home/deposit-releases"),
+    // Its own key under the shared prefix: Home caches the due-only list at
+    // `["home", "deposit-releases"]`, and `ReleaseDepositSheet` invalidates
+    // that prefix, so both refresh after a release.
+    queryKey: ["home", "deposit-releases", "with-upcoming"],
+    queryFn: () => api.get<DepositReleaseRow[]>("/api/home/deposit-releases?include=upcoming"),
   });
   const state = useQueryState(query);
   const rows = query.data ?? [];
+  // Business-date strings compare correctly as text (YYYY-MM-DD).
+  const dueRows = rows.filter((r) => r.holdReleaseDate <= today);
+  const upcomingRows = rows.filter((r) => r.holdReleaseDate > today);
   const [releasing, setReleasing] = useState<DepositReleaseRow | null>(null);
+
+  function renderRow(row: DepositReleaseRow, due: boolean) {
+    return (
+      <Card
+        key={row.depositId}
+        accent={due ? "warning" : undefined}
+        className="flex items-center gap-4"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            onSelectParty(row.partyType, row.partyId);
+          }}
+          className={cn(
+            "flex min-w-0 min-h-tap flex-1 items-center gap-3 text-left",
+            rowButtonFocus,
+          )}
+        >
+          <HandCoins
+            className={cn("size-5 shrink-0", due ? "text-warning-ink" : "text-ink-muted")}
+            aria-hidden
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-title text-ink-primary">{row.partyName ?? "—"}</p>
+            <p className="text-body-sm text-ink-muted">
+              {due ? "Held since" : "Due back"} {formatShortDate(row.holdReleaseDate)}
+            </p>
+          </div>
+          <ChevronRight className="size-4 shrink-0 text-ink-muted" aria-hidden />
+        </button>
+        <div className="flex shrink-0 items-center gap-3">
+          <div className="flex flex-col items-end gap-1">
+            {due ? <Badge variant="warning">Due</Badge> : null}
+            <Money value={parse(row.heldMinor)} />
+          </div>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setReleasing(row);
+            }}
+          >
+            Release
+          </Button>
+        </div>
+      </Card>
+    );
+  }
 
   return (
     <Screen title="Deposits to release" onBack={onBack}>
@@ -72,7 +130,7 @@ export function DepositReleasesScreen({
       {/* M-28/GAP-126: "nothing to release" is a real answer and must not be
           rendered while the read is still in flight — an empty list and an
           unresolved one are indistinguishable otherwise. */}
-      {state.kind === "ready" && rows.length === 0 ? (
+      {state.kind === "ready" && dueRows.length === 0 ? (
         <EmptyState
           message="Nothing to release"
           detail="No held deposit has reached its release date."
@@ -83,46 +141,17 @@ export function DepositReleasesScreen({
         <p className="py-3 text-body-sm text-ink-muted">Loading…</p>
       ) : null}
 
-      {rows.length > 0 ? (
-        <div className="flex flex-col gap-3">
-          {rows.map((row) => (
-            <Card key={row.depositId} accent="warning" className="flex items-center gap-4">
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectParty(row.partyType, row.partyId);
-                }}
-                className={cn(
-                  "flex min-w-0 min-h-tap flex-1 items-center gap-3 text-left",
-                  rowButtonFocus,
-                )}
-              >
-                <HandCoins className="size-5 shrink-0 text-warning-ink" aria-hidden />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-title text-ink-primary">{row.partyName ?? "—"}</p>
-                  <p className="text-body-sm text-ink-muted">
-                    Held since {formatShortDate(row.holdReleaseDate)}
-                  </p>
-                </div>
-                <ChevronRight className="size-4 shrink-0 text-ink-muted" aria-hidden />
-              </button>
-              <div className="flex shrink-0 items-center gap-3">
-                <div className="flex flex-col items-end gap-1">
-                  <Badge variant="warning">Due</Badge>
-                  <Money value={parse(row.heldMinor)} />
-                </div>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setReleasing(row);
-                  }}
-                >
-                  Release
-                </Button>
-              </div>
-            </Card>
-          ))}
-        </div>
+      {dueRows.length > 0 ? (
+        <div className="flex flex-col gap-3">{dueRows.map((row) => renderRow(row, true))}</div>
+      ) : null}
+
+      {upcomingRows.length > 0 ? (
+        <section className="mt-6 flex flex-col gap-3" aria-labelledby="deposits-upcoming">
+          <h2 id="deposits-upcoming" className="text-label font-medium text-ink-secondary">
+            On hold, not due yet
+          </h2>
+          {upcomingRows.map((row) => renderRow(row, false))}
+        </section>
       ) : null}
 
       {releasing !== null ? (

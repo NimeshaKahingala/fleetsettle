@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
 import { depositMovement, obligation } from "../../src/db/schema.js";
@@ -323,17 +323,15 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
   });
 
   /**
-   * code-review, 14 Sept 2026: "apply" is deliberately non-terminal so a
-   * partial sweep leaves the deposit reachable for a follow-up — but that
-   * follow-up must itself be safe once the sweep happens to drain the
-   * balance to exactly zero, which "refund" (before this fix) was not:
-   * it auto-computed the refund amount as the current balance with no
-   * zero-balance guard, unlike "apply" above it which has one.
+   * code-review, 14 Sept 2026, then GAP-232: an apply that drains a
+   * deposit to exactly zero now finishes it (`applied`), so a refund after
+   * it is refused by status. The zero-balance guard inside the refund itself
+   * is covered separately below, by a `hold_window` deposit with nothing in it.
    */
   it("refund — a deposit fully drained to zero by a prior apply is refused cleanly, not a 500", async () => {
     const ctx = new TestContext(db);
     // Exactly the full 20,000 held, so the apply sweep below drains the
-    // deposit to precisely zero while status stays hold_window.
+    // deposit to precisely zero and finishes it.
     const { depositId, token } = await setUpHeldDepositWithDue(ctx, db, 20_000n);
 
     const applyRes = await post(`/api/deposit/${depositId}/release`, token, {
@@ -359,6 +357,26 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     await ctx.cleanup();
   });
 
+  /** The refund's own zero-balance guard (code-review, 14 Sept 2026): a `hold_window` deposit with nothing in it — here its only movement voided — is a clean 400, never a zero-amount insert. */
+  it("400 — refunding a hold_window deposit with nothing left in it", async () => {
+    const ctx = new TestContext(db);
+    const { depositId, token } = await setUpHeldDeposit(ctx, db);
+    await db
+      .update(depositMovement)
+      .set({ voidedAt: sql`now()`, voidedReason: "taken in error" })
+      .where(eq(depositMovement.depositId, depositId));
+
+    const res = await post(`/api/deposit/${depositId}/release`, token, {
+      action: "refund",
+      occurredOn: "2026-01-25",
+    });
+    expect(res.status).toBe(400);
+    const body: { error: string } = await res.json();
+    expect(body.error).toBe("Nothing is held on this deposit to refund");
+
+    await ctx.cleanup();
+  });
+
   it("early release — the release date has not come yet, and this still succeeds (the owner's own answer, 13 Sept 2026)", async () => {
     const ctx = new TestContext(db);
     // A 3,650-day hold window pushes `holdReleaseDate` far past this suite's
@@ -373,6 +391,14 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     const homeRes = await get("/api/home/deposit-releases", token);
     const homeRows: { depositId: string }[] = await homeRes.json();
     expect(homeRows.map((r) => r.depositId)).not.toContain(depositId);
+
+    // Second-round review (4c): the release screen's own read also lists a
+    // deposit on hold whose date has not come, so early release is reachable
+    // from the client — while the home alert above stays "due" only.
+    const allRes = await get("/api/home/deposit-releases?include=upcoming", token);
+    expect(allRes.status).toBe(200);
+    const allRows: { depositId: string; holdReleaseDate: string }[] = await allRes.json();
+    expect(allRows.find((r) => r.depositId === depositId)).toMatchObject({ holdReleaseDate });
 
     const res = await refundInFull(depositId, token);
     const body: ReleaseResponseBody = await res.json();

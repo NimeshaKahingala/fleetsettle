@@ -65,6 +65,31 @@ const DEPOSIT_MOVEMENT_LABEL: Record<DriverViewDepositMovement["movementType"], 
   retained: "Retained",
 };
 
+/**
+ * Second-round review of GAP-232: the view returns his current deposit or,
+ * holding none, his most recent finished one. A finished one is labelled by
+ * how it ended — always "Nothing held" in words, never a held figure — so he
+ * can still see where his money went.
+ */
+const FINISHED_DEPOSIT_CAPTION: Record<"released" | "applied" | "retained", string> = {
+  released: "Nothing held — paid back",
+  applied: "Nothing held — applied to arrears",
+  retained: "Nothing held — retained",
+};
+
+function depositCaption(deposit: DriverViewResponse["deposit"]): string {
+  if (deposit === null) return "No deposit held";
+  if (deposit.status === "held" || deposit.status === "hold_window") {
+    return "Still held, never income";
+  }
+  const caption = FINISHED_DEPOSIT_CAPTION[deposit.status];
+  // A deposit marked finished with money still recorded in it is old data a
+  // first-pass bug left behind — said plainly, never hidden.
+  return parse(deposit.heldMinor) > 0n
+    ? `${caption.replace("Nothing held — ", "Marked ")}, but money is still recorded in it — it needs correcting`
+    : caption;
+}
+
 function formatShortDate(date: string): string {
   return new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
@@ -101,6 +126,9 @@ export function DriverActivitySections({
   onVoidDepositMovement,
   forceExpanded = false,
 }: DriverActivitySectionsProps) {
+  const depositIsHeld =
+    view.deposit !== null &&
+    (view.deposit.status === "held" || view.deposit.status === "hold_window");
   return (
     <div className="flex flex-col gap-5">
       {view.days.length > 0 ? (
@@ -261,12 +289,15 @@ export function DriverActivitySections({
       <Card className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <p className="text-body text-ink-primary">Held deposit</p>
-            <p className="text-caption text-ink-muted">
-              {view.deposit === null ? "No deposit held" : "Still held, never income"}
+            <p className="text-body text-ink-primary">
+              {depositIsHeld || view.deposit === null ? "Held deposit" : "Last deposit"}
             </p>
+            <p className="text-caption text-ink-muted">{depositCaption(view.deposit)}</p>
           </div>
-          {view.deposit !== null ? <Money value={parse(view.deposit.heldMinor)} /> : null}
+          {/* A finished deposit is never shown as money held — only its history below. */}
+          {depositIsHeld && view.deposit !== null ? (
+            <Money value={parse(view.deposit.heldMinor)} />
+          ) : null}
         </div>
         {view.deposit !== null && view.deposit.movements.length > 0 ? (
           <div className="flex flex-col divide-y divide-line-soft border-t border-line-soft">

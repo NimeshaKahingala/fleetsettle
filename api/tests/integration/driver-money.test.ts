@@ -1,7 +1,13 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { deposit, obligation, offsetAllocation, offsetRecord } from "../../src/db/schema.js";
+import {
+  deposit,
+  depositMovement,
+  obligation,
+  offsetAllocation,
+  offsetRecord,
+} from "../../src/db/schema.js";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -502,8 +508,13 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
     expect(await applyRes.json()).toMatchObject({ status: "applied", heldMinor: "0" });
 
     const viewRes = await get(`/api/driver/${driverId}/view?from=2026-07-01&to=2026-07-31`, token);
-    const view: { deposit: unknown } = await viewRes.json();
-    expect(view.deposit).toBeNull();
+    // Second-round review (1): a finished deposit stays visible, labelled,
+    // with its history — never shown as money held, never simply gone.
+    const view: {
+      deposit: { id: string; status: string; heldMinor: string; movements: unknown[] } | null;
+    } = await viewRes.json();
+    expect(view.deposit).toMatchObject({ id: taken.id, status: "applied", heldMinor: "0" });
+    expect(view.deposit?.movements).toHaveLength(3);
 
     const secondRes = await post("/api/deposit", token, {
       driverId,
@@ -513,6 +524,39 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
     expect(secondRes.status).toBe(201);
     const second: { id: string } = await secondRes.json();
     ctx.trackCreatedDeposit(second.id);
+
+    // Once he holds a new deposit, that is the one his view shows.
+    const after: { deposit: { id: string; status: string } | null } = await (
+      await get(`/api/driver/${driverId}/view?from=2026-07-01&to=2026-07-31`, token)
+    ).json();
+    expect(after.deposit).toMatchObject({ id: second.id, status: "held" });
+
+    // Second-round review (2): voiding the apply would reopen the first
+    // deposit as `held` beside the newer one — refused in words he can act
+    // on, naming the newer deposit, never a raw 500.
+    const firstMovements: { movements: { id: string; movementType: string }[] } = {
+      movements: await db
+        .select({ id: depositMovement.id, movementType: depositMovement.movementType })
+        .from(depositMovement)
+        .where(eq(depositMovement.depositId, taken.id)),
+    };
+    const applyMovement = firstMovements.movements.find((m) => m.movementType === "applied");
+    const voidRes = await post(
+      `/api/deposit/${taken.id}/movement/${applyMovement!.id}/void`,
+      token,
+      { reason: "applied to the wrong arrears" },
+    );
+    expect(voidRes.status).toBe(409);
+    const voidBody: {
+      code: string;
+      error: string;
+      details: { blocking: { kind: string; id: string }[] };
+    } = await voidRes.json();
+    expect(voidBody.code).toBe("VOID_BLOCKED");
+    expect(voidBody.error).toContain("newer deposit");
+    expect(voidBody.details.blocking).toEqual([
+      expect.objectContaining({ kind: "deposit", id: second.id }),
+    ]);
 
     await ctx.cleanup();
   });

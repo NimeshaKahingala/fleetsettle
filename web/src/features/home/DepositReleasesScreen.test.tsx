@@ -132,3 +132,40 @@ test("GAP-232 — after retaining part, the row stays on the list with what is l
   expect(await screen.findByText("Rs 150")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Release" })).toBeInTheDocument();
 });
+
+/**
+ * Second-round review of GAP-232 (4c): early release is allowed (the owner,
+ * 13 Sept 2026), so a deposit on hold whose date has not come must be
+ * reachable here too — in its own group, below the due ones, with the same
+ * Release action.
+ */
+test("deposits on hold but not yet due are listed in their own group, still releasable", async () => {
+  const user = userEvent.setup();
+  const upcoming: DepositReleaseRow = {
+    ...row,
+    depositId: "dep2",
+    partyName: "Silva Cabs",
+    holdReleaseDate: "2026-10-01",
+    heldMinor: "30000",
+  };
+  const get = vi.fn().mockResolvedValue([row, upcoming]);
+  const post = vi.fn().mockResolvedValue({ depositId: "dep2", status: "released", heldMinor: "0" });
+  renderWithProviders(
+    <DepositReleasesScreen onBack={vi.fn()} onSelectParty={vi.fn()} today={today} />,
+    { get, post },
+  );
+
+  expect(await screen.findByText("On hold, not due yet")).toBeInTheDocument();
+  expect(get).toHaveBeenCalledWith("/api/home/deposit-releases?include=upcoming");
+  expect(screen.getByText("Due back 1 Oct")).toBeInTheDocument();
+  const [, upcomingRelease] = screen.getAllByRole("button", { name: "Release" });
+  expect(screen.getAllByRole("button", { name: "Release" })).toHaveLength(2);
+  if (upcomingRelease === undefined) throw new Error("no Release button on the upcoming row");
+
+  await user.click(upcomingRelease);
+  await user.click(screen.getByRole("button", { name: "Refund the deposit" }));
+  expect(post).toHaveBeenCalledWith("/api/deposit/dep2/release", {
+    action: "refund",
+    occurredOn: today,
+  });
+});

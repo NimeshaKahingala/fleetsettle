@@ -363,7 +363,36 @@ const DEPOSIT_COLUMNS = {
   holdReleaseDate: deposit.holdReleaseDate,
 };
 
-/** The one deposit currently held for this driver — DM §10.4 makes no promise there's ever more than one live at a time; this reads whichever isn't yet released or retained. */
+/**
+ * The deposit his view shows: the one he holds now (`held` — migration
+ * 0038's `deposit_one_held_per_driver` keeps that to one), or, holding none,
+ * his most recent finished one. Second-round review of GAP-232: a deposit
+ * applied, refunded, retained or reduced to nothing used to vanish from both
+ * his own view and the staff screen — with its history and the only Void
+ * button for a mistaken emptying movement. The caller labels it by `status`;
+ * a finished deposit is never presented as money held.
+ */
+export async function findCurrentOrLastDepositForDriver(
+  db: ReadDb,
+  businessId: string,
+  driverId: string,
+): Promise<DepositRow | undefined> {
+  const rows = await db
+    .select(DEPOSIT_COLUMNS)
+    .from(deposit)
+    .where(and(eq(deposit.businessId, businessId), eq(deposit.partyDriverId, driverId)))
+    // An open deposit (`held`, or `hold_window` should a driver's ever be put
+    // on hold) always beats a finished one, whatever their ages.
+    .orderBy(
+      sql`(${deposit.status} IN ('held', 'hold_window')) DESC`,
+      desc(deposit.createdAt),
+      desc(deposit.id),
+    )
+    .limit(1);
+  return rows[0] as DepositRow | undefined;
+}
+
+/** The one deposit he holds now, if any (`deposit_one_held_per_driver` keeps that to one) — what a void that would reopen an older deposit must not collide with. */
 export async function findHeldDepositForDriver(
   db: ReadDb,
   businessId: string,

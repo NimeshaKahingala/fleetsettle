@@ -342,6 +342,55 @@ describe("go live mid-stream — opening balances (P2, F-0.2/UC-09)", () => {
     await ctx.cleanup();
   });
 
+  /**
+   * Second-round review of GAP-232 (5): the correction refunds the original
+   * posting's amount. If that money has already been retained (or applied,
+   * refunded, reduced), refunding it again would leave the deposit at
+   * −20,000 and flip its status to `released` — so it is refused, naming the
+   * draws (INV-36), the same rule GAP-234 gives a void.
+   */
+  it("409 — correcting a committed batch whose deposit has already been retained is refused, naming the retain", async () => {
+    const ctx = new TestContext(db);
+    const { driverId, token } = await setupDepositOpeningBalanceBusiness(ctx, db);
+    await saveDepositOpeningBalance(ctx, token, driverId, "2000000");
+    expect((await commitOpeningBalance(token)).status).toBe(200);
+
+    const [dep] = await db
+      .select({ id: deposit.id })
+      .from(deposit)
+      .where(eq(deposit.partyDriverId, driverId));
+    const depositId = dep?.id ?? "";
+    const retain = await request(`/api/deposit/${depositId}/movement`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...bearer(token).headers },
+      body: JSON.stringify({
+        movementType: "retained",
+        amountMinor: "2000000",
+        reason: "Left without notice",
+        occurredOn: "2026-01-10",
+      }),
+    });
+    expect(retain.status).toBe(200);
+
+    const correctionRes = await putOpeningBalance(token, {
+      goLiveDate: "2026-01-01",
+      entries: [{ kind: "deposit_held", partyDriverId: driverId, amountMinor: "1500000" }],
+    });
+    expect(correctionRes.status).toBe(409);
+    const body: { code: string; details: { blocking: { kind: string }[] } } =
+      await correctionRes.json();
+    expect(body.code).toBe("VOID_BLOCKED");
+    expect(body.details.blocking).toEqual([expect.objectContaining({ kind: "deposit_movement" })]);
+
+    const rows = await db
+      .select({ status: deposit.status })
+      .from(deposit)
+      .where(eq(deposit.partyDriverId, driverId));
+    expect(rows).toEqual([{ status: "retained" }]);
+
+    await ctx.cleanup();
+  });
+
   it("M-10: 409, not 500, when a deposit_held entry names a driver who already holds one", async () => {
     const ctx = new TestContext(db);
     const { driverId, token } = await setupDepositOpeningBalanceBusiness(ctx, db);
