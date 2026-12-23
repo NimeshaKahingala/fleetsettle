@@ -16,6 +16,7 @@ const EXPECTED: Record<Capability, readonly MeRole[]> = {
   manageEntities: ["owner", "owner_manager", "manager"],
   manageOpeningBalances: ["owner", "owner_manager"],
   managePartnerCapital: ["owner", "owner_manager"],
+  manageVehicleLoans: ["owner", "owner_manager"],
   manageMembers: ["owner", "owner_manager"],
   writeOffOrWaiveAboveThreshold: ["owner", "owner_manager"],
   reverseReceipt: ["owner", "owner_manager"],

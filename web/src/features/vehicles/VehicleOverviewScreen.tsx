@@ -3,6 +3,7 @@ import type {
   ExpenseListRow,
   IncidentResponse,
   LeaseDayExceptionResponse,
+  SessionResponse,
   VehicleDailyLeaseHistoryRow,
   VehicleDocumentResponse,
   VehicleLeaseHistoryRow,
@@ -17,6 +18,7 @@ import {
   CalendarPlus,
   ChevronRight,
   FileText,
+  Landmark,
   MoreVertical,
   PiggyBank,
   Receipt,
@@ -28,6 +30,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { AlertStrip } from "../../components/AlertStrip.js";
+import { Can } from "../../components/Can.js";
 import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Timeline, type TimelineEntry } from "../../components/Timeline.js";
@@ -44,6 +47,8 @@ import { Screen } from "../../design/primitives/Screen.js";
 import { Section } from "../../design/primitives/Section.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { can } from "../../lib/capabilities.js";
+import { resolveSelectedMembership } from "../../lib/selectedMembership.js";
 import { ARRANGEMENT_BADGE_VARIANT, ARRANGEMENT_LABEL } from "../../lib/arrangementLabel.js";
 import {
   INCIDENT_STATUS_BADGE_VARIANT,
@@ -56,9 +61,11 @@ import { ChangeDailyLeaseDriverSheet } from "./ChangeDailyLeaseDriverSheet.js";
 import { ChangeDailyLeaseRateSheet } from "./ChangeDailyLeaseRateSheet.js";
 import { EndDailyLeaseSheet } from "./EndDailyLeaseSheet.js";
 import { MarkVehicleUnavailableSheet } from "./MarkVehicleUnavailableSheet.js";
+import { RecordVehicleLoanSheet } from "./RecordVehicleLoanSheet.js";
 import { RenewVehicleDocumentSheet } from "./RenewVehicleDocumentSheet.js";
 import { SetServiceIntervalSheet } from "./SetServiceIntervalSheet.js";
 import { SkipDailyLeaseDaySheet } from "./SkipDailyLeaseDaySheet.js";
+import { VehicleLoanSection } from "./VehicleLoanSection.js";
 import { VoidLeaseDayExceptionSheet } from "./VoidLeaseDayExceptionSheet.js";
 
 export interface VehicleOverviewScreenProps {
@@ -164,6 +171,12 @@ export function VehicleOverviewScreen({
   const [serviceIntervalOpen, setServiceIntervalOpen] = useState(false);
   const [markUnavailableOpen, setMarkUnavailableOpen] = useState(false);
   const [archiveVehicleOpen, setArchiveVehicleOpen] = useState(false);
+  const [recordLoanOpen, setRecordLoanOpen] = useState(false);
+  // GAP-238/F-12.1: recording a loan is `manageVehicleLoans` (owners only),
+  // the Worker's own gate — absent for a manager, never disabled (M-22).
+  const session = queryClient.getQueryData<SessionResponse>(["session"]);
+  const selectedRole = session !== undefined ? resolveSelectedMembership(session)?.role : undefined;
+  const canRecordLoan = selectedRole !== undefined && can(selectedRole, "manageVehicleLoans");
   const [selectedDocument, setSelectedDocument] = useState<VehicleDocumentResponse | null>(null);
   const [selectedLeaseDayException, setSelectedLeaseDayException] =
     useState<LeaseDayExceptionResponse | null>(null);
@@ -319,6 +332,16 @@ export function VehicleOverviewScreen({
       icon: Receipt,
       onSelect: () => setRecordExpenseOpen(true),
     },
+    ...(canRecordLoan
+      ? [
+          {
+            key: "record-loan",
+            label: "Record a vehicle loan",
+            icon: Landmark,
+            onSelect: () => setRecordLoanOpen(true),
+          },
+        ]
+      : []),
     {
       key: "service-interval",
       label: "Service interval",
@@ -468,6 +491,12 @@ export function VehicleOverviewScreen({
               ))}
             />
           ) : null}
+
+          {/* F-12.4/UI §7.12 (GAP-238): `viewReports`, the read's own gate
+              (W-70 — the manager pays it, so he sees what is left). */}
+          <Can cap="viewReports">
+            <VehicleLoanSection vehicleId={vehicleId} today={today} />
+          </Can>
 
           {expensesState.kind === "error" ? (
             <QueryStateFailure
@@ -666,6 +695,14 @@ export function VehicleOverviewScreen({
             vehicleId={vehicleId}
             currentServiceIntervalKm={vehicle.serviceIntervalKm}
           />
+          {canRecordLoan ? (
+            <RecordVehicleLoanSheet
+              open={recordLoanOpen}
+              onOpenChange={setRecordLoanOpen}
+              vehicleId={vehicleId}
+              today={today}
+            />
+          ) : null}
           <MarkVehicleUnavailableSheet
             open={markUnavailableOpen}
             onOpenChange={setMarkUnavailableOpen}
