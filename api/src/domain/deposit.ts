@@ -9,6 +9,7 @@ import {
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
   ValidationError,
+  VoidBlockedError,
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import {
@@ -17,6 +18,7 @@ import {
   findNewestLiveDrawMovement,
   insertDeposit,
   insertDepositMovement,
+  listDepositMovementsForDeposit,
   sumDepositMovements,
   updateDepositStatus,
   voidDepositMovementRow,
@@ -108,11 +110,25 @@ export interface RecordedDepositMovement {
 }
 
 const ADDS = new Set(["topped_up"]);
-const TERMINAL: Partial<Record<RecordDepositMovementInput["movementType"], DepositRow["status"]>> =
-  {
-    refunded: "released",
-    retained: "retained",
-  };
+/**
+ * GAP-232 follow-up: the final status each kind of draw gives a deposit it
+ * empties. Every draw is here — the first GAP-232 pass left `applied` and
+ * `reduced` out, so a deposit emptied by either sat `held`/`hold_window` at
+ * Rs 0 forever, and whether it did depended only on the order of the last
+ * two movements (retain then apply stayed open; apply then retain did not).
+ * `reduced` is part of his money handed back while the arrangement goes on
+ * (ST-3's `topped_up / reduced`) — reduced to nothing, all of it has gone
+ * back to him, which is what `released` means.
+ */
+const TERMINAL: Record<
+  Exclude<RecordDepositMovementInput["movementType"], "topped_up">,
+  DepositRow["status"]
+> = {
+  applied: "applied",
+  reduced: "released",
+  refunded: "released",
+  retained: "retained",
+};
 
 /**
  * GAP-232: the one rule for when a deposit is finished — **only when nothing
@@ -124,9 +140,10 @@ const TERMINAL: Partial<Record<RecordDepositMovementInput["movementType"], Depos
  * — settled the whole deposit and the other 15,000 vanished from every
  * liability report with no action left that could move it.
  *
- * An `applied` or `reduced` draw that empties a deposit keeps it open, exactly
- * as `applied` always has — neither is in `TERMINAL`, and this is deliberately
- * not the change that decides otherwise.
+ * Whichever draw empties it decides the name (`TERMINAL`) — an apply that
+ * takes the last of it gives `applied`, so an emptied deposit never sits open
+ * at Rs 0 (and, for a driver, never holds `deposit_one_held_per_driver`
+ * against his next deposit). A partial apply still leaves it open.
  *
  * Used both forward (`recordDepositMovementTx`, where the draw just written
  * is the newest) and on a void (`voidDepositMovement`, where it is the newest
@@ -137,8 +154,8 @@ function depositStatusFor(
   newestDraw: RecordDepositMovementInput["movementType"] | undefined,
   openStatus: DepositRow["status"],
 ): DepositRow["status"] {
-  if (heldMinor > 0n || newestDraw === undefined) return openStatus;
-  return TERMINAL[newestDraw] ?? openStatus;
+  if (heldMinor > 0n || newestDraw === undefined || newestDraw === "topped_up") return openStatus;
+  return TERMINAL[newestDraw];
 }
 
 /**
@@ -374,6 +391,36 @@ export async function voidDepositMovement(
       const dep = await findDepositForBusiness(tx, input.businessId, movement.depositId, true);
       if (!dep) throw new NotFoundError("No such deposit in this business");
 
+      // GAP-234/INV-36 "cascade or refuse": money already paid out, applied
+      // or retained came out of what this movement put in. Voiding it would
+      // leave the deposit holding less than nothing, so it is refused, naming
+      // every live draw — each was entered in its own right, and is voided
+      // first if it was the mistake.
+      if (movement.movementType === "taken" || movement.movementType === "topped_up") {
+        const heldNow = await sumDepositMovements(tx, movement.depositId);
+        if (heldNow - movement.amountMinor < 0n) {
+          const history = await listDepositMovementsForDeposit(
+            tx,
+            input.businessId,
+            movement.depositId,
+          );
+          const blocking = history
+            .filter(
+              (m) =>
+                m.voidedAt === null && m.movementType !== "taken" && m.movementType !== "topped_up",
+            )
+            .map((m) => ({
+              kind: "deposit_movement",
+              id: m.id,
+              amountMinor: m.amountMinor.toString(),
+            }));
+          throw new VoidBlockedError(
+            "Money has already been drawn out of this deposit against this amount — void those first",
+            blocking,
+          );
+        }
+      }
+
       if (movement.obligationId !== null) {
         const ob = await findObligationForDepositApply(
           tx,
@@ -539,8 +586,11 @@ export interface ReleasedDeposit {
  * always was: a follow-up call disposes of what remains. The cost is that a
  * genuinely repeated partial retain is not refused by status; what stops it
  * is that each one is a deliberate, reasoned submission (the sheet disables
- * itself while one is in flight), and a duplicate is voided like any other
- * mistaken movement.
+ * itself while one is in flight). **A duplicate on a lease deposit cannot be
+ * undone today**: the only screen that voids a deposit movement is the
+ * driver's (`VoidDepositMovementSheet`), and the void endpoint itself still
+ * 500s for any customer deposit (GAP-231) — so a mistaken retain on a
+ * customer's deposit has no correction path until GAP-231 lands.
  */
 export async function releaseHeldDeposit(
   writer: Writer,
@@ -571,30 +621,37 @@ export async function releaseHeldDeposit(
   }
 
   if (input.action === "refund") {
-    const heldBefore = await sumDepositMovements(writer, input.depositId);
-    // code-review, 14 Sept 2026: a deposit fully drained by a prior "apply"
-    // sweep stays `hold_window` (`applied` is deliberately non-terminal, see
-    // above) with `heldBefore` already at zero — without this guard, the
-    // auto-computed refund amount below would be `0n`, which passes the
-    // draw-below-zero check inside `recordDepositMovementTx` (0 is not `>`
-    // held) and then fails `deposit_movement`'s own `CHECK (amount_minor >
-    // 0)` as a raw, unmapped Postgres error. The same guard the "apply"
-    // branch below already has for the identical zero-balance case.
-    if (heldBefore <= 0n) {
-      throw new ValidationError("Nothing is held on this deposit to refund");
-    }
-    const result = await recordDepositMovement(
-      writer,
-      {
-        businessId: input.businessId,
-        depositId: input.depositId,
-        movementType: "refunded",
-        amountMinor: heldBefore as Minor,
-        occurredOn: input.occurredOn,
-        userId: input.userId,
-      },
-      ["hold_window"],
-    );
+    // GAP-235: the deposit is found — business-scoped, locked — *before* its
+    // balance is read, inside the same transaction as the refund. Reading
+    // the balance first (unscoped) made a nonexistent id answer 400
+    // ("nothing held") where another business's answered 404: an existence
+    // signal. And the amount refunded is now the balance under the lock,
+    // never one a concurrent movement could have changed.
+    const result = await writer.transaction(async (tx) => {
+      const dep = await findDepositForBusiness(tx, input.businessId, input.depositId, true);
+      if (!dep) throw new NotFoundError("No such deposit in this business");
+      if (dep.status !== "hold_window") {
+        throw new ValidationError(`This deposit is already ${dep.status}`);
+      }
+      const heldBefore = await sumDepositMovements(tx, input.depositId);
+      // code-review, 14 Sept 2026: without this a zero refund amount fails
+      // `deposit_movement`'s own `CHECK (amount_minor > 0)` as a raw 500.
+      if (heldBefore <= 0n) {
+        throw new ValidationError("Nothing is held on this deposit to refund");
+      }
+      return recordDepositMovementTx(
+        tx,
+        {
+          businessId: input.businessId,
+          depositId: input.depositId,
+          movementType: "refunded",
+          amountMinor: heldBefore as Minor,
+          occurredOn: input.occurredOn,
+          userId: input.userId,
+        },
+        ["hold_window"],
+      );
+    });
     return {
       depositId: input.depositId,
       status: result.deposit.status,
@@ -621,6 +678,9 @@ export async function releaseHeldDeposit(
   if (partyId === null) throw new NotFoundError("No such deposit in this business");
 
   const lastResult = await writer.transaction(async (tx) => {
+    // GAP-235: locked before the balance is read, so `remaining` below is
+    // spent from a figure no concurrent movement can change under it.
+    await findDepositForBusiness(tx, input.businessId, input.depositId, true);
     const heldBefore = await sumDepositMovements(tx, input.depositId);
     if (heldBefore <= 0n) {
       throw new ValidationError("Nothing is held on this deposit to apply");

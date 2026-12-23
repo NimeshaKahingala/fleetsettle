@@ -338,6 +338,102 @@ describe("void cascades (GAP-12/W-61/INV-36)", () => {
       await ctx.cleanup();
     });
 
+    it("GAP-232 — voiding the apply that emptied a deposit reopens it as held", async () => {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const periodId = await ctx.createOpenPeriod(businessId);
+      const driverId = await ctx.createDriver(businessId);
+      const depositId = await ctx.createDeposit(businessId, { partyType: "driver", driverId });
+      await ctx.createDepositMovement(businessId, periodId, depositId, {
+        movementType: "taken",
+        amountMinor: 25_000n,
+      });
+      const applyId = await ctx.createDepositMovement(businessId, periodId, depositId, {
+        movementType: "applied",
+        amountMinor: 25_000n,
+      });
+      await db.update(deposit).set({ status: "applied" }).where(eq(deposit.id, depositId));
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+
+      const res = await post(`/api/deposit/${depositId}/movement/${applyId}/void`, token, {
+        reason: "applied to the wrong arrears",
+      });
+      expect(res.status).toBe(200);
+      const body: { deposit: { status: string; heldMinor: string } } = await res.json();
+      expect(body.deposit).toMatchObject({ status: "held", heldMinor: "25000" });
+
+      await ctx.cleanup();
+    });
+
+    it("GAP-232 — a void that lands the balance exactly on zero finishes the deposit by its newest draw", async () => {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const periodId = await ctx.createOpenPeriod(businessId);
+      const driverId = await ctx.createDriver(businessId);
+      const depositId = await ctx.createDeposit(businessId, { partyType: "driver", driverId });
+      await ctx.createDepositMovement(businessId, periodId, depositId, {
+        movementType: "taken",
+        amountMinor: 20_000n,
+      });
+      const topUpId = await ctx.createDepositMovement(businessId, periodId, depositId, {
+        movementType: "topped_up",
+        amountMinor: 5_000n,
+      });
+      await ctx.createDepositMovement(businessId, periodId, depositId, {
+        movementType: "refunded",
+        amountMinor: 20_000n,
+      });
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+
+      const res = await post(`/api/deposit/${depositId}/movement/${topUpId}/void`, token, {
+        reason: "the top-up never happened",
+      });
+      expect(res.status).toBe(200);
+      const body: { deposit: { status: string; heldMinor: string } } = await res.json();
+      expect(body.deposit).toMatchObject({ status: "released", heldMinor: "0" });
+
+      await ctx.cleanup();
+    });
+
+    /** GAP-234/INV-36 "cascade or refuse": money already drawn out depends on the top-up — voiding it would leave a deposit holding less than nothing. */
+    it("409 — voiding a top-up that later draws depend on is refused, naming them (GAP-234)", async () => {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const periodId = await ctx.createOpenPeriod(businessId);
+      const driverId = await ctx.createDriver(businessId);
+      const depositId = await ctx.createDeposit(businessId, { partyType: "driver", driverId });
+      await ctx.createDepositMovement(businessId, periodId, depositId, {
+        movementType: "taken",
+        amountMinor: 20_000n,
+      });
+      const topUpId = await ctx.createDepositMovement(businessId, periodId, depositId, {
+        movementType: "topped_up",
+        amountMinor: 5_000n,
+      });
+      const refundId = await ctx.createDepositMovement(businessId, periodId, depositId, {
+        movementType: "refunded",
+        amountMinor: 25_000n,
+      });
+      await db.update(deposit).set({ status: "released" }).where(eq(deposit.id, depositId));
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+
+      const res = await post(`/api/deposit/${depositId}/movement/${topUpId}/void`, token, {
+        reason: "the top-up never happened",
+      });
+      expect(res.status).toBe(409);
+      const body: { code: string; details: { blocking: { id: string }[] } } = await res.json();
+      expect(body.code).toBe("VOID_BLOCKED");
+      expect(body.details.blocking.map((b) => b.id)).toEqual([refundId]);
+
+      const [row] = await db.select().from(deposit).where(eq(deposit.id, depositId));
+      expect(row).toMatchObject({ status: "released" });
+
+      await ctx.cleanup();
+    });
+
     it("404 — a deposit movement belonging to another business", async () => {
       const ctx = new TestContext(db);
       const businessId = await ctx.createBusiness();

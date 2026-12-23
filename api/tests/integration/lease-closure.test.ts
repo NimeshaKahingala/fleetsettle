@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
 import {
@@ -591,11 +591,11 @@ describe("close a lease (F-2.6/UC-16)", () => {
       expect(res.status).toBe(200);
       const body: { status: string; heldMinor: string; holdReleaseDate: string | null } =
         await res.json();
-      // 'applied' is deliberately not a terminal deposit status (unlike
-      // refunded/retained) — the whole point is a partial apply can still
-      // be followed by a refund of whatever is left, and here it drained
-      // the deposit to zero without fully covering the charge.
-      expect(body).toMatchObject({ status: "held", heldMinor: "0", holdReleaseDate: null });
+      // GAP-232 follow-up: the draw that empties a deposit finishes it, named
+      // after that draw — here the apply drained all 20,000 (without fully
+      // covering the charge), so nothing is left to settle. A partial apply
+      // that leaves money behind still keeps the deposit open.
+      expect(body).toMatchObject({ status: "applied", heldMinor: "0", holdReleaseDate: null });
 
       const after: { totalUnpaidMinor: string } = await (
         await get(`/api/lease/${started.id}/closure-summary`, token)
@@ -605,7 +605,7 @@ describe("close a lease (F-2.6/UC-16)", () => {
       await ctx.cleanup();
     });
 
-    it("400 — apply with nothing held on the deposit (status stays 'held' at zero, so a second apply reaches this specific guard)", async () => {
+    it("400 — a deposit emptied by apply is finished: a second apply and a refund are both refused cleanly, not a 500 (GAP-232 follow-up, GAP-237)", async () => {
       const ctx = new TestContext(db);
       const businessId = await ctx.createBusiness();
       await ctx.createOpenPeriod(businessId, {
@@ -626,13 +626,60 @@ describe("close a lease (F-2.6/UC-16)", () => {
         occurredOn: "2026-01-21",
       });
       expect(firstApply.status).toBe(200);
-      expect(await firstApply.json()).toMatchObject({ status: "held", heldMinor: "0" });
+      expect(await firstApply.json()).toMatchObject({ status: "applied", heldMinor: "0" });
 
       const res = await post(`/api/lease/${started.id}/settle-deposit`, token, {
         action: "apply",
         occurredOn: "2026-01-22",
       });
       expect(res.status).toBe(400);
+
+      const refund = await post(`/api/lease/${started.id}/settle-deposit`, token, {
+        action: "refund",
+        occurredOn: "2026-01-22",
+      });
+      expect(refund.status).toBe(400);
+
+      await ctx.cleanup();
+    });
+
+    /**
+     * GAP-236/GAP-237: a `held` deposit with nothing in it (here its only
+     * movement was voided) can be neither refunded — before, a zero-amount
+     * refund hit `deposit_movement`'s own `CHECK` as a raw 500 — nor put on
+     * hold, which would have parked an empty deposit on the release list.
+     */
+    it("400 — a held deposit with nothing left in it can be neither refunded nor held (GAP-236, GAP-237)", async () => {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      await ctx.createOpenPeriod(businessId, {
+        periodStart: "2026-01-01",
+        periodEnd: "2026-12-31",
+      });
+      const vehicleId = await ctx.createVehicle(businessId);
+      await ctx.setVehicleArrangement(vehicleId, "A");
+      const customerId = await ctx.createCustomer(businessId);
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+
+      const started = await startAndCloseWithDeposit(token, vehicleId, customerId);
+      ctx.trackCreatedLease(started.id);
+      await db
+        .update(depositMovement)
+        .set({ voidedAt: sql`now()`, voidedReason: "taken in error" })
+        .where(eq(depositMovement.depositId, started.depositId!));
+
+      const refund = await post(`/api/lease/${started.id}/settle-deposit`, token, {
+        action: "refund",
+        occurredOn: "2026-01-21",
+      });
+      expect(refund.status).toBe(400);
+
+      const hold = await post(`/api/lease/${started.id}/settle-deposit`, token, {
+        action: "hold",
+        occurredOn: "2026-01-21",
+      });
+      expect(hold.status).toBe(400);
 
       await ctx.cleanup();
     });

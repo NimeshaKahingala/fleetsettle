@@ -114,11 +114,17 @@ test("GAP-232 — after retaining part, the row stays on the list with what is l
   ).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Enter amount to retain" }));
-  for (const key of ["5", "0"]) {
+  // Rs 50 of the Rs 200 held — the pad builds minor units from the right.
+  for (const key of ["5", "0", "0", "0"]) {
     await user.click(screen.getByRole("button", { name: key }));
   }
   await user.click(screen.getByRole("button", { name: "Save" }));
   await user.click(screen.getByRole("button", { name: "Retain this amount" }));
+  expect(post).toHaveBeenCalledWith("/api/deposit/dep1/release", {
+    action: "retain",
+    amountMinor: "5000",
+    occurredOn: today,
+  });
 
   await waitFor(() => {
     expect(screen.queryByText("Release this deposit")).not.toBeInTheDocument();

@@ -355,8 +355,9 @@ async function reverseOpeningBalancePostings(
         //
         // This is what migration 0038 was repairing the absence of.
         // `insertDepositMovement` is the query layer; only
-        // `recordDepositMovement`'s TERMINAL map (`refunded` → `released`)
-        // maintains the status, and this path does not go through it. So a
+        // `recordDepositMovementTx`'s `depositStatusFor` (GAP-232: the draw
+        // that empties a deposit sets its final status — a refund gives
+        // `released`) maintains the status, and this path does not go through it. So a
         // correction left the old deposit fully refunded but still `held`,
         // `materializeOpeningBalanceEntries` then inserted a fresh `held`
         // deposit for the same driver, and the driver owned two — which is

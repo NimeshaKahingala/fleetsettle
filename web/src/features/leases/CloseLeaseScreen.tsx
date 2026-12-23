@@ -11,7 +11,7 @@ import type {
   SettleLeaseDepositResponse,
 } from "@fleetsettle/shared/schemas";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
@@ -145,12 +145,25 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
   const [odometerSource, setOdometerSource] = useState<OdometerSource | null>(null);
 
   // Step 3 — settle the deposit.
-  const [depositAction, setDepositAction] = useState<"refund" | "retain" | "hold">("refund");
+  // GAP-232 review (C): `null` after a partial retain — no action is chosen
+  // for the rest, so a second tap on the same "Settle deposit" spot cannot
+  // pay anything out until the manager picks one deliberately.
+  const [depositAction, setDepositAction] = useState<"refund" | "retain" | "hold" | null>("refund");
   const [retainAmountMinor, setRetainAmountMinor] = useState<Minor | null>(null);
   const [depositReason, setDepositReason] = useState("");
   const [depositOccurredOn, setDepositOccurredOn] = useState<BusinessDate>(today);
   // GAP-232: set once a retain kept only part — the step stays open for the rest.
   const [partRetained, setPartRetained] = useState(false);
+
+  // GAP-233: a lease already `closing` (stopped earlier, then left mid-way)
+  // resumes at the closure summary — step 0's "Stop the clock" has already
+  // happened on the server and `closeLease` refuses it a second time. The
+  // summary comes first again, not the deposit, because INV-18 refuses to
+  // let the deposit be settled blind. Read once, from the lease itself.
+  const leaseStatus = leaseQuery.data?.status;
+  useEffect(() => {
+    if (leaseStatus === "closing") setStep((current) => (current === 0 ? 1 : current));
+  }, [leaseStatus]);
 
   const closeMutation = useMutation({
     mutationFn: () => {
@@ -178,15 +191,17 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
   });
 
   const settleDepositMutation = useMutation({
-    mutationFn: () =>
-      api.post<SettleLeaseDepositResponse>(`/api/lease/${leaseId}/settle-deposit`, {
+    mutationFn: () => {
+      if (depositAction === null) throw new Error("Choose what to do with the deposit first");
+      return api.post<SettleLeaseDepositResponse>(`/api/lease/${leaseId}/settle-deposit`, {
         action: depositAction,
         ...(depositAction === "retain" && retainAmountMinor !== null
           ? { amountMinor: toWire(retainAmountMinor) }
           : {}),
         ...(depositReason.trim() !== "" ? { reason: depositReason.trim() } : {}),
         occurredOn: depositOccurredOn,
-      } satisfies SettleDepositWireRequest),
+      } satisfies SettleDepositWireRequest);
+    },
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "deposit"] });
       // GAP-232: retaining part is not the end of the deposit — the rest is
@@ -196,7 +211,7 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
       // refunded, retained or put on hold.
       if (result.status === "held" && parse(result.heldMinor) > 0n) {
         setPartRetained(true);
-        setDepositAction("refund");
+        setDepositAction(null);
         setRetainAmountMinor(null);
         setDepositReason("");
         return;
@@ -215,6 +230,11 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
 
   const deposit = depositQuery.data ?? null;
   const hasDeposit = deposit !== null;
+  // GAP-233: on a resumed closure the deposit may already be on hold or
+  // settled — only a `held` deposit with money in it has anything to settle
+  // here; anything else is shown as it stands and the step moves on.
+  const depositToSettle =
+    deposit !== null && deposit.status === "held" && parse(deposit.heldMinor) > 0n;
 
   const primaryAction =
     step === 0
@@ -236,15 +256,21 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
               // deposit this screen simply couldn't confirm.
               depositState.kind === "error"
               ? { label: "Try again", onClick: depositState.retry }
-              : hasDeposit
+              : depositToSettle
                 ? {
                     label: "Settle deposit",
                     onClick: () => settleDepositMutation.mutate(),
                     disabled:
                       settleDepositMutation.isPending ||
+                      depositAction === null ||
                       (depositAction === "retain" && retainAmountMinor === null),
                   }
-                : { label: "Next", onClick: () => setStep(4) }
+                : {
+                    label: "Next",
+                    onClick: () => setStep(4),
+                    // Still loading: never a "Next" that skips a deposit not yet read.
+                    disabled: depositQuery.data === undefined,
+                  }
             : {
                 label: "Close out",
                 onClick: () => closeOutMutation.mutate(),
@@ -450,6 +476,12 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
               <p className="text-body-sm text-ink-muted">Loading…</p>
             ) : !hasDeposit ? (
               <p className="text-body text-ink-secondary">No deposit was taken on this lease.</p>
+            ) : !depositToSettle ? (
+              <p className="text-body text-ink-secondary">
+                {deposit.status === "hold_window" && deposit.holdReleaseDate !== null
+                  ? `This deposit is on hold until ${formatShortDate(deposit.holdReleaseDate)}. Release it from Deposits to release.`
+                  : "Nothing is left to settle on this deposit."}
+              </p>
             ) : (
               <>
                 <Card className="flex items-center justify-between gap-4">
@@ -458,7 +490,8 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
                 </Card>
                 {partRetained ? (
                   <p role="status" className="text-body text-ink-secondary">
-                    Part retained. The rest is still held — refund it, retain more, or hold it.
+                    Part retained. Choose what happens to the rest: refund it, retain more, or put
+                    it on hold.
                   </p>
                 ) : null}
                 <div className="flex flex-col gap-2">
@@ -498,7 +531,8 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
                       onChange={setRetainAmountMinor}
                     />
                     <p className="text-body-sm text-ink-muted">
-                      Anything you don&apos;t retain stays held until you refund or hold it.
+                      Whatever you don&apos;t retain is still the customer&apos;s — refund it or put
+                      it on hold next.
                     </p>
                   </div>
                 ) : null}

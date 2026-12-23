@@ -456,6 +456,90 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
     await ctx.cleanup();
   });
 
+  /**
+   * GAP-232 follow-up: whichever draw empties a deposit finishes it — the
+   * order of a retain and an apply must not decide whether a Rs 0 deposit
+   * stays `held` forever (and, through `deposit_one_held_per_driver`, blocks
+   * every new deposit for the driver).
+   */
+  it("GAP-232 — retain part then apply the rest: the emptying apply finishes it, and a new deposit can be taken", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const periodId = await ctx.createOpenPeriod(businessId);
+    const driverId = await ctx.createDriver(businessId);
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+    const obligationId = await ctx.createObligation(businessId, periodId, {
+      direction: "owed_to_us",
+      driverId,
+      amountMinor: 40_000n,
+      dueOn: "2026-07-05",
+    });
+
+    const takeRes = await post("/api/deposit", token, {
+      driverId,
+      amountMinor: "50000",
+      occurredOn: "2026-07-01",
+    });
+    const taken: { id: string } = await takeRes.json();
+    ctx.trackCreatedDeposit(taken.id);
+
+    const retainRes = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "retained",
+      amountMinor: "10000",
+      reason: "Cracked mirror",
+      occurredOn: "2026-07-10",
+    });
+    expect(await retainRes.json()).toMatchObject({ status: "held", heldMinor: "40000" });
+
+    const applyRes = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "applied",
+      amountMinor: "40000",
+      occurredOn: "2026-07-11",
+      obligationId,
+    });
+    expect(applyRes.status).toBe(200);
+    expect(await applyRes.json()).toMatchObject({ status: "applied", heldMinor: "0" });
+
+    const viewRes = await get(`/api/driver/${driverId}/view?from=2026-07-01&to=2026-07-31`, token);
+    const view: { deposit: unknown } = await viewRes.json();
+    expect(view.deposit).toBeNull();
+
+    const secondRes = await post("/api/deposit", token, {
+      driverId,
+      amountMinor: "20000",
+      occurredOn: "2026-07-12",
+    });
+    expect(secondRes.status).toBe(201);
+    const second: { id: string } = await secondRes.json();
+    ctx.trackCreatedDeposit(second.id);
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-232 — reducing a deposit to nothing finishes it as released", async () => {
+    const ctx = new TestContext(db);
+    const { driverId, token } = await setupDriverFixture(ctx, db);
+
+    const takeRes = await post("/api/deposit", token, {
+      driverId,
+      amountMinor: "10000",
+      occurredOn: "2026-07-01",
+    });
+    const taken: { id: string } = await takeRes.json();
+    ctx.trackCreatedDeposit(taken.id);
+
+    const res = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "reduced",
+      amountMinor: "10000",
+      occurredOn: "2026-07-10",
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "released", heldMinor: "0" });
+
+    await ctx.cleanup();
+  });
+
   it("404 — the deposit belongs to another business", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
@@ -515,7 +599,8 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
       obligationId,
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ heldMinor: "0", status: "held" });
+    // GAP-232 follow-up: the apply that empties the deposit finishes it.
+    expect(await res.json()).toMatchObject({ heldMinor: "0", status: "applied" });
 
     const [obRow] = await db.select().from(obligation).where(eq(obligation.id, obligationId));
     expect(obRow).toMatchObject({ settledMinor: 30_000n, status: "part_paid" });

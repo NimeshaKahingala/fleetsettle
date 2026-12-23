@@ -433,18 +433,35 @@ test("GAP-232 — retaining part keeps the deposit step open on what is left, an
 
   await user.click(screen.getByRole("button", { name: "Retain" }));
   await user.click(screen.getByRole("button", { name: "Enter amount to retain" }));
-  for (const key of ["5", "0", "0", "0"]) {
+  // Rs 5,000 — the pad builds minor units from the right.
+  for (const key of ["5", "0", "0", "0", "0", "0"]) {
     await user.click(screen.getByRole("button", { name: key }));
   }
   await user.click(screen.getByRole("button", { name: "Save" }));
   await user.click(screen.getByRole("button", { name: "Settle deposit" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith("/api/lease/l1/settle-deposit", {
+      action: "retain",
+      amountMinor: "500000",
+      occurredOn: today,
+    }),
+  );
 
   // Still on the deposit step, now showing the 25,000 left.
-  expect(await screen.findByRole("status")).toHaveTextContent("The rest is still held");
+  expect(await screen.findByRole("status")).toHaveTextContent("Choose what happens to the rest");
   expect(screen.getByText("Step 4 of 5 · Deposit")).toBeInTheDocument();
   expect(await screen.findByText("Rs 25,000")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Refund" })).toHaveAttribute("aria-pressed", "true");
 
+  // GAP-232 review (C): no action is pre-selected for the rest, so a second
+  // tap on the same spot cannot pay the remainder out by accident.
+  for (const name of ["Refund", "Retain", "Hold"]) {
+    expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
+  }
+  expect(screen.getByRole("button", { name: "Settle deposit" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Settle deposit" }));
+  expect(post).toHaveBeenCalledTimes(2); // the close, and the retain — nothing more
+
+  await user.click(screen.getByRole("button", { name: "Refund" }));
   await user.click(screen.getByRole("button", { name: "Settle deposit" }));
   await waitFor(() =>
     expect(post).toHaveBeenLastCalledWith("/api/lease/l1/settle-deposit", {
@@ -453,4 +470,87 @@ test("GAP-232 — retaining part keeps the deposit step open on what is left, an
     }),
   );
   expect(await screen.findByText("Step 5 of 5 · Close out")).toBeInTheDocument();
+});
+
+/**
+ * GAP-233: a lease stopped earlier and left mid-way is `closing` on the
+ * server — "Stop the clock" already happened and `closeLease` refuses it
+ * again. The screen must resume at the closure summary (INV-18: never the
+ * deposit blind), never offer step 0 a second time.
+ */
+test("GAP-233 — a lease already closing resumes at the closure summary, and its deposit can still be settled", async () => {
+  const user = userEvent.setup();
+  const deposit: LeaseDepositResponse = {
+    id: "d1",
+    status: "held",
+    heldMinor: "2500000",
+    holdReleaseDate: null,
+  };
+  const get = baseGet({
+    "/api/lease/l1": { ...lease, status: "closing", endDate: "2026-07-10" },
+    "/api/lease/l1/deposit": deposit,
+  });
+  const post = vi.fn().mockImplementation((path: string) => {
+    if (path === "/api/lease/l1/settle-deposit")
+      return Promise.resolve({
+        depositId: "d1",
+        status: "released",
+        heldMinor: "0",
+        holdReleaseDate: null,
+      });
+    return Promise.reject(new Error(`unexpected POST ${path}`));
+  });
+  renderWithProviders(
+    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
+    { get, post },
+  );
+
+  expect(await screen.findByText("Step 2 of 5 · Closure summary")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Stop the clock" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText("Rs 25,000")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Settle deposit" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith("/api/lease/l1/settle-deposit", {
+      action: "refund",
+      occurredOn: today,
+    }),
+  );
+  expect(await screen.findByText("Step 5 of 5 · Close out")).toBeInTheDocument();
+  expect(post).not.toHaveBeenCalledWith("/api/lease/l1/close", expect.anything());
+});
+
+test("GAP-233 — resumed with the deposit already on hold, the deposit step says so and moves on without settling", async () => {
+  const user = userEvent.setup();
+  const deposit: LeaseDepositResponse = {
+    id: "d1",
+    status: "hold_window",
+    heldMinor: "2500000",
+    holdReleaseDate: "2026-08-09",
+  };
+  const get = baseGet({
+    "/api/lease/l1": { ...lease, status: "closing", endDate: "2026-07-10" },
+    "/api/lease/l1/deposit": deposit,
+  });
+  const post = vi.fn().mockRejectedValue(new Error("unexpected POST"));
+  renderWithProviders(
+    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
+    { get, post },
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Next" }));
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(
+    await screen.findByText(
+      "This deposit is on hold until 9 Aug 2026. Release it from Deposits to release.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Settle deposit" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText("Step 5 of 5 · Close out")).toBeInTheDocument();
+  expect(post).not.toHaveBeenCalled();
 });

@@ -8,6 +8,7 @@ import {
 } from "../queries/billing-period.js";
 import { findBusinessSettings } from "../queries/business.js";
 import {
+  findDepositForBusiness,
   findDepositForLease,
   sumDepositMovements,
   updateDepositStatus,
@@ -335,8 +336,22 @@ export async function settleLeaseDeposit(
     const settings = await findBusinessSettings(writer, input.businessId);
     const holdDays = settings?.depositHoldDays ?? 30;
     const holdReleaseDate = addDays(input.occurredOn, holdDays);
-    await updateDepositStatus(writer, dep.id, "hold_window", holdReleaseDate);
-    const heldMinor = await sumDepositMovements(writer, dep.id);
+    // GAP-236: the status check above is an unlocked read — a refund landing
+    // between it and this write would be overwritten, leaving an emptied
+    // deposit `hold_window` on the release list. So the row is locked (the
+    // same parent lock every deposit movement takes, GAP-178) and re-checked
+    // here, and an empty deposit is never put on hold at all.
+    const heldMinor = await writer.transaction(async (tx) => {
+      const locked = await findDepositForBusiness(tx, input.businessId, dep.id, true);
+      if (!locked) throw new NotFoundError("No deposit was taken on this lease");
+      if (locked.status !== "held") {
+        throw new ValidationError(`This deposit is already ${locked.status}`);
+      }
+      const held = await sumDepositMovements(tx, dep.id);
+      if (held <= 0n) throw new ValidationError("Nothing is held on this deposit to hold");
+      await updateDepositStatus(tx, dep.id, "hold_window", holdReleaseDate);
+      return held;
+    });
     return {
       depositId: dep.id,
       status: "hold_window",
@@ -346,14 +361,29 @@ export async function settleLeaseDeposit(
   }
 
   if (input.action === "refund") {
-    const heldBefore = await sumDepositMovements(writer, dep.id);
-    const result = await recordDepositMovement(writer, {
-      businessId: input.businessId,
-      depositId: dep.id,
-      movementType: "refunded",
-      amountMinor: heldBefore as Minor,
-      occurredOn: input.occurredOn,
-      userId: input.userId,
+    // GAP-237: the balance is read under the deposit's own lock, in the same
+    // transaction as the refund, and a deposit with nothing in it is refused
+    // cleanly — a zero refund amount otherwise fails `deposit_movement`'s
+    // `CHECK (amount_minor > 0)` as a raw 500 (the guard GAP-230's review
+    // gave `releaseHeldDeposit`, missing here).
+    const result = await writer.transaction(async (tx) => {
+      const locked = await findDepositForBusiness(tx, input.businessId, dep.id, true);
+      if (!locked) throw new NotFoundError("No deposit was taken on this lease");
+      if (locked.status !== "held") {
+        throw new ValidationError(`This deposit is already ${locked.status}`);
+      }
+      const heldBefore = await sumDepositMovements(tx, dep.id);
+      if (heldBefore <= 0n) {
+        throw new ValidationError("Nothing is held on this deposit to refund");
+      }
+      return recordDepositMovementTx(tx, {
+        businessId: input.businessId,
+        depositId: dep.id,
+        movementType: "refunded",
+        amountMinor: heldBefore as Minor,
+        occurredOn: input.occurredOn,
+        userId: input.userId,
+      });
     });
     return {
       depositId: dep.id,

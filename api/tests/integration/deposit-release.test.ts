@@ -342,7 +342,13 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     });
     expect(applyRes.status).toBe(200);
     const applyBody: ReleaseResponseBody = await applyRes.json();
-    expect(applyBody).toMatchObject({ depositId, status: "hold_window", heldMinor: "0" });
+    // GAP-232 follow-up: the apply that empties the deposit finishes it — it
+    // no longer sits on the release list at Rs 0 with nothing to release.
+    expect(applyBody).toMatchObject({ depositId, status: "applied", heldMinor: "0" });
+    const listed: { depositId: string }[] = await (
+      await get("/api/home/deposit-releases", token)
+    ).json();
+    expect(listed.map((r) => r.depositId)).not.toContain(depositId);
 
     const res = await post(`/api/deposit/${depositId}/release`, token, {
       action: "refund",
@@ -426,6 +432,24 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
       occurredOn: "2026-01-25",
     });
     expect(res.status).toBe(400);
+
+    await ctx.cleanup();
+  });
+
+  /** GAP-235: a deposit id that exists nowhere must look exactly like another business's — 404 both — or the difference is an existence signal. */
+  it("404 — a deposit id that does not exist, the same answer as another business's (GAP-235)", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    for (const action of ["refund", "apply"] as const) {
+      const res = await post(`/api/deposit/${crypto.randomUUID()}/release`, token, {
+        action,
+        occurredOn: "2026-01-25",
+      });
+      expect(res.status).toBe(404);
+    }
 
     await ctx.cleanup();
   });

@@ -274,7 +274,7 @@ describe("go live mid-stream — opening balances (P2, F-0.2/UC-09)", () => {
     expect(correctionRes.status).toBe(200);
 
     // One held deposit, not two. The reversed one is `released` — the status
-    // `recordDepositMovement`'s TERMINAL map would have set had this path gone
+    // `recordDepositMovementTx`'s `depositStatusFor` would have set had this path gone
     // through it, which is the invariant 0038's repair restored for rows
     // written before this fix existed.
     const rows = await db
