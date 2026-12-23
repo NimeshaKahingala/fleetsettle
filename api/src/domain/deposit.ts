@@ -14,7 +14,7 @@ import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import {
   findDepositForBusiness,
   findDepositMovementForBusiness,
-  findNewestLiveTerminalMovement,
+  findNewestLiveDrawMovement,
   insertDeposit,
   insertDepositMovement,
   sumDepositMovements,
@@ -115,10 +115,39 @@ const TERMINAL: Partial<Record<RecordDepositMovementInput["movementType"], Depos
   };
 
 /**
+ * GAP-232: the one rule for when a deposit is finished — **only when nothing
+ * is left in it**, and then by whichever draw emptied it. A refund or retain
+ * of *part* leaves the rest as money still owed back, so the deposit keeps its
+ * open status (`openStatus`: `held`, or `hold_window` once a hold has set a
+ * release date) — still in `sumDepositsHeld`, still on the release list,
+ * still movable. Before this, any `retained` movement — even 5,000 of 20,000
+ * — settled the whole deposit and the other 15,000 vanished from every
+ * liability report with no action left that could move it.
+ *
+ * An `applied` or `reduced` draw that empties a deposit keeps it open, exactly
+ * as `applied` always has — neither is in `TERMINAL`, and this is deliberately
+ * not the change that decides otherwise.
+ *
+ * Used both forward (`recordDepositMovementTx`, where the draw just written
+ * is the newest) and on a void (`voidDepositMovement`, where it is the newest
+ * one still live), so the two can never disagree about the same history.
+ */
+function depositStatusFor(
+  heldMinor: bigint,
+  newestDraw: RecordDepositMovementInput["movementType"] | undefined,
+  openStatus: DepositRow["status"],
+): DepositRow["status"] {
+  if (heldMinor > 0n || newestDraw === undefined) return openStatus;
+  return TERMINAL[newestDraw] ?? openStatus;
+}
+
+/**
  * F-2.7/F-6.7: later movements against the same held deposit — refund in
  * full, apply against arrears (deliberate, recorded, never automatic,
  * UC-58), or top up. §6.13/INV-4: the balance is the SUM of movements
  * (DM §10.4), never a stored figure this write has to keep in sync.
+ * GAP-232: the deposit is settled only by the draw that empties it
+ * (`depositStatusFor`) — a part refunded or retained leaves it open.
  *
  * GAP-6/F-2.7: `movementType: 'applied'` requires `obligationId` — the
  * column `deposit_movement.obligation_id` has carried since `0001` ("when
@@ -264,7 +293,9 @@ export async function recordDepositMovementTx(
   const newHeld = ADDS.has(input.movementType)
     ? held + input.amountMinor
     : held - input.amountMinor;
-  const newStatus = TERMINAL[input.movementType] ?? dep.status;
+  // GAP-232: `dep.status` is already open here (`allowedStatuses` admits
+  // nothing else), so it is the status the remainder keeps if anything is left.
+  const newStatus = depositStatusFor(newHeld, input.movementType, dep.status);
   if (newStatus !== dep.status) await updateDepositStatus(tx, input.depositId, newStatus);
 
   return {
@@ -299,14 +330,15 @@ export interface VoidedDepositMovement {
 
 /**
  * GAP-12/W-61/INV-36 §3.3/§3.4: void the movement, then recompute
- * `deposit.status` from what's left live — the newest surviving terminal
- * (`refunded`/`retained`) movement wins; with none left, `hold_window` if
- * `hold_release_date` is set (F-2.7/W-29 sets that outside the movement
- * history) else `held`. Fully derivable, no new stored state — and this
- * runs on every void regardless of which movement was voided, since
- * re-deriving is always correct (a non-terminal movement's void changes
- * nothing about it; the newest live terminal one, if unaffected, wins
- * again unchanged).
+ * `deposit.status` from what's left live — GAP-232: if anything is still
+ * held, the deposit is open (`hold_window` if `hold_release_date` is set —
+ * F-2.7/W-29 sets that outside the movement history — else `held`); only an
+ * emptied deposit takes a final status, from the newest live draw
+ * (`depositStatusFor`, the same rule the forward write applies). Fully
+ * derivable, no new stored state — and this runs on every void regardless
+ * of which movement was voided, since re-deriving is always correct. It also
+ * repairs, on its first void, a deposit an earlier partial retain had wrongly
+ * settled.
  *
  * GAP-6 follow-up: an `applied` movement also settled an obligation
  * directly (`recordDepositMovementTx`'s own `obligationSettlement`, never
@@ -367,18 +399,19 @@ export async function voidDepositMovement(
       });
       if (!voided) throw new DepositMovementAlreadyVoidedError();
 
-      const newestTerminal = await findNewestLiveTerminalMovement(tx, movement.depositId);
-      const newStatus = newestTerminal
-        ? // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- TERMINAL is total over the two members findNewestLiveTerminalMovement can return
-          TERMINAL[newestTerminal.movementType]!
-        : dep.holdReleaseDate !== null
-          ? "hold_window"
-          : "held";
+      // GAP-232: the balance decides first — anything still held keeps the
+      // deposit open; only an emptied one takes its status from the newest
+      // live draw (`depositStatusFor`, the same rule the forward write uses).
+      const heldMinor = await sumDepositMovements(tx, movement.depositId);
+      const newestDraw = await findNewestLiveDrawMovement(tx, movement.depositId);
+      const newStatus = depositStatusFor(
+        heldMinor,
+        newestDraw?.movementType,
+        dep.holdReleaseDate !== null ? "hold_window" : "held",
+      );
       if (newStatus !== dep.status) {
         await updateDepositStatus(tx, movement.depositId, newStatus);
       }
-
-      const heldMinor = await sumDepositMovements(tx, movement.depositId);
 
       return {
         id: input.movementId,
@@ -495,14 +528,19 @@ export interface ReleasedDeposit {
  * is a default the "hold" action sets, never a gate this function checks.
  *
  * `recordDepositMovementTx`'s own `allowedStatuses` guard is what refuses a
- * second settlement: once a `refund` or a `retain` lands, the deposit's
- * status moves off `hold_window` (`released`/`retained` — the same
- * `TERMINAL` map `recordDepositMovementTx` already carries), and a retry
- * finds a status no longer in `["hold_window"]` and 400s rather than moving
- * money twice. A partial `apply` that does not exhaust every outstanding due
- * leaves the status unchanged, by the identical design `settleLeaseDeposit`
- * already has — a follow-up call finishes what remains, which is a
- * continuation, not a retry.
+ * second settlement: once a `refund` (always the whole balance) or a `retain`
+ * of everything left lands, the deposit's status moves off `hold_window`
+ * (`released`/`retained`), and a retry finds a status no longer in
+ * `["hold_window"]` and 400s rather than moving money twice.
+ *
+ * GAP-232: a `retain` of *part* leaves the deposit in `hold_window` with the
+ * rest still held — on the release list, in the cash position, and still
+ * refundable here. It is a continuation, the same as a partial `apply`
+ * always was: a follow-up call disposes of what remains. The cost is that a
+ * genuinely repeated partial retain is not refused by status; what stops it
+ * is that each one is a deliberate, reasoned submission (the sheet disables
+ * itself while one is in flight), and a duplicate is voided like any other
+ * mistaken movement.
  */
 export async function releaseHeldDeposit(
   writer: Writer,

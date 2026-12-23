@@ -438,7 +438,95 @@ describe("close a lease (F-2.6/UC-16)", () => {
       });
       expect(res.status).toBe(200);
       const body: { status: string; heldMinor: string } = await res.json();
-      expect(body).toMatchObject({ status: "retained", heldMinor: "15000" });
+      // GAP-232: keeping part is not the deposit's final settlement — the
+      // 15,000 left is still owed back, so the deposit stays held.
+      expect(body).toMatchObject({ status: "held", heldMinor: "15000" });
+
+      await ctx.cleanup();
+    });
+
+    /** Shared by the GAP-232 tests below: a closed lease with a 20,000 deposit, 5,000 of it already retained. */
+    async function closeAndRetainPart() {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      await ctx.createOpenPeriod(businessId, {
+        periodStart: "2026-01-01",
+        periodEnd: "2026-12-31",
+      });
+      const vehicleId = await ctx.createVehicle(businessId);
+      await ctx.setVehicleArrangement(vehicleId, "A");
+      const customerId = await ctx.createCustomer(businessId);
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+
+      const started = await startAndCloseWithDeposit(token, vehicleId, customerId);
+      ctx.trackCreatedLease(started.id);
+
+      const retainRes = await post(`/api/lease/${started.id}/settle-deposit`, token, {
+        action: "retain",
+        amountMinor: "5000",
+        reason: "Scratched bumper",
+        occurredOn: "2026-01-21",
+      });
+      expect(retainRes.status).toBe(200);
+      return { ctx, token, leaseId: started.id, depositId: started.depositId! };
+    }
+
+    it("GAP-232 — after a partial retain the rest is still in the cash position and can be refunded", async () => {
+      const { ctx, token, leaseId } = await closeAndRetainPart();
+
+      const cashBefore: { depositsHeldMinor: string } = await (
+        await get("/api/reports/cash-position", token)
+      ).json();
+      expect(cashBefore.depositsHeldMinor).toBe("15000");
+
+      const res = await post(`/api/lease/${leaseId}/settle-deposit`, token, {
+        action: "refund",
+        occurredOn: "2026-01-21",
+      });
+      expect(res.status).toBe(200);
+      const body: { status: string; heldMinor: string } = await res.json();
+      expect(body).toMatchObject({ status: "released", heldMinor: "0" });
+
+      const cashAfter: { depositsHeldMinor: string } = await (
+        await get("/api/reports/cash-position", token)
+      ).json();
+      expect(cashAfter.depositsHeldMinor).toBe("0");
+
+      await ctx.cleanup();
+    });
+
+    it("GAP-232 — after a partial retain the rest can be held, and reaches the release list", async () => {
+      const { ctx, token, leaseId, depositId } = await closeAndRetainPart();
+
+      const res = await post(`/api/lease/${leaseId}/settle-deposit`, token, {
+        action: "hold",
+        occurredOn: "2026-01-21",
+      });
+      expect(res.status).toBe(200);
+      const body: { status: string; heldMinor: string } = await res.json();
+      expect(body).toMatchObject({ status: "hold_window", heldMinor: "15000" });
+
+      const listed: { depositId: string; heldMinor: string }[] = await (
+        await get("/api/home/deposit-releases", token)
+      ).json();
+      expect(listed.find((r) => r.depositId === depositId)).toMatchObject({ heldMinor: "15000" });
+
+      await ctx.cleanup();
+    });
+
+    it("GAP-232 — retaining exactly what is held settles the deposit as retained", async () => {
+      const { ctx, token, leaseId } = await closeAndRetainPart();
+
+      const res = await post(`/api/lease/${leaseId}/settle-deposit`, token, {
+        action: "retain",
+        amountMinor: "15000",
+        reason: "Repair came to more than first thought",
+        occurredOn: "2026-01-21",
+      });
+      expect(res.status).toBe(200);
+      const body: { status: string; heldMinor: string } = await res.json();
+      expect(body).toMatchObject({ status: "retained", heldMinor: "0" });
 
       await ctx.cleanup();
     });

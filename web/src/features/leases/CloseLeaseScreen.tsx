@@ -8,6 +8,7 @@ import type {
   LeaseResponse,
   OdometerSource,
   settleLeaseDepositRequestSchema,
+  SettleLeaseDepositResponse,
 } from "@fleetsettle/shared/schemas";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -148,6 +149,8 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
   const [retainAmountMinor, setRetainAmountMinor] = useState<Minor | null>(null);
   const [depositReason, setDepositReason] = useState("");
   const [depositOccurredOn, setDepositOccurredOn] = useState<BusinessDate>(today);
+  // GAP-232: set once a retain kept only part — the step stays open for the rest.
+  const [partRetained, setPartRetained] = useState(false);
 
   const closeMutation = useMutation({
     mutationFn: () => {
@@ -176,7 +179,7 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
 
   const settleDepositMutation = useMutation({
     mutationFn: () =>
-      api.post(`/api/lease/${leaseId}/settle-deposit`, {
+      api.post<SettleLeaseDepositResponse>(`/api/lease/${leaseId}/settle-deposit`, {
         action: depositAction,
         ...(depositAction === "retain" && retainAmountMinor !== null
           ? { amountMinor: toWire(retainAmountMinor) }
@@ -184,8 +187,20 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
         ...(depositReason.trim() !== "" ? { reason: depositReason.trim() } : {}),
         occurredOn: depositOccurredOn,
       } satisfies SettleDepositWireRequest),
-    onSuccess: () => {
+    onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "deposit"] });
+      // GAP-232: retaining part is not the end of the deposit — the rest is
+      // still the customer's money, still `held`. Moving on to close out here
+      // would leave it with no screen that could ever pay it back, so the
+      // step stays open (showing the new "Currently held") until the rest is
+      // refunded, retained or put on hold.
+      if (result.status === "held" && parse(result.heldMinor) > 0n) {
+        setPartRetained(true);
+        setDepositAction("refund");
+        setRetainAmountMinor(null);
+        setDepositReason("");
+        return;
+      }
       setStep(4);
     },
   });
@@ -441,6 +456,11 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
                   <p className="text-body text-ink-primary">Currently held</p>
                   <Money value={parse(deposit.heldMinor)} />
                 </Card>
+                {partRetained ? (
+                  <p role="status" className="text-body text-ink-secondary">
+                    Part retained. The rest is still held — refund it, retain more, or hold it.
+                  </p>
+                ) : null}
                 <div className="flex flex-col gap-2">
                   <Label>Action</Label>
                   <div className="flex gap-2">
@@ -471,11 +491,16 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
                   </div>
                 </div>
                 {depositAction === "retain" ? (
-                  <MoneyField
-                    label="Amount to retain"
-                    valueMinor={retainAmountMinor}
-                    onChange={setRetainAmountMinor}
-                  />
+                  <div className="flex flex-col gap-1">
+                    <MoneyField
+                      label="Amount to retain"
+                      valueMinor={retainAmountMinor}
+                      onChange={setRetainAmountMinor}
+                    />
+                    <p className="text-body-sm text-ink-muted">
+                      Anything you don&apos;t retain stays held until you refund or hold it.
+                    </p>
+                  </div>
                 ) : null}
                 <DateField
                   label="Date"

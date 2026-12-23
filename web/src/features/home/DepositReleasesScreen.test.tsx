@@ -88,3 +88,41 @@ test("retain — the amount is required before the sheet lets it submit", async 
   expect(await screen.findByText("Amount to retain is required")).toBeInTheDocument();
   expect(post).not.toHaveBeenCalled();
 });
+
+/**
+ * GAP-232: retaining part leaves the rest held, so after the sheet closes the
+ * row must still be on this list showing what is left, with its own Release
+ * button to pay the rest back — and the sheet says so before you submit.
+ */
+test("GAP-232 — after retaining part, the row stays on the list with what is left, still releasable", async () => {
+  const user = userEvent.setup();
+  let rows: DepositReleaseRow[] = [row];
+  const get = vi.fn().mockImplementation(() => Promise.resolve(rows));
+  const post = vi.fn().mockImplementation(() => {
+    rows = [{ ...row, heldMinor: "15000" }];
+    return Promise.resolve({ depositId: "dep1", status: "hold_window", heldMinor: "15000" });
+  });
+  renderWithProviders(
+    <DepositReleasesScreen onBack={vi.fn()} onSelectParty={vi.fn()} today={today} />,
+    { get, post },
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Release" }));
+  await user.click(screen.getByRole("button", { name: "Retain" }));
+  expect(
+    screen.getByText("Anything you don't retain stays held, and stays on this list to refund."),
+  ).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Enter amount to retain" }));
+  for (const key of ["5", "0"]) {
+    await user.click(screen.getByRole("button", { name: key }));
+  }
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Retain this amount" }));
+
+  await waitFor(() => {
+    expect(screen.queryByText("Release this deposit")).not.toBeInTheDocument();
+  });
+  expect(await screen.findByText("Rs 150")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Release" })).toBeInTheDocument();
+});

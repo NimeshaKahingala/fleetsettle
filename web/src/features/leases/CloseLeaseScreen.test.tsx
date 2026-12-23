@@ -327,12 +327,12 @@ test("surfaces the server's error message on a failed close, and stays on step 0
   expect(screen.getByText("Step 1 of 5 · Stop & final period")).toBeInTheDocument();
 });
 
-test("a held deposit: retain requires an amount, then settling advances to close out", async () => {
+test("a held deposit: retain requires an amount, then retaining everything held advances to close out", async () => {
   const user = userEvent.setup();
   const deposit: LeaseDepositResponse = {
     id: "d1",
     status: "held",
-    heldMinor: "3000000",
+    heldMinor: "5",
     holdReleaseDate: null,
   };
   const get = baseGet({ "/api/lease/l1/deposit": deposit });
@@ -342,7 +342,7 @@ test("a held deposit: retain requires an amount, then settling advances to close
       return Promise.resolve({
         depositId: "d1",
         status: "retained",
-        heldMinor: "2500000",
+        heldMinor: "0",
         holdReleaseDate: null,
       });
     return Promise.reject(new Error(`unexpected POST ${path}`));
@@ -358,7 +358,6 @@ test("a held deposit: retain requires an amount, then settling advances to close
 
   expect(await screen.findByText("Step 4 of 5 · Deposit")).toBeInTheDocument();
   expect(screen.getByText("Currently held")).toBeInTheDocument();
-  expect(screen.getByText("Rs 30,000")).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Retain" }));
   expect(screen.getByRole("button", { name: "Settle deposit" })).toBeDisabled();
@@ -378,5 +377,80 @@ test("a held deposit: retain requires an amount, then settling advances to close
     }),
   );
 
+  expect(await screen.findByText("Step 5 of 5 · Close out")).toBeInTheDocument();
+});
+
+/**
+ * GAP-232: retaining part of a deposit leaves the rest held. Advancing to
+ * close out here would strand that money with no screen that could pay it
+ * back — the step must stay open, show what is still held, and let the rest
+ * be refunded.
+ */
+test("GAP-232 — retaining part keeps the deposit step open on what is left, and the rest can then be refunded", async () => {
+  const user = userEvent.setup();
+  let deposit: LeaseDepositResponse = {
+    id: "d1",
+    status: "held",
+    heldMinor: "3000000",
+    holdReleaseDate: null,
+  };
+  const get = baseGet();
+  const baseImpl = get.getMockImplementation() as (path: string) => Promise<unknown>;
+  get.mockImplementation((path: string) =>
+    path === "/api/lease/l1/deposit" ? Promise.resolve(deposit) : baseImpl(path),
+  );
+  const post = vi.fn().mockImplementation((path: string, body: { action: string }) => {
+    if (path === "/api/lease/l1/close") return Promise.resolve({ finalPeriod });
+    if (path === "/api/lease/l1/settle-deposit" && body.action === "retain") {
+      deposit = { ...deposit, heldMinor: "2500000" };
+      return Promise.resolve({
+        depositId: "d1",
+        status: "held",
+        heldMinor: "2500000",
+        holdReleaseDate: null,
+      });
+    }
+    if (path === "/api/lease/l1/settle-deposit" && body.action === "refund") {
+      deposit = { ...deposit, status: "released", heldMinor: "0" };
+      return Promise.resolve({
+        depositId: "d1",
+        status: "released",
+        heldMinor: "0",
+        holdReleaseDate: null,
+      });
+    }
+    return Promise.reject(new Error(`unexpected POST ${path}`));
+  });
+  renderWithProviders(
+    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
+    { get, post },
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+  await user.click(await screen.findByRole("button", { name: "Next" }));
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText("Rs 30,000")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Retain" }));
+  await user.click(screen.getByRole("button", { name: "Enter amount to retain" }));
+  for (const key of ["5", "0", "0", "0"]) {
+    await user.click(screen.getByRole("button", { name: key }));
+  }
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Settle deposit" }));
+
+  // Still on the deposit step, now showing the 25,000 left.
+  expect(await screen.findByRole("status")).toHaveTextContent("The rest is still held");
+  expect(screen.getByText("Step 4 of 5 · Deposit")).toBeInTheDocument();
+  expect(await screen.findByText("Rs 25,000")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Refund" })).toHaveAttribute("aria-pressed", "true");
+
+  await user.click(screen.getByRole("button", { name: "Settle deposit" }));
+  await waitFor(() =>
+    expect(post).toHaveBeenLastCalledWith("/api/lease/l1/settle-deposit", {
+      action: "refund",
+      occurredOn: today,
+    }),
+  );
   expect(await screen.findByText("Step 5 of 5 · Close out")).toBeInTheDocument();
 });

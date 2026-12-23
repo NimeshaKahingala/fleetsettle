@@ -299,6 +299,45 @@ describe("void cascades (GAP-12/W-61/INV-36)", () => {
       await ctx.cleanup();
     });
 
+    /**
+     * GAP-232: a partial retain is no longer the deposit's final status — the
+     * remainder stays held and a later refund settles it. Voiding that refund
+     * must bring the remainder back as held money, not fall back to the
+     * older, partial `retained` movement and mark the whole deposit retained
+     * (which would drop the 20,000 out of every liability report again).
+     */
+    it("GAP-232 — voiding the refund that followed a partial retain recomputes to held, not retained", async () => {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const periodId = await ctx.createOpenPeriod(businessId);
+      const driverId = await ctx.createDriver(businessId);
+      const depositId = await ctx.createDeposit(businessId, { partyType: "driver", driverId });
+      await ctx.createDepositMovement(businessId, periodId, depositId, {
+        movementType: "taken",
+        amountMinor: 25_000n,
+      });
+      await ctx.createDepositMovement(businessId, periodId, depositId, {
+        movementType: "retained",
+        amountMinor: 5_000n,
+      });
+      const refundId = await ctx.createDepositMovement(businessId, periodId, depositId, {
+        movementType: "refunded",
+        amountMinor: 20_000n,
+      });
+      await db.update(deposit).set({ status: "released" }).where(eq(deposit.id, depositId));
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+
+      const res = await post(`/api/deposit/${depositId}/movement/${refundId}/void`, token, {
+        reason: "refund recorded against the wrong deposit",
+      });
+      expect(res.status).toBe(200);
+      const body: { deposit: { status: string; heldMinor: string } } = await res.json();
+      expect(body.deposit).toMatchObject({ status: "held", heldMinor: "20000" });
+
+      await ctx.cleanup();
+    });
+
     it("404 — a deposit movement belonging to another business", async () => {
       const ctx = new TestContext(db);
       const businessId = await ctx.createBusiness();

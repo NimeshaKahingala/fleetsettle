@@ -306,6 +306,11 @@ export interface SettledLeaseDeposit {
  * behind if a later iteration threw, and an unlocked read could over-settle
  * under a concurrent write.
  *
+ * GAP-232: "retain" of *part* leaves the deposit `held` with the rest still
+ * in it — a follow-up "refund", "hold" or another "retain" disposes of what
+ * remains (`recordDepositMovementTx`'s `depositStatusFor`). Only a retain of
+ * everything left settles it as `retained`.
+ *
  * Requires the lease to already be past step 1 (`status !== 'active'`) —
  * the same "stop the clock first" ordering UC-16 itself insists on, read
  * off the lease's own state rather than a second flag.

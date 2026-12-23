@@ -144,7 +144,109 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     });
     expect(res.status).toBe(200);
     const body: ReleaseResponseBody = await res.json();
-    expect(body).toMatchObject({ depositId, status: "retained", heldMinor: "15000" });
+    // GAP-232: keeping part is not the end of the deposit — the 15,000 left
+    // is still owed back, so the deposit stays in its hold.
+    expect(body).toMatchObject({ depositId, status: "hold_window", heldMinor: "15000" });
+
+    await ctx.cleanup();
+  });
+
+  /** GAP-232's own shape: retain part, then the rest is still a liability everywhere a reader looks, and still refundable. */
+  it("GAP-232 — after a partial retain the rest stays on the release list and in the cash position, and can be refunded", async () => {
+    const ctx = new TestContext(db);
+    const { depositId, token } = await setUpHeldDeposit(ctx, db);
+
+    const retainRes = await post(`/api/deposit/${depositId}/release`, token, {
+      action: "retain",
+      amountMinor: "5000",
+      reason: "Scratched bumper",
+      occurredOn: "2026-01-25",
+    });
+    expect(retainRes.status).toBe(200);
+
+    const listed: { depositId: string; heldMinor: string }[] = await (
+      await get("/api/home/deposit-releases", token)
+    ).json();
+    expect(listed.find((r) => r.depositId === depositId)).toMatchObject({ heldMinor: "15000" });
+
+    const cashBefore: { depositsHeldMinor: string } = await (
+      await get("/api/reports/cash-position", token)
+    ).json();
+    expect(cashBefore.depositsHeldMinor).toBe("15000");
+
+    const refundRes = await refundInFull(depositId, token, "2026-01-26");
+    const body: ReleaseResponseBody = await refundRes.json();
+    expect(body).toMatchObject({ depositId, status: "released", heldMinor: "0" });
+
+    const refunds = await db
+      .select({ amountMinor: depositMovement.amountMinor })
+      .from(depositMovement)
+      .where(
+        and(eq(depositMovement.depositId, depositId), eq(depositMovement.movementType, "refunded")),
+      );
+    expect(refunds).toEqual([{ amountMinor: 15_000n }]);
+
+    const cashAfter: { depositsHeldMinor: string } = await (
+      await get("/api/reports/cash-position", token)
+    ).json();
+    expect(cashAfter.depositsHeldMinor).toBe("0");
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-232 — retaining exactly what is held settles the deposit as retained and it leaves the release list", async () => {
+    const ctx = new TestContext(db);
+    const { depositId, token } = await setUpHeldDeposit(ctx, db);
+
+    const res = await post(`/api/deposit/${depositId}/release`, token, {
+      action: "retain",
+      amountMinor: "20000",
+      reason: "Damaged door — the repair cost the whole deposit",
+      occurredOn: "2026-01-25",
+    });
+    expect(res.status).toBe(200);
+    const body: ReleaseResponseBody = await res.json();
+    expect(body).toMatchObject({ depositId, status: "retained", heldMinor: "0" });
+
+    const listed: { depositId: string }[] = await (
+      await get("/api/home/deposit-releases", token)
+    ).json();
+    expect(listed.map((r) => r.depositId)).not.toContain(depositId);
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-232 — voiding the refund that followed a partial retain returns the rest to hold_window, not retained", async () => {
+    const ctx = new TestContext(db);
+    const { businessId, depositId, token, userId } = await setUpHeldDeposit(ctx, db);
+
+    const retainRes = await post(`/api/deposit/${depositId}/release`, token, {
+      action: "retain",
+      amountMinor: "5000",
+      reason: "Scratched bumper",
+      occurredOn: "2026-01-25",
+    });
+    expect(retainRes.status).toBe(200);
+    await refundInFull(depositId, token, "2026-01-26");
+
+    const [refund] = await db
+      .select({ id: depositMovement.id })
+      .from(depositMovement)
+      .where(
+        and(eq(depositMovement.depositId, depositId), eq(depositMovement.movementType, "refunded")),
+      );
+    expect(refund).toBeDefined();
+
+    // GAP-231: called through the domain function, as the GAP-230 void test below does.
+    const voided = await voidDepositMovement(db, {
+      businessId,
+      depositId,
+      movementId: refund!.id,
+      reason: "Refunded the wrong account, redoing it",
+      userId,
+    });
+    expect(voided.deposit).toMatchObject({ status: "hold_window" });
+    expect(voided.heldMinor).toBe(15_000n);
 
     await ctx.cleanup();
   });

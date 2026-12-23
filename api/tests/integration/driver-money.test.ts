@@ -400,6 +400,62 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
     await ctx.cleanup();
   });
 
+  /**
+   * GAP-232: keeping or paying back *part* of a deposit is not the end of it.
+   * The rest is still his money in your hands — it must stay `held`, stay on
+   * his own view and in the cash position, and stay movable.
+   */
+  it("GAP-232 — a partial retain or partial refund leaves the rest held, visible and movable", async () => {
+    const ctx = new TestContext(db);
+    const { driverId, token } = await setupDriverFixture(ctx, db);
+
+    const takeRes = await post("/api/deposit", token, {
+      driverId,
+      amountMinor: "50000",
+      occurredOn: "2026-07-01",
+    });
+    const taken: { id: string } = await takeRes.json();
+    ctx.trackCreatedDeposit(taken.id);
+
+    const retainRes = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "retained",
+      amountMinor: "10000",
+      reason: "Cracked mirror",
+      occurredOn: "2026-07-10",
+    });
+    expect(retainRes.status).toBe(200);
+    expect(await retainRes.json()).toMatchObject({ status: "held", heldMinor: "40000" });
+
+    const refundRes = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "refunded",
+      amountMinor: "15000",
+      occurredOn: "2026-07-11",
+    });
+    expect(refundRes.status).toBe(200);
+    expect(await refundRes.json()).toMatchObject({ status: "held", heldMinor: "25000" });
+
+    const viewRes = await get(`/api/driver/${driverId}/view?from=2026-07-01&to=2026-07-31`, token);
+    expect(viewRes.status).toBe(200);
+    const view: { deposit: { id: string; heldMinor: string } | null } = await viewRes.json();
+    expect(view.deposit).toMatchObject({ id: taken.id, heldMinor: "25000" });
+
+    const cashRes = await get("/api/reports/cash-position", token);
+    expect(cashRes.status).toBe(200);
+    expect(await cashRes.json()).toMatchObject({ depositsHeldMinor: "25000" });
+
+    // Retaining exactly what is left settles it.
+    const finalRes = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "retained",
+      amountMinor: "25000",
+      reason: "Unreturned uniform",
+      occurredOn: "2026-07-12",
+    });
+    expect(finalRes.status).toBe(200);
+    expect(await finalRes.json()).toMatchObject({ status: "retained", heldMinor: "0" });
+
+    await ctx.cleanup();
+  });
+
   it("404 — the deposit belongs to another business", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
