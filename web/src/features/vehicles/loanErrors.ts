@@ -16,7 +16,10 @@ export type LoanAction = "record-loan" | "record-payment" | "settle" | "void";
  */
 export function loanRefusalMessage(error: unknown, action: LoanAction): string {
   if (!(error instanceof ApiError)) {
-    return error instanceof Error ? error.message : "Something went wrong. Try again.";
+    // No answer from the server at all — a dropped connection, never wire
+    // text such as "Failed to fetch". Worded as QueryState's own failed-read
+    // message is, plus what a person needs to know about a write: it did not land.
+    return "Couldn't reach the server, so nothing was saved. Check your connection and try again.";
   }
   // Not a switch: every other code keeps the server's own message, and an
   // exhaustive switch over the whole ErrorCode union would only list them.

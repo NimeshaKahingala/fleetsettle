@@ -8,7 +8,9 @@ import {
   closedLoan,
   closingPayment,
   enterMoney,
+  fullyPaidLoan,
   openLoan,
+  paidInFullClosingPayment,
   payment,
 } from "../../test/loanFixtures.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
@@ -198,6 +200,91 @@ test("hand-off: a payment refused as more than is left opens Settle and close, w
   expect(await screen.findByRole("dialog", { name: "Settle and close" })).toBeInTheDocument();
   expect(screen.queryByRole("dialog", { name: "Record a loan payment" })).not.toBeInTheDocument();
   expect(post).toHaveBeenCalledTimes(1);
+});
+
+/**
+ * GAP-238 review 3: the refusal refetches the loan read, and both the sheet
+ * that was refused and the Settle sheet it hands off to must show the loan
+ * as it now is — not the snapshot taken when the first sheet opened.
+ */
+test("after a refusal refetches the loan, the open sheet and the settle hand-off show the current figure", async () => {
+  const user = userEvent.setup();
+  const latest = { ...openLoan, remainingToPayMinor: "120000" };
+  let loanReads = 0;
+  const get = vi.fn().mockImplementation((path: string) => {
+    if (path === "/api/vehicle/v1/loan") {
+      loanReads += 1;
+      return Promise.resolve([loanReads === 1 ? openLoan : latest]);
+    }
+    if (path.endsWith("/payment")) return Promise.resolve([payment]);
+    return Promise.resolve([]);
+  });
+  const post = vi.fn().mockRejectedValue(
+    new ApiError(409, "LOAN_PAYMENT_EXCEEDS_REMAINING", "more than left", "r1", {
+      remainingToPayMinor: "120000",
+    }),
+  );
+  renderWithProviders(
+    <VehicleLoanSection vehicleId="v1" today={today} />,
+    { get, post },
+    undefined,
+    manager,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Record a payment" }));
+  const paying = screen.getByRole("dialog", { name: "Record a loan payment" });
+  expect(within(paying).getByText(/remaining to pay/)).toHaveTextContent("Rs 990,000");
+  await enterMoney(user, "Amount paid", "500000");
+  await user.click(screen.getByRole("button", { name: "Record the payment" }));
+
+  await vi.waitFor(() =>
+    expect(within(paying).getByText(/remaining to pay/)).toHaveTextContent("Rs 1,200"),
+  );
+  await user.click(screen.getByRole("button", { name: "Settle and close instead" }));
+  const settling = await screen.findByRole("dialog", { name: "Settle and close" });
+  expect(within(settling).getByText(/remaining to pay/)).toHaveTextContent("Rs 1,200");
+});
+
+/**
+ * GAP-238 review 2: a loan its instalments paid off stays open at Rs 0 —
+ * the server never closes one itself. The card says it is paid in full and
+ * offers to close it; it never offers another payment, and never words the
+ * close as the lender letting anything go.
+ */
+test("a loan paid off by its instalments reads as paid in full and offers Close the loan", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(
+    <VehicleLoanSection vehicleId="v1" today={today} />,
+    { get: getFor([fullyPaidLoan], [payment]) },
+    undefined,
+    manager,
+  );
+
+  expect(await screen.findByText("Paid in full · nothing left to pay")).toBeInTheDocument();
+  expect(screen.getByText("Open")).toBeInTheDocument();
+  expect(screen.queryByText("Remaining to pay")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Record a payment" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Settle and close" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Close the loan" }));
+  const sheet = await screen.findByRole("dialog", { name: "Close the loan" });
+  expect(within(sheet).queryByRole("checkbox")).not.toBeInTheDocument();
+});
+
+test("a loan closed after being paid in full says so — no 'settled', no 'paid to close Rs 0'", async () => {
+  renderWithProviders(
+    <VehicleLoanSection vehicleId="v1" today={today} />,
+    { get: getFor([closedLoan], [payment, paidInFullClosingPayment]) },
+    undefined,
+    manager,
+  );
+
+  expect(
+    await screen.findByText("Paid in full and closed on 14 Aug 2026 · nothing left to pay"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/Paid to close/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Settled and closed/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Closed, paid in full/)).toBeInTheDocument();
 });
 
 test("a failed loan read shows a failure notice — never a zero remaining", async () => {

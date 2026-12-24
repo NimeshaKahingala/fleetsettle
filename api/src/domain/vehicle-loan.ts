@@ -475,12 +475,23 @@ export async function settleVehicleLoan(
         );
       const principalOutstanding = subtract(loan.principalMinor as Minor, principalPaid);
 
+      // GAP-238 review 2: each ordinary payment's split rounds on its own, so
+      // on a loan already paid to the last cent `principalOutstanding` can
+      // drift a cent either side of zero. Paying exactly what is left means
+      // the lender received the whole total repayable: nothing was let go,
+      // whatever that drift says. And the interest share of a closing payment
+      // can never exceed the payment itself — a Rs 0 close records no
+      // interest — so a negative drift cannot invent an expense.
+      const paysInFull = input.settlementAmountMinor === remaining;
+      const overPrincipal = subtract(input.settlementAmountMinor, principalOutstanding);
       const financeMinor =
-        input.settlementAmountMinor >= principalOutstanding
-          ? subtract(input.settlementAmountMinor, principalOutstanding)
-          : (0n as Minor);
+        input.settlementAmountMinor < principalOutstanding
+          ? (0n as Minor)
+          : overPrincipal > input.settlementAmountMinor
+            ? input.settlementAmountMinor
+            : overPrincipal;
       const waivedMinor =
-        input.settlementAmountMinor >= principalOutstanding
+        paysInFull || input.settlementAmountMinor >= principalOutstanding
           ? (0n as Minor)
           : subtract(principalOutstanding, input.settlementAmountMinor);
 

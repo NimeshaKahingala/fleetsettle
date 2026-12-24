@@ -7,6 +7,7 @@ import {
   closingPayment,
   enterMoney,
   expectLoanReadsInvalidated,
+  fullyPaidLoan,
   openLoan,
   seedLoanReads,
 } from "../../test/loanFixtures.js";
@@ -182,4 +183,77 @@ test("after settling, the loan read, distributable cash and the owner's reads re
 
   await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   expectLoanReadsInvalidated(queryClient);
+});
+
+/**
+ * GAP-238 review 2: every loan that runs to term ends here. Closing it must
+ * not make anyone tick "the lender is letting the whole loan go" — nothing was
+ * let go — and there is no figure to enter.
+ */
+test("a loan its payments have paid off closes without a figure, a waiver or a forgiveness tick", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockResolvedValue(closingPayment);
+  renderWithProviders(
+    <SettleVehicleLoanSheet
+      open
+      onOpenChange={() => {}}
+      vehicleId="v1"
+      loan={fullyPaidLoan}
+      today={today}
+    />,
+    { post },
+  );
+
+  expect(screen.getByRole("dialog", { name: "Close the loan" })).toBeInTheDocument();
+  expect(screen.getByText(/this loan is fully paid/)).toHaveTextContent("nothing is waived");
+  expect(screen.queryByText(/waived by the lender/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Enter figure the lender quoted" }),
+  ).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Close the loan" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0]).toEqual([
+    `/api/vehicle-loan/${fullyPaidLoan.id}/settle`,
+    { settlementAmountMinor: "0", settledOn: today },
+  ]);
+});
+
+test("the Rs 0 tick does not survive the figure changing away from Rs 0 and back", async () => {
+  const user = userEvent.setup();
+  const { post } = render();
+  const tick = () =>
+    screen.getByRole("checkbox", {
+      name: "The lender is letting the whole loan go — nothing is paid to close it",
+    });
+
+  await user.click(screen.getByRole("button", { name: "Enter figure the lender quoted" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.click(tick());
+  expect(screen.getByRole("button", { name: "Settle and close" })).toBeEnabled();
+
+  // The field now shows Rs 0, so the pad opens from its own figure button.
+  await user.click(screen.getByRole("button", { name: /Rs.0$/ }));
+  await user.click(screen.getByRole("button", { name: "5" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: /0\.05/ }));
+  await user.click(screen.getByRole("button", { name: "Backspace" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(tick()).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "Settle and close" })).toBeDisabled();
+  expect(post).not.toHaveBeenCalled();
+});
+
+test("a request that never reached the server is one plain sentence, never 'Failed to fetch'", async () => {
+  const user = userEvent.setup();
+  render(vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+
+  await settle(user);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Couldn't reach the server, so nothing was saved. Check your connection and try again.",
+  );
+  expect(screen.queryByText(/Failed to fetch/)).not.toBeInTheDocument();
 });

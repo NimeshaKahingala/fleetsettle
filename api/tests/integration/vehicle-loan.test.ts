@@ -582,6 +582,61 @@ describe("vehicle loans (F-12)", () => {
     await ctx.cleanup();
   });
 
+  it("GAP-238 review 2 — a loan paid off by its instalments closes at Rs 0 with nothing waived and no extra interest, whichever way the per-payment rounding drifted", async () => {
+    // principal 1,000,000 : interest 500,000 == 2 : 1. Each payment's split
+    // rounds on its own (largest remainder, packages/shared `split`), so the
+    // principal shares of a fully paid loan need not add back to exactly
+    // 1,000,000: 3 × 500,000 leaves +1 of principal "outstanding";
+    // 100 + 100 + 1,499,800 leaves −1. Neither is money anyone forgave or
+    // owes — the lender has been paid the full total repayable.
+    for (const amounts of [
+      ["500000", "500000", "500000"],
+      ["100", "100", "1499800"],
+    ]) {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      await ctx.createOpenPeriod(businessId);
+      const v = await ctx.createVehicle(businessId);
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+      const loan: LoanBody = await (
+        await postLoan(token, {
+          vehicleId: v,
+          lender: "Peoples Leasing",
+          principalMinor: "1000000",
+          totalRepayableMinor: "1500000",
+          termMonths: 3,
+          startedOn: "2026-07-05",
+        })
+      ).json();
+      ctx.trackCreatedVehicleLoan(loan.id);
+      for (const amountMinor of amounts) {
+        expect(
+          (await postPayment(token, loan.id, { amountMinor, paidOn: "2026-07-10" })).status,
+        ).toBe(201);
+      }
+      const paidOff: LoanBody = await (await getLoan(token, loan.id)).json();
+      expect(paidOff.remainingToPayMinor).toBe("0");
+
+      const settleRes = await postSettle(token, loan.id, {
+        settlementAmountMinor: "0",
+        settledOn: "2026-07-15",
+      });
+      expect(settleRes.status).toBe(201);
+      const closing: PaymentBody = await settleRes.json();
+      expect(closing).toMatchObject({ isSettlement: true, amountMinor: "0", waivedMinor: "0" });
+
+      // The three instalments' interest shares are the only interest ever
+      // recorded: a Rs 0 closing payment adds no expense of its own.
+      const expenses = await db
+        .select({ amountMinor: expense.amountMinor })
+        .from(expense)
+        .where(eq(expense.vehicleId, v));
+      expect(expenses).toHaveLength(3);
+      await ctx.cleanup();
+    }
+  });
+
   it("GAP-238 review #11 — a term beyond the schema's ceiling is a validation refusal, never an overflow", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();

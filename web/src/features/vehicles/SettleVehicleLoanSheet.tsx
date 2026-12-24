@@ -30,6 +30,11 @@ export interface SettleVehicleLoanSheetProps {
  * payment shows the figure after. A quoted figure of Rs 0 is the lender
  * letting the whole loan go; it is real (FL F-12.3) but never the result of
  * an untouched pad, so it needs its own explicit confirmation.
+ *
+ * A loan its instalments have already paid off (remaining to pay Rs 0 — the
+ * server never closes one by itself) is a different case and says so: there
+ * is no figure to enter and nothing is waived, so it asks only for the date
+ * (GAP-238 review 2). The forgiveness wording would be untrue there.
  */
 export function SettleVehicleLoanSheet({
   open,
@@ -72,49 +77,74 @@ export function SettleVehicleLoanSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
   }, [open]);
 
-  const isZero = settlementMinor === 0n;
+  const fullyPaid = loan !== null && parse(loan.remainingToPayMinor) === 0n;
+  const amountToSend: Minor | null = fullyPaid ? (0n as Minor) : settlementMinor;
+  const isZero = !fullyPaid && settlementMinor === 0n;
   const dateInFuture = settledOn > today;
-  const canSave = settlementMinor !== null && (!isZero || confirmFullForgiveness) && !dateInFuture;
+  const canSave = amountToSend !== null && (!isZero || confirmFullForgiveness) && !dateInFuture;
   const exceedsFigure = exceedsRemainingFigure(mutation.error);
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Settle and close">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title={fullyPaid ? "Close the loan" : "Settle and close"}
+    >
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (canSave && settlementMinor !== null) mutation.mutate(settlementMinor);
+          if (canSave && amountToSend !== null) mutation.mutate(amountToSend);
         }}
       >
-        <p className="text-body-sm text-ink-secondary">
-          Enter the figure on the lender's settlement letter. The loan closes once this is saved;
-          months already closed stay as they are. If the figure is less than the amount borrowed
-          still owed, the lender has let the difference go — it is recorded as waived by the lender
-          and shown on the closing payment.
-        </p>
-        {loan !== null ? (
-          <p className="text-body-sm break-words text-ink-secondary">
-            {loan.lender} · remaining to pay <Money value={parse(loan.remainingToPayMinor)} />
+        {fullyPaid ? (
+          <p className="text-body-sm text-ink-secondary">
+            {loan.lender} · this loan is fully paid — its payments have covered everything owed to
+            the lender, so nothing is left to pay. Closing it records the date it ended; no money
+            moves and nothing is waived.
           </p>
-        ) : null}
-        <MoneyField
-          label="Figure the lender quoted"
-          valueMinor={settlementMinor}
-          onChange={setSettlementMinor}
-        />
-        {isZero ? (
-          <label className="flex min-h-tap items-center gap-3">
-            <Checkbox
-              checked={confirmFullForgiveness}
-              onCheckedChange={(checked) => setConfirmFullForgiveness(checked === true)}
+        ) : (
+          <>
+            <p className="text-body-sm text-ink-secondary">
+              Enter the figure on the lender's settlement letter. The loan closes once this is
+              saved; months already closed stay as they are. If the figure is less than the amount
+              borrowed still owed, the lender has let the difference go — it is recorded as waived
+              by the lender and shown on the closing payment.
+            </p>
+            {loan !== null ? (
+              <p className="text-body-sm break-words text-ink-secondary">
+                {loan.lender} · remaining to pay <Money value={parse(loan.remainingToPayMinor)} />
+              </p>
+            ) : null}
+            <MoneyField
+              label="Figure the lender quoted"
+              valueMinor={settlementMinor}
+              onChange={(value) => {
+                setSettlementMinor(value);
+                // A tick given for Rs 0 never carries over to another figure and back.
+                setConfirmFullForgiveness(false);
+              }}
             />
-            <span className="text-body text-ink-primary">
-              The lender is letting the whole loan go — nothing is paid to close it
-            </span>
-          </label>
-        ) : null}
+            {isZero ? (
+              <label className="flex min-h-tap items-center gap-3">
+                <Checkbox
+                  checked={confirmFullForgiveness}
+                  onCheckedChange={(checked) => setConfirmFullForgiveness(checked === true)}
+                />
+                <span className="text-body text-ink-primary">
+                  The lender is letting the whole loan go — nothing is paid to close it
+                </span>
+              </label>
+            ) : null}
+          </>
+        )}
         <div className="flex flex-col gap-1">
-          <DateField label="Date settled" value={settledOn} today={today} onChange={setSettledOn} />
+          <DateField
+            label={fullyPaid ? "Date closed" : "Date settled"}
+            value={settledOn}
+            today={today}
+            onChange={setSettledOn}
+          />
           {dateInFuture ? (
             <p role="alert" className="text-body-sm text-critical-ink">
               The date can't be after today.
@@ -133,7 +163,7 @@ export function SettleVehicleLoanSheet({
           </p>
         ) : null}
         <Button type="submit" size="cta" disabled={!canSave || mutation.isPending}>
-          Settle and close
+          {fullyPaid ? "Close the loan" : "Settle and close"}
         </Button>
       </form>
     </Sheet>

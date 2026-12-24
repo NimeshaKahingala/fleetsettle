@@ -61,6 +61,23 @@ export const closingPayment: LoanPaymentResponse = {
   waivedMinor: "250000",
 };
 
+/**
+ * GAP-238 review 2: a loan its own instalments have paid off. The server never
+ * closes one by itself, so it reads open with nothing left to pay.
+ */
+export const fullyPaidLoan: VehicleLoanResponse = {
+  ...openLoan,
+  remainingToPayMinor: "0",
+  behindByMinor: "0",
+};
+
+/** The closing payment such a loan gets: Rs 0, nothing waived. */
+export const paidInFullClosingPayment: LoanPaymentResponse = {
+  ...closingPayment,
+  amountMinor: "0",
+  waivedMinor: "0",
+};
+
 /** Opens the `MoneyField` labelled `label`, types `digits` on its `AmountPad`, and saves. */
 export async function enterMoney(
   user: ReturnType<typeof userEvent.setup>,
