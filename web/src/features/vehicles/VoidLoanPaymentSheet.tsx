@@ -11,6 +11,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useLastNonNull } from "../../lib/useLastNonNull.js";
 import { isStaleLoanRefusal, loanRefusalMessage } from "./loanErrors.js";
+import { LoanClosedNotice } from "./LoanClosedNotice.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
 
 /** `voidRequestSchema`'s own `reason` ceiling — checked here so the person sees why, not "Request failed validation". */
@@ -105,32 +106,43 @@ export function VoidLoanPaymentSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Void loan payment">
-      <div className="flex flex-col gap-4">
-        {consequences(loan, payment, liabilityOwnerName).map((line) => (
-          <p key={line} className="text-body-sm text-ink-secondary">
-            {line}
-          </p>
-        ))}
-        <NoteField label="Reason" value={reason} onChange={setReason} />
-        {reasonTooLong ? (
-          <p role="alert" className="text-body-sm text-critical-ink">
-            Keep the reason to {REASON_MAX} characters or fewer.
-          </p>
-        ) : null}
-        {mutation.isError ? (
-          <p role="alert" className="text-body-sm text-critical-ink">
-            {loanRefusalMessage(mutation.error, "void")}
-          </p>
-        ) : null}
-        <Button
-          size="cta"
-          variant="destructive"
-          disabled={!canSave || mutation.isPending}
-          onClick={() => mutation.mutate()}
-        >
-          Void payment
-        </Button>
-      </div>
+      {loan !== null && loan.closedOn !== null && payment !== null && !payment.isSettlement ? (
+        // GAP-238 review 4/2: the loan was settled after this sheet opened.
+        // INV-36 now refuses this void, and "remaining to pay goes back up"
+        // would no longer be true.
+        <LoanClosedNotice
+          loan={loan}
+          sentence="Void its closing payment first, then this one."
+          onDismiss={() => onOpenChange(false)}
+        />
+      ) : (
+        <div className="flex flex-col gap-4">
+          {consequences(loan, payment, liabilityOwnerName).map((line) => (
+            <p key={line} className="text-body-sm text-ink-secondary">
+              {line}
+            </p>
+          ))}
+          <NoteField label="Reason" value={reason} onChange={setReason} />
+          {reasonTooLong ? (
+            <p role="alert" className="text-body-sm text-critical-ink">
+              Keep the reason to {REASON_MAX} characters or fewer.
+            </p>
+          ) : null}
+          {mutation.isError ? (
+            <p role="alert" className="text-body-sm text-critical-ink">
+              {loanRefusalMessage(mutation.error, "void")}
+            </p>
+          ) : null}
+          <Button
+            size="cta"
+            variant="destructive"
+            disabled={!canSave || mutation.isPending}
+            onClick={() => mutation.mutate()}
+          >
+            Void payment
+          </Button>
+        </div>
+      )}
     </Sheet>
   );
 }

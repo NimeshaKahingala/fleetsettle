@@ -1,3 +1,4 @@
+import { divideHalfUp } from "@fleetsettle/shared";
 import { describe, expect, it } from "vitest";
 import { principalRepaidBy, splitLoanPayment, type LoanTerms } from "./loan-split.js";
 
@@ -90,6 +91,31 @@ describe("INV-45 — a loan's payment split (GAP-238 review 3/A)", () => {
         principal: loan.principalMinor,
         finance: loan.totalRepayableMinor - loan.principalMinor,
       });
+    }
+  });
+
+  it("principal repaid is W-54's split() of the running total, which for two shares is principal rounded half up", () => {
+    // Every loan with total repayable up to 40 and every amount paid on it —
+    // exhaustive where the half-cent ties live — plus seeded large ones.
+    for (let t = 1n; t <= 40n; t++) {
+      for (let p = 1n; p <= t; p++) {
+        for (let c = 0n; c <= t; c++) {
+          const loan = { principalMinor: p, totalRepayableMinor: t };
+          expect(
+            principalRepaidBy(loan, c),
+            JSON.stringify([String(p), String(t), String(c)]),
+          ).toBe(divideHalfUp(p * c, t));
+        }
+      }
+    }
+    const r = rng(54);
+    for (let i = 0; i < 20_000; i++) {
+      const p = 1n + r(1_000_000_000n);
+      const t = p + r(1_000_000_000n);
+      const c = r(t + 1n);
+      expect(principalRepaidBy({ principalMinor: p, totalRepayableMinor: t }, c)).toBe(
+        divideHalfUp(p * c, t),
+      );
     }
   });
 

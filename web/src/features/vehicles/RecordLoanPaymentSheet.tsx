@@ -11,6 +11,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useLastNonNull } from "../../lib/useLastNonNull.js";
 import { exceedsRemainingFigure, isStaleLoanRefusal, loanRefusalMessage } from "./loanErrors.js";
+import { LoanClosedNotice } from "./LoanClosedNotice.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
 
 export interface RecordLoanPaymentSheetProps {
@@ -81,60 +82,69 @@ export function RecordLoanPaymentSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Record a loan payment">
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (canSave && amountMinor !== null) mutation.mutate(amountMinor);
-        }}
-      >
-        {loan !== null ? (
-          <p className="text-body-sm break-words text-ink-secondary">
-            {loan.lender} · remaining to pay <Money value={parse(loan.remainingToPayMinor)} />
-          </p>
-        ) : null}
-        <MoneyField
-          label="Amount paid"
-          valueMinor={amountMinor}
-          onChange={setAmountMinor}
-          {...(loan !== null && loan.monthlyPaymentMinor !== null
-            ? { expectedMinor: parse(loan.monthlyPaymentMinor) }
-            : {})}
+      {loan !== null && loan.closedOn !== null ? (
+        // GAP-238 review 4/2: settled meanwhile — the server would refuse any payment.
+        <LoanClosedNotice
+          loan={loan}
+          sentence="Nothing more can be recorded against it."
+          onDismiss={() => onOpenChange(false)}
         />
-        <div className="flex flex-col gap-1">
-          <DateField label="Date paid" value={paidOn} today={today} onChange={setPaidOn} />
-          {dateInFuture ? (
-            <p role="alert" className="text-body-sm text-critical-ink">
-              The date can't be after today.
+      ) : (
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (canSave && amountMinor !== null) mutation.mutate(amountMinor);
+          }}
+        >
+          {loan !== null ? (
+            <p className="text-body-sm break-words text-ink-secondary">
+              {loan.lender} · remaining to pay <Money value={parse(loan.remainingToPayMinor)} />
             </p>
           ) : null}
-        </div>
-        {loan !== null && loan.liabilityOwnerUserId !== null ? (
-          <p className="text-caption text-ink-muted">
-            This loan is in {liabilityOwnerName ?? "an owner"}'s name, so this payment counts as
-            money they have taken out, not as a business cost.
-          </p>
-        ) : null}
-
-        {exceedsFigure !== null ? (
-          <div role="alert" className="flex flex-col gap-2">
-            <p className="text-body-sm text-critical-ink">
-              That is more than the <Money value={parse(exceedsFigure)} /> left to pay. If this
-              payment ends the loan, settle and close it instead.
-            </p>
-            <Button type="button" variant="outline" onClick={onSettleInstead}>
-              Settle and close instead
-            </Button>
+          <MoneyField
+            label="Amount paid"
+            valueMinor={amountMinor}
+            onChange={setAmountMinor}
+            {...(loan !== null && loan.monthlyPaymentMinor !== null
+              ? { expectedMinor: parse(loan.monthlyPaymentMinor) }
+              : {})}
+          />
+          <div className="flex flex-col gap-1">
+            <DateField label="Date paid" value={paidOn} today={today} onChange={setPaidOn} />
+            {dateInFuture ? (
+              <p role="alert" className="text-body-sm text-critical-ink">
+                The date can't be after today.
+              </p>
+            ) : null}
           </div>
-        ) : mutation.isError ? (
-          <p role="alert" className="text-body-sm text-critical-ink">
-            {loanRefusalMessage(mutation.error, "record-payment")}
-          </p>
-        ) : null}
-        <Button type="submit" size="cta" disabled={!canSave || mutation.isPending}>
-          Record the payment
-        </Button>
-      </form>
+          {loan !== null && loan.liabilityOwnerUserId !== null ? (
+            <p className="text-caption text-ink-muted">
+              This loan is in {liabilityOwnerName ?? "an owner"}'s name, so this payment counts as
+              money they have taken out, not as a business cost.
+            </p>
+          ) : null}
+
+          {exceedsFigure !== null ? (
+            <div role="alert" className="flex flex-col gap-2">
+              <p className="text-body-sm text-critical-ink">
+                That is more than the <Money value={parse(exceedsFigure)} /> left to pay. If this
+                payment ends the loan, settle and close it instead.
+              </p>
+              <Button type="button" variant="outline" onClick={onSettleInstead}>
+                Settle and close instead
+              </Button>
+            </div>
+          ) : mutation.isError ? (
+            <p role="alert" className="text-body-sm text-critical-ink">
+              {loanRefusalMessage(mutation.error, "record-payment")}
+            </p>
+          ) : null}
+          <Button type="submit" size="cta" disabled={!canSave || mutation.isPending}>
+            Record the payment
+          </Button>
+        </form>
+      )}
     </Sheet>
   );
 }

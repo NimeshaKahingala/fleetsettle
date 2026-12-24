@@ -222,3 +222,42 @@ test("after a void, the loan read, distributable cash and the owner's reads refe
   await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   expectLoanReadsInvalidated(queryClient);
 });
+
+/** GAP-238 review 4/3: the fourth sheet's no-answer case — never "nothing was saved", and the loan refetches. */
+test("no answer from the server says the void may have landed, and refetches the loan", async () => {
+  const user = userEvent.setup();
+  const { queryClient, onOpenChange } = render(
+    vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+  );
+  seedLoanReads(queryClient);
+
+  await voidIt(user);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The server didn't answer, so this may or may not have been saved. Check the loan before trying again.",
+  );
+  expectLoanReadsInvalidated(queryClient);
+  expect(onOpenChange).not.toHaveBeenCalledWith(false);
+});
+
+/**
+ * GAP-238 review 4/2: the loan is settled from another device while this
+ * sheet is open on an ordinary payment. INV-36 now refuses the void and
+ * "remaining to pay goes back up" is no longer true, so the sheet says what
+ * is, and offers only to dismiss.
+ */
+test("a loan settled while the sheet is open on an ordinary payment: says so, offers only Done", async () => {
+  const user = userEvent.setup();
+  const onOpenChange = vi.fn();
+  const { rerender, post } = render(undefined, { onOpenChange });
+  rerender(sheet({ onOpenChange, loan: closedLoan, target: payment }));
+
+  expect(
+    screen.getByText(/settled and closed on 14 Aug 2026\. Void its closing payment first/),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/goes back up/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Void payment" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(post).not.toHaveBeenCalled();
+});

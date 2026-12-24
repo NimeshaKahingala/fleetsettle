@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import {
+  closedLoan,
   closingPayment,
   enterMoney,
   expectLoanReadsInvalidated,
@@ -312,4 +313,40 @@ test("a close refused because what is left changed says so with the server's fig
   );
   expectLoanReadsInvalidated(queryClient);
   expect(onOpenChange).not.toHaveBeenCalledWith(false);
+});
+
+/**
+ * GAP-238 review 4/2: settle early for Rs 80; the server commits; the answer
+ * is lost; the refetch brings the now-closed loan (remaining "0", as the
+ * server reads every closed loan) into the still-open sheet. It must not then
+ * read "this loan is fully paid … nothing is waived" with a live Close the
+ * loan button — it says the loan is closed, and offers only Done.
+ */
+test("after a lost answer, a refetched closed loan reads as closed — never as fully paid with a Close button", async () => {
+  const user = userEvent.setup();
+  const onOpenChange = vi.fn();
+  const post = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+  const view = (loan: typeof openLoan) => (
+    <SettleVehicleLoanSheet
+      open
+      onOpenChange={onOpenChange}
+      vehicleId="v1"
+      loan={loan}
+      today={today}
+    />
+  );
+  const { rerender } = renderWithProviders(view(openLoan), { post });
+
+  await settle(user);
+  await screen.findByRole("alert");
+  rerender(view(closedLoan));
+
+  expect(screen.getByText(/settled and closed on 14 Aug 2026/)).toBeInTheDocument();
+  expect(screen.queryByText(/fully paid/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/nothing is waived/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Close the loan" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Settle and close" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(post).toHaveBeenCalledTimes(1);
 });

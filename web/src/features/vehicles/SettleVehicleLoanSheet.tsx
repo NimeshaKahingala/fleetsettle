@@ -17,6 +17,7 @@ import {
   loanRefusalMessage,
   remainingChangedFigure,
 } from "./loanErrors.js";
+import { LoanClosedNotice } from "./LoanClosedNotice.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
 
 export interface SettleVehicleLoanSheetProps {
@@ -86,7 +87,10 @@ export function SettleVehicleLoanSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
   }, [open]);
 
-  const fullyPaid = loan !== null && parse(loan.remainingToPayMinor) === 0n;
+  // The server reads 0 left for a closed loan too: "fully paid" is an open
+  // loan's state only (GAP-238 review 4/2).
+  const alreadyClosed = loan !== null && loan.closedOn !== null;
+  const fullyPaid = loan !== null && !alreadyClosed && parse(loan.remainingToPayMinor) === 0n;
   const amountToSend: Minor | null = fullyPaid ? (0n as Minor) : settlementMinor;
   const isZero = !fullyPaid && settlementMinor === 0n;
   const dateInFuture = settledOn > today;
@@ -100,88 +104,96 @@ export function SettleVehicleLoanSheet({
       onOpenChange={onOpenChange}
       title={fullyPaid ? "Close the loan" : "Settle and close"}
     >
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (canSave && amountToSend !== null) mutation.mutate(amountToSend);
-        }}
-      >
-        {fullyPaid ? (
-          <p className="text-body-sm text-ink-secondary">
-            {loan.lender} · this loan is fully paid — its payments have covered everything owed to
-            the lender, so nothing is left to pay. Closing it records the date it ended; no money
-            moves and nothing is waived.
-          </p>
-        ) : (
-          <>
+      {alreadyClosed ? (
+        <LoanClosedNotice
+          loan={loan}
+          sentence="There is nothing left to settle or close."
+          onDismiss={() => onOpenChange(false)}
+        />
+      ) : (
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (canSave && amountToSend !== null) mutation.mutate(amountToSend);
+          }}
+        >
+          {fullyPaid ? (
             <p className="text-body-sm text-ink-secondary">
-              Enter the figure on the lender's settlement letter. The loan closes once this is
-              saved; months already closed stay as they are. If the figure is less than the amount
-              borrowed still owed, the lender has let the difference go — it is recorded as waived
-              by the lender and shown on the closing payment.
+              {loan.lender} · this loan is fully paid — its payments have covered everything owed to
+              the lender, so nothing is left to pay. Closing it records the date it ended; no money
+              moves and nothing is waived.
             </p>
-            {loan !== null ? (
-              <p className="text-body-sm break-words text-ink-secondary">
-                {loan.lender} · remaining to pay <Money value={parse(loan.remainingToPayMinor)} />
+          ) : (
+            <>
+              <p className="text-body-sm text-ink-secondary">
+                Enter the figure on the lender's settlement letter. The loan closes once this is
+                saved; months already closed stay as they are. If the figure is less than the amount
+                borrowed still owed, the lender has let the difference go — it is recorded as waived
+                by the lender and shown on the closing payment.
+              </p>
+              {loan !== null ? (
+                <p className="text-body-sm break-words text-ink-secondary">
+                  {loan.lender} · remaining to pay <Money value={parse(loan.remainingToPayMinor)} />
+                </p>
+              ) : null}
+              <MoneyField
+                label="Figure the lender quoted"
+                valueMinor={settlementMinor}
+                onChange={(value) => {
+                  setSettlementMinor(value);
+                  // A tick given for Rs 0 never carries over to another figure and back.
+                  setConfirmFullForgiveness(false);
+                }}
+              />
+              {isZero ? (
+                <label className="flex min-h-tap items-center gap-3">
+                  <Checkbox
+                    checked={confirmFullForgiveness}
+                    onCheckedChange={(checked) => setConfirmFullForgiveness(checked === true)}
+                  />
+                  <span className="text-body text-ink-primary">
+                    The lender is letting the whole loan go — nothing is paid to close it
+                  </span>
+                </label>
+              ) : null}
+            </>
+          )}
+          <div className="flex flex-col gap-1">
+            <DateField
+              label={fullyPaid ? "Date closed" : "Date settled"}
+              value={settledOn}
+              today={today}
+              onChange={setSettledOn}
+            />
+            {dateInFuture ? (
+              <p role="alert" className="text-body-sm text-critical-ink">
+                The date can't be after today.
               </p>
             ) : null}
-            <MoneyField
-              label="Figure the lender quoted"
-              valueMinor={settlementMinor}
-              onChange={(value) => {
-                setSettlementMinor(value);
-                // A tick given for Rs 0 never carries over to another figure and back.
-                setConfirmFullForgiveness(false);
-              }}
-            />
-            {isZero ? (
-              <label className="flex min-h-tap items-center gap-3">
-                <Checkbox
-                  checked={confirmFullForgiveness}
-                  onCheckedChange={(checked) => setConfirmFullForgiveness(checked === true)}
-                />
-                <span className="text-body text-ink-primary">
-                  The lender is letting the whole loan go — nothing is paid to close it
-                </span>
-              </label>
-            ) : null}
-          </>
-        )}
-        <div className="flex flex-col gap-1">
-          <DateField
-            label={fullyPaid ? "Date closed" : "Date settled"}
-            value={settledOn}
-            today={today}
-            onChange={setSettledOn}
-          />
-          {dateInFuture ? (
+          </div>
+
+          {changedFigure !== null ? (
             <p role="alert" className="text-body-sm text-critical-ink">
-              The date can't be after today.
+              What is left to pay on this loan has changed since this was opened — it is now{" "}
+              <Money value={parse(changedFigure)} />, so nothing was closed. Check the figure and
+              try again.
+            </p>
+          ) : exceedsFigure !== null ? (
+            <p role="alert" className="text-body-sm text-critical-ink">
+              That is more than the <Money value={parse(exceedsFigure)} /> left to pay. Check the
+              figure on the lender's letter.
+            </p>
+          ) : mutation.isError ? (
+            <p role="alert" className="text-body-sm text-critical-ink">
+              {loanRefusalMessage(mutation.error, "settle")}
             </p>
           ) : null}
-        </div>
-
-        {changedFigure !== null ? (
-          <p role="alert" className="text-body-sm text-critical-ink">
-            What is left to pay on this loan has changed since this was opened — it is now{" "}
-            <Money value={parse(changedFigure)} />, so nothing was closed. Check the figure and try
-            again.
-          </p>
-        ) : exceedsFigure !== null ? (
-          <p role="alert" className="text-body-sm text-critical-ink">
-            That is more than the <Money value={parse(exceedsFigure)} /> left to pay. Check the
-            figure on the lender's letter.
-          </p>
-        ) : mutation.isError ? (
-          <p role="alert" className="text-body-sm text-critical-ink">
-            {loanRefusalMessage(mutation.error, "settle")}
-          </p>
-        ) : null}
-        <Button type="submit" size="cta" disabled={!canSave || mutation.isPending}>
-          {fullyPaid ? "Close the loan" : "Settle and close"}
-        </Button>
-      </form>
+          <Button type="submit" size="cta" disabled={!canSave || mutation.isPending}>
+            {fullyPaid ? "Close the loan" : "Settle and close"}
+          </Button>
+        </form>
+      )}
     </Sheet>
   );
 }

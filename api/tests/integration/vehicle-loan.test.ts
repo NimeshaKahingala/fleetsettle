@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
 import { capitalContribution, expense, partnerPayout, vehicle } from "../../src/db/schema.js";
@@ -969,6 +969,120 @@ describe("vehicle loans (F-12)", () => {
     await ctxA.cleanup();
     await ctxB.cleanup();
   });
+
+  it("GAP-238 review 4/3 — 404 settling another business's loan, with or without expectedRemainingMinor, and no figure leaks", async () => {
+    const ctxA = new TestContext(db);
+    const businessA = await ctxA.createBusiness();
+    await ctxA.createOpenPeriod(businessA);
+    const vehicleA = await ctxA.createVehicle(businessA);
+    const ownerA = await mintUser(db, ctxA, businessA, "owner");
+    const tokenA = await signAccessToken(ownerA.asgardeoSub);
+    const loan: LoanBody = await (
+      await postLoan(tokenA, {
+        vehicleId: vehicleA,
+        lender: "Peoples Leasing",
+        principalMinor: "100000",
+        totalRepayableMinor: "150000",
+        termMonths: 12,
+        startedOn: "2026-07-05",
+      })
+    ).json();
+    ctxA.trackCreatedVehicleLoan(loan.id);
+
+    const ctxB = new TestContext(db);
+    const businessB = await ctxB.createBusiness();
+    await ctxB.createOpenPeriod(businessB);
+    const ownerB = await mintUser(db, ctxB, businessB, "owner");
+    const tokenB = await signAccessToken(ownerB.asgardeoSub);
+
+    // A wrong premise ("0") would earn LOAN_REMAINING_CHANGED and the real
+    // figure in business A — business B must learn neither.
+    for (const premise of [
+      {},
+      { expectedRemainingMinor: "0" },
+      { expectedRemainingMinor: "150000" },
+    ]) {
+      const res = await postSettle(tokenB, loan.id, {
+        settlementAmountMinor: "0",
+        settledOn: "2026-07-15",
+        ...premise,
+      });
+      expect(res.status, JSON.stringify(premise)).toBe(404);
+      const text = await res.text();
+      expect(text, JSON.stringify(premise)).not.toContain("150000");
+      expect(text, JSON.stringify(premise)).not.toContain("remainingToPayMinor");
+      expect(text, JSON.stringify(premise)).not.toContain("LOAN_REMAINING_CHANGED");
+    }
+
+    const still: LoanBody = await (await getLoan(tokenA, loan.id)).json();
+    expect(still.closedOn).toBeNull();
+    const rows: PaymentBody[] = await (await listPayments(tokenA, loan.id)).json();
+    expect(rows).toHaveLength(0);
+
+    await ctxA.cleanup();
+    await ctxB.cleanup();
+  });
+
+  it("GAP-238 review 4/3, FL INV-45 — the documented residual: voiding an earlier payment leaves the loan's recorded interest one cent short, permanently; the Rs 0 close still waives nothing", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    await ctx.createOpenPeriod(businessId);
+    const vehicleId = await ctx.createVehicle(businessId);
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    const loan: LoanBody = await (
+      await postLoan(token, {
+        vehicleId,
+        lender: "Peoples Leasing",
+        principalMinor: "1000000",
+        totalRepayableMinor: "1500000",
+        termMonths: 4,
+        startedOn: "2026-07-05",
+      })
+    ).json();
+    ctx.trackCreatedVehicleLoan(loan.id);
+
+    const paid: PaymentBody[] = [];
+    for (const amountMinor of ["100000", "100000", "500000"]) {
+      paid.push(
+        await (await postPayment(token, loan.id, { amountMinor, paidOn: "2026-07-10" })).json(),
+      );
+    }
+    // The second payment was recorded on top of the first; the third on top
+    // of both. Voiding the second leaves the third's interest split against a
+    // running total that no longer stands — and posted records stay (INV-21).
+    expect(
+      (await postVoidPayment(token, loan.id, paid[1]!.id, { reason: "entered twice" })).status,
+    ).toBe(200);
+    expect(
+      (await postPayment(token, loan.id, { amountMinor: "900000", paidOn: "2026-07-12" })).status,
+    ).toBe(201);
+    const paidOff: LoanBody = await (await getLoan(token, loan.id)).json();
+    expect(paidOff.remainingToPayMinor).toBe("0");
+
+    const liveInterest = async () =>
+      (
+        await db
+          .select({ amountMinor: expense.amountMinor })
+          .from(expense)
+          .where(and(eq(expense.vehicleId, vehicleId), isNull(expense.voidedAt)))
+      ).reduce((sum, e) => sum + e.amountMinor, 0n);
+    // 33,333 + 166,666 + 300,000 — one cent under the 500,000 finance total.
+    expect(await liveInterest()).toBe(499_999n);
+
+    const closing: PaymentBody = await (
+      await postSettle(token, loan.id, {
+        settlementAmountMinor: "0",
+        settledOn: "2026-07-15",
+        expectedRemainingMinor: "0",
+      })
+    ).json();
+    expect(closing).toMatchObject({ isSettlement: true, amountMinor: "0", waivedMinor: "0" });
+    expect(await liveInterest()).toBe(499_999n);
+
+    await ctx.cleanup();
+  }, 60_000);
 
   it("404 — voiding a payment through a different loan's own URL, Gitar review PR #130 (a payment that exists but under the wrong loan is indistinguishable from one that doesn't)", async () => {
     const ctx = new TestContext(db);

@@ -342,8 +342,9 @@ export async function recordLoanPayment(
         await insertPartnerPayout(tx, payout);
       } else {
         // INV-45 (GAP-238 review 3/A): split on the running total of live
-        // ordinary payments, so a loan paid to term lands exactly on its
-        // amount borrowed and its finance total — `loan-split.ts`.
+        // ordinary payments, so a loan paid to term lands on its amount
+        // borrowed and its finance total, within INV-45's two stated
+        // exceptions — `loan-split.ts`.
         const { finance } = splitLoanPayment(loan, ordinaryPaid(livePayments), input.amountMinor);
         if (finance > 0n) {
           expenseId = newId();
@@ -408,8 +409,10 @@ export interface SettledVehicleLoan {
  * F-12.3/UC-108, W-69/INV-43/INV-45. The closing payment assigns principal =
  * whatever principal remains — the amount borrowed less `principalRepaidBy`
  * the live ordinary payments (a prior, since-voided settlement is excluded
- * automatically, since it is no longer live) — so the loan's totals land
- * exactly on `principalMinor`/the finance total by construction. Because the
+ * automatically, since it is no longer live) — so the loan's principal lands
+ * exactly on `principalMinor`, and its finance on the finance total within
+ * INV-45's two stated exceptions (a void of an earlier payment, at most a
+ * cent each; payments recorded before the running-total split). Because the
  * ordinary payments' split is rounded on their running total, principal
  * outstanding is never negative, and a settlement of exactly what is left is
  * never below it: paying what is left waives nothing, and a loan its

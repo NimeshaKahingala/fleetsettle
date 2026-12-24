@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import {
+  closedLoan,
   enterMoney,
   expectLoanReadsInvalidated,
   openLoan,
@@ -236,4 +237,22 @@ test("no answer from the server never claims nothing was saved, and refetches th
   );
   expectLoanReadsInvalidated(queryClient);
   expect(onOpenChange).not.toHaveBeenCalledWith(false);
+});
+
+/** GAP-238 review 4/2: settled meanwhile — the sheet stops offering a payment the server would refuse. */
+test("a loan settled while the sheet is open says so and offers only Done", async () => {
+  const user = userEvent.setup();
+  const onOpenChange = vi.fn();
+  const onSettleInstead = vi.fn();
+  const { rerender } = renderWithProviders(sheet({ onOpenChange, onSettleInstead }), {
+    post: vi.fn(),
+  });
+  rerender(sheet({ onOpenChange, onSettleInstead, loan: closedLoan }));
+
+  expect(
+    screen.getByText(/settled and closed on 14 Aug 2026\. Nothing more can be recorded/),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Record the payment" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(onOpenChange).toHaveBeenCalledWith(false);
 });
