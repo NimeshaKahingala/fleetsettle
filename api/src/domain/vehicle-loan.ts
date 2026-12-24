@@ -4,6 +4,7 @@ import {
   newId,
   split,
   subtract,
+  toWire,
   type BusinessDate,
   type Minor,
 } from "@fleetsettle/shared";
@@ -18,6 +19,7 @@ import {
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
   ValidationError,
+  VoidBlockedError,
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import { insertCapitalContribution } from "../queries/partner.js";
@@ -148,6 +150,13 @@ function splitPayment(
 
 /** F-12.4: "remaining to pay" — total repayable minus the full amount of every live payment, the figure on the lender's letter. Never re-derives principal/finance for this one. */
 function remainingToPay(loan: VehicleLoanRow, livePayments: readonly LoanPaymentRow[]): Minor {
+  // GAP-238 review #1: a closed loan has nothing left to pay. Its closing
+  // payment is the lender's quoted figure, which is normally below total
+  // repayable minus everything paid (interest not yet incurred, plus any
+  // waived principal), so the subtraction alone would read a settled loan
+  // as still owing. Every write that reads this figure refuses a closed
+  // loan first, so only the read path ever reaches this branch.
+  if (loan.closedOn !== null) return 0n as Minor;
   const paid = livePayments.reduce((sum, p) => add(sum, p.amountMinor as Minor), 0n as Minor);
   const remaining = subtract(loan.totalRepayableMinor as Minor, paid);
   return (remaining < 0n ? 0n : remaining) as Minor;
@@ -304,7 +313,8 @@ export async function recordLoanPayment(
       const remaining = remainingToPay(loan, livePayments);
       if (input.amountMinor > remaining) {
         throw new LoanPaymentExceedsRemainingError(
-          `This payment (${input.amountMinor.toString()}) exceeds the ${remaining.toString()} left to pay — settle and close instead if this is meant to end the loan`,
+          "This payment is more than what is left to pay — settle and close instead if this is meant to end the loan",
+          { remainingToPayMinor: toWire(remaining) },
         );
       }
 
@@ -452,8 +462,8 @@ export async function settleVehicleLoan(
       const remaining = remainingToPay(loan, livePayments);
       if (input.settlementAmountMinor > remaining) {
         throw new LoanPaymentExceedsRemainingError(
-          `This settlement (${input.settlementAmountMinor.toString()}) exceeds the ` +
-            `${remaining.toString()} left to pay`,
+          "This settlement is more than what is left to pay",
+          { remainingToPayMinor: toWire(remaining) },
         );
       }
 
@@ -587,6 +597,21 @@ export async function voidLoanPayment(
         throw new NotFoundError("No such loan payment in this business");
       }
       if (payment.voidedAt !== null) throw new LoanPaymentAlreadyVoidedError();
+
+      // GAP-238 review #5, INV-36 (undo in the order it was done): the
+      // closing payment's split — principal outstanding, interest, waived —
+      // was worked out from every ordinary payment live at the time. Voiding
+      // one of those underneath it would leave the loan closed on a split
+      // computed from a payment that no longer counts, so it is refused,
+      // naming the closing payment to void first.
+      if (loan.closedOn !== null && !payment.isSettlement) {
+        const live = await listLivePaymentsForLoan(tx, input.businessId, loan.id);
+        const closing = live.find((p) => p.isSettlement);
+        throw new VoidBlockedError(
+          "This loan is settled and closed. Void its closing payment first, then this one.",
+          closing !== undefined ? [{ kind: "loan_payment", id: closing.id }] : [],
+        );
+      }
 
       if (payment.expenseId !== null) {
         await voidExpenseRow(tx, payment.expenseId, {

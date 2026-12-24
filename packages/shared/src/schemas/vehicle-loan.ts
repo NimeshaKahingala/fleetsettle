@@ -7,6 +7,13 @@ import {
 } from "./common.js";
 
 /**
+ * GAP-238 review: a ceiling on the term, so an absurd value is a validation
+ * refusal rather than an `integer` overflow surfacing as a 500. Fifty years
+ * is far past any lease a leasing company here writes; the client shares it.
+ */
+export const LOAN_TERM_MONTHS_MAX = 600;
+
+/**
  * F-12.1/UC-106, W-68/W-70. **Saves on `lender` + `principalMinor` +
  * `totalRepayableMinor` + `termMonths` alone (U-2)** — everything else is
  * level 2 and must never be required, an automated test rather than an
@@ -26,7 +33,7 @@ export const createVehicleLoanRequestSchema = z
     principalMinor: positiveMoneyWireSchema,
     totalRepayableMinor: positiveMoneyWireSchema,
     // eslint-disable-next-line no-restricted-syntax -- a term in months, not money
-    termMonths: z.number().int().positive(),
+    termMonths: z.number().int().positive().max(LOAN_TERM_MONTHS_MAX),
     monthlyPaymentMinor: positiveMoneyWireSchema.optional(),
     // eslint-disable-next-line no-restricted-syntax -- a day-of-month, not money
     paymentDay: z.number().int().min(1).max(31).optional(),

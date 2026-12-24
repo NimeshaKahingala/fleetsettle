@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
 import { capitalContribution, expense, partnerPayout, vehicle } from "../../src/db/schema.js";
-import { mintUser, signAccessToken } from "../support/auth.js";
+import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
 import { TestContext } from "../support/factories.js";
@@ -192,8 +192,11 @@ describe("vehicle loans (F-12)", () => {
 
     const res = await postPayment(token, loan.id, { amountMinor: "200000", paidOn: "2026-07-10" });
     expect(res.status).toBe(409);
-    const body: { code: string } = await res.json();
+    const body: { code: string; details?: { remainingToPayMinor?: string } } = await res.json();
     expect(body).toMatchObject({ code: "LOAN_PAYMENT_EXCEEDS_REMAINING" });
+    // GAP-238 review #8: the figure travels as data, so the client can quote
+    // the server's own remaining-to-pay rather than a stale copy of it.
+    expect(body.details?.remainingToPayMinor).toBe("150000");
 
     await ctx.cleanup();
   });
@@ -237,6 +240,13 @@ describe("vehicle loans (F-12)", () => {
     const closedRes = await getLoan(token, loan.id);
     const closed: LoanBody = await closedRes.json();
     expect(closed.closedOn).toBe("2026-07-15");
+    // GAP-238 review #1: a closed loan has nothing left to pay. Total
+    // repayable minus live payments would read 1,100,000 here — the 600,000
+    // waived plus the 500,000 of interest an early settlement never incurs.
+    expect(closed.remainingToPayMinor).toBe("0");
+    const listRes = await request(`/api/vehicle/${vehicleId}/loan`, bearer(token));
+    const listed: LoanBody[] = await listRes.json();
+    expect(listed.find((l) => l.id === loan.id)?.remainingToPayMinor).toBe("0");
 
     // A second payment against a closed loan is refused.
     const blockedRes = await postPayment(token, loan.id, {
@@ -516,6 +526,261 @@ describe("vehicle loans (F-12)", () => {
       kind: "loan_on_behalf",
       userId: owner.userId,
     });
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-238 review #5/INV-36 — an ordinary payment on a closed loan cannot be voided until the closing payment is", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    await ctx.createOpenPeriod(businessId);
+    const vehicleId = await ctx.createVehicle(businessId);
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    const loanRes = await postLoan(token, {
+      vehicleId,
+      lender: "Peoples Leasing",
+      principalMinor: "1000000",
+      totalRepayableMinor: "1500000",
+      termMonths: 50,
+      startedOn: "2026-07-05",
+    });
+    const loan: LoanBody = await loanRes.json();
+    ctx.trackCreatedVehicleLoan(loan.id);
+
+    const paymentRes = await postPayment(token, loan.id, {
+      amountMinor: "30000",
+      paidOn: "2026-07-10",
+    });
+    const ordinary: PaymentBody = await paymentRes.json();
+    const settleRes = await postSettle(token, loan.id, {
+      settlementAmountMinor: "900000",
+      settledOn: "2026-07-15",
+    });
+    const settlement: PaymentBody = await settleRes.json();
+
+    const blocked = await postVoidPayment(token, loan.id, ordinary.id, { reason: "typo" });
+    expect(blocked.status).toBe(409);
+    const body: { code: string; details?: { blocking?: Array<{ kind: string; id: string }> } } =
+      await blocked.json();
+    expect(body.code).toBe("VOID_BLOCKED");
+    expect(body.details?.blocking).toEqual([{ kind: "loan_payment", id: settlement.id }]);
+
+    const rows: PaymentBody[] = await (await listPayments(token, loan.id)).json();
+    expect(rows.find((p) => p.id === ordinary.id)?.voidedAt).toBeNull();
+
+    // Undone in the order it was done: the closing payment first, then the
+    // ordinary one is free to go.
+    expect((await postVoidPayment(token, loan.id, settlement.id, { reason: "x" })).status).toBe(
+      200,
+    );
+    expect((await postVoidPayment(token, loan.id, ordinary.id, { reason: "typo" })).status).toBe(
+      200,
+    );
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-238 review #11 — a term beyond the schema's ceiling is a validation refusal, never an overflow", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    await ctx.createOpenPeriod(businessId);
+    const vehicleId = await ctx.createVehicle(businessId);
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    const res = await postLoan(token, {
+      vehicleId,
+      lender: "Peoples Leasing",
+      principalMinor: "100000",
+      totalRepayableMinor: "150000",
+      termMonths: 99999999999,
+      startedOn: "2026-07-05",
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "VALIDATION_ERROR" });
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-238 review #6 — a down payment dated in a closed month, or before the first month, is recorded as a late fact, not refused", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const july = await ctx.createOpenPeriod(businessId);
+    await ctx.closePeriod(july);
+    const august = await ctx.createOpenPeriod(businessId, {
+      periodStart: "2026-08-01",
+      periodEnd: "2026-08-31",
+    });
+    const vehicleId = await ctx.createVehicle(businessId);
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    for (const startedOn of ["2026-07-05", "2024-01-10"]) {
+      const res = await postLoan(token, {
+        vehicleId,
+        lender: `Peoples Leasing ${startedOn}`,
+        principalMinor: "1000000",
+        totalRepayableMinor: "1500000",
+        termMonths: 50,
+        downPaymentMinor: "200000",
+        downPaymentByUserId: owner.userId,
+        startedOn,
+      });
+      expect(res.status, startedOn).toBe(201);
+      const loan: LoanBody = await res.json();
+      ctx.trackCreatedVehicleLoan(loan.id);
+    }
+
+    const contributions = await db
+      .select({
+        id: capitalContribution.id,
+        postedPeriodId: capitalContribution.postedPeriodId,
+        belongsToPeriodId: capitalContribution.belongsToPeriodId,
+        contributedOn: capitalContribution.contributedOn,
+      })
+      .from(capitalContribution)
+      .where(eq(capitalContribution.vehicleId, vehicleId));
+    for (const row of contributions) ctx.trackCreatedCapitalContribution(row.id);
+    expect(contributions).toHaveLength(2);
+    for (const row of contributions) expect(row.postedPeriodId).toBe(august);
+    expect(contributions.find((r) => r.contributedOn === "2026-07-05")?.belongsToPeriodId).toBe(
+      july,
+    );
+    expect(
+      contributions.find((r) => r.contributedOn === "2024-01-10")?.belongsToPeriodId,
+    ).toBeNull();
+
+    await ctx.cleanup();
+  });
+
+  it("W-49 — a linked driver gets 403 on every loan route", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    await ctx.createOpenPeriod(businessId);
+    const vehicleId = await ctx.createVehicle(businessId);
+    const driverId = await ctx.createDriver(businessId);
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const ownerToken = await signAccessToken(owner.asgardeoSub);
+    const linked = await mintLinkedDriver(db, ctx, driverId);
+    const driverToken = await signAccessToken(linked.asgardeoSub);
+
+    const loan: LoanBody = await (
+      await postLoan(ownerToken, {
+        vehicleId,
+        lender: "Peoples Leasing",
+        principalMinor: "100000",
+        totalRepayableMinor: "150000",
+        termMonths: 12,
+        startedOn: "2026-07-05",
+      })
+    ).json();
+    ctx.trackCreatedVehicleLoan(loan.id);
+    const payment: PaymentBody = await (
+      await postPayment(ownerToken, loan.id, { amountMinor: "10000", paidOn: "2026-07-10" })
+    ).json();
+
+    const responses = await Promise.all([
+      request(`/api/vehicle/${vehicleId}/loan`, bearer(driverToken)),
+      getLoan(driverToken, loan.id),
+      listPayments(driverToken, loan.id),
+      postPayment(driverToken, loan.id, { amountMinor: "10000", paidOn: "2026-07-10" }),
+      postSettle(driverToken, loan.id, { settlementAmountMinor: "1000", settledOn: "2026-07-10" }),
+      postVoidPayment(driverToken, loan.id, payment.id, { reason: "x" }),
+      postLoan(driverToken, {
+        vehicleId,
+        lender: "x",
+        principalMinor: "100",
+        totalRepayableMinor: "100",
+        termMonths: 1,
+        startedOn: "2026-07-05",
+      }),
+    ]);
+    expect(responses.map((r) => r.status)).toEqual([403, 403, 403, 403, 403, 403, 403]);
+
+    await ctx.cleanup();
+  });
+
+  it("404 — voiding another business's loan payment", async () => {
+    const ctxA = new TestContext(db);
+    const businessA = await ctxA.createBusiness();
+    await ctxA.createOpenPeriod(businessA);
+    const vehicleA = await ctxA.createVehicle(businessA);
+    const ownerA = await mintUser(db, ctxA, businessA, "owner");
+    const tokenA = await signAccessToken(ownerA.asgardeoSub);
+    const loan: LoanBody = await (
+      await postLoan(tokenA, {
+        vehicleId: vehicleA,
+        lender: "Peoples Leasing",
+        principalMinor: "100000",
+        totalRepayableMinor: "150000",
+        termMonths: 12,
+        startedOn: "2026-07-05",
+      })
+    ).json();
+    ctxA.trackCreatedVehicleLoan(loan.id);
+    const payment: PaymentBody = await (
+      await postPayment(tokenA, loan.id, { amountMinor: "10000", paidOn: "2026-07-10" })
+    ).json();
+
+    const ctxB = new TestContext(db);
+    const businessB = await ctxB.createBusiness();
+    await ctxB.createOpenPeriod(businessB);
+    const ownerB = await mintUser(db, ctxB, businessB, "owner");
+    const tokenB = await signAccessToken(ownerB.asgardeoSub);
+
+    const res = await postVoidPayment(tokenB, loan.id, payment.id, { reason: "x" });
+    expect(res.status).toBe(404);
+
+    await ctxA.cleanup();
+    await ctxB.cleanup();
+  });
+
+  it("GAP-238 review #9 — a loan payment made in an owner's name cannot be voided from the payouts list", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    await ctx.createOpenPeriod(businessId);
+    const vehicleId = await ctx.createVehicle(businessId);
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    const loan: LoanBody = await (
+      await postLoan(token, {
+        vehicleId,
+        lender: "Peoples Leasing",
+        principalMinor: "1000000",
+        totalRepayableMinor: "1500000",
+        termMonths: 50,
+        liabilityOwnerUserId: owner.userId,
+        startedOn: "2026-07-05",
+      })
+    ).json();
+    ctx.trackCreatedVehicleLoan(loan.id);
+    const payment: PaymentBody = await (
+      await postPayment(token, loan.id, { amountMinor: "30000", paidOn: "2026-07-10" })
+    ).json();
+    const [payout] = await db
+      .select({ id: partnerPayout.id })
+      .from(partnerPayout)
+      .where(eq(partnerPayout.userId, owner.userId));
+
+    const res = await request(`/api/partner-payout/${payout!.id}/void`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...bearer(token).headers },
+      body: JSON.stringify({ reason: "wrong" }),
+    });
+    expect(res.status).toBe(409);
+    const body: { code: string; details?: { blocking?: Array<{ kind: string; id: string }> } } =
+      await res.json();
+    expect(body.code).toBe("VOID_BLOCKED");
+    expect(body.details?.blocking).toEqual([{ kind: "loan_payment", id: payment.id }]);
+
+    const [still] = await db
+      .select({ voidedAt: partnerPayout.voidedAt })
+      .from(partnerPayout)
+      .where(eq(partnerPayout.id, payout!.id));
+    expect(still?.voidedAt).toBeNull();
 
     await ctx.cleanup();
   });

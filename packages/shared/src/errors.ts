@@ -141,6 +141,15 @@ export interface VehicleDoubleBookedConflict {
   destination: string | null;
 }
 
+/**
+ * GAP-238 review #8: `LOAN_PAYMENT_EXCEEDS_REMAINING`'s own figure, as data —
+ * a refusal that only quoted it in prose left the client to quote its own,
+ * possibly stale, copy of remaining-to-pay instead.
+ */
+export interface LoanPaymentExceedsRemainingDetails {
+  remainingToPayMinor: string;
+}
+
 export interface VehicleDoubleBookedDetails {
   conflict: VehicleDoubleBookedConflict;
   /** The first date, at or after the request's own start, that could hold a booking of the same length — `null` if none was found within the lookahead window. */

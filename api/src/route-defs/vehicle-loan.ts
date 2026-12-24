@@ -130,7 +130,7 @@ export const voidLoanPaymentRoute = createRoute({
     404: { description: "No such payment in this business" },
     409: {
       description:
-        "This payment has already been undone, or its finance cost sits in a closed period",
+        "This payment has already been undone, its finance cost sits in a closed period, or VOID_BLOCKED — an ordinary payment on a settled-and-closed loan, refused until the closing payment is voided first (INV-36, GAP-238)",
     },
   },
 });

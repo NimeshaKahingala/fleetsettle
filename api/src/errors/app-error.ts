@@ -1,4 +1,8 @@
-import type { ErrorCode, VehicleDoubleBookedDetails } from "@fleetsettle/shared";
+import type {
+  ErrorCode,
+  LoanPaymentExceedsRemainingDetails,
+  VehicleDoubleBookedDetails,
+} from "@fleetsettle/shared";
 
 /**
  * One base, typed subclasses, one global `app.onError` (IG §3.3). Handlers
@@ -592,8 +596,8 @@ export class LoanClosedError extends AppError {
 // mistake, and guessing which one silently is worse than refusing (the same
 // judgement COMBINED-PLAN-2026-08-23.md's Q-1 records for a different 500).
 export class LoanPaymentExceedsRemainingError extends AppError {
-  constructor(message: string) {
-    super(409, "LOAN_PAYMENT_EXCEEDS_REMAINING", message);
+  constructor(message: string, details: LoanPaymentExceedsRemainingDetails) {
+    super(409, "LOAN_PAYMENT_EXCEEDS_REMAINING", message, details);
   }
 }
 
