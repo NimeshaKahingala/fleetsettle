@@ -117,3 +117,21 @@ test("GAP-239: a save invalidates every read that shows the vehicle's registrati
   await vi.waitFor(() => expect(patch).toHaveBeenCalled());
   await vi.waitFor(() => expectIdentityReadsInvalidated(queryClient));
 });
+
+test("GAP-239: a registration of only a hyphen is refused on the field, in words, and nothing is sent", async () => {
+  const user = userEvent.setup();
+  const patch = vi.fn().mockResolvedValue(vehicle);
+  renderWithProviders(<EditVehicleSheet open onOpenChange={vi.fn()} vehicle={vehicle} />, {
+    patch,
+  });
+
+  const registration = screen.getByLabelText("Registration");
+  await user.clear(registration);
+  await user.type(registration, "-");
+  await user.click(screen.getByRole("button", { name: "Save vehicle details" }));
+
+  expect(
+    await screen.findByText("A registration needs at least one letter or number"),
+  ).toBeInTheDocument();
+  expect(patch).not.toHaveBeenCalled();
+});

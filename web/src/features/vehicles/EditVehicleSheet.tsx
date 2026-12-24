@@ -1,5 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
+  REGISTRATION_NEEDS_CONTENT,
+  registrationHasContent,
   vehicleTypeSchema,
   type UpdateVehicleRequest,
   type VehicleResponse,
@@ -33,7 +35,13 @@ const VEHICLE_TYPES = vehicleTypeSchema.options;
  * selectable again, and only an actual choice of a current type is sent.
  */
 const editVehicleFormSchema = z.object({
-  registration: z.string().trim().min(1, "Registration is required").max(50),
+  registration: z
+    .string()
+    .trim()
+    .min(1, "Registration is required")
+    .max(50)
+    // GAP-239 second review: the server's own rule, so the refusal lands here.
+    .refine(registrationHasContent, REGISTRATION_NEEDS_CONTENT),
   vehicleType: z.string(),
 });
 type EditVehicleFormValues = z.infer<typeof editVehicleFormSchema>;

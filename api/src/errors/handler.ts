@@ -72,17 +72,23 @@ export const errorHandler: ErrorHandler<Env> = (err, c) => {
   // as a 400 with the raw internal message, logged at `warn`, and stripped
   // of its stack (only attached at `error`, below) — a real server bug
   // dressed up as the user's own typo. See `wire-format-error.ts`.
+  // GAP-239 second review: an unstorable character or an overflowing number
+  // is the caller's mistake only when the caller sent something. On a read
+  // nothing was sent, so the same SQLSTATE is a server-computed value going
+  // wrong — a real bug, which stays a 500 and is logged with its stack
+  // rather than reported to the user as "too large to save".
+  const carriesInput = c.req.method !== "GET" && c.req.method !== "HEAD";
   const mapped = isPartyArchivedViolation(err)
     ? new PartyArchivedError()
     : isInvalidDateViolation(err)
       ? new ValidationError("Not a valid calendar date")
       : err instanceof WireFormatError
         ? new ValidationError(err.message)
-        : isUnstorableTextViolation(err)
+        : carriesInput && isUnstorableTextViolation(err)
           ? new ValidationError(
               "Some text contains a character that cannot be saved — remove it and try again",
             )
-          : isNumericOutOfRangeViolation(err)
+          : carriesInput && isNumericOutOfRangeViolation(err)
             ? new ValidationError("A number is too large to save")
             : isMalformedBody(err)
               ? new ValidationError("The request body is not valid JSON")

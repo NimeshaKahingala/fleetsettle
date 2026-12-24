@@ -33,7 +33,9 @@ export function Timeline({ entries }: TimelineProps) {
           <>
             <p
               className={cn(
-                "text-body",
+                // GAP-239 second review: a long unbroken value (a registration,
+                // a reference) wraps rather than widening the sheet past 360px.
+                "text-body wrap-anywhere",
                 voided ? "text-ink-muted line-through" : "text-ink-primary",
               )}
             >
@@ -43,7 +45,7 @@ export function Timeline({ entries }: TimelineProps) {
               {entry.who} · {entry.whenLabel}
             </p>
             {voided ? (
-              <p className="text-caption text-ink-secondary">
+              <p className="text-caption text-ink-secondary wrap-anywhere">
                 → replaced by: {entry.replacedByLabel}
               </p>
             ) : null}

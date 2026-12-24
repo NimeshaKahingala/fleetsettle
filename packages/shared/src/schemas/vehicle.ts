@@ -13,6 +13,25 @@ export const vehicleTypeSchema = z.enum(["Bus", "Car", "Van"]);
 export type VehicleType = z.infer<typeof vehicleTypeSchema>;
 
 /**
+ * GAP-239 second review. Registrations are compared with case, spaces,
+ * hyphens and en/em dashes ignored (DM §4, D-22), so one made of nothing but
+ * those normalises to empty: no plate at all, and two such would collide in
+ * the normalised index D-22 plans. Refused here, on create and on edit
+ * alike. The character class mirrors the SQL normaliser's
+ * (`[[:space:]–—-]`); `\s` is the JS spelling of `[[:space:]]`.
+ */
+export const REGISTRATION_NEEDS_CONTENT = "A registration needs at least one letter or number";
+/** Exported so the client's own vehicle forms refuse the same value on the field, from the same rule. */
+export const registrationHasContent = (value: string): boolean => /[^\s\u2013\u2014-]/.test(value);
+
+const registrationSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(50)
+  .refine(registrationHasContent, { message: REGISTRATION_NEEDS_CONTENT });
+
+/**
  * UC-01: registration, type and a default arrangement — DM §4's comment is
  * explicit there is deliberately no draft state to save (U-2). Insurance and
  * registration expiry are the one exception worth asking for on the same
@@ -20,7 +39,7 @@ export type VehicleType = z.infer<typeof vehicleTypeSchema>;
  * but both stay optional — U-2 forbids requiring them, not offering them.
  */
 export const createVehicleRequestSchema = z.object({
-  registration: z.string().trim().min(1).max(50),
+  registration: registrationSchema,
   vehicleType: vehicleTypeSchema,
   defaultArrangement: vehicleArrangementCodeSchema,
   insuranceExpiry: businessDateSchema.optional(),
@@ -80,7 +99,7 @@ export const listVehiclesResponseSchema = z.array(vehicleResponseSchema);
  */
 export const updateVehicleRequestSchema = z
   .object({
-    registration: z.string().trim().min(1).max(50),
+    registration: registrationSchema,
     vehicleType: vehicleTypeSchema,
   })
   .partial()

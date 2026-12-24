@@ -149,15 +149,19 @@ export async function lockVehicleForUpdate(
 }
 
 /**
- * GAP-239 review item 4. `UNIQUE (business_id, registration)` (DM §5)
+ * GAP-239 review item 4. `UNIQUE (business_id, registration)` (DM §4)
  * compares bytes, so `nb-9999` and `NB 9999` could be two vehicles — one
- * plate, two ledgers. A registration is compared here with case, spaces and
- * hyphens ignored: no two real plates differ only in those, so refusing
- * such a pair is the conservative answer. Done in SQL on both sides, so the
- * stored and the offered value are normalised by the same function.
+ * plate, two ledgers. A registration is compared here with case, spaces,
+ * hyphens and en/em dashes ignored (the dashes added in the second review —
+ * a phone keyboard's autocorrect turns "-" into "–"): no two real plates
+ * differ only in those, so refusing such a pair is the conservative answer.
+ * Done in SQL on both sides, so the stored and the offered value are
+ * normalised by the same function — and **DM D-22's planned index must use
+ * this exact expression**, or the index and this check will disagree. The
+ * hyphen is last in the bracket so it is literal, not a range.
  */
 const normalisedRegistration = (value: SQL | string) =>
-  sql`lower(regexp_replace(${value}, '[[:space:]-]', '', 'g'))`;
+  sql`lower(regexp_replace(${value}, '[[:space:]–—-]', '', 'g'))`;
 
 /**
  * Serialises every registration write in one business for the rest of the

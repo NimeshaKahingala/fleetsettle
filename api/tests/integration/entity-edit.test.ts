@@ -656,6 +656,55 @@ describe("PATCH /api/vehicle/{id} (GAP-239, F-1.12)", () => {
     await ctx.cleanup();
   });
 
+  /** GAP-239 second review: a registration that normalises to nothing is not a plate. */
+  it("400 — a registration of only hyphens, dashes or spaces, on edit and on create, in words", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const vehicleId = await ctx.createVehicle(businessId, { registration: "MINE-3" });
+    const { token } = await ownerToken(db, ctx, businessId);
+
+    for (const registration of ["-", " – ", "—-"]) {
+      const edited = await patch(`/api/vehicle/${vehicleId}`, token, { registration });
+      expect(edited.status, registration).toBe(400);
+      expect(JSON.stringify(await edited.json())).toMatch(/needs at least one letter or number/);
+
+      const created = await post("/api/vehicle", token, {
+        registration,
+        vehicleType: "Car",
+        defaultArrangement: "A",
+      });
+      expect(created.status, registration).toBe(400);
+    }
+
+    const [row] = await db
+      .select({ registration: vehicleTable.registration })
+      .from(vehicleTable)
+      .where(eq(vehicleTable.id, vehicleId));
+    expect(row?.registration).toBe("MINE-3");
+    await ctx.cleanup();
+  });
+
+  it("409 — an en dash or em dash counts as a hyphen", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    await ctx.createVehicle(businessId, { registration: "nb-7777" });
+    const vehicleId = await ctx.createVehicle(businessId, { registration: "MINE-4" });
+    const { token } = await ownerToken(db, ctx, businessId);
+
+    for (const registration of ["NB–7777", "NB—7777"]) {
+      const res = await patch(`/api/vehicle/${vehicleId}`, token, { registration });
+      expect(res.status, registration).toBe(409);
+    }
+    const created = await post("/api/vehicle", token, {
+      registration: "NB–7777",
+      vehicleType: "Car",
+      defaultArrangement: "A",
+    });
+    expect(created.status).toBe(409);
+
+    await ctx.cleanup();
+  });
+
   it("a vehicle's own registration may change case — it is not a duplicate of itself", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
