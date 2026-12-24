@@ -1,4 +1,4 @@
-import { parse, type BusinessDate } from "@fleetsettle/shared";
+import { businessToday, parse } from "@fleetsettle/shared";
 import type { DepositReleaseRow } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, HandCoins } from "lucide-react";
@@ -20,7 +20,6 @@ export interface DepositReleasesScreenProps {
   onBack: () => void;
   /** Each row's own name/date opens the party who is owed the money back — a deposit is money you hold, never income (CLAUDE.md → Money). */
   onSelectParty: (partyType: "customer" | "driver", partyId: string) => void;
-  today: BusinessDate;
 }
 
 /** Matches `HomeScreen.tsx`'s own `formatShortDate` exactly — no year. This screen deliberately shows the same fields as Home's section, so showing the same date two different ways would be the one thing it must not do. */
@@ -57,9 +56,13 @@ function formatShortDate(date: string): string {
 export function DepositReleasesScreen({
   onBack,
   onSelectParty,
-  today,
 }: Readonly<DepositReleasesScreenProps>) {
   const api = useApi();
+  // Third-round review of GAP-232: recomputed on every render, as Home,
+  // the lease hub and the vehicle overview do — never a date fixed when the
+  // app opened, or a session left open past midnight would keep a deposit
+  // that has just come due under "On hold, not due yet".
+  const today = businessToday();
   const query = useQuery({
     // Its own key under the shared prefix: Home caches the due-only list at
     // `["home", "deposit-releases"]`, and `ReleaseDepositSheet` invalidates
@@ -98,7 +101,7 @@ export function DepositReleasesScreen({
           <div className="min-w-0 flex-1">
             <p className="truncate text-title text-ink-primary">{row.partyName ?? "—"}</p>
             <p className="text-body-sm text-ink-muted">
-              {due ? "Held since" : "Due back"} {formatShortDate(row.holdReleaseDate)}
+              {due ? "Due back since" : "Due back"} {formatShortDate(row.holdReleaseDate)}
             </p>
           </div>
           <ChevronRight className="size-4 shrink-0 text-ink-muted" aria-hidden />
@@ -130,10 +133,16 @@ export function DepositReleasesScreen({
       {/* M-28/GAP-126: "nothing to release" is a real answer and must not be
           rendered while the read is still in flight — an empty list and an
           unresolved one are indistinguishable otherwise. */}
+      {/* Third-round review: beside a non-empty "not due yet" group below,
+          "Nothing to release" would be untrue — those can be released early. */}
       {state.kind === "ready" && dueRows.length === 0 ? (
         <EmptyState
-          message="Nothing to release"
-          detail="No held deposit has reached its release date."
+          message={upcomingRows.length === 0 ? "Nothing to release" : "Nothing due back yet"}
+          detail={
+            upcomingRows.length === 0
+              ? "No deposit is on hold."
+              : "No held deposit has reached its release date."
+          }
         />
       ) : null}
 

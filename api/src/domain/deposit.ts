@@ -112,9 +112,14 @@ export interface RecordedDepositMovement {
 
 const ADDS = new Set(["topped_up"]);
 
-/** Second-round review of GAP-232 (2): what a void that would reopen an older driver deposit beside a newer `held` one says instead of a raw 500. */
-const NEWER_DEPOSIT_HELD =
-  "He already holds a newer deposit, so this one cannot be put back as held. Settle the newer deposit first, then void this.";
+/**
+ * Second-round review of GAP-232 (2): what a void that would put a driver
+ * deposit back to `held` beside another `held` one says instead of a raw 500.
+ * Third round: it does not say which is newer — the one in the way can be the
+ * older (void A's apply, then B's refund), so the words only name "another".
+ */
+const OTHER_DEPOSIT_HELD =
+  "He already holds another deposit, so this one cannot be put back as held. Settle the one he holds first, then void this.";
 
 /**
  * GAP-232 follow-up: the final status each kind of draw gives a deposit it
@@ -471,15 +476,15 @@ export async function voidDepositMovement(
       );
       // Second-round review of GAP-232 (2): reopening a finished driver
       // deposit as `held` collides with `deposit_one_held_per_driver` if he
-      // has since taken a newer one — a raw 23505 before. Refused here, in
-      // words he can act on, naming the newer deposit; the catch below maps
+      // holds another one (older or newer) — a raw 23505 before. Refused here, in
+      // words he can act on, naming the deposit he holds; the catch below maps
       // the constraint itself too, should a concurrent take slip past this.
       if (newStatus === "held" && dep.status !== "held" && dep.partyDriverId !== null) {
-        const newer = await findHeldDepositForDriver(tx, input.businessId, dep.partyDriverId);
-        if (newer !== undefined && newer.id !== dep.id) {
-          const newerHeld = await sumDepositMovements(tx, newer.id);
-          throw new VoidBlockedError(NEWER_DEPOSIT_HELD, [
-            { kind: "deposit", id: newer.id, amountMinor: newerHeld.toString() },
+        const other = await findHeldDepositForDriver(tx, input.businessId, dep.partyDriverId);
+        if (other !== undefined && other.id !== dep.id) {
+          const otherHeld = await sumDepositMovements(tx, other.id);
+          throw new VoidBlockedError(OTHER_DEPOSIT_HELD, [
+            { kind: "deposit", id: other.id, amountMinor: otherHeld.toString() },
           ]);
         }
       }
@@ -497,7 +502,7 @@ export async function voidDepositMovement(
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
     if (isUniqueViolation(err, "deposit_one_held_per_driver")) {
-      throw new VoidBlockedError(NEWER_DEPOSIT_HELD, []);
+      throw new VoidBlockedError(OTHER_DEPOSIT_HELD, []);
     }
     throw err;
   }

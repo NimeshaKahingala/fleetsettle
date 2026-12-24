@@ -682,17 +682,23 @@ export async function sumDepositMovementsBulk(
   return out;
 }
 
-/** GAP-103: a correction needs the original opening-balance movement's own amount to post an equal, opposite one — read by id directly, unfiltered by `voided_*`, since the caller already knows which exact row it means to reverse. */
+/**
+ * GAP-103: a correction needs the original opening-balance movement's own amount to post an equal, opposite one — read by id directly, unfiltered by `voided_*`, since the caller already knows which exact row it means to reverse.
+ * GAP-232 third review: `voided` too — a posting whose own movement was already voided has nothing left to reverse.
+ */
 export async function findDepositMovementAmount(
   db: ReadDb,
   movementId: string,
-): Promise<bigint | undefined> {
+): Promise<{ amountMinor: bigint; voided: boolean } | undefined> {
   const rows = await db
-    .select({ amountMinor: depositMovement.amountMinor })
+    .select({ amountMinor: depositMovement.amountMinor, voidedAt: depositMovement.voidedAt })
     .from(depositMovement)
     .where(eq(depositMovement.id, movementId))
     .limit(1);
-  return rows[0]?.amountMinor;
+  const row = rows[0];
+  return row === undefined
+    ? undefined
+    : { amountMinor: row.amountMinor, voided: row.voidedAt !== null };
 }
 
 export async function updateDepositStatus(

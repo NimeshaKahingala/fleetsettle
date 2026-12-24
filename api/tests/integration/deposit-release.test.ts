@@ -121,6 +121,23 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     return res;
   }
 
+  /** Retain part (or all) of a held deposit with a reason; asserts the 200. Extracted 23 Dec 2026, as `refundInFull` was, for SonarCloud's duplication gate. */
+  async function retain(
+    depositId: string,
+    token: string,
+    amountMinor: string,
+    reason = "Scratched bumper",
+  ) {
+    const res = await post(`/api/deposit/${depositId}/release`, token, {
+      action: "retain",
+      amountMinor,
+      reason,
+      occurredOn: "2026-01-25",
+    });
+    expect(res.status).toBe(200);
+    return res;
+  }
+
   it("refund — pays back the full held balance and releases it", async () => {
     const ctx = new TestContext(db);
     const { depositId, token } = await setUpHeldDeposit(ctx, db);
@@ -136,13 +153,7 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     const ctx = new TestContext(db);
     const { depositId, token } = await setUpHeldDeposit(ctx, db);
 
-    const res = await post(`/api/deposit/${depositId}/release`, token, {
-      action: "retain",
-      amountMinor: "5000",
-      reason: "Scratched bumper",
-      occurredOn: "2026-01-25",
-    });
-    expect(res.status).toBe(200);
+    const res = await retain(depositId, token, "5000");
     const body: ReleaseResponseBody = await res.json();
     // GAP-232: keeping part is not the end of the deposit — the 15,000 left
     // is still owed back, so the deposit stays in its hold.
@@ -156,13 +167,7 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     const ctx = new TestContext(db);
     const { depositId, token } = await setUpHeldDeposit(ctx, db);
 
-    const retainRes = await post(`/api/deposit/${depositId}/release`, token, {
-      action: "retain",
-      amountMinor: "5000",
-      reason: "Scratched bumper",
-      occurredOn: "2026-01-25",
-    });
-    expect(retainRes.status).toBe(200);
+    await retain(depositId, token, "5000");
 
     const listed: { depositId: string; heldMinor: string }[] = await (
       await get("/api/home/deposit-releases", token)
@@ -198,13 +203,12 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     const ctx = new TestContext(db);
     const { depositId, token } = await setUpHeldDeposit(ctx, db);
 
-    const res = await post(`/api/deposit/${depositId}/release`, token, {
-      action: "retain",
-      amountMinor: "20000",
-      reason: "Damaged door — the repair cost the whole deposit",
-      occurredOn: "2026-01-25",
-    });
-    expect(res.status).toBe(200);
+    const res = await retain(
+      depositId,
+      token,
+      "20000",
+      "Damaged door — the repair cost the whole deposit",
+    );
     const body: ReleaseResponseBody = await res.json();
     expect(body).toMatchObject({ depositId, status: "retained", heldMinor: "0" });
 
@@ -220,13 +224,7 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     const ctx = new TestContext(db);
     const { businessId, depositId, token, userId } = await setUpHeldDeposit(ctx, db);
 
-    const retainRes = await post(`/api/deposit/${depositId}/release`, token, {
-      action: "retain",
-      amountMinor: "5000",
-      reason: "Scratched bumper",
-      occurredOn: "2026-01-25",
-    });
-    expect(retainRes.status).toBe(200);
+    await retain(depositId, token, "5000");
     await refundInFull(depositId, token, "2026-01-26");
 
     const [refund] = await db

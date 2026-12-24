@@ -271,156 +271,105 @@ describe("void cascades (GAP-12/W-61/INV-36)", () => {
   });
 
   describe("deposit_movement (§3.3/§3.4)", () => {
-    it("happy path — voiding a refunded movement recomputes deposit.status back to held", async () => {
+    type SeedMovement = { movementType: string; amountMinor: bigint };
+
+    /** One driver deposit with these movements, optionally forced to a stored status, and an owner token. */
+    async function seedDriverDeposit(movements: SeedMovement[], status?: "released" | "applied") {
       const ctx = new TestContext(db);
       const businessId = await ctx.createBusiness();
       const periodId = await ctx.createOpenPeriod(businessId);
       const driverId = await ctx.createDriver(businessId);
       const depositId = await ctx.createDeposit(businessId, { partyType: "driver", driverId });
-      await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "taken",
-        amountMinor: 25_000n,
-      });
-      const refundId = await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "refunded",
-        amountMinor: 25_000n,
-      });
-      await db.update(deposit).set({ status: "released" }).where(eq(deposit.id, depositId));
+      const movementIds: string[] = [];
+      for (const movement of movements) {
+        movementIds.push(
+          await ctx.createDepositMovement(businessId, periodId, depositId, movement),
+        );
+      }
+      if (status !== undefined) {
+        await db.update(deposit).set({ status }).where(eq(deposit.id, depositId));
+      }
       const owner = await mintUser(db, ctx, businessId, "owner");
       const token = await signAccessToken(owner.asgardeoSub);
+      return { ctx, depositId, movementIds, token };
+    }
 
-      const res = await post(`/api/deposit/${depositId}/movement/${refundId}/void`, token, {
-        reason: "refund recorded against the wrong deposit",
-      });
-      expect(res.status).toBe(200);
-      const body: { deposit: { status: string; heldMinor: string } } = await res.json();
-      expect(body.deposit).toMatchObject({ status: "held", heldMinor: "25000" });
-
-      await ctx.cleanup();
-    });
+    const taken = (amountMinor: bigint) => ({ movementType: "taken", amountMinor });
 
     /**
+     * Each row voids one movement and pins the status the recompute lands on.
      * GAP-232: a partial retain is no longer the deposit's final status — the
-     * remainder stays held and a later refund settles it. Voiding that refund
-     * must bring the remainder back as held money, not fall back to the
-     * older, partial `retained` movement and mark the whole deposit retained
-     * (which would drop the 20,000 out of every liability report again).
+     * remainder stays held and a later refund settles it, so voiding that
+     * refund must bring the remainder back as held money, not fall back to the
+     * older, partial `retained` movement (which would drop the 20,000 out of
+     * every liability report again). Voiding the draw that emptied a deposit
+     * reopens it; a void landing exactly on zero finishes it by its newest draw.
      */
-    it("GAP-232 — voiding the refund that followed a partial retain recomputes to held, not retained", async () => {
-      const ctx = new TestContext(db);
-      const businessId = await ctx.createBusiness();
-      const periodId = await ctx.createOpenPeriod(businessId);
-      const driverId = await ctx.createDriver(businessId);
-      const depositId = await ctx.createDeposit(businessId, { partyType: "driver", driverId });
-      await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "taken",
-        amountMinor: 25_000n,
-      });
-      await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "retained",
-        amountMinor: 5_000n,
-      });
-      const refundId = await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "refunded",
-        amountMinor: 20_000n,
-      });
-      await db.update(deposit).set({ status: "released" }).where(eq(deposit.id, depositId));
-      const owner = await mintUser(db, ctx, businessId, "owner");
-      const token = await signAccessToken(owner.asgardeoSub);
+    it.each([
+      {
+        name: "happy path — voiding a refunded movement recomputes deposit.status back to held",
+        movements: [taken(25_000n), { movementType: "refunded", amountMinor: 25_000n }],
+        stored: "released" as const,
+        voidIndex: 1,
+        expected: { status: "held", heldMinor: "25000" },
+      },
+      {
+        name: "GAP-232 — voiding the refund that followed a partial retain recomputes to held, not retained",
+        movements: [
+          taken(25_000n),
+          { movementType: "retained", amountMinor: 5_000n },
+          { movementType: "refunded", amountMinor: 20_000n },
+        ],
+        stored: "released" as const,
+        voidIndex: 2,
+        expected: { status: "held", heldMinor: "20000" },
+      },
+      {
+        name: "GAP-232 — voiding the apply that emptied a deposit reopens it as held",
+        movements: [taken(25_000n), { movementType: "applied", amountMinor: 25_000n }],
+        stored: "applied" as const,
+        voidIndex: 1,
+        expected: { status: "held", heldMinor: "25000" },
+      },
+      {
+        name: "GAP-232 — a void that lands the balance exactly on zero finishes the deposit by its newest draw",
+        movements: [
+          taken(20_000n),
+          { movementType: "topped_up", amountMinor: 5_000n },
+          { movementType: "refunded", amountMinor: 20_000n },
+        ],
+        stored: undefined,
+        voidIndex: 1,
+        expected: { status: "released", heldMinor: "0" },
+      },
+    ])("$name", async ({ movements, stored, voidIndex, expected }) => {
+      const { ctx, depositId, movementIds, token } = await seedDriverDeposit(movements, stored);
 
-      const res = await post(`/api/deposit/${depositId}/movement/${refundId}/void`, token, {
-        reason: "refund recorded against the wrong deposit",
-      });
+      const res = await post(
+        `/api/deposit/${depositId}/movement/${movementIds[voidIndex] ?? ""}/void`,
+        token,
+        { reason: "recorded by mistake" },
+      );
       expect(res.status).toBe(200);
       const body: { deposit: { status: string; heldMinor: string } } = await res.json();
-      expect(body.deposit).toMatchObject({ status: "held", heldMinor: "20000" });
-
-      await ctx.cleanup();
-    });
-
-    it("GAP-232 — voiding the apply that emptied a deposit reopens it as held", async () => {
-      const ctx = new TestContext(db);
-      const businessId = await ctx.createBusiness();
-      const periodId = await ctx.createOpenPeriod(businessId);
-      const driverId = await ctx.createDriver(businessId);
-      const depositId = await ctx.createDeposit(businessId, { partyType: "driver", driverId });
-      await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "taken",
-        amountMinor: 25_000n,
-      });
-      const applyId = await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "applied",
-        amountMinor: 25_000n,
-      });
-      await db.update(deposit).set({ status: "applied" }).where(eq(deposit.id, depositId));
-      const owner = await mintUser(db, ctx, businessId, "owner");
-      const token = await signAccessToken(owner.asgardeoSub);
-
-      const res = await post(`/api/deposit/${depositId}/movement/${applyId}/void`, token, {
-        reason: "applied to the wrong arrears",
-      });
-      expect(res.status).toBe(200);
-      const body: { deposit: { status: string; heldMinor: string } } = await res.json();
-      expect(body.deposit).toMatchObject({ status: "held", heldMinor: "25000" });
-
-      await ctx.cleanup();
-    });
-
-    it("GAP-232 — a void that lands the balance exactly on zero finishes the deposit by its newest draw", async () => {
-      const ctx = new TestContext(db);
-      const businessId = await ctx.createBusiness();
-      const periodId = await ctx.createOpenPeriod(businessId);
-      const driverId = await ctx.createDriver(businessId);
-      const depositId = await ctx.createDeposit(businessId, { partyType: "driver", driverId });
-      await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "taken",
-        amountMinor: 20_000n,
-      });
-      const topUpId = await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "topped_up",
-        amountMinor: 5_000n,
-      });
-      await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "refunded",
-        amountMinor: 20_000n,
-      });
-      const owner = await mintUser(db, ctx, businessId, "owner");
-      const token = await signAccessToken(owner.asgardeoSub);
-
-      const res = await post(`/api/deposit/${depositId}/movement/${topUpId}/void`, token, {
-        reason: "the top-up never happened",
-      });
-      expect(res.status).toBe(200);
-      const body: { deposit: { status: string; heldMinor: string } } = await res.json();
-      expect(body.deposit).toMatchObject({ status: "released", heldMinor: "0" });
+      expect(body.deposit).toMatchObject(expected);
 
       await ctx.cleanup();
     });
 
     /** GAP-234/INV-36 "cascade or refuse": money already drawn out depends on the top-up — voiding it would leave a deposit holding less than nothing. */
     it("409 — voiding a top-up that later draws depend on is refused, naming them (GAP-234)", async () => {
-      const ctx = new TestContext(db);
-      const businessId = await ctx.createBusiness();
-      const periodId = await ctx.createOpenPeriod(businessId);
-      const driverId = await ctx.createDriver(businessId);
-      const depositId = await ctx.createDeposit(businessId, { partyType: "driver", driverId });
-      await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "taken",
-        amountMinor: 20_000n,
-      });
-      const topUpId = await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "topped_up",
-        amountMinor: 5_000n,
-      });
-      const refundId = await ctx.createDepositMovement(businessId, periodId, depositId, {
-        movementType: "refunded",
-        amountMinor: 25_000n,
-      });
-      await db.update(deposit).set({ status: "released" }).where(eq(deposit.id, depositId));
-      const owner = await mintUser(db, ctx, businessId, "owner");
-      const token = await signAccessToken(owner.asgardeoSub);
+      const { ctx, depositId, movementIds, token } = await seedDriverDeposit(
+        [
+          taken(20_000n),
+          { movementType: "topped_up", amountMinor: 5_000n },
+          { movementType: "refunded", amountMinor: 25_000n },
+        ],
+        "released",
+      );
+      const [, topUpId, refundId] = movementIds;
 
-      const res = await post(`/api/deposit/${depositId}/movement/${topUpId}/void`, token, {
+      const res = await post(`/api/deposit/${depositId}/movement/${topUpId ?? ""}/void`, token, {
         reason: "the top-up never happened",
       });
       expect(res.status).toBe(409);

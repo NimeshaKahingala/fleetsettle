@@ -1,4 +1,4 @@
-import { newId, type BusinessDate, type Minor } from "@fleetsettle/shared";
+import { format, newId, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { Tx, Writer } from "../db/client.js";
 import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
 import { findFirstPeriodStatus, resolvePeriodLinkage } from "../queries/accounting-period.js";
@@ -327,39 +327,61 @@ async function reverseOpeningBalancePostings(
         await markPaymentReversed(tx, posting.targetId);
         break;
       case "deposit_movement": {
-        const amount = await findDepositMovementAmount(tx, posting.targetId);
-        if (amount === undefined || posting.depositId === null) break;
+        const original = await findDepositMovementAmount(tx, posting.targetId);
+        if (original === undefined || posting.depositId === null) break;
         // GAP-178/B10: unlike the two paths above, this one writes a movement
         // against a deposit that already existed before this transaction — so
         // it takes the parent lock, in the same order every other writer
         // does. The correction reverses an opening balance while a draw
         // against the same deposit may be in flight.
-        await findDepositForBusiness(tx, businessId, posting.depositId, true);
+        const locked = await findDepositForBusiness(tx, businessId, posting.depositId, true);
+        if (original.voided) {
+          // GAP-232 third review: the posting's own `taken` was already voided
+          // (the driver screen offers Void on it), so there is nothing left
+          // to reverse — no refund is written. Refusing here instead (the
+          // b721761 behaviour) locked every opening figure behind a refusal
+          // that named nothing to void, since a correction reverses the whole
+          // batch. If that left the deposit open at Rs 0 it is released:
+          // nothing is in it, it holds no liability either way, and leaving
+          // it `held` would collide with the replacement deposit this same
+          // correction materialises (`deposit_one_held_per_driver`) — the
+          // same end the ordinary reversal below gives an emptied opening
+          // deposit. A deposit already finished by a later draw keeps that
+          // status; one still holding money (a top-up since) stays held.
+          const remaining = await sumDepositMovements(tx, posting.depositId);
+          if (remaining <= 0n && (locked?.status === "held" || locked?.status === "hold_window")) {
+            await updateDepositStatus(tx, posting.depositId, "released");
+          }
+          break;
+        }
+        const amount = original.amountMinor;
         // Second-round review of GAP-232 (5): the refund below takes back the
         // original posting's amount. If part of that money has already been
         // applied, refunded, retained or reduced, refunding it again would
         // leave the deposit below zero and overwrite its real final status
         // with `released` — the one way left around GAP-234's rule. Refused,
-        // naming the draws (INV-36): void those first if they were the
-        // mistake. Opening balances stay correctable until the first period
-        // closes, which is long enough for this to happen.
+        // naming the draws (INV-36) in the words as well as the details: void
+        // those first if they were the mistake. Opening balances stay
+        // correctable until the first period closes, which is long enough for
+        // this to happen. With the posting's own movement live, a shortfall
+        // here can only come from live draws, so the list is never empty.
         const heldNow = await sumDepositMovements(tx, posting.depositId);
         if (heldNow - amount < 0n) {
           const history = await listDepositMovementsForDeposit(tx, businessId, posting.depositId);
+          const draws = history.filter(
+            (m) =>
+              m.voidedAt === null && m.movementType !== "taken" && m.movementType !== "topped_up",
+          );
+          const named = draws
+            .map((m) => `${m.movementType} Rs ${format(m.amountMinor as Minor)}`)
+            .join(", ");
           throw new VoidBlockedError(
-            "Money has already been drawn out of this opening-balance deposit — void those movements first, then correct the opening balance",
-            history
-              .filter(
-                (m) =>
-                  m.voidedAt === null &&
-                  m.movementType !== "taken" &&
-                  m.movementType !== "topped_up",
-              )
-              .map((m) => ({
-                kind: "deposit_movement",
-                id: m.id,
-                amountMinor: m.amountMinor.toString(),
-              })),
+            `Money has already been drawn out of this opening-balance deposit (${named}) — void ${draws.length === 1 ? "that movement" : "those movements"} first, then correct the opening balance`,
+            draws.map((m) => ({
+              kind: "deposit_movement",
+              id: m.id,
+              amountMinor: m.amountMinor.toString(),
+            })),
           );
         }
         depositLinkage ??= await resolvePeriodLinkage(tx, businessId, priorGoLiveDate);

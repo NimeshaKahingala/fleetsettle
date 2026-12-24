@@ -56,6 +56,21 @@ const finalPeriod: ClosedLeaseFinalPeriodResponse = {
 };
 
 /** Every scoped read this screen fetches defaults to the lease/customer pair, the same `baseGet` convention `LeaseHubScreen.test.tsx` already established. */
+/** The screen for lease `l1` with no-op callbacks — extracted 23 Dec 2026 for SonarCloud's duplication gate. */
+function renderCloseLease(get: ReturnType<typeof vi.fn>, post: ReturnType<typeof vi.fn>) {
+  renderWithProviders(
+    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
+    { get, post },
+  );
+}
+
+/** A fresh closure from step 1 to the deposit step: stop the clock, then Next past the summary and the condition. */
+async function stopTheClockAndOpenTheDeposit(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+  await user.click(await screen.findByRole("button", { name: "Next" }));
+  await user.click(screen.getByRole("button", { name: "Next" }));
+}
+
 function baseGet(overrides: Record<string, unknown> = {}) {
   const get = vi.fn();
   get.mockImplementation((path: string) => {
@@ -144,10 +159,7 @@ test("GAP-101: a failed deposit read offers Try again, never a silent 'no deposi
     if (path === "/api/lease/l1/close") return Promise.resolve({ finalPeriod });
     return Promise.reject(new Error(`unexpected POST ${path}`));
   });
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
   await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
   await user.click(await screen.findByRole("button", { name: "Next" }));
@@ -184,10 +196,7 @@ test("the closure summary lists unpaid dues and any open incident", async () => 
     } satisfies LeaseClosureSummaryResponse,
   });
   const post = vi.fn().mockResolvedValue({ finalPeriod });
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
   await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
 
@@ -217,10 +226,7 @@ test("GAP-140: an unpaid due's row shows what's still outstanding, not the origi
     } satisfies LeaseClosureSummaryResponse,
   });
   const post = vi.fn().mockResolvedValue({ finalPeriod });
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
   await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
 
@@ -244,10 +250,7 @@ test("GAP-101: a failed closure-summary read shows a failure notice, never an et
     return Promise.reject(new Error(`unexpected GET ${path}`));
   });
   const post = vi.fn().mockResolvedValue({ finalPeriod });
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
   await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
 
@@ -260,10 +263,7 @@ test("an agreed figure keeps Stop the clock disabled until an amount is entered"
   const user = userEvent.setup();
   const get = baseGet();
   const post = vi.fn().mockResolvedValue({ finalPeriod });
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
   await user.click(await screen.findByRole("button", { name: "An agreed figure" }));
   expect(screen.getByRole("button", { name: "Stop the clock" })).toBeDisabled();
@@ -289,10 +289,7 @@ test("reading the closing odometer now requires both a reading and a source befo
   const user = userEvent.setup();
   const get = baseGet();
   const post = vi.fn().mockResolvedValue({ finalPeriod });
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
   await user.click(await screen.findByText("Read the closing odometer now"));
   expect(screen.getByRole("button", { name: "Stop the clock" })).toBeDisabled();
@@ -319,10 +316,7 @@ test("surfaces the server's error message on a failed close, and stays on step 0
   const user = userEvent.setup();
   const get = baseGet();
   const post = vi.fn().mockRejectedValue(new Error("PERIOD_CLOSED"));
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
   await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
 
@@ -350,14 +344,9 @@ test("a held deposit: retain requires an amount, then retaining everything held 
       });
     return Promise.reject(new Error(`unexpected POST ${path}`));
   });
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
-  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
-  await user.click(await screen.findByRole("button", { name: "Next" }));
-  await user.click(screen.getByRole("button", { name: "Next" }));
+  await stopTheClockAndOpenTheDeposit(user);
 
   expect(await screen.findByText("Step 4 of 5 · Deposit")).toBeInTheDocument();
   expect(screen.getByText("Currently held")).toBeInTheDocument();
@@ -424,14 +413,9 @@ test("GAP-232 — retaining part keeps the deposit step open on what is left, an
     }
     return Promise.reject(new Error(`unexpected POST ${path}`));
   });
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
-  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
-  await user.click(await screen.findByRole("button", { name: "Next" }));
-  await user.click(screen.getByRole("button", { name: "Next" }));
+  await stopTheClockAndOpenTheDeposit(user);
   expect(await screen.findByText("Rs 30,000")).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Retain" }));
@@ -503,10 +487,7 @@ test("GAP-233 — a lease already closing resumes at the closure summary, and it
       });
     return Promise.reject(new Error(`unexpected POST ${path}`));
   });
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
   expect(await screen.findByText("Step 2 of 5 · Closure summary")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Stop the clock" })).not.toBeInTheDocument();
@@ -540,10 +521,7 @@ test("GAP-233 — resumed with the deposit already on hold, the deposit step say
     "/api/lease/l1/deposit": deposit,
   });
   const post = vi.fn().mockRejectedValue(new Error("unexpected POST"));
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
   await user.click(await screen.findByRole("button", { name: "Next" }));
   await user.click(screen.getByRole("button", { name: "Next" }));
@@ -620,14 +598,9 @@ test("the deposit step opens with no action chosen and Settle deposit disabled",
         ? Promise.resolve({ finalPeriod })
         : Promise.reject(new Error(`unexpected POST ${path}`)),
     );
-  renderWithProviders(
-    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
-    { get, post },
-  );
+  renderCloseLease(get, post);
 
-  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
-  await user.click(await screen.findByRole("button", { name: "Next" }));
-  await user.click(screen.getByRole("button", { name: "Next" }));
+  await stopTheClockAndOpenTheDeposit(user);
   expect(await screen.findByText("Rs 30,000")).toBeInTheDocument();
 
   for (const name of ["Refund", "Retain", "Hold"]) {
