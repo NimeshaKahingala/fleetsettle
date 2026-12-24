@@ -8,6 +8,13 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import {
+  chooseAction,
+  editOneField,
+  expectActionsAbsent,
+  linkedDriverMe,
+  withHistory,
+} from "../../test/entityActions.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { CustomerDetailScreen } from "./CustomerDetailScreen.js";
 
@@ -570,21 +577,15 @@ test("GAP-147: View recoveries opens the recoveries sheet for the right write-of
 test("GAP-239: a manager edits an organisation's details from Customer actions", async () => {
   const user = userEvent.setup();
   const patch = vi.fn().mockResolvedValue({ ...customer, registrationNo: "PV-124" });
-  renderWithProviders(
-    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
-    { get: baseGet(), patch },
-    undefined,
-    manager,
-  );
+  renderCustomer({ get: baseGet(), patch }, manager);
 
   expect(await screen.findByText("Active")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Customer actions" }));
-  await user.click(await screen.findByRole("button", { name: "Edit details" }));
-  const registration = await screen.findByLabelText("Registration number");
-  expect(registration).toHaveValue("PV-123");
-  await user.clear(registration);
-  await user.type(registration, "PV-124");
-  await user.click(screen.getByRole("button", { name: "Save customer details" }));
+  await editOneField(user, "Customer actions", {
+    label: "Registration number",
+    from: "PV-123",
+    to: "PV-124",
+    save: "Save customer details",
+  });
 
   await vi.waitFor(() =>
     expect(patch).toHaveBeenCalledWith("/api/customer/c1", { registrationNo: "PV-124" }),
@@ -593,58 +594,40 @@ test("GAP-239: a manager edits an organisation's details from Customer actions",
 
 test("GAP-239: Edit details and Change history are not offered to a role without the capability", async () => {
   const user = userEvent.setup();
-  // A real role lacking manageEntities and dailyOperations (the linked
-  // driver — the only one there is), not "no session" as a proxy.
-  renderWithProviders(
-    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
-    { get: baseGet() },
-    undefined,
-    { userId: "u9", businessId: "b1", role: "driver", driverId: "d9" },
-  );
+  renderCustomer({ get: baseGet() }, linkedDriverMe);
 
   expect(await screen.findByText("Active")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Customer actions" }));
-  expect(await screen.findByRole("button", { name: "Archive customer" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Edit details" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Change history" })).toBeNull();
+  await expectActionsAbsent(user, "Customer actions", "Archive customer", [
+    "Edit details",
+    "Change history",
+  ]);
 });
-
-/** `baseGet` plus the two reads the history sheet makes. */
-function withHistory(get: ReturnType<typeof vi.fn>, auditPath: string, entries: unknown[]) {
-  const base = get.getMockImplementation() as (path: string) => Promise<unknown>;
-  get.mockImplementation((path: string) =>
-    path === auditPath
-      ? Promise.resolve({ entries })
-      : path === "/api/business-member"
-        ? Promise.resolve([{ id: "m1", userId: "u1", displayName: "Nimal", role: "owner" }])
-        : base(path),
-  );
-  return get;
-}
 
 test("GAP-239: Change history, via Customer actions, shows who changed what from what to what", async () => {
   const user = userEvent.setup();
-  const get = withHistory(baseGet(), "/api/audit-log/customer/c1", [
-    {
-      id: "9",
-      action: "update",
-      changedBy: "u1",
-      changedAt: "2026-12-23 09:30:00+00",
-      before: { registration_no: "PV-123" },
-      after: { registration_no: "PV-124" },
-    },
-  ]);
-  renderWithProviders(
-    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
-    { get },
-    undefined,
-    manager,
+  const get = withHistory(
+    baseGet(),
+    "/api/audit-log/customer/c1",
+    { registration_no: "PV-123" },
+    { registration_no: "PV-124" },
   );
+  renderCustomer({ get }, manager);
 
   expect(await screen.findByText("Active")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Customer actions" }));
-  await user.click(await screen.findByRole("button", { name: "Change history" }));
+  await chooseAction(user, "Customer actions", "Change history");
   expect(
     await screen.findByText("Registration number changed from “PV-123” to “PV-124”"),
   ).toBeInTheDocument();
 });
+
+function renderCustomer(
+  api: Parameters<typeof renderWithProviders>[1],
+  me: Parameters<typeof renderWithProviders>[3],
+) {
+  return renderWithProviders(
+    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
+    api,
+    undefined,
+    me,
+  );
+}

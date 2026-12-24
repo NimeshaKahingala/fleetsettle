@@ -8,12 +8,18 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import {
+  chooseAction,
+  editOneField,
+  expectActionsAbsent,
+  linkedDriverMe,
+  withHistory,
+} from "../../test/entityActions.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { DriverDetailScreen } from "./DriverDetailScreen.js";
 
 const owner = { userId: "u1", businessId: "b1", role: "owner" as const };
 const manager = { userId: "u1", businessId: "b1", role: "manager" as const };
-const linkedDriver = { userId: "u9", businessId: "b1", role: "driver" as const, driverId: "d9" };
 
 const emptyHistory: DriverViewResponse = {
   owedToUsMinor: "0",
@@ -1271,20 +1277,14 @@ test("GAP-173/F-8.1: a late-posted deposit movement is flagged with the month it
 test("GAP-239: a manager edits the driver's details from Driver actions", async () => {
   const user = userEvent.setup();
   const patch = vi.fn().mockResolvedValue({ id: "d1", name: "Sunil Perera Jr" });
-  renderWithProviders(
-    <DriverDetailScreen driverId="d1" onBack={vi.fn()} />,
-    { get: baseGet(), patch },
-    undefined,
-    manager,
-  );
+  renderDriver({ get: baseGet(), patch }, manager);
 
-  await user.click(await screen.findByRole("button", { name: "Driver actions" }));
-  await user.click(await screen.findByRole("button", { name: "Edit details" }));
-  const name = await screen.findByLabelText("Name");
-  expect(name).toHaveValue("Sunil Perera");
-  await user.clear(name);
-  await user.type(name, "Sunil Perera Jr");
-  await user.click(screen.getByRole("button", { name: "Save driver details" }));
+  await editOneField(user, "Driver actions", {
+    label: "Name",
+    from: "Sunil Perera",
+    to: "Sunil Perera Jr",
+    save: "Save driver details",
+  });
 
   await vi.waitFor(() =>
     expect(patch).toHaveBeenCalledWith("/api/driver/d1", { name: "Sunil Perera Jr" }),
@@ -1308,68 +1308,43 @@ test("GAP-239: Edit details is absent for an archived driver, and for a role wit
         } satisfies DriverResponse)
       : base(path),
   );
-  const { unmount } = renderWithProviders(
-    <DriverDetailScreen driverId="d1" onBack={vi.fn()} />,
-    { get },
-    undefined,
-    owner,
-  );
-  await user.click(await screen.findByRole("button", { name: "Driver actions" }));
-  expect(await screen.findByRole("button", { name: "Unarchive driver" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Edit details" })).toBeNull();
+  const { unmount } = renderDriver({ get }, owner);
+  await expectActionsAbsent(user, "Driver actions", "Unarchive driver", ["Edit details"]);
   unmount();
 
-  // A real role without manageEntities (the linked driver — the only one
-  // there is), not "no session" as a proxy: hidden, never disabled.
-  renderWithProviders(
-    <DriverDetailScreen driverId="d1" onBack={vi.fn()} />,
-    { get: baseGet() },
-    undefined,
-    linkedDriver,
-  );
-  await user.click(await screen.findByRole("button", { name: "Driver actions" }));
-  expect(await screen.findByRole("button", { name: "Archive driver" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Edit details" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Change history" })).toBeNull();
+  renderDriver({ get: baseGet() }, linkedDriverMe);
+  await expectActionsAbsent(user, "Driver actions", "Archive driver", [
+    "Edit details",
+    "Change history",
+  ]);
 });
-
-/** `baseGet` plus the two reads the history sheet makes. */
-function withHistory(get: ReturnType<typeof vi.fn>, auditPath: string, entries: unknown[]) {
-  const base = get.getMockImplementation() as (path: string) => Promise<unknown>;
-  get.mockImplementation((path: string) =>
-    path === auditPath
-      ? Promise.resolve({ entries })
-      : path === "/api/business-member"
-        ? Promise.resolve([{ id: "m1", userId: "u1", displayName: "Nimal", role: "owner" }])
-        : base(path),
-  );
-  return get;
-}
 
 /** GAP-239/F-1.12: the trail is readable from the record itself — the reading partner's view of an edit. */
 test("GAP-239: Change history, via Driver actions, shows who changed what from what to what", async () => {
   const user = userEvent.setup();
-  const get = withHistory(baseGet(), "/api/audit-log/driver/d1", [
-    {
-      id: "9",
-      action: "update",
-      changedBy: "u1",
-      changedAt: "2026-12-23 09:30:00+00",
-      before: { name: "Sunil Pereara" },
-      after: { name: "Sunil Perera" },
-    },
-  ]);
-  renderWithProviders(
-    <DriverDetailScreen driverId="d1" onBack={vi.fn()} />,
-    { get },
-    undefined,
-    owner,
+  const get = withHistory(
+    baseGet(),
+    "/api/audit-log/driver/d1",
+    { name: "Sunil Pereara" },
+    { name: "Sunil Perera" },
   );
+  renderDriver({ get }, owner);
 
-  await user.click(await screen.findByRole("button", { name: "Driver actions" }));
-  await user.click(await screen.findByRole("button", { name: "Change history" }));
+  await chooseAction(user, "Driver actions", "Change history");
   expect(
     await screen.findByText("Name changed from “Sunil Pereara” to “Sunil Perera”"),
   ).toBeInTheDocument();
   expect(await screen.findByText(/^Nimal · /)).toBeInTheDocument();
 });
+
+function renderDriver(
+  api: Parameters<typeof renderWithProviders>[1],
+  me: Parameters<typeof renderWithProviders>[3],
+) {
+  return renderWithProviders(
+    <DriverDetailScreen driverId="d1" onBack={vi.fn()} />,
+    api,
+    undefined,
+    me,
+  );
+}
