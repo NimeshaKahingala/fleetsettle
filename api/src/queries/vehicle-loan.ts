@@ -229,6 +229,31 @@ export async function findLiveLoanPaymentByExpenseId(
 }
 
 /**
+ * GAP-238 review #9: the `partner_payout` counterpart of
+ * `findLiveLoanPaymentByExpenseId` — a loan in an owner's name writes its
+ * payment as a `loan_on_behalf` payout, and only `voidLoanPayment` can undo
+ * the pair together.
+ */
+export async function findLiveLoanPaymentByPartnerPayoutId(
+  db: ReadDb,
+  businessId: string,
+  partnerPayoutId: string,
+): Promise<{ id: string; loanId: string } | undefined> {
+  const rows = await db
+    .select({ id: loanPayment.id, loanId: loanPayment.loanId })
+    .from(loanPayment)
+    .where(
+      and(
+        eq(loanPayment.partnerPayoutId, partnerPayoutId),
+        eq(loanPayment.businessId, businessId),
+        isNull(loanPayment.voidedAt),
+      ),
+    )
+    .limit(1);
+  return rows[0];
+}
+
+/**
  * F-12.2/F-12.4: every live payment against this loan, oldest first —
  * "remaining to pay" and "behind by" are both derived from this sum, never
  * stored (DM §4.4).

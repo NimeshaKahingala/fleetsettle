@@ -1217,6 +1217,79 @@ test("GAP-158: Book trip is present for arrangement A too — occupancy on the r
   expect(onBookTrip).toHaveBeenCalledOnce();
 });
 
+function renderOverviewAs(role: "owner" | "manager" | "driver", get = baseGet()) {
+  renderWithProviders(
+    <VehicleOverviewScreen
+      vehicleId="v1"
+      onBack={() => {}}
+      onViewCalendar={() => {}}
+      onSelectLease={() => {}}
+      onSelectIncident={() => {}}
+      onStartDailyLease={() => undefined}
+      onBookTrip={() => undefined}
+    />,
+    { get },
+    undefined,
+    { userId: "u1", businessId: "b1", role },
+  );
+  return get;
+}
+
+/** GAP-238/F-12.1: `manageVehicleLoans` — owners only, matching the Worker's own gate. */
+test("GAP-238: an owner gets Record a vehicle loan in the actions menu, and it opens the sheet", async () => {
+  const user = userEvent.setup();
+  renderOverviewAs("owner");
+
+  await user.click(await screen.findByRole("button", { name: "Vehicle actions" }));
+  await user.click(await screen.findByRole("button", { name: "Record a vehicle loan" }));
+
+  expect(await screen.findByRole("dialog", { name: "Record a vehicle loan" })).toBeInTheDocument();
+});
+
+test("GAP-238: a manager has no Record a vehicle loan action — absent, not disabled (M-22)", async () => {
+  const user = userEvent.setup();
+  renderOverviewAs("manager");
+
+  await user.click(await screen.findByRole("button", { name: "Vehicle actions" }));
+  expect(await screen.findByRole("button", { name: "Record expense" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Record a vehicle loan" })).not.toBeInTheDocument();
+});
+
+test("GAP-238/W-70: a manager sees the vehicle's loan section (viewReports)", async () => {
+  const get = baseGet({
+    "/api/vehicle/v1/loan": [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        vehicleId: "v1",
+        lender: "People's Leasing",
+        liabilityOwnerUserId: null,
+        principalMinor: "100000000",
+        totalRepayableMinor: "124000000",
+        termMonths: 24,
+        monthlyPaymentMinor: null,
+        paymentDay: null,
+        amortisationMethod: "flat",
+        downPaymentMinor: null,
+        downPaymentByUserId: null,
+        startedOn: "2026-03-01",
+        closedOn: null,
+        remainingToPayMinor: "99000000",
+        behindByMinor: null,
+      },
+    ],
+  });
+  renderOverviewAs("manager", get);
+
+  expect(await screen.findByText("Loan · 1")).toBeInTheDocument();
+});
+
+test("GAP-238/W-49: a role without viewReports never reads the loan at all", async () => {
+  const get = renderOverviewAs("driver");
+
+  expect(await screen.findByText("Bus")).toBeInTheDocument();
+  expect(get).not.toHaveBeenCalledWith("/api/vehicle/v1/loan");
+});
+
 const manager = { userId: "u1", businessId: "b1", role: "manager" as const };
 
 function renderOverview(

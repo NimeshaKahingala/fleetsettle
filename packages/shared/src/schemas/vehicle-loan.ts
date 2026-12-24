@@ -7,6 +7,13 @@ import {
 } from "./common.js";
 
 /**
+ * GAP-238 review: a ceiling on the term, so an absurd value is a validation
+ * refusal rather than an `integer` overflow surfacing as a 500. Fifty years
+ * is far past any lease a leasing company here writes; the client shares it.
+ */
+export const LOAN_TERM_MONTHS_MAX = 600;
+
+/**
  * F-12.1/UC-106, W-68/W-70. **Saves on `lender` + `principalMinor` +
  * `totalRepayableMinor` + `termMonths` alone (U-2)** — everything else is
  * level 2 and must never be required, an automated test rather than an
@@ -26,7 +33,7 @@ export const createVehicleLoanRequestSchema = z
     principalMinor: positiveMoneyWireSchema,
     totalRepayableMinor: positiveMoneyWireSchema,
     // eslint-disable-next-line no-restricted-syntax -- a term in months, not money
-    termMonths: z.number().int().positive(),
+    termMonths: z.number().int().positive().max(LOAN_TERM_MONTHS_MAX),
     monthlyPaymentMinor: positiveMoneyWireSchema.optional(),
     // eslint-disable-next-line no-restricted-syntax -- a day-of-month, not money
     paymentDay: z.number().int().min(1).max(31).optional(),
@@ -119,6 +126,18 @@ export const settleVehicleLoanRequestSchema = z.object({
   }),
   settledOn: businessDateSchema,
   note: z.string().trim().max(500).optional(),
+  /**
+   * GAP-238 review 3/B: what the person saw left to pay when they decided to
+   * settle — "0" for closing a loan shown as paid in full. When present and
+   * no longer true (another device recorded or voided a payment meanwhile),
+   * the settlement is refused with `LOAN_REMAINING_CHANGED` rather than
+   * closing a loan on a premise that has stopped being true: a Rs 0 close of
+   * a loan that still owes would waive all of it. Optional so an API caller
+   * without a figure in hand is not forced to invent one.
+   */
+  expectedRemainingMinor: moneyWireSchema
+    .refine((v) => v >= 0n, { message: "expectedRemainingMinor cannot be negative" })
+    .optional(),
 });
 export type SettleVehicleLoanRequest = z.infer<typeof settleVehicleLoanRequestSchema>;
 

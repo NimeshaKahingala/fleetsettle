@@ -96,6 +96,9 @@ export const ERROR_CODES = [
   "LOAN_CLOSED",
   "LOAN_PAYMENT_EXCEEDS_REMAINING",
   "LOAN_PAYMENT_ALREADY_VOIDED",
+  // GAP-238 review 3/B: a settlement whose stated premise (what was left to
+  // pay when the person decided) no longer holds.
+  "LOAN_REMAINING_CHANGED",
   // N5 (evaluation, GAP-190): archiving a vehicle refuses while an open loan
   // still finances it.
   "VEHICLE_HAS_OPEN_LOAN",
@@ -142,6 +145,16 @@ export interface VehicleDoubleBookedConflict {
   holderLabel: string;
   /** Trip only. */
   destination: string | null;
+}
+
+/**
+ * GAP-238 review #8: `LOAN_PAYMENT_EXCEEDS_REMAINING`'s own figure, as data —
+ * a refusal that only quoted it in prose left the client to quote its own,
+ * possibly stale, copy of remaining-to-pay instead.
+ */
+export interface LoanPaymentExceedsRemainingDetails {
+  /** Also `LOAN_REMAINING_CHANGED`'s own details: what is left to pay now, as the server reads it inside the locked write. */
+  remainingToPayMinor: string;
 }
 
 export interface VehicleDoubleBookedDetails {

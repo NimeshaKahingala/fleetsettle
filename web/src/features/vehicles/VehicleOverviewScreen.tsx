@@ -19,6 +19,7 @@ import {
   ChevronRight,
   FileText,
   History,
+  Landmark,
   MoreVertical,
   Pencil,
   PiggyBank,
@@ -31,6 +32,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { AlertStrip } from "../../components/AlertStrip.js";
+import { Can } from "../../components/Can.js";
 import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Timeline, type TimelineEntry } from "../../components/Timeline.js";
@@ -63,9 +65,11 @@ import { EntityHistorySheet } from "../history/EntityHistorySheet.js";
 import { EditVehicleSheet } from "./EditVehicleSheet.js";
 import { EndDailyLeaseSheet } from "./EndDailyLeaseSheet.js";
 import { MarkVehicleUnavailableSheet } from "./MarkVehicleUnavailableSheet.js";
+import { RecordVehicleLoanSheet } from "./RecordVehicleLoanSheet.js";
 import { RenewVehicleDocumentSheet } from "./RenewVehicleDocumentSheet.js";
 import { SetServiceIntervalSheet } from "./SetServiceIntervalSheet.js";
 import { SkipDailyLeaseDaySheet } from "./SkipDailyLeaseDaySheet.js";
+import { VehicleLoanSection } from "./VehicleLoanSection.js";
 import { VoidLeaseDayExceptionSheet } from "./VoidLeaseDayExceptionSheet.js";
 
 export interface VehicleOverviewScreenProps {
@@ -171,16 +175,20 @@ export function VehicleOverviewScreen({
   const [serviceIntervalOpen, setServiceIntervalOpen] = useState(false);
   const [markUnavailableOpen, setMarkUnavailableOpen] = useState(false);
   const [archiveVehicleOpen, setArchiveVehicleOpen] = useState(false);
+  const [recordLoanOpen, setRecordLoanOpen] = useState(false);
   const [editVehicleOpen, setEditVehicleOpen] = useState(false);
-  // GAP-239: the same `manageEntities` gate `PATCH /api/vehicle/{id}` checks —
-  // `<Can>`'s own rule (absent, never disabled) for an action-sheet entry.
+  const [historyOpen, setHistoryOpen] = useState(false);
   const session = queryClient.getQueryData<SessionResponse>(["session"]);
   const selectedRole = session !== undefined ? resolveSelectedMembership(session)?.role : undefined;
+  // GAP-238/F-12.1: recording a loan is `manageVehicleLoans` (owners only),
+  // the Worker's own gate — absent for a manager, never disabled (M-22).
+  const canRecordLoan = selectedRole !== undefined && can(selectedRole, "manageVehicleLoans");
+  // GAP-239: the same `manageEntities` gate `PATCH /api/vehicle/{id}` checks —
+  // `<Can>`'s own rule (absent, never disabled) for an action-sheet entry.
   const canEditDetails = selectedRole !== undefined && can(selectedRole, "manageEntities");
   // GAP-239/F-1.12: `dailyOperations`, the gate on both reads the history
   // sheet makes (`GET /api/audit-log/…` and `GET /api/business-member`).
   const canViewHistory = selectedRole !== undefined && can(selectedRole, "dailyOperations");
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedDocument, setSelectedDocument] = useState<VehicleDocumentResponse | null>(null);
   const [selectedLeaseDayException, setSelectedLeaseDayException] =
     useState<LeaseDayExceptionResponse | null>(null);
@@ -359,6 +367,16 @@ export function VehicleOverviewScreen({
       icon: Receipt,
       onSelect: () => setRecordExpenseOpen(true),
     },
+    ...(canRecordLoan
+      ? [
+          {
+            key: "record-loan",
+            label: "Record a vehicle loan",
+            icon: Landmark,
+            onSelect: () => setRecordLoanOpen(true),
+          },
+        ]
+      : []),
     {
       key: "service-interval",
       label: "Service interval",
@@ -508,6 +526,12 @@ export function VehicleOverviewScreen({
               ))}
             />
           ) : null}
+
+          {/* F-12.4/UI §7.12 (GAP-238): `viewReports`, the read's own gate
+              (W-70 — the manager pays it, so he sees what is left). */}
+          <Can cap="viewReports">
+            <VehicleLoanSection vehicleId={vehicleId} today={today} />
+          </Can>
 
           {expensesState.kind === "error" ? (
             <QueryStateFailure
@@ -718,6 +742,14 @@ export function VehicleOverviewScreen({
             vehicleId={vehicleId}
             currentServiceIntervalKm={vehicle.serviceIntervalKm}
           />
+          {canRecordLoan ? (
+            <RecordVehicleLoanSheet
+              open={recordLoanOpen}
+              onOpenChange={setRecordLoanOpen}
+              vehicleId={vehicleId}
+              today={today}
+            />
+          ) : null}
           <MarkVehicleUnavailableSheet
             open={markUnavailableOpen}
             onOpenChange={setMarkUnavailableOpen}
