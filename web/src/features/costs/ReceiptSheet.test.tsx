@@ -71,7 +71,7 @@ test("a right-sized blob that the browser cannot decode shows the failed tile, n
     expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
     expect(document.querySelector("img")).toBeNull();
     expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining("receipt thumbnail decode failed"),
+      expect.stringContaining("attachment thumbnail decode failed"),
     );
   } finally {
     globalThis.createImageBitmap = originalCreateImageBitmap;

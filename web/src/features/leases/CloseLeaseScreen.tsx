@@ -15,8 +15,11 @@ import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
 import { MoneyField } from "../../components/MoneyField.js";
-import { NotAvailable } from "../../components/NotAvailable.js";
+import { PhotoCapture } from "../../components/PhotoCapture.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
+import { usePhotoUpload } from "../../lib/attachmentUploader.js";
+import { ConditionPhotos } from "./ConditionPhotos.js";
+import { CONDITION_PHOTO_SLOTS } from "./conditionPhotoSlots.js";
 import { Badge } from "../../design/primitives/Badge.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Field } from "../../design/primitives/Field.js";
@@ -105,6 +108,9 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
   const queryClient = useQueryClient();
   const [step, setStep] = useState(0);
   const [finalPeriod, setFinalPeriod] = useState<ClosedLeaseFinalPeriodResponse | null>(null);
+  // W-30: the return condition set. The lease already exists here, so these
+  // are flushed against its id on leaving the Condition step (F-2.6 step 5).
+  const returnPhotos = usePhotoUpload("condition_return", "lease");
 
   // allow: leaseQuery.data is never rendered, only feeds customerQuery's
   // queryKey/enabled below — a failure here just leaves customerQuery
@@ -214,7 +220,19 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
       : step === 1
         ? { label: "Next", onClick: () => setStep(2) }
         : step === 2
-          ? { label: "Next", onClick: () => setStep(3) }
+          ? {
+              label: "Next",
+              onClick: () => {
+                // Hand every captured return photo to the background
+                // uploader keyed to this lease (W-30), then move on — the
+                // gallery refetches so a photo that confirms shows here.
+                returnPhotos.flush(leaseId);
+                void queryClient.invalidateQueries({
+                  queryKey: ["attachments", "lease", leaseId],
+                });
+                setStep(3);
+              },
+            }
           : step === 3
             ? // GAP-101: a failed deposit read must not silently fall through
               // to "no deposit, Next" — that would skip settling a real
@@ -418,8 +436,32 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
         ) : null}
 
         {step === 2 ? (
-          <div className="flex flex-col gap-4">
-            <NotAvailable reason="return condition photos aren't supported yet" />
+          <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-2">
+              <Label>At handover</Label>
+              {/* F-2.6 Accept: a missing handover set means there is nothing
+                  to compare against — the return set is still taken and
+                  recorded. The empty text says exactly that, never "couldn't
+                  load" (W-56). */}
+              <ConditionPhotos
+                leaseId={leaseId}
+                kind="condition_handover"
+                emptyText="No handover photos were taken, so there is nothing to compare against. You can still take the return set below."
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label>At return</Label>
+              <p className="text-body-sm text-ink-secondary">
+                Take the same views you took at handover — exterior faces, interior, existing marks.
+                Optional, and the lease still closes without them.
+              </p>
+              <PhotoCapture
+                slots={CONDITION_PHOTO_SLOTS}
+                onCapture={returnPhotos.onCapture}
+                uploadStatus={returnPhotos.uploadStatus}
+                onRetryUpload={returnPhotos.onRetryUpload}
+              />
+            </div>
           </div>
         ) : null}
 
@@ -441,6 +483,26 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
                   <p className="text-body text-ink-primary">Currently held</p>
                   <Money value={parse(deposit.heldMinor)} />
                 </Card>
+                {/* W-30/GAP-241: the condition sets as evidence at the exact
+                    moment the keep-or-return decision is made. The handover
+                    set is what "that scratch was already there" is answered
+                    with; the return set is what it is answered against. */}
+                <div className="flex flex-col gap-2">
+                  <Label>Condition at handover</Label>
+                  <ConditionPhotos
+                    leaseId={leaseId}
+                    kind="condition_handover"
+                    emptyText="No handover photos were taken."
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <Label>Condition at return</Label>
+                  <ConditionPhotos
+                    leaseId={leaseId}
+                    kind="condition_return"
+                    emptyText="No return photos were taken."
+                  />
+                </div>
                 <div className="flex flex-col gap-2">
                   <Label>Action</Label>
                   <div className="flex gap-2">

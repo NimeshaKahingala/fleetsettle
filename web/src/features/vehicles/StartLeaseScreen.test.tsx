@@ -13,6 +13,14 @@ import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { StartLeaseScreen } from "./StartLeaseScreen.js";
 
+// PhotoCapture's own boundary mock (PhotoCapture.test.tsx) — createImageBitmap/
+// OffscreenCanvas/Worker don't exist under jsdom.
+vi.mock("../../lib/photo-pipeline.js", () => ({
+  encodeWithWorkerTimeout: vi.fn((_file: File) =>
+    Promise.resolve({ blob: new Blob(["fake"], { type: "image/jpeg" }), flagged: false }),
+  ),
+}));
+
 const today = asBusinessDate("2026-07-15");
 
 const vehicle: VehicleResponse = {
@@ -107,6 +115,49 @@ test("saves with level-1 fields only — every other step is skippable (U-2)", a
   expect(body).not.toHaveProperty("depositAmountMinor");
   expect(body).not.toHaveProperty("endDate");
   await vi.waitFor(() => expect(onCreated).toHaveBeenCalledWith("l1"));
+});
+
+test("W-30: a handover photo captured at the condition step uploads against the new lease, after it exists", async () => {
+  const user = userEvent.setup();
+  const get = baseGet();
+  const post = vi.fn().mockResolvedValue({ id: "l1" } satisfies Partial<StartLeaseResponse>);
+  const postBinary = vi.fn().mockResolvedValue({ id: "att-1" });
+  const onCreated = vi.fn();
+  renderWithProviders(
+    <StartLeaseScreen vehicleId="v1" today={today} onBack={() => {}} onCreated={onCreated} />,
+    { get, post, postBinary },
+  );
+
+  await pickExistingCustomer(user);
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  await enterMoneyField(user, "500000");
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  // Steps 2–4: term, mileage, reminders — skipped — landing on step 5, Condition.
+  for (let i = 0; i < 3; i++) {
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+  }
+
+  await user.upload(
+    screen.getByLabelText("Front file input"),
+    new File(["fake"], "front.jpg", { type: "image/jpeg" }),
+  );
+  await vi.waitFor(() =>
+    expect(screen.getByRole("button", { name: "Retake front photo" })).toBeInTheDocument(),
+  );
+  // Nothing uploads before the lease itself exists (UI §6.3).
+  expect(postBinary).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  await user.click(await screen.findByRole("button", { name: "Start rental" }));
+
+  await vi.waitFor(() => expect(postBinary).toHaveBeenCalled());
+  const [path, blob, contentType] = postBinary.mock.calls[0] as [string, Blob, string];
+  expect(path.startsWith("/api/attachment?")).toBe(true);
+  expect(path).toContain("kind=condition_handover");
+  expect(path).toContain("subjectType=lease");
+  expect(path).toContain("subjectId=l1");
+  expect(contentType).toBe("image/jpeg");
+  expect(blob).toBeInstanceOf(Blob);
 });
 
 test("a saved mileage package fills its own rate; the odometer becomes required", async () => {
