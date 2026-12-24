@@ -42,6 +42,7 @@ const populatedView: DriverViewResponse = {
   ],
   deposit: {
     id: "dep1",
+    status: "held",
     heldMinor: "250000",
     movements: [
       {

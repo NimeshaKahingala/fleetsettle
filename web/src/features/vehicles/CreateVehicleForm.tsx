@@ -1,6 +1,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { BusinessDate } from "@fleetsettle/shared";
 import {
+  REGISTRATION_NEEDS_CONTENT,
+  registrationHasContent,
   vehicleArrangementCodeSchema,
   vehicleTypeSchema,
   type CreateVehicleRequest,
@@ -46,7 +48,13 @@ const VEHICLE_TYPES = [
  * that doesn't transform).
  */
 const vehicleFormSchema = z.object({
-  registration: z.string().trim().min(1, "Registration is required").max(50),
+  registration: z
+    .string()
+    .trim()
+    .min(1, "Registration is required")
+    .max(50)
+    // GAP-239 second review: the server's own rule, so the refusal lands here.
+    .refine(registrationHasContent, REGISTRATION_NEEDS_CONTENT),
   vehicleType: vehicleTypeSchema,
   defaultArrangement: vehicleArrangementCodeSchema,
   insuranceExpiry: z.custom<BusinessDate>((v) => typeof v === "string").optional(),

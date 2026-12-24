@@ -3,7 +3,7 @@ import { updateBusinessSettingsRequestSchema } from "./business-settings.js";
 
 const parse = (body: unknown) => updateBusinessSettingsRequestSchema.safeParse(body);
 
-describe("updateBusinessSettingsRequestSchema (F-1.12)", () => {
+describe("updateBusinessSettingsRequestSchema (F-1.13)", () => {
   it("parses the waiver limit to a bigint, never a number", () => {
     const result = parse({ autoWaiveThresholdMinor: "500000" });
     expect(result.success).toBe(true);

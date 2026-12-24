@@ -4,11 +4,13 @@ import { describe, expect, test } from "vitest";
 import {
   isBusinessHasNoOwnerViolation,
   isExclusionViolation,
+  isNumericOutOfRangeViolation,
   isPartyArchivedViolation,
   isPeriodClosedViolation,
   isPlatformHasNoAdminViolation,
   isSharesNotFullViolation,
   isUniqueViolation,
+  isUnstorableTextViolation,
 } from "./pg-error.js";
 
 /**
@@ -161,5 +163,23 @@ describe("the other pg-error classifiers, for completeness — none had a test b
     expect(isPeriodClosedViolation(new Error("boom"))).toBe(false);
     expect(isPeriodClosedViolation(undefined)).toBe(false);
     expect(isPeriodClosedViolation("not an error")).toBe(false);
+  });
+});
+
+/** GAP-239 review item 5: the two input-shaped failures mapped to 400 globally, and nothing else. */
+describe("input Postgres cannot store", () => {
+  test("a NUL in text is unstorable, by either code Postgres uses — directly or wrapped by Drizzle", () => {
+    expect(isUnstorableTextViolation(pgError("22P05"))).toBe(true);
+    expect(isUnstorableTextViolation(pgError("22021"))).toBe(true);
+    expect(isUnstorableTextViolation(new Error("Failed query", { cause: pgError("22P05") }))).toBe(
+      true,
+    );
+    expect(isUnstorableTextViolation(pgError("23505"))).toBe(false);
+  });
+
+  test("an overflowing number is out of range; nothing else is", () => {
+    expect(isNumericOutOfRangeViolation(pgError("22003"))).toBe(true);
+    expect(isNumericOutOfRangeViolation(pgError("22P05"))).toBe(false);
+    expect(isNumericOutOfRangeViolation(new Error("boom"))).toBe(false);
   });
 });

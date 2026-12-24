@@ -58,7 +58,7 @@ async function enterWaiverDigits(user: ReturnType<typeof userEvent.setup>, digit
 
 const saveButton = () => screen.getByRole("button", { name: "Save settings" });
 
-describe("BusinessSettingsScreen (UI M-40, FL F-1.12)", () => {
+describe("BusinessSettingsScreen (UI M-42, FL F-1.13)", () => {
   test("shows Loading… until the read answers, then each figure with its plain-words label", async () => {
     let resolve: (v: BusinessSettingsResponse) => void = () => {};
     const get = vi.fn().mockReturnValue(new Promise((r) => (resolve = r)));

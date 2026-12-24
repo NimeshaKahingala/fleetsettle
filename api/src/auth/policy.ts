@@ -60,7 +60,7 @@ export type Capability =
   | "viewOwnData" // F-6.8/UC-59, P12: the linked driver's own read-only view — no other role has any use for it
   | "messagingKillSwitch"
   | "messagingConfig" // full config, not just the kill switch
-  | "manageBusinessSettings"; // GAP-240/F-1.12/W-75: the business's working figures — waiver limit, deposit hold, paperwork warning, trip hold days. Owners only: the waiver limit is also the line writeOffOrWaiveAboveThreshold escalates at, so a role that could move it could grant itself any waiver
+  | "manageBusinessSettings"; // GAP-240/F-1.13/W-75: the business's working figures — waiver limit, deposit hold, paperwork warning, trip hold days. Owners only: the waiver limit is also the line writeOffOrWaiveAboveThreshold escalates at, so a role that could move it could grant itself any waiver
 
 const MATRIX: Record<Capability, readonly Role[]> = {
   dailyOperations: STAFF,

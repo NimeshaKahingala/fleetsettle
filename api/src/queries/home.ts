@@ -1,4 +1,4 @@
-import { and, eq, lte, sql } from "drizzle-orm";
+import { and, eq, isNull, lte, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import { deposit, driver, vehicle, vehicleDocument } from "../db/schema.js";
 import { sumDepositMovementsBulk } from "./driver-money.js";
@@ -37,7 +37,14 @@ export interface DriverLicenceWarningRow {
   expiryDate: string;
 }
 
-/** F-10.1/UC-92: "plus the driver's licence already held on his record" — the same warning window, a different table. */
+/**
+ * F-10.1/UC-92: "plus the driver's licence already held on his record" — the
+ * same warning window, a different table. GAP-239 review item 7: archived
+ * drivers excluded — F-1.11's archive "removes him from pickers and
+ * new-record lists", he is not driving, and F-1.12 refuses an edit to an
+ * archived driver, so his warning could otherwise be cleared only by
+ * unarchiving, editing and archiving again. Unarchiving brings it back.
+ */
 export async function listExpiringDriverLicences(
   db: ReadDb,
   businessId: string,
@@ -46,7 +53,13 @@ export async function listExpiringDriverLicences(
   const rows = await db
     .select({ driverId: driver.id, name: driver.name, expiryDate: driver.licenceExpiry })
     .from(driver)
-    .where(and(eq(driver.businessId, businessId), lte(driver.licenceExpiry, throughDate)));
+    .where(
+      and(
+        eq(driver.businessId, businessId),
+        isNull(driver.voidedAt),
+        lte(driver.licenceExpiry, throughDate),
+      ),
+    );
   return rows.map((r) => ({
     driverId: r.driverId,
     name: r.name,
@@ -64,7 +77,8 @@ export interface DepositReleaseRow {
 
 /**
  * F-2.7/UC-16 step 6, W-29: every deposit whose hold window has reached its
- * release date and is still sitting in it.
+ * release date and is still sitting in it — or, with `includeUpcoming`,
+ * every deposit on hold at all (the early-release list, GAP-232 review 4c).
  *
  * L-3: originally summed each deposit's own movements in a loop, one query
  * per deposit — the same N+1 shape `sumDepositsHeld` (queries/reports.ts)
@@ -74,6 +88,7 @@ export async function listDepositsDueForRelease(
   db: ReadDb,
   businessId: string,
   today: string,
+  opts: { includeUpcoming?: boolean } = {},
 ): Promise<DepositReleaseRow[]> {
   const rows = await db
     .select({
@@ -89,9 +104,10 @@ export async function listDepositsDueForRelease(
         eq(deposit.businessId, businessId),
         eq(deposit.status, "hold_window"),
         sql`${deposit.holdReleaseDate} IS NOT NULL`,
-        lte(deposit.holdReleaseDate, today),
+        opts.includeUpcoming === true ? undefined : lte(deposit.holdReleaseDate, today),
       ),
-    );
+    )
+    .orderBy(deposit.holdReleaseDate, deposit.id);
 
   const sums = await sumDepositMovementsBulk(
     db,

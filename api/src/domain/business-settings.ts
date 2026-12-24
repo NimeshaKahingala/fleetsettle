@@ -7,9 +7,9 @@ import {
 } from "../queries/business.js";
 
 /**
- * FL F-1.12 / UC W-75 (GAP-240). One `UPDATE`, but inside a real
+ * FL F-1.13 / UC W-75 (GAP-240). One `UPDATE`, but inside a real
  * transaction anyway: `withActor` (db/client.ts) only sets
- * `fleetsettle.actor_id` when a transaction opens, and DM D-22's audit
+ * `fleetsettle.actor_id` when a transaction opens, and DM D-23's audit
  * trigger — not yet written — will read exactly that for `changed_by`.
  * Doing it now means the migration lands with attribution already right,
  * rather than needing this call site found again.

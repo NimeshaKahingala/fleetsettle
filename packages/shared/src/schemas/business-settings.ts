@@ -2,13 +2,13 @@ import { z } from "zod";
 import { moneyWireSchema } from "./common.js";
 
 /**
- * FL F-1.12 / UC W-75 (GAP-240): the business's four working figures —
+ * FL F-1.13 / UC W-75 (GAP-240): the business's four working figures —
  * the only `business_settings` columns an owner can change after F-0.1.
  * The messaging columns (send window, kill switch, second language) are
  * F-10.2's and stay out of this shape on purpose.
  *
  * The ranges live here, not in a `CHECK` (DM §3 records that the day
- * columns carry none, and D-22 the migration that could add one) — this
+ * columns carry none, and D-23 the migration that could add one) — this
  * schema is the only writer, so it is the bound.
  */
 export const BUSINESS_SETTING_DAYS_MIN = 1;
@@ -18,7 +18,7 @@ export const AUTO_WAIVE_MAX_MINOR = 10_000_000n;
 
 const DAYS_MESSAGE = "Enter a whole number of days from 1 to 365";
 
-/** Days are counts, not money — a plain JSON number is the right wire shape. Exported so the Settings screen (UI M-40) refuses the same values with the same words before it sends anything. */
+/** Days are counts, not money — a plain JSON number is the right wire shape. Exported so the Settings screen (UI M-42) refuses the same values with the same words before it sends anything. */
 // eslint-disable-next-line no-restricted-syntax -- a count of days, not money (W-29/W-31/ST-5)
 export const businessSettingDaysSchema = z
   .number({ message: DAYS_MESSAGE })

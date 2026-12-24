@@ -155,7 +155,7 @@ app.route("/api/payment", payment);
 app.use("/api/business-member/*", dbMiddleware(), authMiddleware());
 app.route("/api/business-member", businessMember);
 
-// F-1.12/GAP-240: `authMiddleware`, not `/api/business`'s `verifyTokenMiddleware` —
+// F-1.13/GAP-240: `authMiddleware`, not `/api/business`'s `verifyTokenMiddleware` —
 // a business is always in scope here, resolved from the token, never the body.
 app.use("/api/business-settings/*", dbMiddleware(), authMiddleware());
 app.route("/api/business-settings", businessSettings);

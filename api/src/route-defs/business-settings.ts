@@ -5,7 +5,7 @@ import {
 } from "@fleetsettle/shared/schemas";
 
 /**
- * FL F-1.12 / UC W-75 (GAP-240): the business's four working figures.
+ * FL F-1.13 / UC W-75 (GAP-240): the business's four working figures.
  * No business id anywhere in the request — the business is the one the
  * verified token resolved to (`authMiddleware`), and the PATCH body is
  * `.strict()`, so a body naming `businessId` is refused, not ignored.

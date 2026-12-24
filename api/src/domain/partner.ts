@@ -18,6 +18,7 @@ import {
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
   ValidationError,
+  VoidBlockedError,
 } from "../errors/app-error.js";
 import {
   findOpenPeriodRow,
@@ -53,6 +54,7 @@ import {
   sumVehicleEarnedForPeriodsBulk,
 } from "../queries/reports.js";
 import { listVehiclesForBusiness } from "../queries/vehicle.js";
+import { findLiveLoanPaymentByPartnerPayoutId } from "../queries/vehicle-loan.js";
 import { getVehicleMonthReport, readBulkMinor } from "./reports.js";
 
 export interface SetOwnershipSharesInput {
@@ -499,6 +501,25 @@ export async function voidPartnerPayout(
   const existing = await findPartnerPayoutForBusiness(writer, input.businessId, input.payoutId);
   if (!existing) throw new NotFoundError("No such payout in this business");
   if (existing.voidedAt !== null) throw new PartnerPayoutAlreadyVoidedError();
+  // GAP-238 review #9: the same guard `voidExpense` carries for a loan's
+  // interest expense (`assertExpenseNotFinanceLinked`). A `loan_on_behalf`
+  // payout is half of a loan payment made in an owner's name; voiding it
+  // here alone would reverse his "taken out" while the loan payment — and
+  // the lower remaining-to-pay it produced — stayed live. Checked on a
+  // Reader for the same reason that guard is: a loan payment's payout link
+  // is set once, at its own creation, so there is no race to win.
+  const linkedLoanPayment = await findLiveLoanPaymentByPartnerPayoutId(
+    writer,
+    input.businessId,
+    input.payoutId,
+  );
+  if (linkedLoanPayment) {
+    throw new VoidBlockedError(
+      "Cannot void here — this is a vehicle loan payment made in this owner's name. " +
+        "Void the loan payment on the vehicle instead.",
+      [{ kind: "loan_payment", id: linkedLoanPayment.id }],
+    );
+  }
 
   try {
     // See voidCapitalContribution's own comment: the WHERE guard makes a

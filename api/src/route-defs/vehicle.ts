@@ -10,6 +10,7 @@ import {
   listVehicleLoansResponseSchema,
   listVehiclesResponseSchema,
   markVehicleUnavailableRequestSchema,
+  updateVehicleRequestSchema,
   upsertVehicleDocumentRequestSchema,
   vehicleArrangementResponseSchema,
   vehicleCalendarResponseSchema,
@@ -386,5 +387,38 @@ export const voidVehicleUnavailabilityRoute = createRoute({
     403: { description: "This role cannot manage this vehicle's outages" },
     404: { description: "No such outage on this vehicle" },
     409: { description: "This outage has already been undone" },
+  },
+});
+
+/** GAP-239/F-1.12: correct a vehicle's registration or type. `manageEntities` — the same gate as `createVehicleRoute`. */
+export const updateVehicleRoute = createRoute({
+  method: "patch",
+  path: "/{id}",
+  request: {
+    params: vehicleIdParams,
+    // GAP-239 review item 6: `required` makes @hono/zod-openapi validate the
+    // body even when no JSON Content-Type was sent — without it the schema is
+    // skipped and the handler sees `{}`.
+    body: {
+      required: true,
+      content: { "application/json": { schema: updateVehicleRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      content: { "application/json": { schema: vehicleResponseSchema } },
+      description: "The vehicle, with the change applied",
+    },
+    400: {
+      description: "The request body failed validation, or named a field this route does not edit",
+    },
+    401: { description: "Missing or invalid access token" },
+    403: { description: "This role cannot edit a vehicle" },
+    // Cross-tenant is 404, never 403 (CLAUDE.md → Tenancy).
+    404: { description: "No such vehicle in this business" },
+    409: {
+      description:
+        "Another vehicle already has this registration (VEHICLE_ALREADY_EXISTS), or the vehicle is archived (VEHICLE_ARCHIVED)",
+    },
   },
 });

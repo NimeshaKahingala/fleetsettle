@@ -32,12 +32,12 @@ function patch(token: string, body: unknown) {
 }
 
 /**
- * FL F-1.12 / UC W-75 (GAP-240). Every behavioural test below changes a
+ * FL F-1.13 / UC W-75 (GAP-240). Every behavioural test below changes a
  * setting through the real endpoint and then drives the real reader, so the
  * claim under test is the one INV-52 makes: the new figure reaches the next
  * record, and the record already written does not move.
  */
-describe("business settings (F-1.12, GAP-240)", () => {
+describe("business settings (F-1.13, GAP-240)", () => {
   const db = writer(TEST_DATABASE_URL);
   afterAll(async () => {
     await db.$client.end();

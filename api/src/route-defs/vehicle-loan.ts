@@ -108,7 +108,10 @@ export const settleVehicleLoanRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot settle a vehicle loan" },
     404: { description: "No such loan in this business" },
-    409: { description: "That accounting period is closed, or this loan is already closed" },
+    409: {
+      description:
+        "That accounting period is closed, this loan is already closed, the settlement exceeds what is left to pay (LOAN_PAYMENT_EXCEEDS_REMAINING), or expectedRemainingMinor no longer matches what is left to pay (LOAN_REMAINING_CHANGED, details.remainingToPayMinor)",
+    },
   },
 });
 
@@ -130,7 +133,7 @@ export const voidLoanPaymentRoute = createRoute({
     404: { description: "No such payment in this business" },
     409: {
       description:
-        "This payment has already been undone, or its finance cost sits in a closed period",
+        "This payment has already been undone, its finance cost sits in a closed period, or VOID_BLOCKED — an ordinary payment on a settled-and-closed loan, refused until the closing payment is voided first (INV-36, GAP-238)",
     },
   },
 });

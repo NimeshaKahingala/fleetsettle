@@ -24,10 +24,10 @@ export const settlementWeekdaySchema = z.number().int().min(0).max(6);
  * needs weekly settlement opts in, and `settlementWeekday` becomes
  * required only then, mirroring migration 0040's own CHECK rather than
  * duplicating a second, possibly-drifting copy of it in application logic.
- * There is no driver-edit endpoint at all yet (any field), so this is
- * settable at creation only — recorded here as scope, not discovered
- * later: matches how driverDayFeeMinor/driverTripFeeMinor/licenceExpiry
- * already work.
+ * The rhythm stays settable at creation only even now that a driver can be
+ * edited (GAP-239, `updateDriverRequestSchema` below, which refuses it) —
+ * FL F-1.12 records why: changing it safely needs an effective-dated
+ * history the column does not have.
  */
 export const createDriverRequestSchema = z
   .object({
@@ -51,6 +51,36 @@ export const createDriverRequestSchema = z
     path: ["settlementWeekday"],
   });
 export type CreateDriverRequest = z.infer<typeof createDriverRequestSchema>;
+
+/**
+ * GAP-239/F-1.12. Edit a driver after creation — every key optional, only
+ * what changed is sent; `null` clears a nullable column. `.strict()` so a
+ * field outside this set (`settlementRhythm`, `linkedUserId`, …) is a 400,
+ * never a silent no-op the manager believes worked.
+ *
+ * The two fee figures are defaults that pre-fill a *future* record only:
+ * a trip stores its own `driver_fee_minor` copy at booking and the API never
+ * reads `driver.driver_*_fee_minor` anywhere but this table's own CRUD, so
+ * changing one can never move anything already posted (FL F-1.12).
+ * `settlementRhythm`/`settlementWeekday` are deliberately excluded — see
+ * F-1.12's own "not editable here" list for why.
+ */
+export const updateDriverRequestSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    mobile: z.string().trim().min(1).max(30).nullable(),
+    driverDayFeeMinor: moneyWireSchema
+      .refine((v) => v >= 0n, { message: "A driver day fee cannot be negative" })
+      .nullable(),
+    driverTripFeeMinor: moneyWireSchema
+      .refine((v) => v >= 0n, { message: "A driver trip fee cannot be negative" })
+      .nullable(),
+    licenceExpiry: businessDateSchema.nullable(),
+  })
+  .partial()
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: "Nothing to change" });
+export type UpdateDriverRequest = z.infer<typeof updateDriverRequestSchema>;
 
 export const driverResponseSchema = z.object({
   id: z.string().uuid(),

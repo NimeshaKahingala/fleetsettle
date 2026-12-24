@@ -1,4 +1,8 @@
-import type { ErrorCode, VehicleDoubleBookedDetails } from "@fleetsettle/shared";
+import type {
+  ErrorCode,
+  LoanPaymentExceedsRemainingDetails,
+  VehicleDoubleBookedDetails,
+} from "@fleetsettle/shared";
 
 /**
  * One base, typed subclasses, one global `app.onError` (IG §3.3). Handlers
@@ -386,6 +390,18 @@ export class PartyArchivedError extends AppError {
   }
 }
 
+// GAP-239/F-1.12: editing an archived vehicle's registration or type — refused
+// the same conservative way an archived driver/customer edit is
+// (PartyArchivedError), with the same remedy: restore, change, archive again.
+export class VehicleArchivedError extends AppError {
+  constructor(
+    message = "This vehicle has been archived — unarchive it first, make the change, " +
+      "then archive it again",
+  ) {
+    super(409, "VEHICLE_ARCHIVED", message);
+  }
+}
+
 // GAP-204/H-2/D3 (decided 30 Aug 2026: refuse, require the prior treatment be
 // voided first): recordOffRoad had no guard against being called twice on
 // the same incident — a second 'credit_days' silently applied a second
@@ -592,8 +608,17 @@ export class LoanClosedError extends AppError {
 // mistake, and guessing which one silently is worse than refusing (the same
 // judgement COMBINED-PLAN-2026-08-23.md's Q-1 records for a different 500).
 export class LoanPaymentExceedsRemainingError extends AppError {
-  constructor(message: string) {
-    super(409, "LOAN_PAYMENT_EXCEEDS_REMAINING", message);
+  constructor(message: string, details: LoanPaymentExceedsRemainingDetails) {
+    super(409, "LOAN_PAYMENT_EXCEEDS_REMAINING", message, details);
+  }
+}
+
+// GAP-238 review 3/B: the settlement said what it expected was left to pay
+// and that is no longer true — refused inside the locked write, carrying
+// the server's own figure so the client can say what changed.
+export class LoanRemainingChangedError extends AppError {
+  constructor(message: string, details: LoanPaymentExceedsRemainingDetails) {
+    super(409, "LOAN_REMAINING_CHANGED", message, details);
   }
 }
 

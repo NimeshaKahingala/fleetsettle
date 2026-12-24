@@ -19,7 +19,7 @@ function toResponse(row: BusinessSettingsRow) {
   };
 }
 
-/** F-1.12: owners only, the same as the write — the screen is hidden from a manager entirely (UI M-40), so there is no read-only view to serve him. */
+/** F-1.13: owners only, the same as the write — the screen is hidden from a manager entirely (UI M-42), so there is no read-only view to serve him. */
 export const getBusinessSettingsHandler: RouteHandler<
   typeof getBusinessSettingsRoute,
   Env
@@ -30,7 +30,7 @@ export const getBusinessSettingsHandler: RouteHandler<
   return c.json(toResponse(row), 200);
 };
 
-/** F-1.12/W-75: writes only the fields sent; a body naming none is "Nothing to change", not a silent 200. */
+/** F-1.13/W-75: writes only the fields sent; a body naming none is "Nothing to change", not a silent 200. */
 export const updateBusinessSettingsHandler: RouteHandler<
   typeof updateBusinessSettingsRoute,
   Env

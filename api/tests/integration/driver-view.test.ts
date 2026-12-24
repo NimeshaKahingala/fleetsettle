@@ -25,6 +25,7 @@ interface DriverViewBody {
   }[];
   deposit: {
     id: string;
+    status: string;
     heldMinor: string;
     movements: Array<{ id: string; movementType: string; amountMinor: string }>;
   } | null;
@@ -199,6 +200,72 @@ describe("the driver's own view (P12, F-6.8/UC-59)", () => {
 
     expect(body.days.map((d) => d.businessDate)).toEqual(["2026-07-05"]);
     expect(body.advances.map((a) => a.id)).toEqual([advanceA]);
+
+    await ctx.cleanup();
+  });
+
+  /**
+   * Second-round review of GAP-232 (1): a deposit that has been applied,
+   * refunded, retained or reduced to nothing stays in his own view — he must
+   * be able to see where his money went — labelled by how it ended, with
+   * nothing shown as held.
+   */
+  it("GAP-232 — his finished deposit stays visible, labelled, with its history", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const periodId = await ctx.createOpenPeriod(businessId);
+    const driverId = await ctx.createDriver(businessId);
+    const depositId = await ctx.createDeposit(businessId, {
+      partyType: "driver",
+      driverId,
+      status: "applied",
+    });
+    await ctx.createDepositMovement(businessId, periodId, depositId, {
+      movementType: "taken",
+      amountMinor: 15_000n,
+    });
+    await ctx.createDepositMovement(businessId, periodId, depositId, {
+      movementType: "applied",
+      amountMinor: 15_000n,
+    });
+    const linked = await mintLinkedDriver(db, ctx, driverId);
+    const token = await signAccessToken(linked.asgardeoSub);
+
+    const body: DriverViewBody = await (
+      await getDriverView(token, "2026-07-01", "2026-07-31")
+    ).json();
+    expect(body.deposit).toMatchObject({ id: depositId, status: "applied", heldMinor: "0" });
+    expect(body.deposit?.movements.map((m) => m.movementType).sort()).toEqual(["applied", "taken"]);
+
+    await ctx.cleanup();
+  });
+
+  it("INV-25 — another driver's finished deposit never reaches his view", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const periodId = await ctx.createOpenPeriod(businessId);
+    const driverA = await ctx.createDriver(businessId, { name: "Driver A" });
+    const driverB = await ctx.createDriver(businessId, { name: "Driver B" });
+    const depositB = await ctx.createDeposit(businessId, {
+      partyType: "driver",
+      driverId: driverB,
+      status: "released",
+    });
+    await ctx.createDepositMovement(businessId, periodId, depositB, {
+      movementType: "taken",
+      amountMinor: 9_000n,
+    });
+    await ctx.createDepositMovement(businessId, periodId, depositB, {
+      movementType: "refunded",
+      amountMinor: 9_000n,
+    });
+    const linkedA = await mintLinkedDriver(db, ctx, driverA);
+    const token = await signAccessToken(linkedA.asgardeoSub);
+
+    const body: DriverViewBody = await (
+      await getDriverView(token, "2026-07-01", "2026-07-31")
+    ).json();
+    expect(body.deposit).toBeNull();
 
     await ctx.cleanup();
   });

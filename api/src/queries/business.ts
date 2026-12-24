@@ -109,7 +109,7 @@ export async function findBusinessSettings(
   return rows[0];
 }
 
-/** F-1.12/W-75: the four working figures, the only `business_settings` columns an owner can change after F-0.1. Same shape `findBusinessSettings` above reads. */
+/** F-1.13/W-75: the four working figures, the only `business_settings` columns an owner can change after F-0.1. Same shape `findBusinessSettings` above reads. */
 export interface BusinessSettingsRow {
   autoWaiveThresholdMinor: bigint;
   paperworkWarnDays: number;
@@ -120,7 +120,7 @@ export interface BusinessSettingsRow {
 export type BusinessSettingsPatch = Partial<BusinessSettingsRow>;
 
 /**
- * F-1.12: writes only the columns in `patch` — an absent key is left
+ * F-1.13: writes only the columns in `patch` — an absent key is left
  * exactly as it was, never reset to a default. `undefined` when the
  * business has no settings row (F-0.1 always writes one, so in production
  * that means the business does not exist in this tenancy at all). The

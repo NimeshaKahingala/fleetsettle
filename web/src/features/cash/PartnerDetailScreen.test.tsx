@@ -340,3 +340,29 @@ test("GAP-147: an already-voided row shows no Void button", async () => {
   expect(screen.getByText("Voided")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Void contribution" })).not.toBeInTheDocument();
 });
+
+/** GAP-238 review #9: a loan instalment paid on a loan in this owner's name is neither a "Settlement" nor voidable here. */
+test("GAP-238: a loan payment in the owner's name is labelled truthfully and offers no Void payout", async () => {
+  const get = vi.fn().mockImplementation((path: string) => {
+    if (path === "/api/partner/u1") return Promise.resolve(summary);
+    if (path === "/api/capital-contribution?userId=u1") return Promise.resolve([]);
+    if (path === "/api/partner-payout?userId=u1") {
+      return Promise.resolve([{ ...payouts[0], id: "po2", kind: "loan_on_behalf" }]);
+    }
+    if (path === "/api/banking-event?userId=u1") return Promise.resolve([]);
+    throw new Error(`unexpected path ${path}`);
+  });
+  renderWithProviders(
+    <PartnerDetailScreen userId="u1" today={today} onBack={vi.fn()} />,
+    { get },
+    undefined,
+    owner,
+  );
+
+  expect(await screen.findByText("Vehicle loan payment in their name")).toBeInTheDocument();
+  expect(screen.queryByText("Settlement")).not.toBeInTheDocument();
+  expect(
+    screen.getByText("To correct it, void the payment on the vehicle's loan."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Void payout" })).not.toBeInTheDocument();
+});

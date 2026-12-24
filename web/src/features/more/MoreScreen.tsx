@@ -149,7 +149,7 @@ export function MoreScreen() {
           </button>
         </Can>
 
-        {/* UI M-40/F-1.12: owners only — absent, never disabled, for a manager (M-22). */}
+        {/* UI M-42/F-1.13: owners only — absent, never disabled, for a manager (M-22). */}
         <Can cap="manageBusinessSettings">
           <button
             type="button"

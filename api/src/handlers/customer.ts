@@ -2,6 +2,7 @@ import { newId, toWire, type Minor } from "@fleetsettle/shared";
 import type { RouteHandler } from "@hono/zod-openapi";
 import { requireBusinessId, requireCapability, requireUserId } from "../auth/context.js";
 import { computeObligationStatus } from "../domain/obligation-status.js";
+import { editCustomerDetails } from "../domain/entity-edit.js";
 import { archiveCustomer, unarchiveCustomer } from "../domain/party-archive.js";
 import { NotFoundError } from "../errors/app-error.js";
 import {
@@ -20,6 +21,7 @@ import type {
   listCustomerPaymentsRoute,
   listCustomersRoute,
   unarchiveCustomerRoute,
+  updateCustomerRoute,
 } from "../route-defs/customer.js";
 import type { Env } from "../types.js";
 import { toListRow as paymentListRowToResponse } from "./payment.js";
@@ -71,17 +73,20 @@ export const createCustomerHandler: RouteHandler<typeof createCustomerRoute, Env
           voidedAt: null,
         };
 
-  await insertCustomer(c.get("writer"), {
-    id,
-    businessId,
-    customerType: row.customerType,
-    name: row.name,
-    ...(row.nic !== null ? { nic: row.nic } : {}),
-    ...(row.registrationNo !== null ? { registrationNo: row.registrationNo } : {}),
-    ...(row.contactPerson !== null ? { contactPerson: row.contactPerson } : {}),
-    ...(row.mobile !== null ? { mobile: row.mobile } : {}),
-    ...(row.address !== null ? { address: row.address } : {}),
-  });
+  // GAP-239: inside a transaction so the INSERT audit row names its actor.
+  await c.get("writer").transaction((tx) =>
+    insertCustomer(tx, {
+      id,
+      businessId,
+      customerType: row.customerType,
+      name: row.name,
+      ...(row.nic !== null ? { nic: row.nic } : {}),
+      ...(row.registrationNo !== null ? { registrationNo: row.registrationNo } : {}),
+      ...(row.contactPerson !== null ? { contactPerson: row.contactPerson } : {}),
+      ...(row.mobile !== null ? { mobile: row.mobile } : {}),
+      ...(row.address !== null ? { address: row.address } : {}),
+    }),
+  );
 
   return c.json(toResponse(row), 201);
 };
@@ -204,5 +209,25 @@ export const unarchiveCustomerHandler: RouteHandler<typeof unarchiveCustomerRout
   const { id } = c.req.valid("param");
 
   const row = await unarchiveCustomer(c.get("reader"), c.get("writer"), businessId, id);
+  return c.json(toResponse(row), 200);
+};
+
+/** GAP-239/F-1.12. `manageEntities` — the same gate as `createCustomerHandler`. */
+export const updateCustomerHandler: RouteHandler<typeof updateCustomerRoute, Env> = async (c) => {
+  requireCapability(c, "manageEntities");
+
+  const businessId = requireBusinessId(c);
+  const { id } = c.req.valid("param");
+  const body = c.req.valid("json");
+
+  const row = await editCustomerDetails(c.get("writer"), businessId, id, {
+    ...(body.name !== undefined ? { name: body.name } : {}),
+    ...(body.mobile !== undefined ? { mobile: body.mobile } : {}),
+    ...(body.address !== undefined ? { address: body.address } : {}),
+    ...(body.nic !== undefined ? { nic: body.nic } : {}),
+    ...(body.registrationNo !== undefined ? { registrationNo: body.registrationNo } : {}),
+    ...(body.contactPerson !== undefined ? { contactPerson: body.contactPerson } : {}),
+  });
+
   return c.json(toResponse(row), 200);
 };

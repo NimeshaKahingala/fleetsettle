@@ -8,7 +8,7 @@ import type {
   WriteOffListRow,
 } from "@fleetsettle/shared/schemas";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, FileX2, MoreVertical } from "lucide-react";
+import { Archive, ArchiveRestore, FileX2, History, MoreVertical, Pencil } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Money } from "../../components/Money.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
@@ -33,6 +33,8 @@ import { PAYMENT_STATUS_LABEL } from "../../lib/paymentStatusLabel.js";
 import { resolveSelectedMembership } from "../../lib/selectedMembership.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CollectPaymentSheet } from "../leases/CollectPaymentSheet.js";
+import { EditCustomerSheet } from "./EditCustomerSheet.js";
+import { EntityHistorySheet } from "../history/EntityHistorySheet.js";
 import { VoidObligationSheet } from "./VoidObligationSheet.js";
 import { VoidWriteOffSheet } from "./VoidWriteOffSheet.js";
 import { WriteOffBalanceSheet } from "./WriteOffBalanceSheet.js";
@@ -104,6 +106,8 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
   const [voidWriteOffTarget, setVoidWriteOffTarget] = useState<WriteOffListRow | null>(null);
   const [voidObligationTarget, setVoidObligationTarget] = useState<string | null>(null);
   const [recoveriesTarget, setRecoveriesTarget] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const customerQuery = useQuery({
     queryKey: ["customer", customerId],
@@ -134,6 +138,11 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
   // `canVoidWriteOff`/`canWriteOff` — two names for one check is fine only
   // when they mean the same thing).
   const canVoidObligation = selectedRole !== undefined && can(selectedRole, "dailyOperations");
+  // GAP-239: the same `manageEntities` gate `PATCH /api/customer/{id}` checks.
+  const canEditDetails = selectedRole !== undefined && can(selectedRole, "manageEntities");
+  // GAP-239/F-1.12: `dailyOperations`, the gate on both reads the history
+  // sheet makes (`GET /api/audit-log/…` and `GET /api/business-member`).
+  const canViewHistory = selectedRole !== undefined && can(selectedRole, "dailyOperations");
   const writeOffsQuery = useQuery({
     queryKey: ["write-off", "customer", customerId],
     queryFn: () =>
@@ -173,9 +182,21 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
     },
   });
 
+  // Offered archived or not — the trail is most wanted after the fact.
+  const historyActions: ActionSheetAction[] = canViewHistory
+    ? [
+        {
+          key: "customer-history",
+          label: "Change history",
+          icon: History,
+          onSelect: () => setHistoryOpen(true),
+        },
+      ]
+    : [];
   const customerActions: ActionSheetAction[] =
     customer?.archivedAt !== null && customer?.archivedAt !== undefined
       ? [
+          ...historyActions,
           {
             key: "unarchive-customer",
             label: "Unarchive customer",
@@ -184,6 +205,19 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
           },
         ]
       : [
+          // GAP-239/F-1.12: not offered once archived — the API refuses
+          // (PARTY_ARCHIVED); unarchive first.
+          ...(canEditDetails
+            ? [
+                {
+                  key: "edit-customer",
+                  label: "Edit details",
+                  icon: Pencil,
+                  onSelect: () => setEditOpen(true),
+                },
+              ]
+            : []),
+          ...historyActions,
           ...(canWriteOff
             ? [
                 {
@@ -482,6 +516,14 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
               party={{ type: "customer", id: customerId }}
             />
           ) : null}
+          <EditCustomerSheet open={editOpen} onOpenChange={setEditOpen} customer={customer} />
+          <EntityHistorySheet
+            open={historyOpen}
+            onOpenChange={setHistoryOpen}
+            table="customer"
+            recordId={customerId}
+            of="this customer"
+          />
           <ActionSheet
             open={actionsOpen}
             onOpenChange={setActionsOpen}

@@ -31,7 +31,7 @@ type DayKey = "depositHoldDays" | "paperworkWarnDays" | "holdExpiryDays";
 type FieldKey = DayKey | "autoWaiveThresholdMinor";
 
 /**
- * UI M-40's labels and sentences — §9.6's vocabulary, never the column
+ * UI M-42's labels and sentences — §9.6's vocabulary, never the column
  * names. Each sentence says what the figure does and whether it reaches
  * back to what is already recorded (FL INV-52).
  */
@@ -85,7 +85,7 @@ type Outcome =
   | { kind: "unchanged" }
   | { kind: "ok"; body: UpdateBusinessSettingsBody };
 
-/** Validates every field, then keeps only the ones that differ from what the server last said — the PATCH sends exactly what changed (FL F-1.12). */
+/** Validates every field, then keeps only the ones that differ from what the server last said — the PATCH sends exactly what changed (FL F-1.13). */
 function buildRequest(draft: Draft, current: BusinessSettingsResponse): Outcome {
   const errors: Partial<Record<FieldKey, string>> = {};
   const body: UpdateBusinessSettingsBody = {};
@@ -113,7 +113,7 @@ function buildRequest(draft: Draft, current: BusinessSettingsResponse): Outcome 
 }
 
 /**
- * UI M-40 / FL F-1.12 (GAP-240): the business's four working figures,
+ * UI M-42 / FL F-1.13 (GAP-240): the business's four working figures,
  * owners only. Gated twice — More's own row is `<Can>`-absent for a
  * manager, and this screen re-checks so a typed `/settings` shows him no
  * form (M-22: the server's 403 is the boundary; this is convenience).

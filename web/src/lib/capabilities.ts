@@ -20,6 +20,7 @@ export type Capability =
   | "manageEntities"
   | "manageOpeningBalances"
   | "managePartnerCapital"
+  | "manageVehicleLoans"
   | "manageMembers"
   | "writeOffOrWaiveAboveThreshold"
   | "reverseReceipt"
@@ -37,6 +38,9 @@ const MATRIX: Record<Capability, readonly MeRole[]> = {
   manageEntities: STAFF,
   manageOpeningBalances: OWNERS,
   managePartnerCapital: OWNERS,
+  // GAP-238: F-12.1/UC-106 — recording a loan is a capital commitment,
+  // owners only. Paying, settling and voiding stay dailyOperations.
+  manageVehicleLoans: OWNERS,
   manageMembers: OWNERS,
   writeOffOrWaiveAboveThreshold: OWNERS,
   reverseReceipt: OWNERS,
