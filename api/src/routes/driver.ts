@@ -10,6 +10,7 @@ import {
   listDriversHandler,
   unarchiveDriverHandler,
   unlinkDriverHandler,
+  updateDriverHandler,
 } from "../handlers/driver.js";
 import {
   archiveDriverRoute,
@@ -21,6 +22,7 @@ import {
   listDriversRoute,
   unarchiveDriverRoute,
   unlinkDriverRoute,
+  updateDriverRoute,
 } from "../route-defs/driver.js";
 import type { Env } from "../types.js";
 
@@ -34,4 +36,5 @@ export const driver = new OpenAPIHono<Env>({ defaultHook: zodValidationHook })
   .openapi(inviteDriverLinkRoute, inviteDriverLinkHandler)
   .openapi(unlinkDriverRoute, unlinkDriverHandler)
   .openapi(archiveDriverRoute, archiveDriverHandler)
-  .openapi(unarchiveDriverRoute, unarchiveDriverHandler);
+  .openapi(unarchiveDriverRoute, unarchiveDriverHandler)
+  .openapi(updateDriverRoute, updateDriverHandler);

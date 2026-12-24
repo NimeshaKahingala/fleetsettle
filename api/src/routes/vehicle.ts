@@ -20,6 +20,7 @@ import {
   unarchiveVehicleHandler,
   upsertVehicleDocumentHandler,
   voidVehicleUnavailabilityHandler,
+  updateVehicleHandler,
 } from "../handlers/vehicle.js";
 import {
   archiveVehicleRoute,
@@ -41,6 +42,7 @@ import {
   unarchiveVehicleRoute,
   upsertVehicleDocumentRoute,
   voidVehicleUnavailabilityRoute,
+  updateVehicleRoute,
 } from "../route-defs/vehicle.js";
 import type { Env } from "../types.js";
 
@@ -64,4 +66,5 @@ export const vehicle = new OpenAPIHono<Env>({ defaultHook: zodValidationHook })
   .openapi(unarchiveVehicleRoute, unarchiveVehicleHandler)
   .openapi(markVehicleUnavailableRoute, markVehicleUnavailableHandler)
   .openapi(listVehicleUnavailabilityRoute, listVehicleUnavailabilityHandler)
-  .openapi(voidVehicleUnavailabilityRoute, voidVehicleUnavailabilityHandler);
+  .openapi(voidVehicleUnavailabilityRoute, voidVehicleUnavailabilityHandler)
+  .openapi(updateVehicleRoute, updateVehicleHandler);

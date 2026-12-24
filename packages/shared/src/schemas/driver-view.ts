@@ -47,6 +47,13 @@ export type DriverViewOffset = z.infer<typeof driverViewOffsetSchema>;
 
 export const driverViewDepositSchema = z.object({
   id: uuidSchema,
+  /**
+   * Second-round review of GAP-232: `held` is the deposit he holds now; any
+   * other value is his most recent *finished* one, returned so its history
+   * (and a mistaken emptying movement's Void) stays reachable. A client must
+   * never present a finished deposit as money held.
+   */
+  status: z.enum(["held", "hold_window", "released", "applied", "retained"]),
   heldMinor: z.string(),
   movements: z.array(
     z.object({

@@ -58,14 +58,20 @@ export function renderWithProviders(
       hadMembership: true,
     });
   }
-  const result = render(
-    <QueryClientProvider client={queryClient}>
-      <ApiProvider client={api as ApiClient}>
-        <AuthActionsProvider queryClient={queryClient} rawSignOut={signOut}>
-          <ToastProvider>{ui}</ToastProvider>
-        </AuthActionsProvider>
-      </ApiProvider>
-    </QueryClientProvider>,
-  );
+  // Passed as `wrapper` rather than wrapped around `ui` directly, so a test's
+  // own `rerender(<Sheet open={false} … />)` keeps the same providers and
+  // query client — a sheet's close-and-reopen is a rerender (GAP-238 review).
+  function Providers({ children }: { children: React.ReactNode }) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <ApiProvider client={api as ApiClient}>
+          <AuthActionsProvider queryClient={queryClient} rawSignOut={signOut}>
+            <ToastProvider>{children}</ToastProvider>
+          </AuthActionsProvider>
+        </ApiProvider>
+      </QueryClientProvider>
+    );
+  }
+  const result = render(ui, { wrapper: Providers });
   return { ...result, queryClient };
 }

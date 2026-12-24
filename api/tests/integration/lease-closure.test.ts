@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
 import {
@@ -386,7 +386,14 @@ describe("close a lease (F-2.6/UC-16)", () => {
       return started;
     }
 
-    it("refund — pays back the full held balance and releases it", async () => {
+    /**
+     * A business with an open 2026 period, an arrangement-A vehicle, a
+     * customer and an owner token; `setupClosedLeaseWithDeposit` adds a lease
+     * started with a 20,000 deposit and already closed — what every
+     * settle-deposit test below opens with.
+     * Extracted 23 Dec 2026 for SonarCloud's new-code duplication gate.
+     */
+    async function setupLeaseBusiness() {
       const ctx = new TestContext(db);
       const businessId = await ctx.createBusiness();
       await ctx.createOpenPeriod(businessId, {
@@ -398,9 +405,22 @@ describe("close a lease (F-2.6/UC-16)", () => {
       const customerId = await ctx.createCustomer(businessId);
       const owner = await mintUser(db, ctx, businessId, "owner");
       const token = await signAccessToken(owner.asgardeoSub);
+      return { ctx, businessId, vehicleId, customerId, token };
+    }
 
-      const started = await startAndCloseWithDeposit(token, vehicleId, customerId);
-      ctx.trackCreatedLease(started.id);
+    async function setupClosedLeaseWithDeposit() {
+      const setup = await setupLeaseBusiness();
+      const started = await startAndCloseWithDeposit(
+        setup.token,
+        setup.vehicleId,
+        setup.customerId,
+      );
+      setup.ctx.trackCreatedLease(started.id);
+      return { ...setup, started };
+    }
+
+    it("refund — pays back the full held balance and releases it", async () => {
+      const { ctx, token, started } = await setupClosedLeaseWithDeposit();
 
       const res = await post(`/api/lease/${started.id}/settle-deposit`, token, {
         action: "refund",
@@ -415,20 +435,7 @@ describe("close a lease (F-2.6/UC-16)", () => {
     });
 
     it("retain — keeps a portion with a reason", async () => {
-      const ctx = new TestContext(db);
-      const businessId = await ctx.createBusiness();
-      await ctx.createOpenPeriod(businessId, {
-        periodStart: "2026-01-01",
-        periodEnd: "2026-12-31",
-      });
-      const vehicleId = await ctx.createVehicle(businessId);
-      await ctx.setVehicleArrangement(vehicleId, "A");
-      const customerId = await ctx.createCustomer(businessId);
-      const owner = await mintUser(db, ctx, businessId, "owner");
-      const token = await signAccessToken(owner.asgardeoSub);
-
-      const started = await startAndCloseWithDeposit(token, vehicleId, customerId);
-      ctx.trackCreatedLease(started.id);
+      const { ctx, token, started } = await setupClosedLeaseWithDeposit();
 
       const res = await post(`/api/lease/${started.id}/settle-deposit`, token, {
         action: "retain",
@@ -438,26 +445,88 @@ describe("close a lease (F-2.6/UC-16)", () => {
       });
       expect(res.status).toBe(200);
       const body: { status: string; heldMinor: string } = await res.json();
-      expect(body).toMatchObject({ status: "retained", heldMinor: "15000" });
+      // GAP-232: keeping part is not the deposit's final settlement — the
+      // 15,000 left is still owed back, so the deposit stays held.
+      expect(body).toMatchObject({ status: "held", heldMinor: "15000" });
+
+      await ctx.cleanup();
+    });
+
+    /** Shared by the GAP-232 tests below: a closed lease with a 20,000 deposit, 5,000 of it already retained. */
+    async function closeAndRetainPart() {
+      const { ctx, token, started } = await setupClosedLeaseWithDeposit();
+
+      const retainRes = await post(`/api/lease/${started.id}/settle-deposit`, token, {
+        action: "retain",
+        amountMinor: "5000",
+        reason: "Scratched bumper",
+        occurredOn: "2026-01-21",
+      });
+      expect(retainRes.status).toBe(200);
+      return { ctx, token, leaseId: started.id, depositId: started.depositId! };
+    }
+
+    it("GAP-232 — after a partial retain the rest is still in the cash position and can be refunded", async () => {
+      const { ctx, token, leaseId } = await closeAndRetainPart();
+
+      const cashBefore: { depositsHeldMinor: string } = await (
+        await get("/api/reports/cash-position", token)
+      ).json();
+      expect(cashBefore.depositsHeldMinor).toBe("15000");
+
+      const res = await post(`/api/lease/${leaseId}/settle-deposit`, token, {
+        action: "refund",
+        occurredOn: "2026-01-21",
+      });
+      expect(res.status).toBe(200);
+      const body: { status: string; heldMinor: string } = await res.json();
+      expect(body).toMatchObject({ status: "released", heldMinor: "0" });
+
+      const cashAfter: { depositsHeldMinor: string } = await (
+        await get("/api/reports/cash-position", token)
+      ).json();
+      expect(cashAfter.depositsHeldMinor).toBe("0");
+
+      await ctx.cleanup();
+    });
+
+    it("GAP-232 — after a partial retain the rest can be held, and reaches the release list", async () => {
+      const { ctx, token, leaseId, depositId } = await closeAndRetainPart();
+
+      const res = await post(`/api/lease/${leaseId}/settle-deposit`, token, {
+        action: "hold",
+        occurredOn: "2026-01-21",
+      });
+      expect(res.status).toBe(200);
+      const body: { status: string; heldMinor: string } = await res.json();
+      expect(body).toMatchObject({ status: "hold_window", heldMinor: "15000" });
+
+      const listed: { depositId: string; heldMinor: string }[] = await (
+        await get("/api/home/deposit-releases", token)
+      ).json();
+      expect(listed.find((r) => r.depositId === depositId)).toMatchObject({ heldMinor: "15000" });
+
+      await ctx.cleanup();
+    });
+
+    it("GAP-232 — retaining exactly what is held settles the deposit as retained", async () => {
+      const { ctx, token, leaseId } = await closeAndRetainPart();
+
+      const res = await post(`/api/lease/${leaseId}/settle-deposit`, token, {
+        action: "retain",
+        amountMinor: "15000",
+        reason: "Repair came to more than first thought",
+        occurredOn: "2026-01-21",
+      });
+      expect(res.status).toBe(200);
+      const body: { status: string; heldMinor: string } = await res.json();
+      expect(body).toMatchObject({ status: "retained", heldMinor: "0" });
 
       await ctx.cleanup();
     });
 
     it("hold — sets hold_window and a release date computed from business_settings.deposit_hold_days", async () => {
-      const ctx = new TestContext(db);
-      const businessId = await ctx.createBusiness();
-      await ctx.createOpenPeriod(businessId, {
-        periodStart: "2026-01-01",
-        periodEnd: "2026-12-31",
-      });
-      const vehicleId = await ctx.createVehicle(businessId);
-      await ctx.setVehicleArrangement(vehicleId, "A");
-      const customerId = await ctx.createCustomer(businessId);
-      const owner = await mintUser(db, ctx, businessId, "owner");
-      const token = await signAccessToken(owner.asgardeoSub);
-
-      const started = await startAndCloseWithDeposit(token, vehicleId, customerId);
-      ctx.trackCreatedLease(started.id);
+      const { ctx, token, started } = await setupClosedLeaseWithDeposit();
 
       const res = await post(`/api/lease/${started.id}/settle-deposit`, token, {
         action: "hold",
@@ -476,20 +545,7 @@ describe("close a lease (F-2.6/UC-16)", () => {
     });
 
     it("apply — sweeps the held balance against the final period charge, oldest-due-first (GAP-6)", async () => {
-      const ctx = new TestContext(db);
-      const businessId = await ctx.createBusiness();
-      await ctx.createOpenPeriod(businessId, {
-        periodStart: "2026-01-01",
-        periodEnd: "2026-12-31",
-      });
-      const vehicleId = await ctx.createVehicle(businessId);
-      await ctx.setVehicleArrangement(vehicleId, "A");
-      const customerId = await ctx.createCustomer(businessId);
-      const owner = await mintUser(db, ctx, businessId, "owner");
-      const token = await signAccessToken(owner.asgardeoSub);
-
-      const started = await startAndCloseWithDeposit(token, vehicleId, customerId);
-      ctx.trackCreatedLease(started.id);
+      const { ctx, token, started } = await setupClosedLeaseWithDeposit();
 
       const before: { totalUnpaidMinor: string } = await (
         await get(`/api/lease/${started.id}/closure-summary`, token)
@@ -503,11 +559,11 @@ describe("close a lease (F-2.6/UC-16)", () => {
       expect(res.status).toBe(200);
       const body: { status: string; heldMinor: string; holdReleaseDate: string | null } =
         await res.json();
-      // 'applied' is deliberately not a terminal deposit status (unlike
-      // refunded/retained) — the whole point is a partial apply can still
-      // be followed by a refund of whatever is left, and here it drained
-      // the deposit to zero without fully covering the charge.
-      expect(body).toMatchObject({ status: "held", heldMinor: "0", holdReleaseDate: null });
+      // GAP-232 follow-up: the draw that empties a deposit finishes it, named
+      // after that draw — here the apply drained all 20,000 (without fully
+      // covering the charge), so nothing is left to settle. A partial apply
+      // that leaves money behind still keeps the deposit open.
+      expect(body).toMatchObject({ status: "applied", heldMinor: "0", holdReleaseDate: null });
 
       const after: { totalUnpaidMinor: string } = await (
         await get(`/api/lease/${started.id}/closure-summary`, token)
@@ -517,28 +573,15 @@ describe("close a lease (F-2.6/UC-16)", () => {
       await ctx.cleanup();
     });
 
-    it("400 — apply with nothing held on the deposit (status stays 'held' at zero, so a second apply reaches this specific guard)", async () => {
-      const ctx = new TestContext(db);
-      const businessId = await ctx.createBusiness();
-      await ctx.createOpenPeriod(businessId, {
-        periodStart: "2026-01-01",
-        periodEnd: "2026-12-31",
-      });
-      const vehicleId = await ctx.createVehicle(businessId);
-      await ctx.setVehicleArrangement(vehicleId, "A");
-      const customerId = await ctx.createCustomer(businessId);
-      const owner = await mintUser(db, ctx, businessId, "owner");
-      const token = await signAccessToken(owner.asgardeoSub);
-
-      const started = await startAndCloseWithDeposit(token, vehicleId, customerId);
-      ctx.trackCreatedLease(started.id);
+    it("400 — a deposit emptied by apply is finished: a second apply and a refund are both refused cleanly, not a 500 (GAP-232 follow-up, GAP-237)", async () => {
+      const { ctx, token, started } = await setupClosedLeaseWithDeposit();
 
       const firstApply = await post(`/api/lease/${started.id}/settle-deposit`, token, {
         action: "apply",
         occurredOn: "2026-01-21",
       });
       expect(firstApply.status).toBe(200);
-      expect(await firstApply.json()).toMatchObject({ status: "held", heldMinor: "0" });
+      expect(await firstApply.json()).toMatchObject({ status: "applied", heldMinor: "0" });
 
       const res = await post(`/api/lease/${started.id}/settle-deposit`, token, {
         action: "apply",
@@ -546,21 +589,45 @@ describe("close a lease (F-2.6/UC-16)", () => {
       });
       expect(res.status).toBe(400);
 
+      const refund = await post(`/api/lease/${started.id}/settle-deposit`, token, {
+        action: "refund",
+        occurredOn: "2026-01-22",
+      });
+      expect(refund.status).toBe(400);
+
+      await ctx.cleanup();
+    });
+
+    /**
+     * GAP-236/GAP-237: a `held` deposit with nothing in it (here its only
+     * movement was voided) can be neither refunded — before, a zero-amount
+     * refund hit `deposit_movement`'s own `CHECK` as a raw 500 — nor put on
+     * hold, which would have parked an empty deposit on the release list.
+     */
+    it("400 — a held deposit with nothing left in it can be neither refunded nor held (GAP-236, GAP-237)", async () => {
+      const { ctx, token, started } = await setupClosedLeaseWithDeposit();
+      await db
+        .update(depositMovement)
+        .set({ voidedAt: sql`now()`, voidedReason: "taken in error" })
+        .where(eq(depositMovement.depositId, started.depositId!));
+
+      const refund = await post(`/api/lease/${started.id}/settle-deposit`, token, {
+        action: "refund",
+        occurredOn: "2026-01-21",
+      });
+      expect(refund.status).toBe(400);
+
+      const hold = await post(`/api/lease/${started.id}/settle-deposit`, token, {
+        action: "hold",
+        occurredOn: "2026-01-21",
+      });
+      expect(hold.status).toBe(400);
+
       await ctx.cleanup();
     });
 
     it("400 — a still-active lease cannot have its deposit settled (step 1 must run first)", async () => {
-      const ctx = new TestContext(db);
-      const businessId = await ctx.createBusiness();
-      await ctx.createOpenPeriod(businessId, {
-        periodStart: "2026-01-01",
-        periodEnd: "2026-12-31",
-      });
-      const vehicleId = await ctx.createVehicle(businessId);
-      await ctx.setVehicleArrangement(vehicleId, "A");
-      const customerId = await ctx.createCustomer(businessId);
-      const owner = await mintUser(db, ctx, businessId, "owner");
-      const token = await signAccessToken(owner.asgardeoSub);
+      const { ctx, vehicleId, customerId, token } = await setupLeaseBusiness();
 
       const started = await startLease(token, vehicleId, customerId, {
         depositAmountMinor: "20000",

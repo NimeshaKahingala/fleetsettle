@@ -32,6 +32,7 @@ import { offset } from "./routes/offset.js";
 import { mileageAssessment } from "./routes/mileage-assessment.js";
 import { payment } from "./routes/payment.js";
 import { businessMember } from "./routes/business-member.js";
+import { businessSettings } from "./routes/business-settings.js";
 import {
   bankingEvent,
   capitalContribution,
@@ -153,6 +154,11 @@ app.route("/api/payment", payment);
 
 app.use("/api/business-member/*", dbMiddleware(), authMiddleware());
 app.route("/api/business-member", businessMember);
+
+// F-1.13/GAP-240: `authMiddleware`, not `/api/business`'s `verifyTokenMiddleware` —
+// a business is always in scope here, resolved from the token, never the body.
+app.use("/api/business-settings/*", dbMiddleware(), authMiddleware());
+app.route("/api/business-settings", businessSettings);
 
 app.use("/api/ownership-share/*", dbMiddleware(), authMiddleware());
 app.route("/api/ownership-share", ownershipShare);

@@ -35,6 +35,18 @@ export interface PartnerDetailScreenProps {
   onBack: () => void;
 }
 
+/**
+ * Plain words for each kind of money an owner took out. `loan_on_behalf` is
+ * a vehicle loan instalment paid on a loan in this owner's own name
+ * (UC-107) — it counts as money he took out, but it is not a settlement
+ * between partners, which is what the old two-way label called it (GAP-238).
+ */
+const PAYOUT_KIND_LABEL: Record<PartnerPayoutsResponse[number]["kind"], string> = {
+  payout: "Payout",
+  partner_settlement: "Settlement",
+  loan_on_behalf: "Vehicle loan payment in their name",
+};
+
 function displayName(name: string | null): string {
   return name ?? "Unnamed partner";
 }
@@ -551,17 +563,23 @@ export function PartnerDetailScreen({ userId, today, onBack }: PartnerDetailScre
                   className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div>
-                    <p className="text-body text-ink-primary">
-                      {row.kind === "payout" ? "Payout" : "Settlement"}
-                    </p>
+                    <p className="text-body text-ink-primary">{PAYOUT_KIND_LABEL[row.kind]}</p>
                     <p className="text-caption text-ink-muted">
                       {formatShortDate(row.occurredOn)}
                       {row.voidedAt !== null ? " · voided" : ""}
                     </p>
+                    {row.kind === "loan_on_behalf" && row.voidedAt === null ? (
+                      <p className="text-caption text-ink-muted">
+                        To correct it, void the payment on the vehicle's loan.
+                      </p>
+                    ) : null}
                   </div>
                   <div className="flex flex-col gap-4 sm:items-end">
                     <Money value={BigInt(row.amountMinor) as Minor} />
-                    {row.voidedAt === null ? (
+                    {/* GAP-238: a loan payment made in this owner's name is
+                        undone only through the loan payment itself — the API
+                        refuses it here (VOID_BLOCKED), so it is not offered. */}
+                    {row.voidedAt === null && row.kind !== "loan_on_behalf" ? (
                       <button
                         type="button"
                         onClick={() => setVoidPayoutTarget({ id: row.id })}

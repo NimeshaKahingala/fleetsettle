@@ -28,6 +28,8 @@ import {
   insertVehicle,
   insertVehicleArrangement,
   insertVehicleUnavailability,
+  lockVehicleRegistrations,
+  registrationTakenInBusiness,
   setVehicleLifecycle,
   setVehicleServiceInterval,
   upsertVehicleDocument,
@@ -64,6 +66,11 @@ export async function createVehicle(
 ): Promise<CreatedVehicle> {
   try {
     return await writer.transaction(async (tx) => {
+      // GAP-239 review item 4: one plate is one vehicle however it was typed.
+      await lockVehicleRegistrations(tx, input.businessId);
+      if (await registrationTakenInBusiness(tx, input.businessId, input.registration)) {
+        throw new VehicleAlreadyExistsError();
+      }
       const vehicleId = newId();
       await insertVehicle(tx, {
         id: vehicleId,

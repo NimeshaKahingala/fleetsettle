@@ -137,6 +137,31 @@ export async function unarchiveCustomerRow(
     .where(and(eq(customer.id, customerId), eq(customer.businessId, businessId)));
 }
 
+/** GAP-239/F-1.12: only the keys present change; `null` clears. Never `customer_type`, the messaging-consent columns or the void trio. */
+export interface CustomerDetailsPatch {
+  name?: string;
+  mobile?: string | null;
+  address?: string | null;
+  nic?: string | null;
+  registrationNo?: string;
+  contactPerson?: string | null;
+  /** A-39: a changed number is an unverified number — the caller clears this whenever `mobile` actually moves. */
+  numberVerifiedAt?: null;
+}
+
+/** GAP-239/F-1.12 — see `updateDriverRow`'s own comment (queries/driver.ts); the same shape for `customer`. */
+export async function updateCustomerRow(
+  db: WriteDb,
+  businessId: string,
+  customerId: string,
+  patch: CustomerDetailsPatch,
+): Promise<void> {
+  await db
+    .update(customer)
+    .set(patch)
+    .where(and(eq(customer.id, customerId), eq(customer.businessId, businessId)));
+}
+
 export async function listCustomersForBusiness(
   db: ReadDb,
   businessId: string,

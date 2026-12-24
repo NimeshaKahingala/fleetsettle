@@ -8,6 +8,7 @@ import {
   listCustomerPaymentsHandler,
   listCustomersHandler,
   unarchiveCustomerHandler,
+  updateCustomerHandler,
 } from "../handlers/customer.js";
 import {
   archiveCustomerRoute,
@@ -17,6 +18,7 @@ import {
   listCustomerPaymentsRoute,
   listCustomersRoute,
   unarchiveCustomerRoute,
+  updateCustomerRoute,
 } from "../route-defs/customer.js";
 import type { Env } from "../types.js";
 
@@ -28,4 +30,5 @@ export const customer = new OpenAPIHono<Env>({ defaultHook: zodValidationHook })
   .openapi(listCustomerObligationsRoute, listCustomerObligationsHandler)
   .openapi(listCustomerPaymentsRoute, listCustomerPaymentsHandler)
   .openapi(archiveCustomerRoute, archiveCustomerHandler)
-  .openapi(unarchiveCustomerRoute, unarchiveCustomerHandler);
+  .openapi(unarchiveCustomerRoute, unarchiveCustomerHandler)
+  .openapi(updateCustomerRoute, updateCustomerHandler);

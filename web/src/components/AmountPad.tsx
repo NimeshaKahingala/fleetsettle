@@ -1,4 +1,4 @@
-import { parse, type Minor } from "@fleetsettle/shared";
+import { MAX_MONEY_MINOR, parse, type Minor } from "@fleetsettle/shared";
 import { Delete } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../design/primitives/Button.js";
@@ -45,8 +45,13 @@ export function AmountPad({
   const [makeNewDailyAmount, setMakeNewDailyAmount] = useState(false);
   const valueMinor = parse(rawMinor.toString());
 
+  // GAP-239 review item 5: `MAX_MONEY_MINOR` is all nines, so any further
+  // digit fits exactly when the current value is at most a tenth of it.
+  // Past that, the digit keys disable — visibly, not a swallowed press.
+  const atDigitCap = rawMinor > MAX_MONEY_MINOR / 10n;
+
   function pressDigit(digit: string): void {
-    setRawMinor((v) => v * 10n + BigInt(digit));
+    setRawMinor((v) => (v > MAX_MONEY_MINOR / 10n ? v : v * 10n + BigInt(digit)));
   }
 
   function pressBackspace(): void {
@@ -70,13 +75,13 @@ export function AmountPad({
       <div className="grid grid-cols-3 gap-2">
         {KEYS.map((key) => {
           const isBackspace = key === "⌫";
-          const isInert = key === ".";
+          const isInert = key === "." || (atDigitCap && !isBackspace);
           return (
             <button
               key={key}
               type="button"
               disabled={isInert}
-              aria-label={isBackspace ? "Backspace" : isInert ? undefined : key}
+              aria-label={isBackspace ? "Backspace" : key === "." ? undefined : key}
               onClick={isBackspace ? pressBackspace : isInert ? undefined : () => pressDigit(key)}
               className={cn(
                 "flex h-14 items-center justify-center rounded-sm text-title text-ink-primary",

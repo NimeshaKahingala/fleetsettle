@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { asBusinessDate } from "../dates.js";
-import { parse as parseMoney } from "../money.js";
+import { MAX_MONEY_MINOR, parse as parseMoney } from "../money.js";
+
+const abs = (v: bigint): bigint => (v < 0n ? -v : v);
 
 /**
  * The two wire shapes every resource schema is built from (IG §1.5, §4.4,
@@ -22,6 +24,12 @@ import { parse as parseMoney } from "../money.js";
 export const moneyWireSchema = z
   .string()
   .regex(/^(?!-0+$)-?\d+$/, "Not a money value — whole minor units as a decimal string")
+  // GAP-239 review item 5 — see `MAX_MONEY_MINOR`. Guarded by its own shape
+  // test: zod runs this refine even after the regex has already failed.
+  .refine(
+    (wire) => !/^-?\d+$/.test(wire) || abs(BigInt(wire)) <= MAX_MONEY_MINOR,
+    "That amount is too large",
+  )
   .transform(parseMoney);
 
 /**

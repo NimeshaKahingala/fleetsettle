@@ -7,6 +7,7 @@ import {
   driverLinkInviteResponseSchema,
   driverResponseSchema,
   driverViewResponseSchema,
+  updateDriverRequestSchema,
 } from "@fleetsettle/shared/schemas";
 import { z } from "zod";
 
@@ -165,5 +166,40 @@ export const unarchiveDriverRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot unarchive a driver" },
     404: { description: "No such driver in this business" },
+  },
+});
+
+/**
+ * GAP-239/F-1.12: correct a driver's name, mobile, licence expiry or default
+ * fees. `manageEntities` — the same gate as `createDriverRoute`. A linked
+ * driver lacks it and gets 403 for every driver, his own included: the role's
+ * lack is not a secret, and the 403 fires before any row is read.
+ */
+export const updateDriverRoute = createRoute({
+  method: "patch",
+  path: "/{id}",
+  request: {
+    params: driverIdParams,
+    // GAP-239 review item 6: `required` makes @hono/zod-openapi validate the
+    // body even when no JSON Content-Type was sent — without it the schema is
+    // skipped and the handler sees `{}`.
+    body: {
+      required: true,
+      content: { "application/json": { schema: updateDriverRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      content: { "application/json": { schema: driverResponseSchema } },
+      description: "The driver, with the change applied",
+    },
+    400: {
+      description: "The request body failed validation, or named a field this route does not edit",
+    },
+    401: { description: "Missing or invalid access token" },
+    403: { description: "This role cannot edit a driver" },
+    // Cross-tenant is 404, never 403 (CLAUDE.md → Tenancy).
+    404: { description: "No such driver in this business" },
+    409: { description: "The driver is archived (PARTY_ARCHIVED)" },
   },
 });

@@ -6,6 +6,7 @@ import {
   requireCapability,
   requireUserId,
 } from "../auth/context.js";
+import { editVehicleDetails } from "../domain/entity-edit.js";
 import { deriveTripStatus } from "../domain/trip.js";
 import {
   archiveVehicle,
@@ -52,6 +53,7 @@ import type {
   listVehiclesRoute,
   markVehicleUnavailableRoute,
   unarchiveVehicleRoute,
+  updateVehicleRoute,
   upsertVehicleDocumentRoute,
   voidVehicleUnavailabilityRoute,
 } from "../route-defs/vehicle.js";
@@ -539,4 +541,20 @@ export const listVehicleTripsHandler: RouteHandler<typeof listVehicleTripsRoute,
     })),
     200,
   );
+};
+
+/** GAP-239/F-1.12. `manageEntities` — the same gate as `createVehicleHandler`. */
+export const updateVehicleHandler: RouteHandler<typeof updateVehicleRoute, Env> = async (c) => {
+  requireCapability(c, "manageEntities");
+
+  const businessId = requireBusinessId(c);
+  const { id } = c.req.valid("param");
+  const body = c.req.valid("json");
+
+  const row = await editVehicleDetails(c.get("writer"), businessId, id, {
+    ...(body.registration !== undefined ? { registration: body.registration } : {}),
+    ...(body.vehicleType !== undefined ? { vehicleType: body.vehicleType } : {}),
+  });
+
+  return c.json(toResponse(row), 200);
 };

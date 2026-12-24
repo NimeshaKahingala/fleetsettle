@@ -27,7 +27,11 @@ export const getDepositReleasesHandler: RouteHandler<typeof getDepositReleasesRo
   const businessId = requireBusinessId(c);
   const today = businessToday(requireBusinessTimezone(c));
 
-  const rows = await getDepositReleases(c.get("reader"), businessId, today);
+  const { include } = c.req.valid("query");
+
+  const rows = await getDepositReleases(c.get("reader"), businessId, today, {
+    includeUpcoming: include === "upcoming",
+  });
 
   return c.json(
     rows.map((r) => ({

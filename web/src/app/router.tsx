@@ -39,6 +39,7 @@ import { IncidentScreen } from "../features/incidents/IncidentScreen.js";
 import { CloseLeaseScreen } from "../features/leases/CloseLeaseScreen.js";
 import { LeaseHubScreen } from "../features/leases/LeaseHubScreen.js";
 import { MembersScreen } from "../features/members/MembersScreen.js";
+import { BusinessSettingsScreen } from "../features/settings/BusinessSettingsScreen.js";
 import { MineScreen } from "../features/mine/MineScreen.js";
 import { MoreScreen } from "../features/more/MoreScreen.js";
 import { OpeningBalanceScreen } from "../features/opening-balance/OpeningBalanceScreen.js";
@@ -121,15 +122,11 @@ function HomeRoute() {
 }
 
 /** GAP-183: the bell's "Deposits to release" row needed a destination; Home's own section is the same list, so this screen is the linkable form of it. */
-function DepositReleasesRoute({ today }: Readonly<{ today: BusinessDate }>) {
+function DepositReleasesRoute() {
   const navigate = useNavigate();
   const selectParty = useSelectParty();
   return (
-    <DepositReleasesScreen
-      onBack={() => void navigate({ to: "/" })}
-      onSelectParty={selectParty}
-      today={today}
-    />
+    <DepositReleasesScreen onBack={() => void navigate({ to: "/" })} onSelectParty={selectParty} />
   );
 }
 
@@ -431,6 +428,12 @@ function PartnerSetupRoute({ today }: { today: BusinessDate }) {
 function MileagePackagesRoute() {
   const navigate = useNavigate();
   return <MileagePackagesScreen onBack={() => void navigate({ to: "/more" })} />;
+}
+
+/** UI M-42/F-1.13 (GAP-240): §3.3's `/settings`, reached from More's own row — gated `<Can cap="manageBusinessSettings">` there and re-checked inside the screen. */
+function BusinessSettingsRoute() {
+  const navigate = useNavigate();
+  return <BusinessSettingsScreen onBack={() => void navigate({ to: "/more" })} />;
 }
 
 /**
@@ -833,7 +836,8 @@ function tabForPathname(pathname: string): OperateTabKey {
     pathname.startsWith("/cash") ||
     pathname.startsWith("/partners") ||
     pathname.startsWith("/vehicle-sharing") ||
-    pathname.startsWith("/mileage-packages")
+    pathname.startsWith("/mileage-packages") ||
+    pathname.startsWith("/settings")
   ) {
     return "more";
   }
@@ -1323,10 +1327,16 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     component: MileagePackagesRoute,
   });
 
+  const businessSettingsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/settings",
+    component: BusinessSettingsRoute,
+  });
+
   const depositReleasesRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/deposits-to-release",
-    component: () => <DepositReleasesRoute today={today} />,
+    component: () => <DepositReleasesRoute />,
   });
 
   // B0b: the Review shell's four tabs and the Mine shell's one screen —
@@ -1594,6 +1604,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     partnerDetailRoute,
     partnerSetupRoute,
     mileagePackagesRoute,
+    businessSettingsRoute,
     depositReleasesRoute,
     reviewThisMonthRoute,
     reviewVehiclesRoute,

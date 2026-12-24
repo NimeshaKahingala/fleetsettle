@@ -93,3 +93,19 @@ test("paperwork dates are optional and only reach the request once opened and to
     }),
   );
 });
+
+/** GAP-239 second review: a registration of only hyphens or dashes is no plate — refused on the field. */
+test("a registration of only a hyphen is refused on the field, in words, and nothing is sent", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn();
+  renderWithProviders(<CreateVehicleForm today={today} onCreated={vi.fn()} />, { post });
+
+  await user.type(screen.getByLabelText("Registration"), " – ");
+  await user.selectOptions(screen.getByLabelText("Vehicle type"), "Bus");
+  await user.click(screen.getByRole("button", { name: "Add vehicle" }));
+
+  expect(
+    await screen.findByText("A registration needs at least one letter or number"),
+  ).toBeInTheDocument();
+  expect(post).not.toHaveBeenCalled();
+});
