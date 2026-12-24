@@ -91,6 +91,31 @@ async function createLeaseSubject(ctx: TestContext, businessId: string): Promise
   return ctx.createLease(businessId, vehicleId, customerId);
 }
 
+type ConditionKind = "condition_handover" | "condition_return";
+
+/**
+ * GAP-241: the opening every lease condition-photo case shares — a fresh
+ * business, an owner token, and one lease to hang photos on. Each call
+ * builds its own `TestContext`, so cases share no mutable state and still
+ * clean up independently via the returned `ctx`.
+ */
+async function ownerWithLease(
+  db: ReturnType<typeof writer>,
+): Promise<{ ctx: TestContext; businessId: string; token: string; leaseId: string }> {
+  const ctx = new TestContext(db);
+  const businessId = await ctx.createBusiness();
+  await ctx.createOpenPeriod(businessId);
+  const owner = await mintUser(db, ctx, businessId, "owner");
+  const token = await signAccessToken(owner.asgardeoSub);
+  const leaseId = await createLeaseSubject(ctx, businessId);
+  return { ctx, businessId, token, leaseId };
+}
+
+/** The condition-photo upload every lease case repeats — the `lease` subject is implicit, the id minted fresh unless the caller needs to reference it. */
+function postLeasePhoto(token: string, leaseId: string, kind: ConditionKind, id: string = newId()) {
+  return postAttachment(token, { id, kind, subjectType: "lease", subjectId: leaseId });
+}
+
 /**
  * A7/GAP-16. Upload through the Worker binding, presign nothing (decisions
  * 1–2): every request re-checks `business_id` and the subject's own
@@ -774,21 +799,11 @@ describe("lease condition photos (GAP-241/W-30)", () => {
 
   for (const kind of ["condition_handover", "condition_return"] as const) {
     it(`happy path — ${kind} uploads against a lease, lists, and streams its bytes back`, async () => {
-      const ctx = new TestContext(db);
-      const businessId = await ctx.createBusiness();
-      await ctx.createOpenPeriod(businessId);
-      const owner = await mintUser(db, ctx, businessId, "owner");
-      const token = await signAccessToken(owner.asgardeoSub);
-      const leaseId = await createLeaseSubject(ctx, businessId);
+      const { ctx, token, leaseId } = await ownerWithLease(db);
 
       const id = newId();
       const before = testR2.objectCount;
-      const res = await postAttachment(token, {
-        id,
-        kind,
-        subjectType: "lease",
-        subjectId: leaseId,
-      });
+      const res = await postLeasePhoto(token, leaseId, kind, id);
       expect(res.status).toBe(201);
       const body: { id: string; kind: string; subjectType: string; subjectId: string } =
         await res.json();
@@ -815,27 +830,10 @@ describe("lease condition photos (GAP-241/W-30)", () => {
   }
 
   it("a handover and a return set coexist on one lease and both list", async () => {
-    const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    await ctx.createOpenPeriod(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
-    const leaseId = await createLeaseSubject(ctx, businessId);
+    const { ctx, token, leaseId } = await ownerWithLease(db);
 
-    const handoverId = newId();
-    const returnId = newId();
-    await postAttachment(token, {
-      id: handoverId,
-      kind: "condition_handover",
-      subjectType: "lease",
-      subjectId: leaseId,
-    });
-    await postAttachment(token, {
-      id: returnId,
-      kind: "condition_return",
-      subjectType: "lease",
-      subjectId: leaseId,
-    });
+    await postLeasePhoto(token, leaseId, "condition_handover");
+    await postLeasePhoto(token, leaseId, "condition_return");
 
     const list = await listAttachments(token, "lease", leaseId);
     const listed: Array<{ id: string; kind: string }> = await list.json();
@@ -845,11 +843,7 @@ describe("lease condition photos (GAP-241/W-30)", () => {
   });
 
   it("400 — condition_handover is rejected against a non-lease subject", async () => {
-    const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    await ctx.createOpenPeriod(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
+    const { ctx, token } = await ownerWithLease(db);
     const expenseId = await createExpenseSubject(ctx, token);
 
     const res = await postAttachment(token, {
@@ -864,23 +858,14 @@ describe("lease condition photos (GAP-241/W-30)", () => {
   });
 
   it("404 — the lease belongs to another business", async () => {
-    const ctx = new TestContext(db);
     const other = new TestContext(db);
     const otherBusinessId = await other.createBusiness({ name: "Someone Else's Fleet" });
     await other.createOpenPeriod(otherBusinessId);
     const otherLeaseId = await createLeaseSubject(other, otherBusinessId);
 
-    const businessId = await ctx.createBusiness();
-    await ctx.createOpenPeriod(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
+    const { ctx, token } = await ownerWithLease(db);
 
-    const res = await postAttachment(token, {
-      id: newId(),
-      kind: "condition_handover",
-      subjectType: "lease",
-      subjectId: otherLeaseId,
-    });
+    const res = await postLeasePhoto(token, otherLeaseId, "condition_handover");
     expect(res.status).toBe(404);
 
     await ctx.cleanup();
@@ -888,33 +873,18 @@ describe("lease condition photos (GAP-241/W-30)", () => {
   });
 
   it("W-49 — a linked driver reaches a lease's condition photos by no route: upload, read, list and void all refuse", async () => {
-    const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    await ctx.createOpenPeriod(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const ownerToken = await signAccessToken(owner.asgardeoSub);
-    const leaseId = await createLeaseSubject(ctx, businessId);
+    const { ctx, businessId, token: ownerToken, leaseId } = await ownerWithLease(db);
 
     // A real handover photo the owner captured — the thing the driver must
     // not be able to read, list or void.
     const photoId = newId();
-    await postAttachment(ownerToken, {
-      id: photoId,
-      kind: "condition_handover",
-      subjectType: "lease",
-      subjectId: leaseId,
-    });
+    await postLeasePhoto(ownerToken, leaseId, "condition_handover", photoId);
 
     const driverId = await ctx.createDriver(businessId);
     const linked = await mintLinkedDriver(db, ctx, driverId);
     const driverToken = await signAccessToken(linked.asgardeoSub);
 
-    const upload = await postAttachment(driverToken, {
-      id: newId(),
-      kind: "condition_handover",
-      subjectType: "lease",
-      subjectId: leaseId,
-    });
+    const upload = await postLeasePhoto(driverToken, leaseId, "condition_handover");
     expect(upload.status).toBe(403);
 
     const read = await getAttachment(driverToken, photoId);
