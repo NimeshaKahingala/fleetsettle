@@ -282,6 +282,23 @@ async function materializeOpeningBalanceEntries(
 }
 
 /**
+ * The words for an opening-balance correction refused because money was drawn
+ * out of the deposit (INV-36), naming each draw so the manager knows what to
+ * void. Never an empty "( )": with no draw to name it says so plainly.
+ */
+function openingDepositDrawnMessage(
+  draws: readonly { movementType: string; amountMinor: bigint }[],
+): string {
+  if (draws.length === 0) {
+    return "This opening-balance deposit holds less than its opening amount — check its movements, then correct the opening balance";
+  }
+  const named = draws
+    .map((m) => `${m.movementType} Rs ${format(m.amountMinor as Minor)}`)
+    .join(", ");
+  return `Money has already been drawn out of this opening-balance deposit (${named}) — void ${draws.length === 1 ? "that movement" : "those movements"} first, then correct the opening balance`;
+}
+
+/**
  * F-0.2's own Alternates clause, the write side: a correction made after
  * commit (still before the first period closes — the caller already
  * enforces that) cannot leave the previous commit's rows standing, or a
@@ -327,14 +344,21 @@ async function reverseOpeningBalancePostings(
         await markPaymentReversed(tx, posting.targetId);
         break;
       case "deposit_movement": {
-        const original = await findDepositMovementAmount(tx, posting.targetId);
-        if (original === undefined || posting.depositId === null) break;
+        if (posting.depositId === null) break;
         // GAP-178/B10: unlike the two paths above, this one writes a movement
         // against a deposit that already existed before this transaction — so
         // it takes the parent lock, in the same order every other writer
         // does. The correction reverses an opening balance while a draw
         // against the same deposit may be in flight.
         const locked = await findDepositForBusiness(tx, businessId, posting.depositId, true);
+        // GAP-232 fourth review: the posting's own movement — and whether it
+        // is voided — is read *after* the lock, never before. A void takes
+        // the same parent lock (`voidDepositMovement`), so once this holds it
+        // the voided flag and the balance below come from one settled state;
+        // read before it, a void committing in between sent this down the
+        // live branch with a zero balance and no draws to name.
+        const original = await findDepositMovementAmount(tx, posting.targetId);
+        if (original === undefined) break;
         if (original.voided) {
           // GAP-232 third review: the posting's own `taken` was already voided
           // (the driver screen offers Void on it), so there is nothing left
@@ -363,8 +387,9 @@ async function reverseOpeningBalancePostings(
         // naming the draws (INV-36) in the words as well as the details: void
         // those first if they were the mistake. Opening balances stay
         // correctable until the first period closes, which is long enough for
-        // this to happen. With the posting's own movement live, a shortfall
-        // here can only come from live draws, so the list is never empty.
+        // this to happen. With the posting's own movement live (read under the
+        // lock above), a shortfall here can only come from live draws, so the
+        // list is not expected to be empty — but the words never depend on it.
         const heldNow = await sumDepositMovements(tx, posting.depositId);
         if (heldNow - amount < 0n) {
           const history = await listDepositMovementsForDeposit(tx, businessId, posting.depositId);
@@ -372,11 +397,8 @@ async function reverseOpeningBalancePostings(
             (m) =>
               m.voidedAt === null && m.movementType !== "taken" && m.movementType !== "topped_up",
           );
-          const named = draws
-            .map((m) => `${m.movementType} Rs ${format(m.amountMinor as Minor)}`)
-            .join(", ");
           throw new VoidBlockedError(
-            `Money has already been drawn out of this opening-balance deposit (${named}) — void ${draws.length === 1 ? "that movement" : "those movements"} first, then correct the opening balance`,
+            openingDepositDrawnMessage(draws),
             draws.map((m) => ({
               kind: "deposit_movement",
               id: m.id,

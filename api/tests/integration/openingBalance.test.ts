@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
 import { customer, deposit, depositMovement, driver } from "../../src/db/schema.js";
@@ -404,35 +404,86 @@ describe("go live mid-stream — opening balances (P2, F-0.2/UC-09)", () => {
    * 20,000, void the `taken` (deposit `held` at Rs 0), then correct — even
    * removing the entry.
    */
-  it("200 — a correction after the opening deposit's own taken was voided goes through, and the dead deposit is released", async () => {
-    const ctx = new TestContext(db);
-    const { driverId, token, depositId } = await commitOpeningDeposit(ctx, db);
+  /** `commitOpeningDeposit`, then void that deposit's own opening `taken` through the API — the deposit is left `held` at Rs 0. */
+  async function commitThenVoidOpeningTaken(ctx: TestContext) {
+    const committed = await commitOpeningDeposit(ctx, db);
     const [taken] = await db
       .select({ id: depositMovement.id })
       .from(depositMovement)
-      .where(eq(depositMovement.depositId, depositId));
-    const voidRes = await request(`/api/deposit/${depositId}/movement/${taken?.id ?? ""}/void`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...bearer(token).headers },
-      body: JSON.stringify({ reason: "Never actually taken" }),
-    });
+      .where(eq(depositMovement.depositId, committed.depositId));
+    const voidRes = await request(
+      `/api/deposit/${committed.depositId}/movement/${taken?.id ?? ""}/void`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...bearer(committed.token).headers },
+        body: JSON.stringify({ reason: "Never actually taken" }),
+      },
+    );
     expect(voidRes.status).toBe(200);
+    return committed;
+  }
 
-    const correctionRes = await putOpeningBalance(token, { goLiveDate: "2026-01-01", entries: [] });
-    expect(correctionRes.status).toBe(200);
-
-    // Nothing was in it, so no reversing refund was written for it — and it
-    // no longer sits `held` at Rs 0 against his next deposit.
-    const rows = await db
+  /** The old opening deposit after a correction: no reversing refund was written for it (nothing was in it), and it is `released`. */
+  async function expectOldDepositReleasedWithoutRefund(depositId: string) {
+    const [row] = await db
       .select({ status: deposit.status })
       .from(deposit)
-      .where(eq(deposit.partyDriverId, driverId));
-    expect(rows).toEqual([{ status: "released" }]);
+      .where(eq(deposit.id, depositId));
+    expect(row).toEqual({ status: "released" });
     const movements = await db
       .select({ type: depositMovement.movementType })
       .from(depositMovement)
       .where(eq(depositMovement.depositId, depositId));
     expect(movements).toEqual([{ type: "taken" }]);
+  }
+
+  it("200 — a correction after the opening deposit's own taken was voided goes through, and the dead deposit is released", async () => {
+    const ctx = new TestContext(db);
+    const { driverId, token, depositId } = await commitThenVoidOpeningTaken(ctx);
+
+    const correctionRes = await putOpeningBalance(token, { goLiveDate: "2026-01-01", entries: [] });
+    expect(correctionRes.status).toBe(200);
+
+    // It no longer sits `held` at Rs 0 against his next deposit.
+    await expectOldDepositReleasedWithoutRefund(depositId);
+    expect(
+      await db.select({ id: deposit.id }).from(deposit).where(eq(deposit.partyDriverId, driverId)),
+    ).toEqual([{ id: depositId }]);
+
+    await ctx.cleanup();
+  });
+
+  /**
+   * GAP-232 third review, regression guard: the same voided-`taken` start,
+   * but the correction keeps a deposit for him at 15,000. Releasing the dead
+   * deposit is what lets the replacement in past `deposit_one_held_per_driver`,
+   * and the new money — not the voided 20,000 — is what the cash position holds.
+   */
+  it("200 — after the opening taken was voided, a correction keeping a 15,000 deposit replaces it", async () => {
+    const ctx = new TestContext(db);
+    const { driverId, token, depositId } = await commitThenVoidOpeningTaken(ctx);
+    const heldBefore: { depositsHeldMinor: string } = await (await getCashPosition(token)).json();
+    expect(heldBefore.depositsHeldMinor).toBe("0");
+
+    const correctionRes = await putOpeningBalance(token, {
+      goLiveDate: "2026-01-01",
+      entries: [{ kind: "deposit_held", partyDriverId: driverId, amountMinor: "1500000" }],
+    });
+    expect(correctionRes.status).toBe(200);
+
+    await expectOldDepositReleasedWithoutRefund(depositId);
+    const [replacement] = await db
+      .select({ id: deposit.id, status: deposit.status })
+      .from(deposit)
+      .where(and(eq(deposit.partyDriverId, driverId), ne(deposit.id, depositId)));
+    expect(replacement).toMatchObject({ status: "held" });
+    const replacementMovements = await db
+      .select({ type: depositMovement.movementType, amountMinor: depositMovement.amountMinor })
+      .from(depositMovement)
+      .where(eq(depositMovement.depositId, replacement?.id ?? ""));
+    expect(replacementMovements).toEqual([{ type: "taken", amountMinor: 1_500_000n }]);
+    const heldAfter: { depositsHeldMinor: string } = await (await getCashPosition(token)).json();
+    expect(heldAfter.depositsHeldMinor).toBe("1500000");
 
     await ctx.cleanup();
   });
