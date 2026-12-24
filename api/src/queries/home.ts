@@ -64,7 +64,8 @@ export interface DepositReleaseRow {
 
 /**
  * F-2.7/UC-16 step 6, W-29: every deposit whose hold window has reached its
- * release date and is still sitting in it.
+ * release date and is still sitting in it — or, with `includeUpcoming`,
+ * every deposit on hold at all (the early-release list, GAP-232 review 4c).
  *
  * L-3: originally summed each deposit's own movements in a loop, one query
  * per deposit — the same N+1 shape `sumDepositsHeld` (queries/reports.ts)
@@ -74,6 +75,7 @@ export async function listDepositsDueForRelease(
   db: ReadDb,
   businessId: string,
   today: string,
+  opts: { includeUpcoming?: boolean } = {},
 ): Promise<DepositReleaseRow[]> {
   const rows = await db
     .select({
@@ -89,9 +91,10 @@ export async function listDepositsDueForRelease(
         eq(deposit.businessId, businessId),
         eq(deposit.status, "hold_window"),
         sql`${deposit.holdReleaseDate} IS NOT NULL`,
-        lte(deposit.holdReleaseDate, today),
+        opts.includeUpcoming === true ? undefined : lte(deposit.holdReleaseDate, today),
       ),
-    );
+    )
+    .orderBy(deposit.holdReleaseDate, deposit.id);
 
   const sums = await sumDepositMovementsBulk(
     db,

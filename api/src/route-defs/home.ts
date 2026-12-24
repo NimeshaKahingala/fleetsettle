@@ -1,5 +1,6 @@
 import { createRoute } from "@hono/zod-openapi";
 import {
+  depositReleasesQuerySchema,
   depositReleasesResponseSchema,
   paperworkWarningsResponseSchema,
 } from "@fleetsettle/shared/schemas";
@@ -18,14 +19,16 @@ export const getPaperworkWarningsRoute = createRoute({
   },
 });
 
-/** F-2.7/UC-16 step 6, W-29: deposits whose hold window has reached its release date. */
+/** F-2.7/UC-16 step 6, W-29: deposits whose hold window has reached its release date — and, with `include=upcoming`, those still on hold before it (an early release). */
 export const getDepositReleasesRoute = createRoute({
   method: "get",
   path: "/deposit-releases",
+  request: { query: depositReleasesQuerySchema },
   responses: {
     200: {
       content: { "application/json": { schema: depositReleasesResponseSchema } },
-      description: "Held deposits whose hold window has reached its release date",
+      description:
+        "Held deposits whose hold window has reached its release date; with include=upcoming, every deposit on hold",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot read the home screen" },

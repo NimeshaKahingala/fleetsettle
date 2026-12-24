@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
 import { depositMovement, obligation } from "../../src/db/schema.js";
@@ -121,6 +121,23 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     return res;
   }
 
+  /** Retain part (or all) of a held deposit with a reason; asserts the 200. Extracted 23 Dec 2026, as `refundInFull` was, for SonarCloud's duplication gate. */
+  async function retain(
+    depositId: string,
+    token: string,
+    amountMinor: string,
+    reason = "Scratched bumper",
+  ) {
+    const res = await post(`/api/deposit/${depositId}/release`, token, {
+      action: "retain",
+      amountMinor,
+      reason,
+      occurredOn: "2026-01-25",
+    });
+    expect(res.status).toBe(200);
+    return res;
+  }
+
   it("refund — pays back the full held balance and releases it", async () => {
     const ctx = new TestContext(db);
     const { depositId, token } = await setUpHeldDeposit(ctx, db);
@@ -136,15 +153,98 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     const ctx = new TestContext(db);
     const { depositId, token } = await setUpHeldDeposit(ctx, db);
 
-    const res = await post(`/api/deposit/${depositId}/release`, token, {
-      action: "retain",
-      amountMinor: "5000",
-      reason: "Scratched bumper",
-      occurredOn: "2026-01-25",
-    });
-    expect(res.status).toBe(200);
+    const res = await retain(depositId, token, "5000");
     const body: ReleaseResponseBody = await res.json();
-    expect(body).toMatchObject({ depositId, status: "retained", heldMinor: "15000" });
+    // GAP-232: keeping part is not the end of the deposit — the 15,000 left
+    // is still owed back, so the deposit stays in its hold.
+    expect(body).toMatchObject({ depositId, status: "hold_window", heldMinor: "15000" });
+
+    await ctx.cleanup();
+  });
+
+  /** GAP-232's own shape: retain part, then the rest is still a liability everywhere a reader looks, and still refundable. */
+  it("GAP-232 — after a partial retain the rest stays on the release list and in the cash position, and can be refunded", async () => {
+    const ctx = new TestContext(db);
+    const { depositId, token } = await setUpHeldDeposit(ctx, db);
+
+    await retain(depositId, token, "5000");
+
+    const listed: { depositId: string; heldMinor: string }[] = await (
+      await get("/api/home/deposit-releases", token)
+    ).json();
+    expect(listed.find((r) => r.depositId === depositId)).toMatchObject({ heldMinor: "15000" });
+
+    const cashBefore: { depositsHeldMinor: string } = await (
+      await get("/api/reports/cash-position", token)
+    ).json();
+    expect(cashBefore.depositsHeldMinor).toBe("15000");
+
+    const refundRes = await refundInFull(depositId, token, "2026-01-26");
+    const body: ReleaseResponseBody = await refundRes.json();
+    expect(body).toMatchObject({ depositId, status: "released", heldMinor: "0" });
+
+    const refunds = await db
+      .select({ amountMinor: depositMovement.amountMinor })
+      .from(depositMovement)
+      .where(
+        and(eq(depositMovement.depositId, depositId), eq(depositMovement.movementType, "refunded")),
+      );
+    expect(refunds).toEqual([{ amountMinor: 15_000n }]);
+
+    const cashAfter: { depositsHeldMinor: string } = await (
+      await get("/api/reports/cash-position", token)
+    ).json();
+    expect(cashAfter.depositsHeldMinor).toBe("0");
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-232 — retaining exactly what is held settles the deposit as retained and it leaves the release list", async () => {
+    const ctx = new TestContext(db);
+    const { depositId, token } = await setUpHeldDeposit(ctx, db);
+
+    const res = await retain(
+      depositId,
+      token,
+      "20000",
+      "Damaged door — the repair cost the whole deposit",
+    );
+    const body: ReleaseResponseBody = await res.json();
+    expect(body).toMatchObject({ depositId, status: "retained", heldMinor: "0" });
+
+    const listed: { depositId: string }[] = await (
+      await get("/api/home/deposit-releases", token)
+    ).json();
+    expect(listed.map((r) => r.depositId)).not.toContain(depositId);
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-232 — voiding the refund that followed a partial retain returns the rest to hold_window, not retained", async () => {
+    const ctx = new TestContext(db);
+    const { businessId, depositId, token, userId } = await setUpHeldDeposit(ctx, db);
+
+    await retain(depositId, token, "5000");
+    await refundInFull(depositId, token, "2026-01-26");
+
+    const [refund] = await db
+      .select({ id: depositMovement.id })
+      .from(depositMovement)
+      .where(
+        and(eq(depositMovement.depositId, depositId), eq(depositMovement.movementType, "refunded")),
+      );
+    expect(refund).toBeDefined();
+
+    // GAP-231: called through the domain function, as the GAP-230 void test below does.
+    const voided = await voidDepositMovement(db, {
+      businessId,
+      depositId,
+      movementId: refund!.id,
+      reason: "Refunded the wrong account, redoing it",
+      userId,
+    });
+    expect(voided.deposit).toMatchObject({ status: "hold_window" });
+    expect(voided.heldMinor).toBe(15_000n);
 
     await ctx.cleanup();
   });
@@ -221,17 +321,15 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
   });
 
   /**
-   * code-review, 14 Sept 2026: "apply" is deliberately non-terminal so a
-   * partial sweep leaves the deposit reachable for a follow-up — but that
-   * follow-up must itself be safe once the sweep happens to drain the
-   * balance to exactly zero, which "refund" (before this fix) was not:
-   * it auto-computed the refund amount as the current balance with no
-   * zero-balance guard, unlike "apply" above it which has one.
+   * code-review, 14 Sept 2026, then GAP-232: an apply that drains a
+   * deposit to exactly zero now finishes it (`applied`), so a refund after
+   * it is refused by status. The zero-balance guard inside the refund itself
+   * is covered separately below, by a `hold_window` deposit with nothing in it.
    */
   it("refund — a deposit fully drained to zero by a prior apply is refused cleanly, not a 500", async () => {
     const ctx = new TestContext(db);
     // Exactly the full 20,000 held, so the apply sweep below drains the
-    // deposit to precisely zero while status stays hold_window.
+    // deposit to precisely zero and finishes it.
     const { depositId, token } = await setUpHeldDepositWithDue(ctx, db, 20_000n);
 
     const applyRes = await post(`/api/deposit/${depositId}/release`, token, {
@@ -240,13 +338,39 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     });
     expect(applyRes.status).toBe(200);
     const applyBody: ReleaseResponseBody = await applyRes.json();
-    expect(applyBody).toMatchObject({ depositId, status: "hold_window", heldMinor: "0" });
+    // GAP-232 follow-up: the apply that empties the deposit finishes it — it
+    // no longer sits on the release list at Rs 0 with nothing to release.
+    expect(applyBody).toMatchObject({ depositId, status: "applied", heldMinor: "0" });
+    const listed: { depositId: string }[] = await (
+      await get("/api/home/deposit-releases", token)
+    ).json();
+    expect(listed.map((r) => r.depositId)).not.toContain(depositId);
 
     const res = await post(`/api/deposit/${depositId}/release`, token, {
       action: "refund",
       occurredOn: "2026-01-26",
     });
     expect(res.status).toBe(400);
+
+    await ctx.cleanup();
+  });
+
+  /** The refund's own zero-balance guard (code-review, 14 Sept 2026): a `hold_window` deposit with nothing in it — here its only movement voided — is a clean 400, never a zero-amount insert. */
+  it("400 — refunding a hold_window deposit with nothing left in it", async () => {
+    const ctx = new TestContext(db);
+    const { depositId, token } = await setUpHeldDeposit(ctx, db);
+    await db
+      .update(depositMovement)
+      .set({ voidedAt: sql`now()`, voidedReason: "taken in error" })
+      .where(eq(depositMovement.depositId, depositId));
+
+    const res = await post(`/api/deposit/${depositId}/release`, token, {
+      action: "refund",
+      occurredOn: "2026-01-25",
+    });
+    expect(res.status).toBe(400);
+    const body: { error: string } = await res.json();
+    expect(body.error).toBe("Nothing is held on this deposit to refund");
 
     await ctx.cleanup();
   });
@@ -265,6 +389,14 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     const homeRes = await get("/api/home/deposit-releases", token);
     const homeRows: { depositId: string }[] = await homeRes.json();
     expect(homeRows.map((r) => r.depositId)).not.toContain(depositId);
+
+    // Second-round review (4c): the release screen's own read also lists a
+    // deposit on hold whose date has not come, so early release is reachable
+    // from the client — while the home alert above stays "due" only.
+    const allRes = await get("/api/home/deposit-releases?include=upcoming", token);
+    expect(allRes.status).toBe(200);
+    const allRows: { depositId: string; holdReleaseDate: string }[] = await allRes.json();
+    expect(allRows.find((r) => r.depositId === depositId)).toMatchObject({ holdReleaseDate });
 
     const res = await refundInFull(depositId, token);
     const body: ReleaseResponseBody = await res.json();
@@ -324,6 +456,24 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
       occurredOn: "2026-01-25",
     });
     expect(res.status).toBe(400);
+
+    await ctx.cleanup();
+  });
+
+  /** GAP-235: a deposit id that exists nowhere must look exactly like another business's — 404 both — or the difference is an existence signal. */
+  it("404 — a deposit id that does not exist, the same answer as another business's (GAP-235)", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    for (const action of ["refund", "apply"] as const) {
+      const res = await post(`/api/deposit/${crypto.randomUUID()}/release`, token, {
+        action,
+        occurredOn: "2026-01-25",
+      });
+      expect(res.status).toBe(404);
+    }
 
     await ctx.cleanup();
   });

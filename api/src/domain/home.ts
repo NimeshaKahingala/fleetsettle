@@ -81,13 +81,16 @@ export interface DepositRelease {
  * income (§6.13) until a manager releases it or applies it against a charge
  * that arrived in the meantime (F-8.4); this endpoint only surfaces which
  * ones have reached their release date, it does not act on them.
+ * `includeUpcoming` (GAP-232 review, 4c) adds those still before it, so the
+ * Deposits to release screen can offer an early release.
  */
 export async function getDepositReleases(
   reader: Reader,
   businessId: string,
   today: BusinessDate,
+  opts: { includeUpcoming?: boolean } = {},
 ): Promise<DepositRelease[]> {
-  const rows = await listDepositsDueForRelease(reader, businessId, today);
+  const rows = await listDepositsDueForRelease(reader, businessId, today, opts);
   const customerIds = rows.filter((r) => r.partyType === "customer").map((r) => r.partyId);
   const driverIds = rows.filter((r) => r.partyType === "driver").map((r) => r.partyId);
   const names = await findPartyNames(reader, businessId, customerIds, driverIds);

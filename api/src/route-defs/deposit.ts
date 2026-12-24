@@ -79,7 +79,7 @@ export const releaseDepositRoute = createRoute({
     },
     400: {
       description:
-        "This deposit is not in hold_window (never held, or already settled), amountMinor is missing for 'retain', or 'apply' found nothing outstanding to draw against",
+        "This deposit is not in hold_window (never held, or already settled), nothing is left in it, amountMinor is missing for 'retain', or 'apply' found nothing outstanding to draw against",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot release a deposit" },
@@ -104,6 +104,9 @@ export const voidDepositMovementRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot void a deposit movement" },
     404: { description: "No such deposit movement in this business" },
-    409: { description: "Already voided, or PERIOD_CLOSED (GAP-35)" },
+    409: {
+      description:
+        "Already voided, PERIOD_CLOSED (GAP-35), or VOID_BLOCKED — voiding this taken/topped_up movement would leave the deposit below zero because money has already been drawn out of it (GAP-234); the live draws are named",
+    },
   },
 });
