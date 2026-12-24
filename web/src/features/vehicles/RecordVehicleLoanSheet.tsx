@@ -17,6 +17,7 @@ import { Field } from "../../design/primitives/Field.js";
 import { Input } from "../../design/primitives/Input.js";
 import { NativeSelect } from "../../design/primitives/NativeSelect.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
+import { ApiError } from "../../lib/api.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
@@ -153,6 +154,11 @@ export function RecordVehicleLoanSheet({
     onSuccess: () => {
       invalidateAfterLoanWrite(queryClient, vehicleId);
       onOpenChange(false);
+    },
+    onError: (error) => {
+      // No answer may still mean the loan was recorded (GAP-238 review 3/C):
+      // refetch so the vehicle's overview shows it if it was.
+      if (!(error instanceof ApiError)) invalidateAfterLoanWrite(queryClient, vehicleId);
     },
   });
   const { reset } = mutation;

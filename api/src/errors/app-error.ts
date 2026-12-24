@@ -601,6 +601,15 @@ export class LoanPaymentExceedsRemainingError extends AppError {
   }
 }
 
+// GAP-238 review 3/B: the settlement said what it expected was left to pay
+// and that is no longer true — refused inside the locked write, carrying
+// the server's own figure so the client can say what changed.
+export class LoanRemainingChangedError extends AppError {
+  constructor(message: string, details: LoanPaymentExceedsRemainingDetails) {
+    super(409, "LOAN_REMAINING_CHANGED", message, details);
+  }
+}
+
 export class LoanPaymentAlreadyVoidedError extends AppError {
   constructor(message = "This payment has already been undone") {
     super(409, "LOAN_PAYMENT_ALREADY_VOIDED", message);

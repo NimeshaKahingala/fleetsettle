@@ -126,6 +126,18 @@ export const settleVehicleLoanRequestSchema = z.object({
   }),
   settledOn: businessDateSchema,
   note: z.string().trim().max(500).optional(),
+  /**
+   * GAP-238 review 3/B: what the person saw left to pay when they decided to
+   * settle — "0" for closing a loan shown as paid in full. When present and
+   * no longer true (another device recorded or voided a payment meanwhile),
+   * the settlement is refused with `LOAN_REMAINING_CHANGED` rather than
+   * closing a loan on a premise that has stopped being true: a Rs 0 close of
+   * a loan that still owes would waive all of it. Optional so an API caller
+   * without a figure in hand is not forced to invent one.
+   */
+  expectedRemainingMinor: moneyWireSchema
+    .refine((v) => v >= 0n, { message: "expectedRemainingMinor cannot be negative" })
+    .optional(),
 });
 export type SettleVehicleLoanRequest = z.infer<typeof settleVehicleLoanRequestSchema>;
 

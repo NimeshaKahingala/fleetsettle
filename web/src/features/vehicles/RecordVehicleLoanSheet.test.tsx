@@ -318,3 +318,19 @@ test("a refusal does not survive closing and reopening the sheet", async () => {
     expect(screen.queryByText("No such vehicle in this business")).not.toBeInTheDocument(),
   );
 });
+
+test("no answer from the server says the loan may have been recorded, and refetches the vehicle's loans", async () => {
+  const user = userEvent.setup();
+  const { queryClient } = render(vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  seedLoanReads(queryClient);
+
+  await fillLevelOne(user);
+  await user.click(screen.getByRole("button", { name: "Record the loan" }));
+
+  expect(
+    await screen.findByText(
+      "The server didn't answer, so this may or may not have been saved. Check the loan before trying again.",
+    ),
+  ).toBeInTheDocument();
+  expectLoanReadsInvalidated(queryClient);
+});

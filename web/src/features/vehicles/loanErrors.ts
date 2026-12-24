@@ -14,12 +14,18 @@ export type LoanAction = "record-loan" | "record-payment" | "settle" | "void";
  * `LOAN_PAYMENT_EXCEEDS_REMAINING` is not here: its sentence quotes the
  * server's own figure, so each sheet renders it beside its own action.
  */
+export const NO_ANSWER_MESSAGE =
+  "The server didn't answer, so this may or may not have been saved. Check the loan before trying again.";
+
 export function loanRefusalMessage(error: unknown, action: LoanAction): string {
   if (!(error instanceof ApiError)) {
-    // No answer from the server at all — a dropped connection, never wire
-    // text such as "Failed to fetch". Worded as QueryState's own failed-read
-    // message is, plus what a person needs to know about a write: it did not land.
-    return "Couldn't reach the server, so nothing was saved. Check your connection and try again.";
+    // No answer from the server — never wire text such as "Failed to fetch".
+    // GAP-238 review 3/C: the client cannot know whether the write landed (a
+    // response lost after the server committed looks exactly like a request
+    // that never left), and nothing here makes a loan payment safe to send
+    // twice — so it never says "nothing was saved". The sheet refetches the
+    // loan on this error, so the card behind it shows what actually happened.
+    return NO_ANSWER_MESSAGE;
   }
   // Not a switch: every other code keeps the server's own message, and an
   // exhaustive switch over the whole ErrorCode union would only list them.
@@ -47,23 +53,38 @@ export function loanRefusalMessage(error: unknown, action: LoanAction): string {
 }
 
 /**
- * The refusals that mean the client's copy of the loan is out of date —
- * someone else paid, settled or voided in the meantime. The sheet refetches
- * on these, so the card behind it stops offering what was just refused.
+ * The failures that mean the client's copy of the loan may be out of date —
+ * someone else paid, settled or voided in the meantime, or (no answer at
+ * all, GAP-238 review 3/C) this write may itself have landed. The sheet
+ * refetches on these, so the card behind it shows the truth and stops
+ * offering what was just refused.
  */
 export function isStaleLoanRefusal(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
   return (
-    error instanceof ApiError &&
-    (error.code === "LOAN_CLOSED" ||
-      error.code === "LOAN_PAYMENT_EXCEEDS_REMAINING" ||
-      error.code === "LOAN_PAYMENT_ALREADY_VOIDED" ||
-      error.code === "VOID_BLOCKED")
+    error.code === "LOAN_CLOSED" ||
+    error.code === "LOAN_PAYMENT_EXCEEDS_REMAINING" ||
+    error.code === "LOAN_REMAINING_CHANGED" ||
+    error.code === "LOAN_PAYMENT_ALREADY_VOIDED" ||
+    error.code === "VOID_BLOCKED"
   );
 }
 
 /** `LOAN_PAYMENT_EXCEEDS_REMAINING`'s figure, as the server sent it — `null` for any other error. */
 export function exceedsRemainingFigure(error: unknown): string | null {
-  if (!(error instanceof ApiError) || error.code !== "LOAN_PAYMENT_EXCEEDS_REMAINING") return null;
+  return serverRemainingFigure(error, "LOAN_PAYMENT_EXCEEDS_REMAINING");
+}
+
+/** `LOAN_REMAINING_CHANGED`'s figure (GAP-238 review 3/B): what is left to pay now, as the server read it — `null` for any other error. */
+export function remainingChangedFigure(error: unknown): string | null {
+  return serverRemainingFigure(error, "LOAN_REMAINING_CHANGED");
+}
+
+function serverRemainingFigure(
+  error: unknown,
+  code: "LOAN_PAYMENT_EXCEEDS_REMAINING" | "LOAN_REMAINING_CHANGED",
+): string | null {
+  if (!(error instanceof ApiError) || error.code !== code) return null;
   const details = error.details as Partial<LoanPaymentExceedsRemainingDetails> | undefined;
   return typeof details?.remainingToPayMinor === "string" ? details.remainingToPayMinor : null;
 }

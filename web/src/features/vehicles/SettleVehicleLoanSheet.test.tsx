@@ -50,7 +50,8 @@ test("posts the quoted figure and today's business date to the loan's settle end
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post.mock.calls[0]).toEqual([
     `/api/vehicle-loan/${openLoan.id}/settle`,
-    { settlementAmountMinor: "8000", settledOn: today },
+    // The premise travels with it: what the sheet showed as left to pay (GAP-238 review 3/B).
+    { settlementAmountMinor: "8000", settledOn: today, expectedRemainingMinor: "99000000" },
   ]);
 });
 
@@ -74,6 +75,7 @@ test("a date other than today is the date sent; a future one is caught in words"
   expect(post.mock.calls[0]?.[1]).toEqual({
     settlementAmountMinor: "8000",
     settledOn: "2026-08-03",
+    expectedRemainingMinor: "99000000",
   });
 });
 
@@ -92,7 +94,11 @@ test("Rs 0 — the lender letting the whole loan go — needs its own explicit c
   );
   await user.click(screen.getByRole("button", { name: "Settle and close" }));
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-  expect(post.mock.calls[0]?.[1]).toEqual({ settlementAmountMinor: "0", settledOn: today });
+  expect(post.mock.calls[0]?.[1]).toEqual({
+    settlementAmountMinor: "0",
+    settledOn: today,
+    expectedRemainingMinor: "99000000",
+  });
 });
 
 test("a settlement above what is left quotes the server's figure and refetches", async () => {
@@ -216,7 +222,9 @@ test("a loan its payments have paid off closes without a figure, a waiver or a f
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post.mock.calls[0]).toEqual([
     `/api/vehicle-loan/${fullyPaidLoan.id}/settle`,
-    { settlementAmountMinor: "0", settledOn: today },
+    // "Nothing is waived" is stated as a premise the server checks: if a
+    // payment was voided meanwhile, it refuses rather than waiving it.
+    { settlementAmountMinor: "0", settledOn: today, expectedRemainingMinor: "0" },
   ]);
 });
 
@@ -246,14 +254,62 @@ test("the Rs 0 tick does not survive the figure changing away from Rs 0 and back
   expect(post).not.toHaveBeenCalled();
 });
 
-test("a request that never reached the server is one plain sentence, never 'Failed to fetch'", async () => {
+/**
+ * GAP-238 review 3/C: no answer is not "nothing was saved" — a response lost
+ * after the server committed looks the same. The sheet never claims it, and
+ * refetches so the card shows whether the loan closed.
+ */
+test("no answer from the server says it may have been saved, and refetches the loan", async () => {
   const user = userEvent.setup();
-  render(vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  const { queryClient } = render(vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+  seedLoanReads(queryClient);
 
   await settle(user);
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Couldn't reach the server, so nothing was saved. Check your connection and try again.",
+    "The server didn't answer, so this may or may not have been saved. Check the loan before trying again.",
   );
   expect(screen.queryByText(/Failed to fetch/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/nothing was saved/)).not.toBeInTheDocument();
+  expectLoanReadsInvalidated(queryClient);
+});
+
+/**
+ * GAP-238 review 3/B: the sheet said "no money moves and nothing is waived";
+ * another device voided an instalment meanwhile. The server refuses, and the
+ * sheet says what changed, with the server's figure, and refetches.
+ */
+test("a close refused because what is left changed says so with the server's figure, and refetches", async () => {
+  const user = userEvent.setup();
+  const post = vi
+    .fn()
+    .mockRejectedValue(
+      new ApiError(
+        409,
+        "LOAN_REMAINING_CHANGED",
+        "What is left to pay on this loan has changed since this settlement was entered",
+        "r1",
+        { remainingToPayMinor: "500000" },
+      ),
+    );
+  const onOpenChange = vi.fn();
+  const { queryClient } = renderWithProviders(
+    <SettleVehicleLoanSheet
+      open
+      onOpenChange={onOpenChange}
+      vehicleId="v1"
+      loan={fullyPaidLoan}
+      today={today}
+    />,
+    { post },
+  );
+  seedLoanReads(queryClient);
+
+  await user.click(screen.getByRole("button", { name: "Close the loan" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "What is left to pay on this loan has changed since this was opened — it is now Rs 5,000, so nothing was closed. Check the figure and try again.",
+  );
+  expectLoanReadsInvalidated(queryClient);
+  expect(onOpenChange).not.toHaveBeenCalledWith(false);
 });

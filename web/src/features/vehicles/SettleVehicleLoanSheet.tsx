@@ -11,7 +11,12 @@ import { Checkbox } from "../../design/primitives/Checkbox.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useLastNonNull } from "../../lib/useLastNonNull.js";
-import { exceedsRemainingFigure, isStaleLoanRefusal, loanRefusalMessage } from "./loanErrors.js";
+import {
+  exceedsRemainingFigure,
+  isStaleLoanRefusal,
+  loanRefusalMessage,
+  remainingChangedFigure,
+} from "./loanErrors.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
 
 export interface SettleVehicleLoanSheetProps {
@@ -56,6 +61,10 @@ export function SettleVehicleLoanSheet({
       return api.post<LoanPaymentResponse>(`/api/vehicle-loan/${loan.id}/settle`, {
         settlementAmountMinor: toWire(amount),
         settledOn,
+        // GAP-238 review 3/B: the premise the person decided on — "0" for a
+        // loan shown as paid in full. The server refuses the close if it no
+        // longer holds, rather than waiving whatever is now owed.
+        expectedRemainingMinor: loan.remainingToPayMinor,
       });
     },
     onSuccess: () => {
@@ -83,6 +92,7 @@ export function SettleVehicleLoanSheet({
   const dateInFuture = settledOn > today;
   const canSave = amountToSend !== null && (!isZero || confirmFullForgiveness) && !dateInFuture;
   const exceedsFigure = exceedsRemainingFigure(mutation.error);
+  const changedFigure = remainingChangedFigure(mutation.error);
 
   return (
     <Sheet
@@ -152,7 +162,13 @@ export function SettleVehicleLoanSheet({
           ) : null}
         </div>
 
-        {exceedsFigure !== null ? (
+        {changedFigure !== null ? (
+          <p role="alert" className="text-body-sm text-critical-ink">
+            What is left to pay on this loan has changed since this was opened — it is now{" "}
+            <Money value={parse(changedFigure)} />, so nothing was closed. Check the figure and try
+            again.
+          </p>
+        ) : exceedsFigure !== null ? (
           <p role="alert" className="text-body-sm text-critical-ink">
             That is more than the <Money value={parse(exceedsFigure)} /> left to pay. Check the
             figure on the lender's letter.

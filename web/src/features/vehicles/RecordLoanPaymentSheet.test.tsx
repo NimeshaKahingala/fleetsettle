@@ -215,3 +215,25 @@ test("after a payment, the loan read, its payments, the vehicle's costs, distrib
   await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   expectLoanReadsInvalidated(queryClient);
 });
+
+/**
+ * GAP-238 review 3/C: a payment has no idempotency key, so "nothing was
+ * saved — try again" would record an instalment twice whenever the answer,
+ * not the request, was lost. The sheet says it may have landed and refetches
+ * the loan so the card shows whether it did.
+ */
+test("no answer from the server never claims nothing was saved, and refetches the loan", async () => {
+  const user = userEvent.setup();
+  const { queryClient, onOpenChange } = render({
+    post: vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+  });
+  seedLoanReads(queryClient);
+
+  await pay(user);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The server didn't answer, so this may or may not have been saved. Check the loan before trying again.",
+  );
+  expectLoanReadsInvalidated(queryClient);
+  expect(onOpenChange).not.toHaveBeenCalledWith(false);
+});

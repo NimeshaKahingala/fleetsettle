@@ -582,60 +582,159 @@ describe("vehicle loans (F-12)", () => {
     await ctx.cleanup();
   });
 
-  it("GAP-238 review 2 — a loan paid off by its instalments closes at Rs 0 with nothing waived and no extra interest, whichever way the per-payment rounding drifted", async () => {
-    // principal 1,000,000 : interest 500,000 == 2 : 1. Each payment's split
-    // rounds on its own (largest remainder, packages/shared `split`), so the
-    // principal shares of a fully paid loan need not add back to exactly
-    // 1,000,000: 3 × 500,000 leaves +1 of principal "outstanding";
-    // 100 + 100 + 1,499,800 leaves −1. Neither is money anyone forgave or
-    // owes — the lender has been paid the full total repayable.
-    for (const amounts of [
-      ["500000", "500000", "500000"],
-      ["100", "100", "1499800"],
-    ]) {
+  // GAP-238 review 3/A, INV-45. Each schedule once drifted under a
+  // per-payment split: the first two by ±1 cent, the reviewer's
+  // equal-instalment pair by 20 and 16 cents.
+  const paidToTermSchedules: Array<{ principal: string; total: string; amounts: string[] }> = [
+    { principal: "1000000", total: "1500000", amounts: ["500000", "500000", "500000"] },
+    { principal: "1000000", total: "1500000", amounts: ["100", "100", "1499800"] },
+    {
+      principal: "350000000",
+      total: "462000000",
+      amounts: Array<string>(60).fill("7700000"),
+    },
+    {
+      principal: "100000000",
+      total: "150000000",
+      amounts: Array<string>(48).fill("3125000"),
+    },
+  ];
+
+  it.each(paidToTermSchedules)(
+    "GAP-238 review 3/A, INV-45 — $amounts.length payments on $principal/$total: principal parts sum to the amount borrowed, interest to the finance total, and the Rs 0 close is a date record only",
+    async (schedule) => {
       const ctx = new TestContext(db);
       const businessId = await ctx.createBusiness();
       await ctx.createOpenPeriod(businessId);
       const v = await ctx.createVehicle(businessId);
       const owner = await mintUser(db, ctx, businessId, "owner");
       const token = await signAccessToken(owner.asgardeoSub);
+      const label = `${String(schedule.amounts.length)} payments on ${schedule.principal}/${schedule.total}`;
+
       const loan: LoanBody = await (
         await postLoan(token, {
           vehicleId: v,
           lender: "Peoples Leasing",
-          principalMinor: "1000000",
-          totalRepayableMinor: "1500000",
-          termMonths: 3,
+          principalMinor: schedule.principal,
+          totalRepayableMinor: schedule.total,
+          termMonths: schedule.amounts.length,
           startedOn: "2026-07-05",
         })
       ).json();
       ctx.trackCreatedVehicleLoan(loan.id);
-      for (const amountMinor of amounts) {
-        expect(
-          (await postPayment(token, loan.id, { amountMinor, paidOn: "2026-07-10" })).status,
-        ).toBe(201);
+      for (const amountMinor of schedule.amounts) {
+        const res = await postPayment(token, loan.id, { amountMinor, paidOn: "2026-07-10" });
+        expect(res.status, label).toBe(201);
       }
       const paidOff: LoanBody = await (await getLoan(token, loan.id)).json();
-      expect(paidOff.remainingToPayMinor).toBe("0");
+      expect(paidOff.remainingToPayMinor, label).toBe("0");
+
+      // Every interest share the instalments recorded, against the loan's own
+      // finance total — exact, not "within a few cents".
+      const interest = await db
+        .select({ amountMinor: expense.amountMinor })
+        .from(expense)
+        .where(eq(expense.vehicleId, v));
+      const interestTotal = interest.reduce((sum, e) => sum + e.amountMinor, 0n);
+      expect(interestTotal, label).toBe(BigInt(schedule.total) - BigInt(schedule.principal));
+      expect(
+        interest.every((e) => e.amountMinor > 0n),
+        label,
+      ).toBe(true);
 
       const settleRes = await postSettle(token, loan.id, {
         settlementAmountMinor: "0",
         settledOn: "2026-07-15",
+        expectedRemainingMinor: "0",
       });
-      expect(settleRes.status).toBe(201);
+      expect(settleRes.status, label).toBe(201);
       const closing: PaymentBody = await settleRes.json();
-      expect(closing).toMatchObject({ isSettlement: true, amountMinor: "0", waivedMinor: "0" });
-
-      // The three instalments' interest shares are the only interest ever
-      // recorded: a Rs 0 closing payment adds no expense of its own.
-      const expenses = await db
+      expect(closing, label).toMatchObject({
+        isSettlement: true,
+        amountMinor: "0",
+        waivedMinor: "0",
+      });
+      const after = await db
         .select({ amountMinor: expense.amountMinor })
         .from(expense)
         .where(eq(expense.vehicleId, v));
-      expect(expenses).toHaveLength(3);
+      expect(after, label).toHaveLength(interest.length);
       await ctx.cleanup();
+    },
+    // Up to 60 sequential payments against the shared live test database.
+    300_000,
+  );
+
+  it("GAP-238 review 3/B — closing a loan shown as paid in full is refused once a payment has been voided meanwhile, and nothing is written", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    await ctx.createOpenPeriod(businessId);
+    const vehicleId = await ctx.createVehicle(businessId);
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    const loan: LoanBody = await (
+      await postLoan(token, {
+        vehicleId,
+        lender: "Peoples Leasing",
+        principalMinor: "1000000",
+        totalRepayableMinor: "1500000",
+        termMonths: 3,
+        startedOn: "2026-07-05",
+      })
+    ).json();
+    ctx.trackCreatedVehicleLoan(loan.id);
+    const instalments: PaymentBody[] = [];
+    for (let i = 0; i < 3; i++) {
+      instalments.push(
+        await (
+          await postPayment(token, loan.id, { amountMinor: "500000", paidOn: "2026-07-10" })
+        ).json(),
+      );
     }
-  });
+    // Another device voids one instalment after this one read "paid in full".
+    expect(
+      (await postVoidPayment(token, loan.id, instalments[1]!.id, { reason: "entered twice" }))
+        .status,
+    ).toBe(200);
+    const expensesBefore = await db
+      .select({ id: expense.id })
+      .from(expense)
+      .where(eq(expense.vehicleId, vehicleId));
+
+    const refused = await postSettle(token, loan.id, {
+      settlementAmountMinor: "0",
+      settledOn: "2026-07-15",
+      expectedRemainingMinor: "0",
+    });
+    expect(refused.status).toBe(409);
+    const body: { code: string; details?: { remainingToPayMinor?: string } } = await refused.json();
+    expect(body.code).toBe("LOAN_REMAINING_CHANGED");
+    expect(body.details?.remainingToPayMinor).toBe("500000");
+
+    // Nothing written: still open, no closing payment, no new money record.
+    const still: LoanBody = await (await getLoan(token, loan.id)).json();
+    expect(still.closedOn).toBeNull();
+    expect(still.remainingToPayMinor).toBe("500000");
+    const rows: PaymentBody[] = await (await listPayments(token, loan.id)).json();
+    expect(rows.some((p) => p.isSettlement)).toBe(false);
+    const expensesAfter = await db
+      .select({ id: expense.id })
+      .from(expense)
+      .where(eq(expense.vehicleId, vehicleId));
+    expect(expensesAfter).toHaveLength(expensesBefore.length);
+
+    // Stated truthfully, the same settlement goes through.
+    const ok = await postSettle(token, loan.id, {
+      settlementAmountMinor: "500000",
+      settledOn: "2026-07-15",
+      expectedRemainingMinor: "500000",
+    });
+    expect(ok.status).toBe(201);
+    expect(await ok.json()).toMatchObject({ isSettlement: true, waivedMinor: "0" });
+
+    await ctx.cleanup();
+  }, 60_000);
 
   it("GAP-238 review #11 — a term beyond the schema's ceiling is a validation refusal, never an overflow", async () => {
     const ctx = new TestContext(db);

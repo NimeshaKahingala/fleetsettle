@@ -2,7 +2,6 @@ import {
   add,
   addCalendarMonths,
   newId,
-  split,
   subtract,
   toWire,
   type BusinessDate,
@@ -14,6 +13,7 @@ import {
   LoanClosedError,
   LoanPaymentAlreadyVoidedError,
   LoanPaymentExceedsRemainingError,
+  LoanRemainingChangedError,
   NotFoundError,
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
@@ -22,6 +22,7 @@ import {
   VoidBlockedError,
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
+import { principalRepaidBy, splitLoanPayment } from "./loan-split.js";
 import { insertCapitalContribution } from "../queries/partner.js";
 import { insertExpense, voidExpenseRow } from "../queries/expense.js";
 import {
@@ -132,20 +133,9 @@ export async function recordVehicleLoan(
   return { loanId };
 }
 
-/**
- * F-12.1's own fixed ratio (W-68): every payment splits `principal :
- * finance = principalMinor : (totalRepayableMinor − principalMinor)`,
- * through the shared largest-remainder `split()` so the parts always add
- * back (INV-45) — independently per payment, never a stored schedule.
- */
-function splitPayment(
-  loan: VehicleLoanRow,
-  amountMinor: Minor,
-): { principal: Minor; finance: Minor } {
-  const financeTotal = subtract(loan.totalRepayableMinor as Minor, loan.principalMinor as Minor);
-  const [principal, finance] = split(amountMinor, [loan.principalMinor, financeTotal]);
-  // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- split() with two weights always returns two parts
-  return { principal: principal!, finance: finance! };
+/** The sum of a loan's live ordinary payments — the running total its split is rounded on (INV-45, `loan-split.ts`). */
+function ordinaryPaid(livePayments: readonly LoanPaymentRow[]): bigint {
+  return livePayments.filter((p) => !p.isSettlement).reduce((sum, p) => sum + p.amountMinor, 0n);
 }
 
 /** F-12.4: "remaining to pay" — total repayable minus the full amount of every live payment, the figure on the lender's letter. Never re-derives principal/finance for this one. */
@@ -351,7 +341,10 @@ export async function recordLoanPayment(
         };
         await insertPartnerPayout(tx, payout);
       } else {
-        const { finance } = splitPayment(loan, input.amountMinor);
+        // INV-45 (GAP-238 review 3/A): split on the running total of live
+        // ordinary payments, so a loan paid to term lands exactly on its
+        // amount borrowed and its finance total — `loan-split.ts`.
+        const { finance } = splitLoanPayment(loan, ordinaryPaid(livePayments), input.amountMinor);
         if (finance > 0n) {
           expenseId = newId();
           await insertExpense(tx, {
@@ -404,6 +397,7 @@ export interface SettleVehicleLoanInput {
   settlementAmountMinor: Minor;
   settledOn: BusinessDate;
   note?: string;
+  expectedRemainingMinor?: Minor;
 }
 
 export interface SettledVehicleLoan {
@@ -412,13 +406,23 @@ export interface SettledVehicleLoan {
 
 /**
  * F-12.3/UC-108, W-69/INV-43/INV-45. The closing payment assigns principal =
- * whatever principal remains (derived from every live *ordinary* payment's
- * own split — a prior, since-voided settlement is excluded automatically,
- * since it is no longer live), so the loan's totals land exactly on
- * `principalMinor`/the finance total by construction, absorbing every
- * earlier rounding. Settlement below principal outstanding writes **no**
- * money record for the difference — `waived_minor` is a fact about the
- * loan, never an expense, a payout, or an adjustment.
+ * whatever principal remains — the amount borrowed less `principalRepaidBy`
+ * the live ordinary payments (a prior, since-voided settlement is excluded
+ * automatically, since it is no longer live) — so the loan's totals land
+ * exactly on `principalMinor`/the finance total by construction. Because the
+ * ordinary payments' split is rounded on their running total, principal
+ * outstanding is never negative, and a settlement of exactly what is left is
+ * never below it: paying what is left waives nothing, and a loan its
+ * instalments paid off (nothing left; principal outstanding exactly 0)
+ * closes at Rs 0 with no money record and nothing waived. Settlement below
+ * principal outstanding writes **no** money record for the difference —
+ * `waived_minor` is a fact about the loan, never an expense, a payout, or an
+ * adjustment.
+ *
+ * `expectedRemainingMinor` (GAP-238 review 3/B), when given, is checked here
+ * inside the locked transaction: a settlement decided on a remaining-to-pay
+ * that has since changed is refused rather than closing the loan on a
+ * premise that no longer holds.
  */
 export async function settleVehicleLoan(
   writer: Writer,
@@ -439,8 +443,8 @@ export async function settleVehicleLoan(
         throw new PeriodClosedError("No accounting period covers this business date yet");
       }
 
-      // Gitar review, PR #130, considered rather than assumed away: this
-      // split() reuse is deliberate, not a leftover from before the
+      // Gitar review, PR #130, considered rather than assumed away: using
+      // the loan's split here is deliberate, not a leftover from before the
       // liability-owner fix. The principal:finance ratio is fixed by the
       // loan agreement itself (W-68, set once at creation) — a property of
       // what was borrowed, not of who is paying it down. A loan_on_behalf
@@ -460,6 +464,15 @@ export async function settleVehicleLoan(
       // principal_minor)` never sees this write, so nothing in the schema
       // catches it.
       const remaining = remainingToPay(loan, livePayments);
+      if (
+        input.expectedRemainingMinor !== undefined &&
+        input.expectedRemainingMinor !== remaining
+      ) {
+        throw new LoanRemainingChangedError(
+          "What is left to pay on this loan has changed since this settlement was entered",
+          { remainingToPayMinor: toWire(remaining) },
+        );
+      }
       if (input.settlementAmountMinor > remaining) {
         throw new LoanPaymentExceedsRemainingError(
           "This settlement is more than what is left to pay",
@@ -467,31 +480,15 @@ export async function settleVehicleLoan(
         );
       }
 
-      const principalPaid = livePayments
-        .filter((p) => !p.isSettlement)
-        .reduce(
-          (sum, p) => add(sum, splitPayment(loan, p.amountMinor as Minor).principal),
-          0n as Minor,
-        );
+      const principalPaid = principalRepaidBy(loan, ordinaryPaid(livePayments));
       const principalOutstanding = subtract(loan.principalMinor as Minor, principalPaid);
 
-      // GAP-238 review 2: each ordinary payment's split rounds on its own, so
-      // on a loan already paid to the last cent `principalOutstanding` can
-      // drift a cent either side of zero. Paying exactly what is left means
-      // the lender received the whole total repayable: nothing was let go,
-      // whatever that drift says. And the interest share of a closing payment
-      // can never exceed the payment itself — a Rs 0 close records no
-      // interest — so a negative drift cannot invent an expense.
-      const paysInFull = input.settlementAmountMinor === remaining;
-      const overPrincipal = subtract(input.settlementAmountMinor, principalOutstanding);
       const financeMinor =
-        input.settlementAmountMinor < principalOutstanding
-          ? (0n as Minor)
-          : overPrincipal > input.settlementAmountMinor
-            ? input.settlementAmountMinor
-            : overPrincipal;
+        input.settlementAmountMinor >= principalOutstanding
+          ? subtract(input.settlementAmountMinor, principalOutstanding)
+          : (0n as Minor);
       const waivedMinor =
-        paysInFull || input.settlementAmountMinor >= principalOutstanding
+        input.settlementAmountMinor >= principalOutstanding
           ? (0n as Minor)
           : subtract(principalOutstanding, input.settlementAmountMinor);
 

@@ -234,6 +234,9 @@ export const settleVehicleLoanHandler: RouteHandler<typeof settleVehicleLoanRout
     settlementAmountMinor: body.settlementAmountMinor,
     settledOn: asBusinessDate(body.settledOn),
     ...(body.note !== undefined ? { note: body.note } : {}),
+    ...(body.expectedRemainingMinor !== undefined
+      ? { expectedRemainingMinor: body.expectedRemainingMinor }
+      : {}),
   });
 
   const paymentRow = await findLoanPaymentForBusiness(reader, businessId, paymentId);
