@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { uuidSchema } from "./common.js";
+import { driverViewDepositSchema } from "./driver-view.js";
 import { leaseObligationRowSchema } from "./lease-billing.js";
 
 /**
@@ -68,3 +70,21 @@ export type ArchiveCustomerRequest = z.infer<typeof archiveCustomerRequestSchema
  */
 export const listCustomerObligationsResponseSchema = z.array(leaseObligationRowSchema);
 export type ListCustomerObligationsResponse = z.infer<typeof listCustomerObligationsResponseSchema>;
+
+/**
+ * GAP-231: `GET /api/customer/{id}/deposit` — every deposit this customer has
+ * handed over (one per lease that took one; DM §10.4 makes no
+ * one-held-per-customer promise, unlike the driver's migration 0038 index),
+ * open ones first, then newest. The same shape the driver's own deposit
+ * read uses (`driverViewDepositSchema`: status, held figure, every movement
+ * including voided ones), plus the lease it was taken on and the hold's
+ * release date — so the customer screen can show, and correct, what the
+ * closure and release flows did to it.
+ */
+export const customerDepositSchema = driverViewDepositSchema.extend({
+  leaseId: uuidSchema.nullable(),
+  holdReleaseDate: z.string().nullable(),
+});
+export type CustomerDeposit = z.infer<typeof customerDepositSchema>;
+export const listCustomerDepositsResponseSchema = z.array(customerDepositSchema);
+export type ListCustomerDepositsResponse = z.infer<typeof listCustomerDepositsResponseSchema>;

@@ -12,16 +12,17 @@ import { useApi } from "../../lib/ApiContext.js";
 export interface VoidDepositMovementSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  driverId: string;
+  /** Whose deposit — the driver's, or (GAP-231) a customer's handover deposit. Decides which reads refresh and the words. */
+  party: { type: "driver" | "customer"; id: string };
   depositId: string | null;
   movement: DriverViewDepositMovement | null;
 }
 
-/** GAP-146/W-61: void a specific deposit movement once the driver view exposes its movement id. */
+/** GAP-146/W-61: void a specific deposit movement once the driver view exposes its movement id. GAP-231: a customer's too, from the customer screen. */
 export function VoidDepositMovementSheet({
   open,
   onOpenChange,
-  driverId,
+  party,
   depositId,
   movement,
 }: VoidDepositMovementSheetProps) {
@@ -42,8 +43,14 @@ export function VoidDepositMovementSheet({
       );
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "view"] });
-      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
+      if (party.type === "driver") {
+        void queryClient.invalidateQueries({ queryKey: ["driver", party.id, "view"] });
+        void queryClient.invalidateQueries({ queryKey: ["driver", party.id, "balances"] });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ["customer", party.id, "deposit"] });
+        // Voiding an `applied` movement reopens the due it settled.
+        void queryClient.invalidateQueries({ queryKey: ["customer", party.id, "obligation"] });
+      }
       void queryClient.invalidateQueries({ queryKey: ["home"] });
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
       onOpenChange(false);
@@ -54,7 +61,8 @@ export function VoidDepositMovementSheet({
     <Sheet open={open} onOpenChange={onOpenChange} title="Void deposit movement">
       <div className="flex flex-col gap-4">
         <p className="text-body-sm text-ink-secondary">
-          This corrects one deposit movement while keeping the original row in the driver's history.
+          This corrects one deposit movement while keeping the original row in the{" "}
+          {party.type === "driver" ? "driver's" : "customer's"} history.
         </p>
         <NoteField label="Reason" value={reason} onChange={setReason} />
         {mutation.isError ? (

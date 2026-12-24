@@ -1,6 +1,7 @@
 import type {
   CustomerResponse,
   LeaseObligationRow,
+  ListCustomerDepositsResponse,
   ListPaymentsResponse,
   ListWriteOffsResponse,
 } from "@fleetsettle/shared/schemas";
@@ -70,13 +71,14 @@ const writeOffs: ListWriteOffsResponse = [
 const manager = { userId: "u1", businessId: "b1", role: "manager" as const };
 const owner = { userId: "u1", businessId: "b1", role: "owner" as const };
 
-function baseGet() {
+function baseGet(deposits: ListCustomerDepositsResponse = []) {
   const get = vi.fn();
   get.mockImplementation((path: string) => {
     if (path === "/api/customer/c1") return Promise.resolve(customer);
     if (path === "/api/customer/c1/obligation") return Promise.resolve([due]);
     if (path === "/api/customer/c1/payment") return Promise.resolve(payments);
     if (path.startsWith("/api/write-off?")) return Promise.resolve([]);
+    if (path === "/api/customer/c1/deposit") return Promise.resolve(deposits);
     throw new Error(`unexpected path ${path}`);
   });
   return get;
@@ -564,4 +566,212 @@ test("GAP-147: View recoveries opens the recoveries sheet for the right write-of
 
   expect(await screen.findByText("No recoveries recorded yet.")).toBeInTheDocument();
   expect(get.mock.calls.some((call) => call[0] === "/api/write-off/wo1/recovery")).toBe(true);
+});
+
+/**
+ * GAP-231: two deposits — one still held on the current lease (a 5,000
+ * retain already against it), one from an earlier lease paid back in full,
+ * whose own mistaken top-up was voided and stays visible struck through.
+ */
+const customerDeposits: ListCustomerDepositsResponse = [
+  {
+    id: "dep2",
+    leaseId: "l2",
+    status: "hold_window",
+    heldMinor: "15000",
+    holdReleaseDate: "2026-08-25",
+    movements: [
+      {
+        id: "m22",
+        movementType: "retained",
+        amountMinor: "5000",
+        occurredOn: "2026-08-12",
+        reason: "Scratched bumper",
+        belongsToPeriodStart: null,
+        voidedAt: null,
+        voidedReason: null,
+      },
+      {
+        id: "m21",
+        movementType: "taken",
+        amountMinor: "20000",
+        occurredOn: "2026-07-12",
+        reason: null,
+        belongsToPeriodStart: null,
+        voidedAt: null,
+        voidedReason: null,
+      },
+    ],
+  },
+  {
+    id: "dep1",
+    leaseId: "l1",
+    status: "released",
+    heldMinor: "0",
+    holdReleaseDate: "2026-06-25",
+    movements: [
+      {
+        id: "m12",
+        movementType: "refunded",
+        amountMinor: "20000",
+        occurredOn: "2026-06-25",
+        reason: null,
+        belongsToPeriodStart: null,
+        voidedAt: null,
+        voidedReason: null,
+      },
+      {
+        id: "m13",
+        movementType: "topped_up",
+        amountMinor: "3000",
+        occurredOn: "2026-06-20",
+        reason: null,
+        belongsToPeriodStart: null,
+        voidedAt: "2026-06-21T00:00:00.000Z",
+        voidedReason: "Entered twice",
+      },
+      {
+        id: "m11",
+        movementType: "taken",
+        amountMinor: "20000",
+        occurredOn: "2026-06-01",
+        reason: null,
+        belongsToPeriodStart: null,
+        voidedAt: null,
+        voidedReason: null,
+      },
+    ],
+  },
+];
+
+const getWithDeposits = baseGet;
+
+test("GAP-231: a manager sees every deposit the customer handed over, with its movements, in the driver screen's words", async () => {
+  renderWithProviders(
+    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
+    { get: getWithDeposits(customerDeposits) },
+    undefined,
+    manager,
+  );
+
+  expect(await screen.findByText("Deposits · 2")).toBeInTheDocument();
+  // The open one first, its held figure shown; the finished one in words only.
+  expect(screen.getByText("Held deposit")).toBeInTheDocument();
+  expect(screen.getByText("Still held, never income")).toBeInTheDocument();
+  expect(screen.getByText("Rs 150")).toBeInTheDocument();
+  expect(screen.getByText("Past deposit")).toBeInTheDocument();
+  expect(screen.getByText("Nothing held — paid back")).toBeInTheDocument();
+  // A voided movement stays, struck through, with its reason — and no Void.
+  expect(screen.getByText(/Entered twice/)).toBeInTheDocument();
+  // Every live movement is voidable: two on the held deposit, two on the past one.
+  expect(screen.getAllByRole("button", { name: /Void deposit movement/ })).toHaveLength(4);
+});
+
+test("GAP-231: voiding a customer's deposit movement posts to that deposit and says whose history keeps the row", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockResolvedValue({
+    id: "m22",
+    voidedAt: "2026-08-20T00:00:00.000Z",
+    deposit: {
+      id: "dep2",
+      partyType: "customer",
+      partyCustomerId: "c1",
+      partyDriverId: null,
+      status: "hold_window",
+      heldMinor: "20000",
+    },
+  });
+  renderWithProviders(
+    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
+    { get: getWithDeposits(customerDeposits), post },
+    undefined,
+    manager,
+  );
+
+  await user.click(
+    await screen.findByRole("button", { name: "Void deposit movement from 12 Aug 2026" }),
+  );
+  expect(await screen.findByText(/in the customer's history/)).toBeInTheDocument();
+  await user.type(screen.getByLabelText("Reason"), "Retained on the wrong lease");
+  await user.click(screen.getByRole("button", { name: "Void movement" }));
+
+  await vi.waitFor(() =>
+    expect(post).toHaveBeenCalledWith("/api/deposit/dep2/movement/m22/void", {
+      reason: "Retained on the wrong lease",
+    }),
+  );
+});
+
+test("GAP-231: a refused void (VOID_BLOCKED) is shown in the sheet, in the server's words", async () => {
+  const user = userEvent.setup();
+  const post = vi
+    .fn()
+    .mockRejectedValue(
+      new ApiError(
+        409,
+        "VOID_BLOCKED",
+        "Money has already been drawn out of this deposit against this amount — void those first",
+        "req-1",
+      ),
+    );
+  renderWithProviders(
+    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
+    { get: getWithDeposits(customerDeposits), post },
+    undefined,
+    manager,
+  );
+
+  await user.click(
+    await screen.findByRole("button", { name: "Void deposit movement from 12 Jul 2026" }),
+  );
+  await user.type(screen.getByLabelText("Reason"), "Wrong amount");
+  await user.click(screen.getByRole("button", { name: "Void movement" }));
+
+  expect(
+    await screen.findByText(/Money has already been drawn out of this deposit/),
+  ).toBeInTheDocument();
+});
+
+test("GAP-231: a customer with no deposit says so, never an empty gap", async () => {
+  renderWithProviders(
+    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
+    { get: getWithDeposits([]) },
+    undefined,
+    manager,
+  );
+
+  expect(await screen.findByText("No deposit taken.")).toBeInTheDocument();
+});
+
+test("GAP-231: without a known role the deposit read is not made (it is dailyOperations-gated)", async () => {
+  const get = baseGet();
+  renderWithProviders(<CustomerDetailScreen customerId="c1" onBack={vi.fn()} />, { get });
+
+  expect(await screen.findByText("Payments · 1")).toBeInTheDocument();
+  expect(get).not.toHaveBeenCalledWith("/api/customer/c1/deposit");
+  expect(screen.queryByText(/Deposits ·/)).not.toBeInTheDocument();
+});
+
+test("GAP-231 follow-up: a customer's finished deposit with no live refund says only that nothing is held", async () => {
+  const [, paidBack] = customerDeposits;
+  if (paidBack === undefined) throw new Error("fixture");
+  const notPaidBack = {
+    ...paidBack,
+    // Its refund voided, and its taken too — `released` with nothing live.
+    movements: paidBack.movements.map((m) => ({
+      ...m,
+      voidedAt: m.voidedAt ?? "2026-06-30T00:00:00.000Z",
+      voidedReason: m.voidedReason ?? "Recorded in error",
+    })),
+  };
+  renderWithProviders(
+    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
+    { get: getWithDeposits([notPaidBack]) },
+    undefined,
+    manager,
+  );
+
+  expect(await screen.findByText("Past deposit")).toBeInTheDocument();
+  expect(screen.getByText("Nothing held")).toBeInTheDocument();
+  expect(screen.queryByText(/paid back/)).not.toBeInTheDocument();
 });

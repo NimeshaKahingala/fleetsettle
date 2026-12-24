@@ -1,7 +1,9 @@
 import { businessToday, parse, type Minor } from "@fleetsettle/shared";
 import type {
   CustomerResponse,
+  DriverViewDepositMovement,
   LeaseObligationRow,
+  ListCustomerDepositsResponse,
   ListPaymentsResponse,
   ListWriteOffsResponse,
   SessionResponse,
@@ -33,6 +35,8 @@ import { PAYMENT_STATUS_LABEL } from "../../lib/paymentStatusLabel.js";
 import { resolveSelectedMembership } from "../../lib/selectedMembership.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CollectPaymentSheet } from "../leases/CollectPaymentSheet.js";
+import { DepositCard } from "./DepositCard.js";
+import { VoidDepositMovementSheet } from "./VoidDepositMovementSheet.js";
 import { VoidObligationSheet } from "./VoidObligationSheet.js";
 import { VoidWriteOffSheet } from "./VoidWriteOffSheet.js";
 import { WriteOffBalanceSheet } from "./WriteOffBalanceSheet.js";
@@ -104,6 +108,10 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
   const [voidWriteOffTarget, setVoidWriteOffTarget] = useState<WriteOffListRow | null>(null);
   const [voidObligationTarget, setVoidObligationTarget] = useState<string | null>(null);
   const [recoveriesTarget, setRecoveriesTarget] = useState<string | null>(null);
+  const [voidDepositMovementTarget, setVoidDepositMovementTarget] = useState<{
+    depositId: string;
+    movement: DriverViewDepositMovement;
+  } | null>(null);
 
   const customerQuery = useQuery({
     queryKey: ["customer", customerId],
@@ -143,7 +151,19 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
     enabled: canRecordRecovery,
   });
 
+  // GAP-231: a customer's deposits (one per lease that took one) and their
+  // movements, so one recorded by mistake at closure or release can be
+  // voided here — `listCustomerDepositsHandler` and the void are both
+  // `dailyOperations`, the same gate as `canVoidObligation`.
+  const canVoidDepositMovement = selectedRole !== undefined && can(selectedRole, "dailyOperations");
+  const depositsQuery = useQuery({
+    queryKey: ["customer", customerId, "deposit"],
+    queryFn: () => api.get<ListCustomerDepositsResponse>(`/api/customer/${customerId}/deposit`),
+    enabled: canVoidDepositMovement,
+  });
+
   const customerState = useQueryState(customerQuery);
+  const depositsState = useQueryState(depositsQuery);
   const duesState = useQueryState(duesQuery);
   const paymentsState = useQueryState(paymentsQuery);
   const writeOffsState = useQueryState(writeOffsQuery);
@@ -360,6 +380,35 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
             />
           )}
 
+          {!canVoidDepositMovement ? null : depositsState.kind === "error" ? (
+            <QueryStateFailure
+              error={depositsState.error}
+              retry={depositsState.retry}
+              of="this customer's deposits"
+            />
+          ) : depositsQuery.data === undefined ? (
+            <p className="text-body-sm text-ink-muted">Loading deposits…</p>
+          ) : depositsQuery.data.length === 0 ? (
+            <Card>
+              <p className="text-body text-ink-secondary">No deposit taken.</p>
+            </Card>
+          ) : (
+            <Section
+              title="Deposits"
+              count={depositsQuery.data.length}
+              items={depositsQuery.data.map((deposit) => (
+                <DepositCard
+                  key={deposit.id}
+                  deposit={deposit}
+                  finishedTitle="Past deposit"
+                  onVoidMovement={(movement) =>
+                    setVoidDepositMovementTarget({ depositId: deposit.id, movement })
+                  }
+                />
+              ))}
+            />
+          )}
+
           {canRecordRecovery && writeOffsState.kind === "error" ? (
             <QueryStateFailure
               error={writeOffsState.error}
@@ -464,6 +513,15 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
               party={{ type: "customer", id: customerId }}
             />
           ) : null}
+          <VoidDepositMovementSheet
+            open={voidDepositMovementTarget !== null}
+            onOpenChange={(open) => {
+              if (!open) setVoidDepositMovementTarget(null);
+            }}
+            party={{ type: "customer", id: customerId }}
+            depositId={voidDepositMovementTarget?.depositId ?? null}
+            movement={voidDepositMovementTarget?.movement ?? null}
+          />
           <VoidObligationSheet
             open={voidObligationTarget !== null}
             onOpenChange={(open) => {

@@ -2,7 +2,6 @@ import { and, eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
 import { depositMovement, obligation } from "../../src/db/schema.js";
-import { voidDepositMovement } from "../../src/domain/deposit.js";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { get, post } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -138,6 +137,16 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
     return res;
   }
 
+  /** `POST /api/deposit/{id}/movement/{movementId}/void`, asserted to succeed. */
+  async function voidThroughEndpoint(depositId: string, movementId: string, token: string) {
+    const res = await post(`/api/deposit/${depositId}/movement/${movementId}/void`, token, {
+      reason: "Refunded the wrong account, redoing it",
+    });
+    expect(res.status).toBe(200);
+    const body: { deposit: Record<string, unknown> } = await res.json();
+    return body;
+  }
+
   it("refund — pays back the full held balance and releases it", async () => {
     const ctx = new TestContext(db);
     const { depositId, token } = await setUpHeldDeposit(ctx, db);
@@ -222,7 +231,7 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
 
   it("GAP-232 — voiding the refund that followed a partial retain returns the rest to hold_window, not retained", async () => {
     const ctx = new TestContext(db);
-    const { businessId, depositId, token, userId } = await setUpHeldDeposit(ctx, db);
+    const { depositId, token } = await setUpHeldDeposit(ctx, db);
 
     await retain(depositId, token, "5000");
     await refundInFull(depositId, token, "2026-01-26");
@@ -235,16 +244,9 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
       );
     expect(refund).toBeDefined();
 
-    // GAP-231: called through the domain function, as the GAP-230 void test below does.
-    const voided = await voidDepositMovement(db, {
-      businessId,
-      depositId,
-      movementId: refund!.id,
-      reason: "Refunded the wrong account, redoing it",
-      userId,
-    });
-    expect(voided.deposit).toMatchObject({ status: "hold_window" });
-    expect(voided.heldMinor).toBe(15_000n);
+    // GAP-231: through the endpoint now that it takes a customer's deposit.
+    const voided = await voidThroughEndpoint(depositId, refund!.id, token);
+    expect(voided.deposit).toMatchObject({ status: "hold_window", heldMinor: "15000" });
 
     await ctx.cleanup();
   });
@@ -499,7 +501,7 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
 
   it("voiding a release movement returns the deposit to hold_window", async () => {
     const ctx = new TestContext(db);
-    const { businessId, depositId, token, userId } = await setUpHeldDeposit(ctx, db);
+    const { depositId, token } = await setUpHeldDeposit(ctx, db);
 
     await refundInFull(depositId, token);
 
@@ -511,22 +513,16 @@ describe("release a held deposit (GAP-230, F-2.7)", () => {
       );
     expect(movement).toBeDefined();
 
-    // GAP-231: `POST /{id}/movement/{movementId}/void` (`voidDepositMovementHandler`)
-    // 500s for any customer deposit — its own response-building assumes
-    // every deposit is a driver's and throws when `partyDriverId` is null,
-    // a pre-existing defect this release path exposes for the first time
-    // (filed, not fixed here — out of GAP-230's own scope). The recompute
-    // this test actually cares about lives in the domain function the
-    // handler wraps, so it is called directly here instead.
-    const voided = await voidDepositMovement(db, {
-      businessId,
-      depositId,
-      movementId: movement!.id,
-      reason: "Refunded the wrong account, redoing it",
-      userId,
+    // GAP-231: this used to call the domain function directly, because the
+    // void endpoint 500'd for any customer deposit. It goes through the
+    // endpoint now, so the handler's own response is covered too.
+    const voided = await voidThroughEndpoint(depositId, movement!.id, token);
+    expect(voided.deposit).toMatchObject({
+      status: "hold_window",
+      heldMinor: "20000",
+      partyType: "customer",
+      partyDriverId: null,
     });
-    expect(voided.deposit).toMatchObject({ status: "hold_window" });
-    expect(voided.heldMinor).toBe(20_000n);
 
     await ctx.cleanup();
   });

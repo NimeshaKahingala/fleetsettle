@@ -4,6 +4,7 @@ import {
   archiveCustomerHandler,
   createCustomerHandler,
   getCustomerHandler,
+  listCustomerDepositsHandler,
   listCustomerObligationsHandler,
   listCustomerPaymentsHandler,
   listCustomersHandler,
@@ -13,6 +14,7 @@ import {
   archiveCustomerRoute,
   createCustomerRoute,
   getCustomerRoute,
+  listCustomerDepositsRoute,
   listCustomerObligationsRoute,
   listCustomerPaymentsRoute,
   listCustomersRoute,
@@ -27,5 +29,6 @@ export const customer = new OpenAPIHono<Env>({ defaultHook: zodValidationHook })
   .openapi(listCustomersRoute, listCustomersHandler)
   .openapi(listCustomerObligationsRoute, listCustomerObligationsHandler)
   .openapi(listCustomerPaymentsRoute, listCustomerPaymentsHandler)
+  .openapi(listCustomerDepositsRoute, listCustomerDepositsHandler)
   .openapi(archiveCustomerRoute, archiveCustomerHandler)
   .openapi(unarchiveCustomerRoute, unarchiveCustomerHandler);

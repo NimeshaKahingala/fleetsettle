@@ -107,9 +107,19 @@ export const depositMovementRequestSchema = z
   });
 export type DepositMovementRequest = z.infer<typeof depositMovementRequestSchema>;
 
+/**
+ * GAP-231: a deposit belongs to a driver *or* a customer (DM §10.4 — the
+ * handover deposit a lease takes is the customer's). This used to say
+ * `partyDriverId: uuid` and nothing else, and both handlers that return it
+ * threw for a customer's deposit, so recording or voiding a movement on one
+ * was a 500. The party is said the way the row says it: `partyType`, then
+ * exactly one of the two ids set.
+ */
 export const depositResponseSchema = z.object({
   id: z.string().uuid(),
-  partyDriverId: z.string().uuid(),
+  partyType: z.enum(["customer", "driver"]),
+  partyCustomerId: z.string().uuid().nullable(),
+  partyDriverId: z.string().uuid().nullable(),
   status: z.enum(["held", "hold_window", "released", "applied", "retained"]),
   heldMinor: z.string(),
   /** GAP-12/W-61/INV-36 §3.3: the movement this write just recorded — what a later void targets. */

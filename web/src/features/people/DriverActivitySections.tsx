@@ -1,13 +1,16 @@
 import { parse } from "@fleetsettle/shared";
-import type { DriverViewOffset, DriverViewResponse, LostReason } from "@fleetsettle/shared/schemas";
+import type {
+  DriverViewDepositMovement,
+  DriverViewOffset,
+  DriverViewResponse,
+  LostReason,
+} from "@fleetsettle/shared/schemas";
 import { Money } from "../../components/Money.js";
 import { Badge, type BadgeProps } from "../../design/primitives/Badge.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Section } from "../../design/primitives/Section.js";
-import { formatPeriodLabel } from "../../lib/formatPeriodLabel.js";
 import { LOST_REASON_LABEL } from "../../lib/lostReasonLabel.js";
-
-type DriverViewDepositMovement = NonNullable<DriverViewResponse["deposit"]>["movements"][number];
+import { DepositCard } from "./DepositCard.js";
 
 export interface DriverActivitySectionsProps {
   view: DriverViewResponse;
@@ -56,40 +59,6 @@ const ADVANCE_STATUS_VARIANT: Record<
   settled: "good",
 };
 
-const DEPOSIT_MOVEMENT_LABEL: Record<DriverViewDepositMovement["movementType"], string> = {
-  taken: "Taken",
-  topped_up: "Top up",
-  reduced: "Reduced",
-  applied: "Applied",
-  refunded: "Refunded",
-  retained: "Retained",
-};
-
-/**
- * Second-round review of GAP-232: the view returns his current deposit or,
- * holding none, his most recent finished one. A finished one is labelled by
- * how it ended — always "Nothing held" in words, never a held figure — so he
- * can still see where his money went.
- */
-const FINISHED_DEPOSIT_CAPTION: Record<"released" | "applied" | "retained", string> = {
-  released: "Nothing held — paid back",
-  applied: "Nothing held — applied to arrears",
-  retained: "Nothing held — retained",
-};
-
-function depositCaption(deposit: DriverViewResponse["deposit"]): string {
-  if (deposit === null) return "No deposit held";
-  if (deposit.status === "held" || deposit.status === "hold_window") {
-    return "Still held, never income";
-  }
-  const caption = FINISHED_DEPOSIT_CAPTION[deposit.status];
-  // A deposit marked finished with money still recorded in it is old data a
-  // first-pass bug left behind — said plainly, never hidden.
-  return parse(deposit.heldMinor) > 0n
-    ? `${caption.replace("Nothing held — ", "Marked ")}, but money is still recorded in it — it needs correcting`
-    : caption;
-}
-
 function formatShortDate(date: string): string {
   return new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
@@ -126,9 +95,6 @@ export function DriverActivitySections({
   onVoidDepositMovement,
   forceExpanded = false,
 }: DriverActivitySectionsProps) {
-  const depositIsHeld =
-    view.deposit !== null &&
-    (view.deposit.status === "held" || view.deposit.status === "hold_window");
   return (
     <div className="flex flex-col gap-5">
       {view.days.length > 0 ? (
@@ -286,71 +252,10 @@ export function DriverActivitySections({
         <EmptyCard>No offsets in this window.</EmptyCard>
       )}
 
-      <Card className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-body text-ink-primary">
-              {depositIsHeld || view.deposit === null ? "Held deposit" : "Last deposit"}
-            </p>
-            <p className="text-caption text-ink-muted">{depositCaption(view.deposit)}</p>
-          </div>
-          {/* A finished deposit is never shown as money held — only its history below. */}
-          {depositIsHeld && view.deposit !== null ? (
-            <Money value={parse(view.deposit.heldMinor)} />
-          ) : null}
-        </div>
-        {view.deposit !== null && view.deposit.movements.length > 0 ? (
-          <div className="flex flex-col divide-y divide-line-soft border-t border-line-soft">
-            {view.deposit.movements.map((movement) => {
-              const voided = movement.voidedAt !== null;
-              return (
-                <div key={movement.id} className="flex flex-col gap-2 py-3 first:pt-3 last:pb-0">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p
-                        className={
-                          voided
-                            ? "text-body text-ink-muted line-through"
-                            : "text-body text-ink-primary"
-                        }
-                      >
-                        {DEPOSIT_MOVEMENT_LABEL[movement.movementType]}
-                      </p>
-                      <p className="text-caption text-ink-muted">
-                        {formatShortDate(movement.occurredOn)}
-                        {movement.reason !== null ? <> · {movement.reason}</> : null}
-                      </p>
-                      {movement.belongsToPeriodStart !== null ? (
-                        <Badge variant="neutral" className="mt-1">
-                          Belongs to {formatPeriodLabel(movement.belongsToPeriodStart)}
-                        </Badge>
-                      ) : null}
-                    </div>
-                    <Money value={parse(movement.amountMinor)} />
-                  </div>
-                  {voided ? (
-                    <p className="text-caption text-critical-ink">
-                      Voided
-                      {movement.voidedReason !== null ? <> · {movement.voidedReason}</> : null}
-                    </p>
-                  ) : onVoidDepositMovement !== undefined ? (
-                    <button
-                      type="button"
-                      className="min-h-tap rounded-sm border border-critical px-3 text-body text-critical-ink"
-                      aria-label={`Void deposit movement from ${formatShortDate(
-                        movement.occurredOn,
-                      )}`}
-                      onClick={() => onVoidDepositMovement(movement)}
-                    >
-                      Void
-                    </button>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        ) : null}
-      </Card>
+      <DepositCard
+        deposit={view.deposit}
+        {...(onVoidDepositMovement !== undefined ? { onVoidMovement: onVoidDepositMovement } : {})}
+      />
     </div>
   );
 }

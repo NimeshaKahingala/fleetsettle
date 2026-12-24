@@ -1182,3 +1182,42 @@ test("GAP-232 — a finished deposit stays visible with its history, is never sh
   );
   expect(await screen.findByText(refusal)).toBeInTheDocument();
 });
+
+/**
+ * GAP-231 follow-up: a deposit whose own `taken` was voided and whose opening
+ * balance was then corrected ends `released` with no live movement at all.
+ * Nothing was paid back, so the page must not say so — only that nothing is
+ * held. A real refund still reads "paid back" (the customer screen's test).
+ */
+test("a finished deposit with no live refund says only that nothing is held, never 'paid back'", async () => {
+  const history: DriverViewResponse = {
+    ...emptyHistory,
+    deposit: {
+      id: "dep1",
+      status: "released",
+      heldMinor: "0",
+      movements: [
+        {
+          id: "dm1",
+          movementType: "taken",
+          amountMinor: "250000",
+          occurredOn: "2026-08-01",
+          reason: null,
+          belongsToPeriodStart: null,
+          voidedAt: "2026-08-02T00:00:00.000Z",
+          voidedReason: "Opening balance entered twice",
+        },
+      ],
+    },
+  };
+  renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, {
+    get: baseGet(history),
+  });
+
+  expect(await screen.findByText("Last deposit")).toBeInTheDocument();
+  expect(screen.getByText("Nothing held")).toBeInTheDocument();
+  expect(screen.queryByText(/paid back/)).not.toBeInTheDocument();
+  // Its one movement is voided — shown struck through, nothing left to void.
+  expect(screen.getByText(/Opening balance entered twice/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Void deposit movement/ })).not.toBeInTheDocument();
+});

@@ -565,7 +565,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
         onOpenChange={(open) => {
           if (!open) setVoidDepositMovementTarget(null);
         }}
-        driverId={driverId}
+        party={{ type: "driver", id: driverId }}
         depositId={historyQuery.data?.deposit?.id ?? null}
         movement={voidDepositMovementTarget}
       />

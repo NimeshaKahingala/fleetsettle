@@ -479,7 +479,16 @@ export async function voidDepositMovement(
       // holds another one (older or newer) — a raw 23505 before. Refused here, in
       // words he can act on, naming the deposit he holds; the catch below maps
       // the constraint itself too, should a concurrent take slip past this.
-      if (newStatus === "held" && dep.status !== "held" && dep.partyDriverId !== null) {
+      // GAP-231: a driver's deposit only. `deposit_one_held_per_driver` is
+      // `WHERE party_type = 'driver'` (migration 0038) and DM §10.4 makes no
+      // one-held promise for a customer, who may hold one per lease — so a
+      // customer's deposit reopens beside another held one without refusal.
+      if (
+        newStatus === "held" &&
+        dep.status !== "held" &&
+        dep.partyType === "driver" &&
+        dep.partyDriverId !== null
+      ) {
         const other = await findHeldDepositForDriver(tx, input.businessId, dep.partyDriverId);
         if (other !== undefined && other.id !== dep.id) {
           const otherHeld = await sumDepositMovements(tx, other.id);
@@ -621,11 +630,9 @@ export interface ReleasedDeposit {
  * always was: a follow-up call disposes of what remains. The cost is that a
  * genuinely repeated partial retain is not refused by status; what stops it
  * is that each one is a deliberate, reasoned submission (the sheet disables
- * itself while one is in flight). **A duplicate on a lease deposit cannot be
- * undone today**: the only screen that voids a deposit movement is the
- * driver's (`VoidDepositMovementSheet`), and the void endpoint itself still
- * 500s for any customer deposit (GAP-231) — so a mistaken retain on a
- * customer's deposit has no correction path until GAP-231 lands.
+ * itself while one is in flight). A duplicate is undone by voiding it: since
+ * GAP-231 the void endpoint takes a customer's deposit too, and the customer
+ * screen lists its deposits with a Void button per movement.
  */
 export async function releaseHeldDeposit(
   writer: Writer,

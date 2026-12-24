@@ -32,7 +32,7 @@ export const takeDriverDepositRoute = createRoute({
   },
 });
 
-/** F-2.7/F-6.7: refund in full, apply against arrears (deliberate, never automatic), or top up. */
+/** F-2.7/F-6.7: refund in full, apply against arrears (deliberate, never automatic), or top up. A driver's deposit or a customer's (GAP-231) — the response names which. */
 export const recordDepositMovementRoute = createRoute({
   method: "post",
   path: "/{id}/movement",
@@ -88,7 +88,7 @@ export const releaseDepositRoute = createRoute({
   },
 });
 
-/** GAP-12/W-61/INV-36 §3.3/§3.4: void, never delete — `deposit.status` comes back recomputed from what's left live. */
+/** GAP-12/W-61/INV-36 §3.3/§3.4: void, never delete — `deposit.status` comes back recomputed from what's left live. A driver's deposit or a customer's (GAP-231). */
 export const voidDepositMovementRoute = createRoute({
   method: "post",
   path: "/{id}/movement/{movementId}/void",
@@ -106,7 +106,7 @@ export const voidDepositMovementRoute = createRoute({
     404: { description: "No such deposit movement in this business" },
     409: {
       description:
-        "Already voided, PERIOD_CLOSED (GAP-35), or VOID_BLOCKED — voiding this taken/topped_up movement would leave the deposit below zero because money has already been drawn out of it (GAP-234); the live draws are named",
+        "Already voided, PERIOD_CLOSED (GAP-35), or VOID_BLOCKED — voiding this taken/topped_up movement would leave the deposit below zero because money has already been drawn out of it (GAP-234), the live draws named; or, for a driver's deposit only, it would reopen as held while he holds another (a customer may hold several, GAP-231)",
     },
   },
 });
