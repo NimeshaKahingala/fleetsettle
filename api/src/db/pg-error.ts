@@ -16,6 +16,15 @@ const RAISE_EXCEPTION = "P0001";
 // Kept as defence in depth for any date string that reaches a query
 // without passing through `asBusinessDate` first.
 const INVALID_DATETIME_FORMAT = "22008";
+// GAP-239 review item 5: text Postgres cannot store. `text` never holds
+// U+0000 — the server answers 22P05 ("unsupported Unicode escape
+// sequence") or 22021 ("invalid byte sequence"), depending on how the value
+// reached it. Either is the caller's input, never a server fault.
+const UNTRANSLATABLE_CHARACTER = "22P05";
+const CHARACTER_NOT_IN_REPERTOIRE = "22021";
+// GAP-239 review item 5: defence in depth behind `MAX_MONEY_MINOR` — any
+// number that still overflows its column on the way in.
+const NUMERIC_VALUE_OUT_OF_RANGE = "22003";
 
 /**
  * GAP-178/B13. Migration 0031's archive guard raises this instead of the
@@ -76,6 +85,17 @@ export function isPartyArchivedViolation(err: unknown): boolean {
 /** NL-1: true if `err` is Postgres rejecting a calendar-invalid date. Mapped globally, the same reasoning `isPartyArchivedViolation`'s own comment gives — a write path added next year should not have to remember this catch, since `asBusinessDate` already covers every date reaching this point through the normal wire schema. */
 export function isInvalidDateViolation(err: unknown): boolean {
   return pgErrorOf(err)?.code === INVALID_DATETIME_FORMAT;
+}
+
+/** GAP-239 review item 5: true if `err` is Postgres refusing a character `text` cannot hold (a NUL). Mapped globally, the same reasoning as `isInvalidDateViolation`. */
+export function isUnstorableTextViolation(err: unknown): boolean {
+  const code = pgErrorOf(err)?.code;
+  return code === UNTRANSLATABLE_CHARACTER || code === CHARACTER_NOT_IN_REPERTOIRE;
+}
+
+/** GAP-239 review item 5: true if `err` is a number too large for its column. */
+export function isNumericOutOfRangeViolation(err: unknown): boolean {
+  return pgErrorOf(err)?.code === NUMERIC_VALUE_OUT_OF_RANGE;
 }
 
 /** True if `err` (or the query error wrapping it) is a violation of the named unique index or constraint. */

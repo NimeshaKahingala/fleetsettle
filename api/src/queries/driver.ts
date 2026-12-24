@@ -114,6 +114,36 @@ export async function lockDriversForShare(
   return new Map(rows.map((r) => [r.id, r.voidedAt]));
 }
 
+/** GAP-239/F-1.12: only the keys present change; `null` clears. Never the settlement pair, `linked_user_id` or the void trio — each has its own flow. */
+export interface DriverDetailsPatch {
+  name?: string;
+  mobile?: string | null;
+  driverDayFeeMinor?: bigint | null;
+  driverTripFeeMinor?: bigint | null;
+  licenceExpiry?: string | null;
+  /** A-39: a changed number is an unverified number — the caller clears this whenever `mobile` actually moves. */
+  numberVerifiedAt?: null;
+}
+
+/**
+ * GAP-239/F-1.12. `businessId` in the `WHERE`, the same write-asserts-tenancy
+ * discipline as `archiveDriverRow` — the caller has already locked and
+ * checked the row, this is not a substitute for that. Runs inside
+ * `writer.transaction`, so migration 0041's `driver_audit` trigger records
+ * the actor `withActor` set (db/client.ts).
+ */
+export async function updateDriverRow(
+  db: WriteDb,
+  businessId: string,
+  driverId: string,
+  patch: DriverDetailsPatch,
+): Promise<void> {
+  await db
+    .update(driver)
+    .set(patch)
+    .where(and(eq(driver.id, driverId), eq(driver.businessId, businessId)));
+}
+
 export interface DriverSettlementConfig {
   rhythm: string;
   weekday: number | null;
@@ -160,8 +190,15 @@ export async function linkDriverToUser(
 }
 
 /** F-1.8's "Unlink" alternate: "his access ends, his record and history are untouched" — clears the one column, touches nothing else. */
-export async function unlinkDriver(db: WriteDb, driverId: string): Promise<void> {
-  await db.update(driver).set({ linkedUserId: null }).where(eq(driver.id, driverId));
+export async function unlinkDriver(
+  db: WriteDb,
+  businessId: string,
+  driverId: string,
+): Promise<void> {
+  await db
+    .update(driver)
+    .set({ linkedUserId: null })
+    .where(and(eq(driver.businessId, businessId), eq(driver.id, driverId)));
 }
 
 /**

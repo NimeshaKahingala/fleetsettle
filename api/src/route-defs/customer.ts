@@ -5,6 +5,7 @@ import {
   customerResponseSchema,
   listCustomerObligationsResponseSchema,
   listPaymentsResponseSchema,
+  updateCustomerRequestSchema,
 } from "@fleetsettle/shared/schemas";
 import { z } from "zod";
 
@@ -125,5 +126,36 @@ export const unarchiveCustomerRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot unarchive a customer" },
     404: { description: "No such customer in this business" },
+  },
+});
+
+/** GAP-239/F-1.12: correct a customer's own details. `manageEntities` — the same gate as `createCustomerRoute`. */
+export const updateCustomerRoute = createRoute({
+  method: "patch",
+  path: "/{id}",
+  request: {
+    params: customerIdParams,
+    // GAP-239 review item 6: `required` makes @hono/zod-openapi validate the
+    // body even when no JSON Content-Type was sent — without it the schema is
+    // skipped and the handler sees `{}`.
+    body: {
+      required: true,
+      content: { "application/json": { schema: updateCustomerRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      content: { "application/json": { schema: customerResponseSchema } },
+      description: "The customer, with the change applied",
+    },
+    400: {
+      description:
+        "The request body failed validation, named a field this customer type does not have, or would leave a person with neither an NIC nor a mobile",
+    },
+    401: { description: "Missing or invalid access token" },
+    403: { description: "This role cannot edit a customer" },
+    // Cross-tenant is 404, never 403 (CLAUDE.md → Tenancy).
+    404: { description: "No such customer in this business" },
+    409: { description: "The customer is archived (PARTY_ARCHIVED)" },
   },
 });

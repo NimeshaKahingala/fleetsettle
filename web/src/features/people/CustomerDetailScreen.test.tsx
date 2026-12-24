@@ -8,6 +8,13 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import {
+  chooseAction,
+  editOneField,
+  expectActionsAbsent,
+  linkedDriverMe,
+  withHistory,
+} from "../../test/entityActions.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { CustomerDetailScreen } from "./CustomerDetailScreen.js";
 
@@ -565,3 +572,62 @@ test("GAP-147: View recoveries opens the recoveries sheet for the right write-of
   expect(await screen.findByText("No recoveries recorded yet.")).toBeInTheDocument();
   expect(get.mock.calls.some((call) => call[0] === "/api/write-off/wo1/recovery")).toBe(true);
 });
+
+/** GAP-239/F-1.12: "Edit details" in Customer actions for a STAFF role — prefilled, PATCHes only the change. */
+test("GAP-239: a manager edits an organisation's details from Customer actions", async () => {
+  const user = userEvent.setup();
+  const patch = vi.fn().mockResolvedValue({ ...customer, registrationNo: "PV-124" });
+  renderCustomer({ get: baseGet(), patch }, manager);
+
+  expect(await screen.findByText("Active")).toBeInTheDocument();
+  await editOneField(user, "Customer actions", {
+    label: "Registration number",
+    from: "PV-123",
+    to: "PV-124",
+    save: "Save customer details",
+  });
+
+  await vi.waitFor(() =>
+    expect(patch).toHaveBeenCalledWith("/api/customer/c1", { registrationNo: "PV-124" }),
+  );
+});
+
+test("GAP-239: Edit details and Change history are not offered to a role without the capability", async () => {
+  const user = userEvent.setup();
+  renderCustomer({ get: baseGet() }, linkedDriverMe);
+
+  expect(await screen.findByText("Active")).toBeInTheDocument();
+  await expectActionsAbsent(user, "Customer actions", "Archive customer", [
+    "Edit details",
+    "Change history",
+  ]);
+});
+
+test("GAP-239: Change history, via Customer actions, shows who changed what from what to what", async () => {
+  const user = userEvent.setup();
+  const get = withHistory(
+    baseGet(),
+    "/api/audit-log/customer/c1",
+    { registration_no: "PV-123" },
+    { registration_no: "PV-124" },
+  );
+  renderCustomer({ get }, manager);
+
+  expect(await screen.findByText("Active")).toBeInTheDocument();
+  await chooseAction(user, "Customer actions", "Change history");
+  expect(
+    await screen.findByText("Registration number changed from “PV-123” to “PV-124”"),
+  ).toBeInTheDocument();
+});
+
+function renderCustomer(
+  api: Parameters<typeof renderWithProviders>[1],
+  me: Parameters<typeof renderWithProviders>[3],
+) {
+  return renderWithProviders(
+    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
+    api,
+    undefined,
+    me,
+  );
+}

@@ -8,6 +8,13 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import {
+  chooseAction,
+  editOneField,
+  expectActionsAbsent,
+  linkedDriverMe,
+  withHistory,
+} from "../../test/entityActions.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { DriverDetailScreen } from "./DriverDetailScreen.js";
 
@@ -1110,6 +1117,82 @@ test("GAP-173/F-8.1: a late-posted deposit movement is flagged with the month it
   // The movement's own date is unchanged — only the period attribution moved.
   expect(screen.getByText(/30 Jun 2026/)).toBeInTheDocument();
 });
+
+/** GAP-239/F-1.12: "Edit details" sits in the driver's own actions menu for a STAFF role, opens prefilled, and PATCHes only the change. */
+test("GAP-239: a manager edits the driver's details from Driver actions", async () => {
+  const user = userEvent.setup();
+  const patch = vi.fn().mockResolvedValue({ id: "d1", name: "Sunil Perera Jr" });
+  renderDriver({ get: baseGet(), patch }, manager);
+
+  await editOneField(user, "Driver actions", {
+    label: "Name",
+    from: "Sunil Perera",
+    to: "Sunil Perera Jr",
+    save: "Save driver details",
+  });
+
+  await vi.waitFor(() =>
+    expect(patch).toHaveBeenCalledWith("/api/driver/d1", { name: "Sunil Perera Jr" }),
+  );
+});
+
+test("GAP-239: Edit details is absent for an archived driver, and for a role without manageEntities", async () => {
+  const user = userEvent.setup();
+  const get = baseGet();
+  const base = get.getMockImplementation() as (path: string) => Promise<unknown>;
+  get.mockImplementation((path: string) =>
+    path === "/api/driver/d1"
+      ? Promise.resolve({
+          id: "d1",
+          name: "Sunil Perera",
+          mobile: null,
+          driverDayFeeMinor: null,
+          driverTripFeeMinor: null,
+          licenceExpiry: null,
+          archivedAt: "2026-08-20T00:00:00.000Z",
+        } satisfies DriverResponse)
+      : base(path),
+  );
+  const { unmount } = renderDriver({ get }, owner);
+  await expectActionsAbsent(user, "Driver actions", "Unarchive driver", ["Edit details"]);
+  unmount();
+
+  renderDriver({ get: baseGet() }, linkedDriverMe);
+  await expectActionsAbsent(user, "Driver actions", "Archive driver", [
+    "Edit details",
+    "Change history",
+  ]);
+});
+
+/** GAP-239/F-1.12: the trail is readable from the record itself — the reading partner's view of an edit. */
+test("GAP-239: Change history, via Driver actions, shows who changed what from what to what", async () => {
+  const user = userEvent.setup();
+  const get = withHistory(
+    baseGet(),
+    "/api/audit-log/driver/d1",
+    { name: "Sunil Pereara" },
+    { name: "Sunil Perera" },
+  );
+  renderDriver({ get }, owner);
+
+  await chooseAction(user, "Driver actions", "Change history");
+  expect(
+    await screen.findByText("Name changed from “Sunil Pereara” to “Sunil Perera”"),
+  ).toBeInTheDocument();
+  expect(await screen.findByText(/^Nimal · /)).toBeInTheDocument();
+});
+
+function renderDriver(
+  api: Parameters<typeof renderWithProviders>[1],
+  me: Parameters<typeof renderWithProviders>[3],
+) {
+  return renderWithProviders(
+    <DriverDetailScreen driverId="d1" onBack={vi.fn()} />,
+    api,
+    undefined,
+    me,
+  );
+}
 
 /**
  * Second-round review of GAP-232 (1, 2): a deposit applied, refunded,
