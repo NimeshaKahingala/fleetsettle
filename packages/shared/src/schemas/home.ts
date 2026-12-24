@@ -38,4 +38,16 @@ export const depositReleaseRowSchema = z.object({
 export type DepositReleaseRow = z.infer<typeof depositReleaseRowSchema>;
 
 export const depositReleasesResponseSchema = z.array(depositReleaseRowSchema);
+
+/**
+ * GAP-232 second-round review (4c): `include=upcoming` adds the deposits on
+ * hold whose release date has not come yet — so an early release (F-2.7)
+ * is reachable from the same list. Without it the endpoint is due-only,
+ * which is what Home's alert reads; an alert for money not yet due back
+ * would be noise.
+ */
+export const depositReleasesQuerySchema = z.object({
+  include: z.enum(["upcoming"]).optional(),
+});
+export type DepositReleasesQuery = z.infer<typeof depositReleasesQuerySchema>;
 export type DepositReleasesResponse = z.infer<typeof depositReleasesResponseSchema>;

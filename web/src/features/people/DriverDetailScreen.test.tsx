@@ -36,7 +36,17 @@ function isDriverHistoryPath(path: string): boolean {
   return path.startsWith("/api/driver/d1/view?");
 }
 
-test("renders the driver's name and both balances, never a signed net (W-2)", async () => {
+/**
+ * The three reads every test here answers: the driver, his two balances, and
+ * his history. Parametrised 23 Dec 2026 (SonarCloud's new-code duplication
+ * gate) — the same 20-line mock had been copied into a dozen tests that
+ * differed only in the history and the two balance figures.
+ */
+function baseGet(
+  history: DriverViewResponse = emptyHistory,
+  owedToUsMinor = "0",
+  owedByUsMinor = "0",
+) {
   const get = vi.fn();
   get.mockImplementation((path: string) => {
     if (path === "/api/driver/d1") {
@@ -52,13 +62,18 @@ test("renders the driver's name and both balances, never a signed net (W-2)", as
     if (path === "/api/driver/d1/balances") {
       return Promise.resolve({
         driverId: "d1",
-        owedToUsMinor: "800000",
-        owedByUsMinor: "1200000",
+        owedToUsMinor,
+        owedByUsMinor,
       } satisfies DriverBalancesResponse);
     }
-    if (isDriverHistoryPath(path)) return Promise.resolve(emptyHistory);
+    if (isDriverHistoryPath(path)) return Promise.resolve(history);
     throw new Error(`unexpected path ${path}`);
   });
+  return get;
+}
+
+test("renders the driver's name and both balances, never a signed net (W-2)", async () => {
+  const get = baseGet(emptyHistory, "800000", "1200000");
   renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, { get });
 
   // GAP-78: "Sunil Perera" appears once — Screen's own title, not repeated
@@ -128,32 +143,6 @@ test("Offset opens the offset sheet", async () => {
   expect(await screen.findByText("Offset")).toBeInTheDocument();
 });
 
-function baseGet() {
-  const get = vi.fn();
-  get.mockImplementation((path: string) => {
-    if (path === "/api/driver/d1") {
-      return Promise.resolve({
-        id: "d1",
-        name: "Sunil Perera",
-        mobile: null,
-        driverDayFeeMinor: null,
-        driverTripFeeMinor: null,
-        licenceExpiry: null,
-      } satisfies DriverResponse);
-    }
-    if (path === "/api/driver/d1/balances") {
-      return Promise.resolve({
-        driverId: "d1",
-        owedToUsMinor: "0",
-        owedByUsMinor: "0",
-      } satisfies DriverBalancesResponse);
-    }
-    if (isDriverHistoryPath(path)) return Promise.resolve(emptyHistory);
-    throw new Error(`unexpected path ${path}`);
-  });
-  return get;
-}
-
 test("A5: staff driver detail shows recent days, trips, advances, offsets and deposit", async () => {
   const history: DriverViewResponse = {
     owedToUsMinor: "200000",
@@ -188,6 +177,7 @@ test("A5: staff driver detail shows recent days, trips, advances, offsets and de
     ],
     deposit: {
       id: "dep1",
+      status: "held",
       heldMinor: "250000",
       movements: [
         {
@@ -301,28 +291,7 @@ test("GAP-100 — an open advance can be settled from staff driver detail", asyn
     ...emptyHistory,
     advances: [{ id: "a1", amountMinor: "100000", issuedOn: "2026-08-03", status: "open" }],
   };
-  const get = vi.fn();
-  get.mockImplementation((path: string) => {
-    if (path === "/api/driver/d1") {
-      return Promise.resolve({
-        id: "d1",
-        name: "Sunil Perera",
-        mobile: null,
-        driverDayFeeMinor: null,
-        driverTripFeeMinor: null,
-        licenceExpiry: null,
-      } satisfies DriverResponse);
-    }
-    if (path === "/api/driver/d1/balances") {
-      return Promise.resolve({
-        driverId: "d1",
-        owedToUsMinor: "0",
-        owedByUsMinor: "0",
-      } satisfies DriverBalancesResponse);
-    }
-    if (isDriverHistoryPath(path)) return Promise.resolve(history);
-    throw new Error(`unexpected path ${path}`);
-  });
+  const get = baseGet(history);
   const post = vi.fn().mockResolvedValue({
     id: "a1",
     driverId: "d1",
@@ -359,28 +328,7 @@ test("GAP-147 — an open advance can be voided from staff driver detail", async
     ...emptyHistory,
     advances: [{ id: "a1", amountMinor: "100000", issuedOn: "2026-08-03", status: "open" }],
   };
-  const get = vi.fn();
-  get.mockImplementation((path: string) => {
-    if (path === "/api/driver/d1") {
-      return Promise.resolve({
-        id: "d1",
-        name: "Sunil Perera",
-        mobile: null,
-        driverDayFeeMinor: null,
-        driverTripFeeMinor: null,
-        licenceExpiry: null,
-      } satisfies DriverResponse);
-    }
-    if (path === "/api/driver/d1/balances") {
-      return Promise.resolve({
-        driverId: "d1",
-        owedToUsMinor: "0",
-        owedByUsMinor: "0",
-      } satisfies DriverBalancesResponse);
-    }
-    if (isDriverHistoryPath(path)) return Promise.resolve(history);
-    throw new Error(`unexpected path ${path}`);
-  });
+  const get = baseGet(history);
   const post = vi.fn().mockResolvedValue({
     id: "a1",
     voidedAt: "2026-08-20T00:00:00.000Z",
@@ -410,28 +358,7 @@ test("GAP-147 — an offset can be voided from staff driver detail", async () =>
       },
     ],
   };
-  const get = vi.fn();
-  get.mockImplementation((path: string) => {
-    if (path === "/api/driver/d1") {
-      return Promise.resolve({
-        id: "d1",
-        name: "Sunil Perera",
-        mobile: null,
-        driverDayFeeMinor: null,
-        driverTripFeeMinor: null,
-        licenceExpiry: null,
-      } satisfies DriverResponse);
-    }
-    if (path === "/api/driver/d1/balances") {
-      return Promise.resolve({
-        driverId: "d1",
-        owedToUsMinor: "0",
-        owedByUsMinor: "0",
-      } satisfies DriverBalancesResponse);
-    }
-    if (isDriverHistoryPath(path)) return Promise.resolve(history);
-    throw new Error(`unexpected path ${path}`);
-  });
+  const get = baseGet(history);
   const post = vi.fn().mockResolvedValue({
     id: "o1",
     voidedAt: "2026-08-20T00:00:00.000Z",
@@ -817,30 +744,9 @@ test("GAP-146 — a held driver deposit can record a later movement", async () =
   const user = userEvent.setup();
   const history: DriverViewResponse = {
     ...emptyHistory,
-    deposit: { id: "dep1", heldMinor: "250000", movements: [] },
+    deposit: { id: "dep1", status: "held", heldMinor: "250000", movements: [] },
   };
-  const get = vi.fn();
-  get.mockImplementation((path: string) => {
-    if (path === "/api/driver/d1") {
-      return Promise.resolve({
-        id: "d1",
-        name: "Sunil Perera",
-        mobile: null,
-        driverDayFeeMinor: null,
-        driverTripFeeMinor: null,
-        licenceExpiry: null,
-      } satisfies DriverResponse);
-    }
-    if (path === "/api/driver/d1/balances") {
-      return Promise.resolve({
-        driverId: "d1",
-        owedToUsMinor: "0",
-        owedByUsMinor: "0",
-      } satisfies DriverBalancesResponse);
-    }
-    if (isDriverHistoryPath(path)) return Promise.resolve(history);
-    throw new Error(`unexpected path ${path}`);
-  });
+  const get = baseGet(history);
   const post = vi.fn().mockResolvedValue({
     id: "dep1",
     partyDriverId: "d1",
@@ -879,7 +785,7 @@ test("GAP-146 — a held driver deposit can be applied against selected arrears"
   const obligationId = "11111111-1111-4111-8111-111111111111";
   const history: DriverViewResponse = {
     ...emptyHistory,
-    deposit: { id: "dep1", heldMinor: "250000", movements: [] },
+    deposit: { id: "dep1", status: "held", heldMinor: "250000", movements: [] },
     owedToUsObligations: [
       {
         id: obligationId,
@@ -894,28 +800,7 @@ test("GAP-146 — a held driver deposit can be applied against selected arrears"
       },
     ],
   };
-  const get = vi.fn();
-  get.mockImplementation((path: string) => {
-    if (path === "/api/driver/d1") {
-      return Promise.resolve({
-        id: "d1",
-        name: "Sunil Perera",
-        mobile: null,
-        driverDayFeeMinor: null,
-        driverTripFeeMinor: null,
-        licenceExpiry: null,
-      } satisfies DriverResponse);
-    }
-    if (path === "/api/driver/d1/balances") {
-      return Promise.resolve({
-        driverId: "d1",
-        owedToUsMinor: "50000",
-        owedByUsMinor: "0",
-      } satisfies DriverBalancesResponse);
-    }
-    if (isDriverHistoryPath(path)) return Promise.resolve(history);
-    throw new Error(`unexpected path ${path}`);
-  });
+  const get = baseGet(history, "50000", "0");
   const post = vi.fn().mockResolvedValue({
     id: "dep1",
     partyDriverId: "d1",
@@ -957,6 +842,7 @@ test("GAP-146 — a held driver deposit movement can be voided from driver detai
     ...emptyHistory,
     deposit: {
       id: "dep1",
+      status: "held",
       heldMinor: "250000",
       movements: [
         {
@@ -972,28 +858,7 @@ test("GAP-146 — a held driver deposit movement can be voided from driver detai
       ],
     },
   };
-  const get = vi.fn();
-  get.mockImplementation((path: string) => {
-    if (path === "/api/driver/d1") {
-      return Promise.resolve({
-        id: "d1",
-        name: "Sunil Perera",
-        mobile: null,
-        driverDayFeeMinor: null,
-        driverTripFeeMinor: null,
-        licenceExpiry: null,
-      } satisfies DriverResponse);
-    }
-    if (path === "/api/driver/d1/balances") {
-      return Promise.resolve({
-        driverId: "d1",
-        owedToUsMinor: "0",
-        owedByUsMinor: "0",
-      } satisfies DriverBalancesResponse);
-    }
-    if (isDriverHistoryPath(path)) return Promise.resolve(history);
-    throw new Error(`unexpected path ${path}`);
-  });
+  const get = baseGet(history);
   const post = vi.fn().mockResolvedValue({
     id: "dm1",
     voidedAt: "2026-08-20T10:00:00.000Z",
@@ -1227,6 +1092,7 @@ test("GAP-173/F-8.1: a late-posted deposit movement is flagged with the month it
     ...emptyHistory,
     deposit: {
       id: "dep1",
+      status: "held",
       heldMinor: "250000",
       movements: [
         {
@@ -1244,28 +1110,7 @@ test("GAP-173/F-8.1: a late-posted deposit movement is flagged with the month it
       ],
     },
   };
-  const get = vi.fn();
-  get.mockImplementation((path: string) => {
-    if (path === "/api/driver/d1") {
-      return Promise.resolve({
-        id: "d1",
-        name: "Sunil Perera",
-        mobile: null,
-        driverDayFeeMinor: null,
-        driverTripFeeMinor: null,
-        licenceExpiry: null,
-      } satisfies DriverResponse);
-    }
-    if (path === "/api/driver/d1/balances") {
-      return Promise.resolve({
-        driverId: "d1",
-        owedToUsMinor: "0",
-        owedByUsMinor: "0",
-      } satisfies DriverBalancesResponse);
-    }
-    if (isDriverHistoryPath(path)) return Promise.resolve(history);
-    throw new Error(`unexpected path ${path}`);
-  });
+  const get = baseGet(history);
   renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, { get });
 
   expect(await screen.findByText("Belongs to June 2026")).toBeInTheDocument();
@@ -1348,3 +1193,75 @@ function renderDriver(
     me,
   );
 }
+
+/**
+ * Second-round review of GAP-232 (1, 2): a deposit applied, refunded,
+ * retained or reduced to nothing stays on the driver's page — labelled by how
+ * it ended, nothing shown as held — with its history and a Void button, so a
+ * mistaken emptying movement can still be corrected. Voiding it when he has
+ * since taken another deposit is refused, and the sheet shows why.
+ */
+test("GAP-232 — a finished deposit stays visible with its history, is never shown as held, and its void refusal is shown", async () => {
+  const user = userEvent.setup();
+  const history: DriverViewResponse = {
+    ...emptyHistory,
+    deposit: {
+      id: "dep1",
+      status: "applied",
+      heldMinor: "0",
+      movements: [
+        {
+          id: "dm2",
+          movementType: "applied",
+          amountMinor: "250000",
+          occurredOn: "2026-08-05",
+          reason: null,
+          belongsToPeriodStart: null,
+          voidedAt: null,
+          voidedReason: null,
+        },
+        {
+          id: "dm1",
+          movementType: "taken",
+          amountMinor: "250000",
+          occurredOn: "2026-08-01",
+          reason: null,
+          belongsToPeriodStart: null,
+          voidedAt: null,
+          voidedReason: null,
+        },
+      ],
+    },
+  };
+  const get = baseGet(history);
+  const refusal =
+    "He already holds another deposit, so this one cannot be put back as held. Settle the one he holds first, then void this.";
+  const post = vi
+    .fn()
+    .mockRejectedValue(new ApiError(409, "VOID_BLOCKED", refusal, "req-1", { blocking: [] }));
+  renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, { get, post });
+
+  expect(await screen.findByText("Last deposit")).toBeInTheDocument();
+  expect(screen.getByText("Nothing held — applied to arrears")).toBeInTheDocument();
+  expect(screen.queryByText("Still held, never income")).not.toBeInTheDocument();
+
+  // No movement can be recorded against a finished deposit.
+  await user.click(screen.getByRole("button", { name: "Driver money" }));
+  expect(screen.queryByText("Record deposit movement")).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+
+  const voidButtons = await screen.findAllByRole("button", { name: /Void deposit movement/ });
+  expect(voidButtons).toHaveLength(2);
+  const [firstVoid] = voidButtons;
+  if (firstVoid === undefined) throw new Error("no Void button");
+  await user.click(firstVoid);
+  await user.type(await screen.findByLabelText("Reason"), "Applied to the wrong arrears");
+  await user.click(screen.getByRole("button", { name: "Void movement" }));
+
+  await vi.waitFor(() =>
+    expect(post).toHaveBeenCalledWith("/api/deposit/dep1/movement/dm2/void", {
+      reason: "Applied to the wrong arrears",
+    }),
+  );
+  expect(await screen.findByText(refusal)).toBeInTheDocument();
+});

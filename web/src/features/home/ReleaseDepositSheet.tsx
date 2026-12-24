@@ -66,16 +66,14 @@ function chipClass(selected: boolean): string {
  * form never asks for one. Early release is allowed (the third answer):
  * nothing here checks the deposit's own release date.
  *
- * **Retaining any amount here settles the whole deposit, even a partial
- * one** — `recordDepositMovementTx`'s `TERMINAL` map marks the deposit
- * `retained` the moment any `retained` movement lands, the same pre-existing
- * shape `settleLeaseDeposit`'s own retain action already has. The button
- * deliberately says only "Retain this amount", not "...and release the
- * rest" (code-review, 14 Sept 2026, caught that exact wording promising
- * something this form does not do) — a genuine leftover balance after a
- * partial retain has no further action reachable from here. Filed as a
- * follow-up gap rather than redesigned in this pass: the fix touches shared,
- * already-relied-upon settlement logic.
+ * GAP-232: **retaining part leaves the rest held.** The deposit stays in its
+ * hold with whatever was not retained, so once this sheet closes the row is
+ * still on `DepositReleasesScreen` showing the new, smaller figure, and its
+ * own "Release" button refunds (or retains) the rest. Only retaining exactly
+ * what is held settles the deposit. The button says "Retain this amount" and
+ * nothing more — it never promised a release of the rest (code-review, 14
+ * Sept 2026), and with this fix it does not need to: the rest is not lost,
+ * it is simply still there to release.
  */
 export function ReleaseDepositSheet({
   open,
@@ -182,6 +180,9 @@ export function ReleaseDepositSheet({
             {errors.amountMinor ? (
               <p className="text-body-sm text-critical-ink">{errors.amountMinor.message}</p>
             ) : null}
+            <p className="text-body-sm text-ink-muted">
+              Anything you don&apos;t retain stays held, and stays on this list to refund.
+            </p>
           </div>
         ) : null}
 

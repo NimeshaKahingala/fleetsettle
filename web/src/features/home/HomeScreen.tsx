@@ -731,7 +731,7 @@ export function HomeScreen({
                               {row.partyName ?? "—"}
                             </p>
                             <p className="text-body-sm text-ink-muted">
-                              Held since {formatShortDate(row.holdReleaseDate)}
+                              Due back since {formatShortDate(row.holdReleaseDate)}
                             </p>
                           </div>
                         </div>
