@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   createOffsetRequestSchema,
   depositMovementRequestSchema,
+  depositResponseSchema,
   issueAdvanceRequestSchema,
   takeDriverDepositRequestSchema,
+  voidedDepositMovementResponseSchema,
 } from "./driver-money.js";
 
 const driverId = "11111111-1111-4111-8111-111111111111";
@@ -81,5 +83,30 @@ describe("createOffsetRequestSchema", () => {
       note: "Settling arrears against his trip fee",
     });
     expect(result.success).toBe(true);
+  });
+});
+
+/** GAP-231 review (F2): the party is enforced, not only described — exactly the id `partyType` names, the other null. */
+describe("depositResponseSchema / voidedDepositMovementResponseSchema party", () => {
+  const depositId = "44444444-4444-4444-8444-444444444444";
+  const customerId = "55555555-5555-4555-8555-555555555555";
+  const base = { id: depositId, status: "held", heldMinor: "20000" } as const;
+  const movement = { movementId: obligationId, movementReplacesId: null };
+  const cases = [
+    ["customer", customerId, null, true],
+    ["driver", null, driverId, true],
+    ["customer", null, null, false],
+    ["customer", customerId, driverId, false],
+    ["customer", null, driverId, false],
+    ["driver", customerId, null, false],
+  ] as const;
+
+  it.each(cases)("%s, customer=%s, driver=%s → valid: %s", (partyType, c, d, valid) => {
+    const deposit = { ...base, partyType, partyCustomerId: c, partyDriverId: d };
+    expect(depositResponseSchema.safeParse({ ...deposit, ...movement }).success).toBe(valid);
+    expect(
+      voidedDepositMovementResponseSchema.safeParse({ id: obligationId, voidedAt: "x", deposit })
+        .success,
+    ).toBe(valid);
   });
 });

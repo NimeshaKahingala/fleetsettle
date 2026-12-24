@@ -4,9 +4,11 @@ import { requireBusinessId, requireCapability, requireUserId } from "../auth/con
 import {
   recordDepositMovement,
   releaseHeldDeposit,
+  statusesAcceptingMovement,
   takeDriverDeposit,
   voidDepositMovement,
 } from "../domain/deposit.js";
+import { depositParty } from "../domain/deposit-party.js";
 import { NotFoundError } from "../errors/app-error.js";
 import { findDriverForBusiness } from "../queries/driver.js";
 import type { DepositRow } from "../queries/driver-money.js";
@@ -18,20 +20,6 @@ import type {
 } from "../route-defs/deposit.js";
 import type { Env } from "../types.js";
 import { assertNotFutureBusinessDate } from "../validation.js";
-
-/**
- * The deposit's party, the way the row says it. GAP-231: this used to take a
- * non-null `partyDriverId` alongside the row, and both callers below threw a
- * bare `Error` — a 500 — for any deposit with none, which is every customer's
- * (the deposit a lease takes at handover, DM §10.4).
- */
-function depositParty(row: DepositRow) {
-  return {
-    partyType: row.partyType,
-    partyCustomerId: row.partyCustomerId,
-    partyDriverId: row.partyDriverId,
-  };
-}
 
 function toResponse(
   row: DepositRow,
@@ -105,17 +93,21 @@ export const recordDepositMovementHandler: RouteHandler<
 
   assertNotFutureBusinessDate(c, asBusinessDate(body.occurredOn), "occurredOn");
 
-  const result = await recordDepositMovement(c.get("writer"), {
-    businessId,
-    depositId: id,
-    movementType: body.movementType,
-    amountMinor: body.amountMinor,
-    occurredOn: asBusinessDate(body.occurredOn),
-    ...(body.reason !== undefined ? { reason: body.reason } : {}),
-    ...(body.obligationId !== undefined ? { obligationId: body.obligationId } : {}),
-    userId,
-    ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
-  });
+  const result = await recordDepositMovement(
+    c.get("writer"),
+    {
+      businessId,
+      depositId: id,
+      movementType: body.movementType,
+      amountMinor: body.amountMinor,
+      occurredOn: asBusinessDate(body.occurredOn),
+      ...(body.reason !== undefined ? { reason: body.reason } : {}),
+      ...(body.obligationId !== undefined ? { obligationId: body.obligationId } : {}),
+      userId,
+      ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    },
+    statusesAcceptingMovement(body.movementType),
+  );
 
   return c.json(
     toResponse(result.deposit, result.heldMinor, result.movementId, body.replacesId ?? null),

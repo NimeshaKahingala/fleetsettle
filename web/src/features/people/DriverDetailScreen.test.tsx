@@ -39,6 +39,7 @@ function baseGet(
   history: DriverViewResponse = emptyHistory,
   owedToUsMinor = "0",
   owedByUsMinor = "0",
+  archivedAt: string | null = null,
 ) {
   const get = vi.fn();
   get.mockImplementation((path: string) => {
@@ -50,6 +51,7 @@ function baseGet(
         driverDayFeeMinor: null,
         driverTripFeeMinor: null,
         licenceExpiry: null,
+        ...(archivedAt !== null ? { archivedAt } : {}),
       } satisfies DriverResponse);
     }
     if (path === "/api/driver/d1/balances") {
@@ -1219,5 +1221,43 @@ test("a finished deposit with no live refund says only that nothing is held, nev
   expect(screen.queryByText(/paid back/)).not.toBeInTheDocument();
   // Its one movement is voided — shown struck through, nothing left to void.
   expect(screen.getByText(/Opening balance entered twice/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Void deposit movement/ })).not.toBeInTheDocument();
+});
+
+/**
+ * GAP-231 review (F1): the server refuses a void that would put money back
+ * into an archived driver's deposit (PARTY_ARCHIVED); the screen offers none.
+ */
+test("an archived driver's deposit movements are shown with no Void", async () => {
+  const live = { belongsToPeriodStart: null, reason: null, voidedAt: null, voidedReason: null };
+  const history: DriverViewResponse = {
+    ...emptyHistory,
+    deposit: {
+      id: "dep1",
+      status: "released",
+      heldMinor: "0",
+      movements: [
+        {
+          ...live,
+          id: "dm2",
+          movementType: "refunded",
+          amountMinor: "250000",
+          occurredOn: "2026-08-10",
+        },
+        {
+          ...live,
+          id: "dm1",
+          movementType: "taken",
+          amountMinor: "250000",
+          occurredOn: "2026-08-01",
+        },
+      ],
+    },
+  };
+  const get = baseGet(history, "0", "0", "2026-08-20T00:00:00.000Z");
+  renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, { get });
+
+  expect(await screen.findByText("Nothing held — paid back")).toBeInTheDocument();
+  expect(screen.getByText("Archived")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Void deposit movement/ })).not.toBeInTheDocument();
 });

@@ -217,6 +217,7 @@ export const listCustomerDepositsHandler: RouteHandler<
       // `sumDepositMovementsBulk` seeds 0n for every id it is given, and every deposit id here was.
       heldMinor: toWire((held.get(d.id) ?? 0n) as Minor),
       holdReleaseDate: d.holdReleaseDate,
+      lease: d.lease,
       movements: movements.filter((m) => m.depositId === d.id).map(toDepositMovementResponse),
     })),
     200,

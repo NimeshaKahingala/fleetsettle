@@ -1,5 +1,6 @@
-import { parse } from "@fleetsettle/shared";
+import { format, parse } from "@fleetsettle/shared";
 import type { DriverViewDeposit, DriverViewDepositMovement } from "@fleetsettle/shared/schemas";
+import type { ReactNode } from "react";
 import { Money } from "../../components/Money.js";
 import { Badge } from "../../design/primitives/Badge.js";
 import { Card } from "../../design/primitives/Card.js";
@@ -22,6 +23,19 @@ export interface DepositCardProps {
   finishedTitle?: string;
   /** Present only where the viewer may correct a movement — never on his own read-only view. */
   onVoidMovement?: (movement: DriverViewDepositMovement) => void;
+  /**
+   * Which live movements get a Void button; all of them when absent. GAP-231
+   * review: no Void is offered unless a screen can re-enter the corrected
+   * movement afterwards, and the customer screen has no way to re-enter an
+   * `applied` or `reduced` one.
+   */
+  canVoid?: (movement: DriverViewDepositMovement) => boolean;
+  /** What tells this deposit apart from the others on the screen — added to each Void button's name so no two match. */
+  voidLabelContext?: string;
+  /** Lines under the caption — which lease, when it is due back. */
+  details?: ReactNode;
+  /** Buttons at the foot of the card. */
+  actions?: ReactNode;
 }
 
 const DEPOSIT_MOVEMENT_LABEL: Record<DriverViewDepositMovement["movementType"], string> = {
@@ -93,6 +107,13 @@ function formatShortDate(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
+/** Unique per movement on a screen: what, how much, when, and which deposit. */
+function voidLabel(movement: DriverViewDepositMovement, context: string | undefined): string {
+  const what = `${DEPOSIT_MOVEMENT_LABEL[movement.movementType]} Rs ${format(parse(movement.amountMinor))}`;
+  const where = context === undefined ? "" : `, ${context}`;
+  return `Void deposit movement: ${what} from ${formatShortDate(movement.occurredOn)}${where}`;
+}
+
 /**
  * One deposit: its held figure (only while open), how it stands in words,
  * and every movement — voided ones struck through with their reason, live
@@ -104,6 +125,10 @@ export function DepositCard({
   deposit,
   finishedTitle = "Last deposit",
   onVoidMovement,
+  canVoid,
+  voidLabelContext,
+  details,
+  actions,
 }: DepositCardProps) {
   const open = deposit !== null && isOpen(deposit);
   return (
@@ -114,6 +139,7 @@ export function DepositCard({
             {open || deposit === null ? "Held deposit" : finishedTitle}
           </p>
           <p className="text-caption text-ink-muted">{depositCaption(deposit)}</p>
+          {details}
         </div>
         {/* A finished deposit is never shown as money held — only its history below. */}
         {open ? <Money value={parse(deposit.heldMinor)} /> : null}
@@ -152,11 +178,11 @@ export function DepositCard({
                     Voided
                     {movement.voidedReason !== null ? <> · {movement.voidedReason}</> : null}
                   </p>
-                ) : onVoidMovement !== undefined ? (
+                ) : onVoidMovement !== undefined && (canVoid?.(movement) ?? true) ? (
                   <button
                     type="button"
                     className="min-h-tap rounded-sm border border-critical px-3 text-body text-critical-ink"
-                    aria-label={`Void deposit movement from ${formatShortDate(movement.occurredOn)}`}
+                    aria-label={voidLabel(movement, voidLabelContext)}
                     onClick={() => onVoidMovement(movement)}
                   >
                     Void
@@ -167,6 +193,7 @@ export function DepositCard({
           })}
         </div>
       ) : null}
+      {actions}
     </Card>
   );
 }

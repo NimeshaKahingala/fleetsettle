@@ -6,8 +6,10 @@ import {
   advanceSettlement,
   deposit,
   depositMovement,
+  lease,
   offsetAllocation,
   offsetRecord,
+  vehicle,
 } from "../db/schema.js";
 
 type WriteDb = Writer | Tx;
@@ -465,22 +467,41 @@ export async function findDepositForBusiness(
   return rows[0] as DepositRow | undefined;
 }
 
+/** GAP-231: a customer's deposit, with the lease it was taken on and that lease's vehicle — so two deposits on two leases never read as the same card (review, F3). */
+export interface CustomerDepositRow extends DepositRow {
+  lease: {
+    status: "draft" | "active" | "closing" | "closed";
+    startDate: string;
+    endDate: string | null;
+    vehicleRegistration: string;
+  } | null;
+}
+
 /**
  * GAP-231: every deposit this customer has handed over, whatever its status —
  * the customer screen shows finished ones too, so a mistaken emptying
  * movement stays voidable (the reason the driver read returns his last
  * finished deposit, GAP-232). Open ones (`held`/`hold_window`) first, then
- * newest. Business-scoped; the caller has already found the customer in this
- * business.
+ * newest. One query, the lease and vehicle joined in (both business-scoped
+ * through the deposit's own `business_id`); the caller has already found the
+ * customer in this business.
  */
 export async function listDepositsForCustomer(
   db: ReadDb,
   businessId: string,
   customerId: string,
-): Promise<DepositRow[]> {
+): Promise<CustomerDepositRow[]> {
   const rows = await db
-    .select(DEPOSIT_COLUMNS)
+    .select({
+      ...DEPOSIT_COLUMNS,
+      leaseStatus: lease.status,
+      leaseStartDate: lease.startDate,
+      leaseEndDate: lease.endDate,
+      vehicleRegistration: vehicle.registration,
+    })
     .from(deposit)
+    .leftJoin(lease, and(eq(lease.id, deposit.leaseId), eq(lease.businessId, businessId)))
+    .leftJoin(vehicle, and(eq(vehicle.id, lease.vehicleId), eq(vehicle.businessId, businessId)))
     .where(
       and(
         eq(deposit.businessId, businessId),
@@ -493,7 +514,18 @@ export async function listDepositsForCustomer(
       desc(deposit.createdAt),
       desc(deposit.id),
     );
-  return rows as DepositRow[];
+  return rows.map(({ leaseStatus, leaseStartDate, leaseEndDate, vehicleRegistration, ...dep }) => ({
+    ...(dep as DepositRow),
+    lease:
+      leaseStatus === null || leaseStartDate === null || vehicleRegistration === null
+        ? null
+        : {
+            status: leaseStatus as NonNullable<CustomerDepositRow["lease"]>["status"],
+            startDate: leaseStartDate,
+            endDate: leaseEndDate,
+            vehicleRegistration,
+          },
+  }));
 }
 
 /** F-2.6/UC-16 step 6: the deposit currently attached to this lease, whatever its status — the closure flow needs to find it (not only a `held` one) so it can also read one already in `hold_window`. */

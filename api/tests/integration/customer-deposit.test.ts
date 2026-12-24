@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { accountingPeriod, depositMovement } from "../../src/db/schema.js";
+import { accountingPeriod, deposit, depositMovement } from "../../src/db/schema.js";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { get, post, request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -25,6 +25,12 @@ interface VoidBody {
 interface CustomerDepositBody {
   id: string;
   leaseId: string | null;
+  lease: {
+    status: string;
+    startDate: string;
+    endDate: string | null;
+    vehicleRegistration: string;
+  } | null;
   status: string;
   heldMinor: string;
   holdReleaseDate: string | null;
@@ -47,6 +53,8 @@ interface CustomerDepositBody {
  */
 describe("a customer's deposit — record, void and read (GAP-231)", () => {
   const db = writer(TEST_DATABASE_URL);
+  /** The closure-then-correct sequences below are a dozen requests each against the live branch. */
+  const LONG = 90_000;
   afterAll(async () => {
     await db.$client.end();
   });
@@ -110,39 +118,66 @@ describe("a customer's deposit — record, void and read (GAP-231)", () => {
     });
   }
 
-  /** Close → hold → refund, so the deposit is `released` by a movement a void can reopen. */
-  async function closeHoldAndRefund(token: string, leaseId: string, depositId: string) {
-    expect(
-      (
-        await post(`/api/lease/${leaseId}/close`, token, {
-          closingDate: "2026-01-21",
-          finalPeriodMode: "full",
-        })
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await post(`/api/lease/${leaseId}/settle-deposit`, token, {
-          action: "hold",
-          occurredOn: "2026-01-21",
-        })
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await post(`/api/deposit/${depositId}/release`, token, {
-          action: "refund",
-          occurredOn: "2026-01-25",
-        })
-      ).status,
-    ).toBe(200);
+  /** POST, asserted to succeed — every setup step below. */
+  async function ok(path: string, token: string, body: unknown = {}) {
+    const res = await post(path, token, body);
+    expect(res.status).toBe(200);
+    return res;
+  }
+
+  /** Stop the clock (F-2.6 step 1) — the deposit can be settled only after. */
+  async function closeLease(token: string, leaseId: string) {
+    await ok(`/api/lease/${leaseId}/close`, token, {
+      closingDate: "2026-01-21",
+      finalPeriodMode: "full",
+    });
+  }
+
+  async function settleDeposit(token: string, leaseId: string, action: string, on = "2026-01-21") {
+    return ok(`/api/lease/${leaseId}/settle-deposit`, token, { action, occurredOn: on });
+  }
+
+  async function movementIdOf(depositId: string, movementType: string) {
     const rows = await db
       .select({ id: depositMovement.id, movementType: depositMovement.movementType })
       .from(depositMovement)
       .where(eq(depositMovement.depositId, depositId));
-    const refund = rows.find((r) => r.movementType === "refunded");
-    expect(refund).toBeDefined();
-    return refund!.id;
+    const row = rows.find((r) => r.movementType === movementType);
+    expect(row).toBeDefined();
+    return row!.id;
+  }
+
+  /** Close → hold → refund, so the deposit is `released` by a movement a void can reopen. */
+  async function closeHoldAndRefund(token: string, leaseId: string, depositId: string) {
+    await closeLease(token, leaseId);
+    await settleDeposit(token, leaseId, "hold");
+    await ok(`/api/deposit/${depositId}/release`, token, {
+      action: "refund",
+      occurredOn: "2026-01-25",
+    });
+    return movementIdOf(depositId, "refunded");
+  }
+
+  /** Close → refund at closure (no hold) → close out: the lease `closed`, the deposit `released`. */
+  async function closeRefundAndCloseOut(token: string, leaseId: string, depositId: string) {
+    await closeLease(token, leaseId);
+    await settleDeposit(token, leaseId, "refund");
+    await ok(`/api/lease/${leaseId}/close-out`, token);
+    return movementIdOf(depositId, "refunded");
+  }
+
+  async function depositsHeldInCashPosition(token: string) {
+    const body: { depositsHeldMinor: string } = await (
+      await get("/api/reports/cash-position", token)
+    ).json();
+    return body.depositsHeldMinor;
+  }
+
+  async function releaseListIds(token: string, query = "") {
+    const rows: { depositId: string; heldMinor: string }[] = await (
+      await get(`/api/home/deposit-releases${query}`, token)
+    ).json();
+    return rows;
   }
 
   it("record — a movement on a customer's held deposit is a 200 naming the customer, not a 500", async () => {
@@ -272,36 +307,40 @@ describe("a customer's deposit — record, void and read (GAP-231)", () => {
     await ctx.cleanup();
   });
 
-  it("read — GET /api/customer/{id}/deposit lists every deposit with its movements, open ones first, voided movements kept", async () => {
-    const ctx = new TestContext(db);
-    const { customerId, token, leaseId, depositId, addLease } = await setUpCustomerDeposit(ctx);
-    await closeHoldAndRefund(token, leaseId, depositId); // first deposit `released`
-    const second = await addLease();
-    const topUpBody: DepositBody = await (await topUp(token, second.depositId)).json();
-    expect((await voidMovement(token, second.depositId, topUpBody.movementId)).status).toBe(200);
+  it(
+    "read — GET /api/customer/{id}/deposit lists every deposit with its movements, open ones first, voided movements kept",
+    async () => {
+      const ctx = new TestContext(db);
+      const { customerId, token, leaseId, depositId, addLease } = await setUpCustomerDeposit(ctx);
+      await closeHoldAndRefund(token, leaseId, depositId); // first deposit `released`
+      const second = await addLease();
+      const topUpBody: DepositBody = await (await topUp(token, second.depositId)).json();
+      expect((await voidMovement(token, second.depositId, topUpBody.movementId)).status).toBe(200);
 
-    const res = await get(`/api/customer/${customerId}/deposit`, token);
-    expect(res.status).toBe(200);
-    const body: CustomerDepositBody[] = await res.json();
-    expect(body.map((d) => d.id)).toEqual([second.depositId, depositId]);
-    expect(body[0]).toMatchObject({
-      leaseId: second.leaseId,
-      status: "held",
-      heldMinor: "20000",
-      holdReleaseDate: null,
-    });
-    expect(body[0]!.movements).toHaveLength(2);
-    expect(body[0]!.movements.find((m) => m.id === topUpBody.movementId)).toMatchObject({
-      movementType: "topped_up",
-      amountMinor: "5000",
-      voidedReason: "Entered against the wrong lease",
-    });
-    expect(body[1]).toMatchObject({ leaseId, status: "released", heldMinor: "0" });
-    expect(body[1]!.holdReleaseDate).not.toBeNull();
-    expect(body[1]!.movements.map((m) => m.movementType).sort()).toEqual(["refunded", "taken"]);
+      const res = await get(`/api/customer/${customerId}/deposit`, token);
+      expect(res.status).toBe(200);
+      const body: CustomerDepositBody[] = await res.json();
+      expect(body.map((d) => d.id)).toEqual([second.depositId, depositId]);
+      expect(body[0]).toMatchObject({
+        leaseId: second.leaseId,
+        status: "held",
+        heldMinor: "20000",
+        holdReleaseDate: null,
+      });
+      expect(body[0]!.movements).toHaveLength(2);
+      expect(body[0]!.movements.find((m) => m.id === topUpBody.movementId)).toMatchObject({
+        movementType: "topped_up",
+        amountMinor: "5000",
+        voidedReason: "Entered against the wrong lease",
+      });
+      expect(body[1]).toMatchObject({ leaseId, status: "released", heldMinor: "0" });
+      expect(body[1]!.holdReleaseDate).not.toBeNull();
+      expect(body[1]!.movements.map((m) => m.movementType).sort()).toEqual(["refunded", "taken"]);
 
-    await ctx.cleanup();
-  });
+      await ctx.cleanup();
+    },
+    LONG,
+  );
 
   it("read — a customer with no deposit is an empty list, never an error", async () => {
     const ctx = new TestContext(db);
@@ -334,30 +373,37 @@ describe("a customer's deposit — record, void and read (GAP-231)", () => {
     }
   });
 
-  it("404 — another business's customer deposit: read, record and void all look like absence", async () => {
-    const ctx = new TestContext(db);
-    const other = new TestContext(db);
-    const theirs = await setUpCustomerDeposit(other);
-    const theirTopUp: DepositBody = await (await topUp(theirs.token, theirs.depositId)).json();
+  it(
+    "404 — another business's customer deposit: read, record and void all look like absence",
+    async () => {
+      const ctx = new TestContext(db);
+      const other = new TestContext(db);
+      const theirs = await setUpCustomerDeposit(other);
+      const theirTopUp: DepositBody = await (await topUp(theirs.token, theirs.depositId)).json();
 
-    const businessId = await ctx.createBusiness();
-    await ctx.createOpenPeriod(businessId, { periodStart: "2026-01-01", periodEnd: "2026-12-31" });
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
+      const businessId = await ctx.createBusiness();
+      await ctx.createOpenPeriod(businessId, {
+        periodStart: "2026-01-01",
+        periodEnd: "2026-12-31",
+      });
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
 
-    expect((await get(`/api/customer/${theirs.customerId}/deposit`, token)).status).toBe(404);
-    expect((await topUp(token, theirs.depositId)).status).toBe(404);
-    expect((await voidMovement(token, theirs.depositId, theirTopUp.movementId)).status).toBe(404);
+      expect((await get(`/api/customer/${theirs.customerId}/deposit`, token)).status).toBe(404);
+      expect((await topUp(token, theirs.depositId)).status).toBe(404);
+      expect((await voidMovement(token, theirs.depositId, theirTopUp.movementId)).status).toBe(404);
 
-    // Nothing moved on their side.
-    const theirList: CustomerDepositBody[] = await (
-      await get(`/api/customer/${theirs.customerId}/deposit`, theirs.token)
-    ).json();
-    expect(theirList[0]).toMatchObject({ heldMinor: "25000" });
+      // Nothing moved on their side.
+      const theirList: CustomerDepositBody[] = await (
+        await get(`/api/customer/${theirs.customerId}/deposit`, theirs.token)
+      ).json();
+      expect(theirList[0]).toMatchObject({ heldMinor: "25000" });
 
-    await ctx.cleanup();
-    await other.cleanup();
-  });
+      await ctx.cleanup();
+      await other.cleanup();
+    },
+    LONG,
+  );
 
   /**
    * W-49/INV-25, the linked-driver class: a driver's token must not reach a
@@ -391,4 +437,161 @@ describe("a customer's deposit — record, void and read (GAP-231)", () => {
 
     await ctx.cleanup();
   });
+
+  /**
+   * Review of GAP-231 (B1): a closure refund voided after the lease was
+   * closed out leaves the deposit `held` on a `closed` lease. The read says
+   * which lease, and closure's own settle — which accepts any lease past step
+   * 1, `settleLeaseDeposit` — pays it back again, so the void can be redone.
+   */
+  it(
+    "B1 — a closure refund voided after close-out can be settled again, and the cash position follows",
+    async () => {
+      const ctx = new TestContext(db);
+      const { customerId, token, leaseId, depositId } = await setUpCustomerDeposit(ctx);
+      const refundId = await closeRefundAndCloseOut(token, leaseId, depositId);
+      expect(await depositsHeldInCashPosition(token)).toBe("0");
+
+      const voided: VoidBody = await (await voidMovement(token, depositId, refundId)).json();
+      expect(voided.deposit).toMatchObject({ status: "held", heldMinor: "20000" });
+      expect(await depositsHeldInCashPosition(token)).toBe("20000");
+
+      const [listed]: CustomerDepositBody[] = await (
+        await get(`/api/customer/${customerId}/deposit`, token)
+      ).json();
+      expect(listed).toMatchObject({
+        id: depositId,
+        status: "held",
+        lease: {
+          status: "closed",
+          startDate: "2026-01-12",
+          endDate: "2026-01-21",
+          vehicleRegistration: expect.stringMatching(/^GAP231-1-/) as unknown,
+        },
+      });
+
+      const again: { status: string; heldMinor: string } = await (
+        await settleDeposit(token, leaseId, "refund", "2026-01-26")
+      ).json();
+      expect(again).toMatchObject({ status: "released", heldMinor: "0" });
+      expect(await depositsHeldInCashPosition(token)).toBe("0");
+
+      await ctx.cleanup();
+    },
+    LONG,
+  );
+
+  /**
+   * Review of GAP-231 (B1b): the handover amount entered wrongly after the
+   * hold began — its `taken` voided — leaves a `hold_window` deposit at Rs 0.
+   * It is off both release lists (nothing to release, every action refused),
+   * the right amount is recorded again as a top-up, which keeps it on hold,
+   * and it is back on the list to release.
+   */
+  it(
+    "B1b — voiding the taken on a deposit on hold: off the release list at Rs 0, the amount recorded again, then released",
+    async () => {
+      const ctx = new TestContext(db);
+      const { token, leaseId, depositId } = await setUpCustomerDeposit(ctx);
+      await closeLease(token, leaseId);
+      await settleDeposit(token, leaseId, "hold");
+
+      const voided: VoidBody = await (
+        await voidMovement(token, depositId, await movementIdOf(depositId, "taken"))
+      ).json();
+      expect(voided.deposit).toMatchObject({ status: "hold_window", heldMinor: "0" });
+      for (const query of ["", "?include=upcoming"]) {
+        expect((await releaseListIds(token, query)).map((r) => r.depositId)).not.toContain(
+          depositId,
+        );
+      }
+
+      const reEntered = await topUp(token, depositId, "25000");
+      expect(reEntered.status).toBe(200);
+      const body: DepositBody = await reEntered.json();
+      expect(body).toMatchObject({ status: "hold_window", heldMinor: "25000" });
+      expect((await releaseListIds(token)).find((r) => r.depositId === depositId)).toMatchObject({
+        heldMinor: "25000",
+      });
+
+      const released: { status: string } = await (
+        await ok(`/api/deposit/${depositId}/release`, token, {
+          action: "refund",
+          occurredOn: "2026-01-26",
+        })
+      ).json();
+      expect(released.status).toBe("released");
+
+      await ctx.cleanup();
+    },
+    LONG,
+  );
+
+  /**
+   * Review of GAP-231 (F1)/INV-35: an archived party must not end up holding
+   * money. The archive guard is `BEFORE INSERT` only, so voiding the refund
+   * that finished an archived party's deposit reopened it. Both party types.
+   */
+  it.each(["customer", "driver"] as const)(
+    "409 PARTY_ARCHIVED — voiding the refund that finished an archived %s's deposit is refused",
+    async (partyType) => {
+      const ctx = new TestContext(db);
+      const set = await setUpCustomerDeposit(ctx);
+      let partyPath: string;
+      let depositId: string;
+      let refundId: string;
+      if (partyType === "customer") {
+        refundId = await closeRefundAndCloseOut(set.token, set.leaseId, set.depositId);
+        depositId = set.depositId;
+        // The closed lease's rent is open money, which archiving refuses.
+        const paid = await post("/api/payment", set.token, {
+          partyType: "customer",
+          partyId: set.customerId,
+          amountMinor: "3100000",
+          occurredOn: "2026-01-22",
+        });
+        expect(paid.status).toBe(201);
+        const payment: { id: string } = await paid.json();
+        ctx.trackCreatedPayment(payment.id);
+        partyPath = `/api/customer/${set.customerId}`;
+      } else {
+        const driverId = await ctx.createDriver(set.businessId);
+        const taken = await post("/api/deposit", set.token, {
+          driverId,
+          amountMinor: "20000",
+          occurredOn: "2026-01-20",
+        });
+        expect(taken.status).toBe(201);
+        const takenBody: { id: string } = await taken.json();
+        depositId = takenBody.id;
+        ctx.trackCreatedDeposit(depositId);
+        const refunded: DepositBody = await (
+          await ok(`/api/deposit/${depositId}/movement`, set.token, {
+            movementType: "refunded",
+            amountMinor: "20000",
+            occurredOn: "2026-01-21",
+          })
+        ).json();
+        expect(refunded.status).toBe("released");
+        refundId = refunded.movementId;
+        partyPath = `/api/driver/${driverId}`;
+      }
+      await ok(`${partyPath}/archive`, set.token, { reason: "Left the business" });
+
+      const res = await voidMovement(set.token, depositId, refundId);
+      expect(res.status).toBe(409);
+      const body: { code: string; error: string } = await res.json();
+      expect(body.code).toBe("PARTY_ARCHIVED");
+      expect(body.error).toMatch(/restore them first/);
+      const [row] = await db
+        .select({ status: deposit.status })
+        .from(deposit)
+        .where(eq(deposit.id, depositId));
+      expect(row).toEqual({ status: "released" });
+
+      await ok(`${partyPath}/unarchive`, set.token);
+      await ctx.cleanup();
+    },
+    LONG,
+  );
 });

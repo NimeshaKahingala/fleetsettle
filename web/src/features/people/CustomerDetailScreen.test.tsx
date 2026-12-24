@@ -71,10 +71,10 @@ const writeOffs: ListWriteOffsResponse = [
 const manager = { userId: "u1", businessId: "b1", role: "manager" as const };
 const owner = { userId: "u1", businessId: "b1", role: "owner" as const };
 
-function baseGet(deposits: ListCustomerDepositsResponse = []) {
+function baseGet(deposits: ListCustomerDepositsResponse = [], who: CustomerResponse = customer) {
   const get = vi.fn();
   get.mockImplementation((path: string) => {
-    if (path === "/api/customer/c1") return Promise.resolve(customer);
+    if (path === "/api/customer/c1") return Promise.resolve(who);
     if (path === "/api/customer/c1/obligation") return Promise.resolve([due]);
     if (path === "/api/customer/c1/payment") return Promise.resolve(payments);
     if (path.startsWith("/api/write-off?")) return Promise.resolve([]);
@@ -569,9 +569,10 @@ test("GAP-147: View recoveries opens the recoveries sheet for the right write-of
 });
 
 /**
- * GAP-231: two deposits — one still held on the current lease (a 5,000
- * retain already against it), one from an earlier lease paid back in full,
- * whose own mistaken top-up was voided and stays visible struck through.
+ * GAP-231: two deposits — one on hold after its lease closed (a Rs 50
+ * retain already against it, the rest due back on 25 Aug), one from an
+ * earlier lease paid back in full, whose own mistaken top-up was voided and
+ * stays visible struck through.
  */
 const customerDeposits: ListCustomerDepositsResponse = [
   {
@@ -580,6 +581,12 @@ const customerDeposits: ListCustomerDepositsResponse = [
     status: "hold_window",
     heldMinor: "15000",
     holdReleaseDate: "2026-08-25",
+    lease: {
+      status: "closed",
+      startDate: "2026-07-12",
+      endDate: "2026-08-11",
+      vehicleRegistration: "WP CAB-1234",
+    },
     movements: [
       {
         id: "m22",
@@ -609,6 +616,12 @@ const customerDeposits: ListCustomerDepositsResponse = [
     status: "released",
     heldMinor: "0",
     holdReleaseDate: "2026-06-25",
+    lease: {
+      status: "closed",
+      startDate: "2026-06-01",
+      endDate: "2026-06-11",
+      vehicleRegistration: "WP KA-0001",
+    },
     movements: [
       {
         id: "m12",
@@ -689,7 +702,9 @@ test("GAP-231: voiding a customer's deposit movement posts to that deposit and s
   );
 
   await user.click(
-    await screen.findByRole("button", { name: "Void deposit movement from 12 Aug 2026" }),
+    await screen.findByRole("button", {
+      name: "Void deposit movement: Retained Rs 50 from 12 Aug 2026, WP CAB-1234 lease from 12 Jul 2026",
+    }),
   );
   expect(await screen.findByText(/in the customer's history/)).toBeInTheDocument();
   await user.type(screen.getByLabelText("Reason"), "Retained on the wrong lease");
@@ -722,7 +737,9 @@ test("GAP-231: a refused void (VOID_BLOCKED) is shown in the sheet, in the serve
   );
 
   await user.click(
-    await screen.findByRole("button", { name: "Void deposit movement from 12 Jul 2026" }),
+    await screen.findByRole("button", {
+      name: "Void deposit movement: Taken Rs 200 from 12 Jul 2026, WP CAB-1234 lease from 12 Jul 2026",
+    }),
   );
   await user.type(screen.getByLabelText("Reason"), "Wrong amount");
   await user.click(screen.getByRole("button", { name: "Void movement" }));
@@ -774,4 +791,193 @@ test("GAP-231 follow-up: a customer's finished deposit with no live refund says 
   expect(await screen.findByText("Past deposit")).toBeInTheDocument();
   expect(screen.getByText("Nothing held")).toBeInTheDocument();
   expect(screen.queryByText(/paid back/)).not.toBeInTheDocument();
+});
+
+/** A deposit still `held` — on a lease closed out (B1) or still running — built from the fixture's open one. */
+function heldDeposit(
+  leaseStatus: "active" | "closed",
+  movements = customerDeposits[0]?.movements ?? [],
+) {
+  const [onHold] = customerDeposits;
+  if (onHold === undefined) throw new Error("fixture");
+  return {
+    ...onHold,
+    id: "dep3",
+    leaseId: "l3",
+    status: "held" as const,
+    heldMinor: "20000",
+    holdReleaseDate: null,
+    lease: {
+      status: leaseStatus,
+      startDate: "2026-09-01",
+      endDate: leaseStatus === "closed" ? "2026-09-30" : null,
+      vehicleRegistration: "WP NB-7777",
+    },
+    movements,
+  };
+}
+
+function renderCustomer(
+  deposits: ListCustomerDepositsResponse,
+  post = vi.fn(),
+  who: CustomerResponse = customer,
+) {
+  renderWithProviders(
+    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
+    { get: baseGet(deposits, who), post },
+    undefined,
+    manager,
+  );
+  return { post, user: userEvent.setup() };
+}
+
+test("GAP-231 review (F3): each deposit card names its vehicle, its lease dates and when a hold is due back", async () => {
+  renderCustomer([...customerDeposits, heldDeposit("active")]);
+
+  expect(await screen.findByText("Deposits · 3")).toBeInTheDocument();
+  expect(screen.getByText("WP CAB-1234 · lease 12 Jul 2026 to 11 Aug 2026")).toBeInTheDocument();
+  expect(screen.getByText("Due back 25 Aug 2026")).toBeInTheDocument();
+  expect(screen.getByText("WP KA-0001 · lease 1 Jun 2026 to 11 Jun 2026")).toBeInTheDocument();
+  expect(
+    screen.getByText("WP NB-7777 · lease from 1 Sept 2026, still running"),
+  ).toBeInTheDocument();
+  // Only a deposit on hold has a date it is due back.
+  expect(screen.getAllByText(/^Due back/)).toHaveLength(1);
+  // Two deposits with the same movements on one screen: no two Void buttons share a name.
+  const names = screen
+    .getAllByRole("button", { name: /Void deposit movement/ })
+    .map((b) => b.getAttribute("aria-label"));
+  expect(new Set(names).size).toBe(names.length);
+});
+
+test("GAP-231 review (B1): a deposit back to held on a closed-out lease is settled from here, through closure's own settle step", async () => {
+  const { post, user } = renderCustomer([heldDeposit("closed")]);
+  post.mockResolvedValue({
+    depositId: "dep3",
+    status: "released",
+    heldMinor: "0",
+    holdReleaseDate: null,
+  });
+
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Settle deposit, WP NB-7777 lease from 1 Sept 2026",
+    }),
+  );
+  // Retaining part leaves the rest held — and this screen, not the release list, is where it is.
+  await user.click(await screen.findByRole("button", { name: "Retain" }));
+  expect(screen.getByText(/stays held, ready to refund from here/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Refund" }));
+  await user.click(screen.getByRole("button", { name: "Refund the deposit" }));
+
+  await vi.waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      "/api/lease/l3/settle-deposit",
+      expect.objectContaining({ action: "refund" }),
+    ),
+  );
+});
+
+test("GAP-231 review: a deposit on hold with money in it is released from here too, through the release endpoint", async () => {
+  const { post, user } = renderCustomer(customerDeposits);
+  post.mockResolvedValue({ depositId: "dep2", status: "released", heldMinor: "0" });
+
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Settle deposit, WP CAB-1234 lease from 12 Jul 2026",
+    }),
+  );
+  await user.click(await screen.findByRole("button", { name: "Refund the deposit" }));
+
+  await vi.waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      "/api/deposit/dep2/release",
+      expect.objectContaining({ action: "refund" }),
+    ),
+  );
+  // The finished one has nothing to settle.
+  expect(screen.getAllByRole("button", { name: /^Settle deposit/ })).toHaveLength(1);
+});
+
+test("GAP-231 review (B1b): a deposit on a running lease is never settled from here — closure owns that — but can be topped up", async () => {
+  const { post, user } = renderCustomer([heldDeposit("active")]);
+  post.mockResolvedValue({});
+
+  expect(await screen.findByText("Held deposit")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Settle deposit/ })).not.toBeInTheDocument();
+
+  await user.click(
+    screen.getByRole("button", { name: "Top up deposit, WP NB-7777 lease from 1 Sept 2026" }),
+  );
+  // A top-up is the only movement this screen records: a voided handover amount is entered again this way.
+  const movement = await screen.findByLabelText("Movement");
+  expect(Array.from((movement as HTMLSelectElement).options).map((o) => o.text)).toEqual([
+    "Top up",
+  ]);
+  await user.click(screen.getByRole("button", { name: "Enter amount" }));
+  await user.click(screen.getByRole("button", { name: "5" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Record movement" }));
+
+  await vi.waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      "/api/deposit/dep3/movement",
+      expect.objectContaining({ movementType: "topped_up", amountMinor: "5" }),
+    ),
+  );
+});
+
+test("GAP-231 review: a finished deposit offers no settle and no top-up", async () => {
+  const [, paidBack] = customerDeposits;
+  if (paidBack === undefined) throw new Error("fixture");
+  renderCustomer([paidBack]);
+
+  expect(await screen.findByText("Past deposit")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Settle deposit/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Top up deposit/ })).not.toBeInTheDocument();
+});
+
+test("GAP-231 review: no Void for a movement this screen cannot enter again (applied, reduced)", async () => {
+  const [onHold] = customerDeposits;
+  if (onHold === undefined) throw new Error("fixture");
+  const live = { belongsToPeriodStart: null, reason: null, voidedAt: null, voidedReason: null };
+  renderCustomer([
+    heldDeposit("closed", [
+      {
+        ...live,
+        id: "m33",
+        movementType: "applied",
+        amountMinor: "3000",
+        occurredOn: "2026-09-30",
+      },
+      {
+        ...live,
+        id: "m32",
+        movementType: "reduced",
+        amountMinor: "2000",
+        occurredOn: "2026-09-15",
+      },
+      ...onHold.movements,
+    ]),
+  ]);
+
+  expect(await screen.findByText("Applied")).toBeInTheDocument();
+  expect(screen.getByText("Reduced")).toBeInTheDocument();
+  const names = screen
+    .getAllByRole("button", { name: /Void deposit movement/ })
+    .map((b) => b.getAttribute("aria-label") ?? "");
+  expect(names).toHaveLength(2);
+  expect(names.some((n) => /Applied|Reduced/.test(n))).toBe(false);
+});
+
+test("GAP-231 review (F1): an archived customer's deposits are shown, but nothing on them can be voided, settled or topped up", async () => {
+  renderCustomer([...customerDeposits, heldDeposit("active")], vi.fn(), {
+    ...customer,
+    archivedAt: "2026-09-01T00:00:00.000Z",
+  });
+
+  expect(await screen.findByText("Deposits · 3")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Void deposit movement/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Settle deposit/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Top up deposit/ })).not.toBeInTheDocument();
 });

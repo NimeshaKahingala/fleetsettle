@@ -5,6 +5,7 @@ import {
   DepositMovementAlreadyVoidedError,
   DriverAlreadyHoldingDepositError,
   NotFoundError,
+  PartyArchivedError,
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
@@ -12,6 +13,8 @@ import {
   VoidBlockedError,
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
+import { lockCustomersForShare } from "../queries/customer.js";
+import { lockDriversForShare } from "../queries/driver.js";
 import {
   findDepositForBusiness,
   findDepositMovementForBusiness,
@@ -340,6 +343,21 @@ export async function recordDepositMovementTx(
   };
 }
 
+/**
+ * The statuses the public `POST /api/deposit/{id}/movement` may write
+ * against. Draws stay `held` only — a deposit on hold is drawn from by
+ * `releaseHeldDeposit`, with its own rules (GAP-230). A `topped_up` may also
+ * land on a `hold_window` deposit (GAP-231 review, B1b): adding money to a
+ * deposit on hold keeps it held and on hold, and it is the only way to
+ * re-enter a handover amount whose `taken` was voided after the hold began —
+ * without it that deposit sits at Rs 0 with every exit refused.
+ */
+export function statusesAcceptingMovement(
+  movementType: RecordDepositMovementInput["movementType"],
+): DepositRow["status"][] {
+  return movementType === "topped_up" ? ["held", "hold_window"] : ["held"];
+}
+
 export async function recordDepositMovement(
   writer: Writer,
   input: RecordDepositMovementInput,
@@ -361,6 +379,21 @@ export interface VoidedDepositMovement {
   voidedAt: string;
   deposit: DepositRow;
   heldMinor: Minor;
+}
+
+/** GAP-231 review (F1): the archived-party check a void of a draw makes, for either party type. */
+async function refuseIfPartyArchived(tx: Tx, dep: DepositRow): Promise<void> {
+  const archivedAt =
+    dep.partyType === "customer" && dep.partyCustomerId !== null
+      ? (await lockCustomersForShare(tx, [dep.partyCustomerId])).get(dep.partyCustomerId)
+      : dep.partyDriverId !== null
+        ? (await lockDriversForShare(tx, [dep.partyDriverId])).get(dep.partyDriverId)
+        : null;
+  if (archivedAt !== null && archivedAt !== undefined) {
+    throw new PartyArchivedError(
+      `This ${dep.partyType} has been archived, and voiding this would put money back into their deposit — restore them first, then void it`,
+    );
+  }
 }
 
 /**
@@ -408,6 +441,17 @@ export async function voidDepositMovement(
       // checking against, so the two must serialize on the same row.
       const dep = await findDepositForBusiness(tx, input.businessId, movement.depositId, true);
       if (!dep) throw new NotFoundError("No such deposit in this business");
+
+      // GAP-231 review (F1)/INV-35: voiding a draw puts money back into the
+      // deposit. An archived party must not end up holding money — the
+      // archive guard is `BEFORE INSERT` only, so a void (an UPDATE) passed
+      // it and reopened a finished deposit for a party already archived.
+      // Refused in words he can act on; the party row is locked `FOR SHARE`
+      // (after the deposit, the order every deposit write takes) so an
+      // archive landing in between waits rather than slips past.
+      if (movement.movementType !== "taken" && movement.movementType !== "topped_up") {
+        await refuseIfPartyArchived(tx, dep);
+      }
 
       // GAP-234/INV-36 "cascade or refuse": money already paid out, applied
       // or retained came out of what this movement put in. Voiding it would

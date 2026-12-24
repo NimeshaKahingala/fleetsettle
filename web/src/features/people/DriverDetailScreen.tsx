@@ -347,7 +347,14 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
               }}
               onViewAdvanceSettlements={(advance) => setSettlementsTarget(advance.id)}
               onVoidOffset={(offset) => setVoidOffsetTarget(offset)}
-              onVoidDepositMovement={(movement) => setVoidDepositMovementTarget(movement)}
+              // GAP-231 review (F1): the server refuses a void that would put
+              // money back into an archived driver's deposit — none is offered.
+              {...(driverQuery.data.archivedAt === null || driverQuery.data.archivedAt === undefined
+                ? {
+                    onVoidDepositMovement: (movement: DriverViewDepositMovement) =>
+                      setVoidDepositMovementTarget(movement),
+                  }
+                : {})}
             />
           )}
           {canRecordRecovery && writeOffsState.kind === "error" ? (
@@ -555,7 +562,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
       <DepositMovementSheet
         open={depositMovementOpen}
         onOpenChange={setDepositMovementOpen}
-        driverId={driverId}
+        party={{ type: "driver", id: driverId }}
         depositId={historyQuery.data?.deposit?.id ?? null}
         obligations={historyQuery.data?.owedToUsObligations ?? []}
         today={today}

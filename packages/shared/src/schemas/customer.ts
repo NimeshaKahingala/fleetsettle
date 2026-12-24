@@ -83,7 +83,24 @@ export type ListCustomerObligationsResponse = z.infer<typeof listCustomerObligat
  */
 export const customerDepositSchema = driverViewDepositSchema.extend({
   leaseId: uuidSchema.nullable(),
+  // Plain strings, as in `driverViewDepositSchema` (its `occurredOn`): a
+  // response the client reads, not a request it must parse.
   holdReleaseDate: z.string().nullable(),
+  /**
+   * GAP-231 review (F3): which lease, so two deposits never read as the same
+   * card — its vehicle and dates — and its status, which decides where the
+   * deposit's money can still be moved from (closure owns an `active` or
+   * `closing` lease; the customer screen settles one on a `closed` lease).
+   */
+  lease: z
+    .object({
+      status: z.enum(["draft", "active", "closing", "closed"]),
+      startDate: z.string(),
+      /** The planned end while the lease runs; closure (F-2.6 step 1) sets it to the real closing date. */
+      endDate: z.string().nullable(),
+      vehicleRegistration: z.string(),
+    })
+    .nullable(),
 });
 export type CustomerDeposit = z.infer<typeof customerDepositSchema>;
 export const listCustomerDepositsResponseSchema = z.array(customerDepositSchema);
