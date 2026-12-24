@@ -11,7 +11,7 @@ export function loanPaymentsKey(loanId: string) {
 }
 
 /**
- * UI §7.12 (M-40): what a loan write can move, refetched after every one of
+ * UI §7.12 (M-41): what a loan write can move, refetched after every one of
  * them. The loan's own figures and payments list obviously; the vehicle's
  * costs, because a payment's interest posts there as an ordinary expense
  * (F-12.2); every report, because distributable cash (UC-109) subtracts

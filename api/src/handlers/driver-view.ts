@@ -41,6 +41,7 @@ export function toDriverViewResponse(view: DriverOwnView) {
     deposit: view.deposit
       ? {
           id: view.deposit.id,
+          status: view.deposit.status,
           heldMinor: toWire(view.deposit.heldMinor as Minor),
           movements: view.deposit.movements.map((m) => ({
             id: m.id,

@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   dayRecord,
@@ -124,6 +124,95 @@ export async function setVehicleServiceInterval(
   await db
     .update(vehicle)
     .set({ serviceIntervalKm })
+    .where(and(eq(vehicle.id, vehicleId), eq(vehicle.businessId, businessId)));
+}
+
+/**
+ * GAP-239/F-1.12: `FOR UPDATE` on the vehicle row alone. Not through
+ * `findVehicleForBusiness` — its `LEFT JOIN vehicle_arrangement` puts that
+ * table on the nullable side of an outer join, where Postgres refuses
+ * `FOR UPDATE` outright. Locking first is what keeps a concurrent archive
+ * from landing between the lifecycle check and the edit.
+ */
+export async function lockVehicleForUpdate(
+  db: Tx,
+  businessId: string,
+  vehicleId: string,
+): Promise<{ lifecycle: "active" | "archived" | "disposed" } | undefined> {
+  const rows = await db
+    .select({ lifecycle: vehicle.lifecycle })
+    .from(vehicle)
+    .where(and(eq(vehicle.id, vehicleId), eq(vehicle.businessId, businessId)))
+    .limit(1)
+    .for("update");
+  return rows[0] as { lifecycle: "active" | "archived" | "disposed" } | undefined;
+}
+
+/**
+ * GAP-239 review item 4. `UNIQUE (business_id, registration)` (DM §4)
+ * compares bytes, so `nb-9999` and `NB 9999` could be two vehicles — one
+ * plate, two ledgers. A registration is compared here with case, spaces,
+ * hyphens and en/em dashes ignored (the dashes added in the second review —
+ * a phone keyboard's autocorrect turns "-" into "–"): no two real plates
+ * differ only in those, so refusing such a pair is the conservative answer.
+ * Done in SQL on both sides, so the stored and the offered value are
+ * normalised by the same function — and **DM D-22's planned index must use
+ * this exact expression**, or the index and this check will disagree. The
+ * hyphen is last in the bracket so it is literal, not a range.
+ */
+const normalisedRegistration = (value: SQL | string) =>
+  sql`lower(regexp_replace(${value}, '[[:space:]–—-]', '', 'g'))`;
+
+/**
+ * Serialises every registration write in one business for the rest of the
+ * transaction. The normalised check below is a read, so without this two
+ * concurrent saves of `NB-1` and `nb 1` could both find nothing and both
+ * commit; the byte-level UNIQUE would not stop them. Transaction-scoped —
+ * released at commit or rollback, never held by an idle connection.
+ */
+export async function lockVehicleRegistrations(db: Tx, businessId: string): Promise<void> {
+  await db.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`vehicle_registration:${businessId}`}, 0))`,
+  );
+}
+
+/** True when another vehicle in this business already carries this plate, compared as `normalisedRegistration` describes — archived and disposed vehicles included, the same scope the UNIQUE constraint has. */
+export async function registrationTakenInBusiness(
+  db: Tx,
+  businessId: string,
+  registration: string,
+  exceptVehicleId?: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: vehicle.id })
+    .from(vehicle)
+    .where(
+      and(
+        eq(vehicle.businessId, businessId),
+        sql`${normalisedRegistration(sql`${vehicle.registration}`)} = ${normalisedRegistration(registration)}`,
+        ...(exceptVehicleId !== undefined ? [ne(vehicle.id, exceptVehicleId)] : []),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
+/** GAP-239/F-1.12: registration and type only — every other column has its own flow. */
+export interface VehicleDetailsPatch {
+  registration?: string;
+  vehicleType?: string;
+}
+
+/** GAP-239/F-1.12 — `businessId` in the `WHERE`, the same discipline as `setVehicleLifecycle` above. A duplicate registration surfaces as the UNIQUE violation the caller maps to 409. */
+export async function updateVehicleRow(
+  db: WriteDb,
+  businessId: string,
+  vehicleId: string,
+  patch: VehicleDetailsPatch,
+): Promise<void> {
+  await db
+    .update(vehicle)
+    .set(patch)
     .where(and(eq(vehicle.id, vehicleId), eq(vehicle.businessId, businessId)));
 }
 

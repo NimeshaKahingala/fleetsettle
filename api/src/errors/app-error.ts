@@ -390,6 +390,18 @@ export class PartyArchivedError extends AppError {
   }
 }
 
+// GAP-239/F-1.12: editing an archived vehicle's registration or type — refused
+// the same conservative way an archived driver/customer edit is
+// (PartyArchivedError), with the same remedy: restore, change, archive again.
+export class VehicleArchivedError extends AppError {
+  constructor(
+    message = "This vehicle has been archived — unarchive it first, make the change, " +
+      "then archive it again",
+  ) {
+    super(409, "VEHICLE_ARCHIVED", message);
+  }
+}
+
 // GAP-204/H-2/D3 (decided 30 Aug 2026: refuse, require the prior treatment be
 // voided first): recordOffRoad had no guard against being called twice on
 // the same incident — a second 'credit_days' silently applied a second

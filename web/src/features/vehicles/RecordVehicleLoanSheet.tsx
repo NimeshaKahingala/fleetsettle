@@ -50,7 +50,7 @@ function ownerLabel(member: BusinessMemberResponse): string {
 }
 
 /**
- * F-12.1/UC-106 (UI §7.12, M-40): "enter what the document says". **Saves on
+ * F-12.1/UC-106 (UI §7.12, M-41): "enter what the document says". **Saves on
  * lender + amount borrowed + total repayable + term alone** (U-2) — the
  * level-1 test asserts the exact body. "Started on" sits at level 1 because
  * *Behind by* counts from it, and is pre-filled with the business's today

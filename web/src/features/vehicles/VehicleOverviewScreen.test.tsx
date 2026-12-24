@@ -11,6 +11,13 @@ import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import {
+  chooseAction,
+  editOneField,
+  expectActionsAbsent,
+  linkedDriverMe,
+  withHistory,
+} from "../../test/entityActions.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { VehicleOverviewScreen } from "./VehicleOverviewScreen.js";
 
@@ -1281,4 +1288,75 @@ test("GAP-238/W-49: a role without viewReports never reads the loan at all", asy
 
   expect(await screen.findByText("Bus")).toBeInTheDocument();
   expect(get).not.toHaveBeenCalledWith("/api/vehicle/v1/loan");
+});
+
+const manager = { userId: "u1", businessId: "b1", role: "manager" as const };
+
+function renderOverview(
+  api: Parameters<typeof renderWithProviders>[1],
+  me: Parameters<typeof renderWithProviders>[3] = manager,
+) {
+  return renderWithProviders(
+    <VehicleOverviewScreen
+      vehicleId="v1"
+      onBack={() => {}}
+      onViewCalendar={() => {}}
+      onSelectLease={() => {}}
+      onSelectIncident={() => {}}
+      onStartDailyLease={() => undefined}
+      onBookTrip={() => undefined}
+    />,
+    api,
+    undefined,
+    me,
+  );
+}
+
+/** GAP-239/F-1.12: a mistyped registration is correctable from the vehicle's own actions menu. */
+test("GAP-239: Edit details, via the Vehicle actions menu, PATCHes only the corrected registration", async () => {
+  const user = userEvent.setup();
+  const patch = vi.fn().mockResolvedValue({ ...baseVehicle, registration: "CAB-1243" });
+  renderOverview({ get: baseGet(), patch });
+
+  await editOneField(user, "Vehicle actions", {
+    label: "Registration",
+    from: "CAB-1234",
+    to: "CAB-1243",
+    save: "Save vehicle details",
+  });
+
+  await vi.waitFor(() =>
+    expect(patch).toHaveBeenCalledWith("/api/vehicle/v1", { registration: "CAB-1243" }),
+  );
+});
+
+test("GAP-239: Edit details is absent for an archived vehicle and without a manageEntities role", async () => {
+  const user = userEvent.setup();
+  const { unmount } = renderOverview({
+    get: baseGet({ "/api/vehicle/v1": { ...baseVehicle, lifecycle: "archived" } }),
+  });
+  await expectActionsAbsent(user, "Vehicle actions", "Unarchive vehicle", ["Edit details"]);
+  unmount();
+
+  renderOverview({ get: baseGet() }, linkedDriverMe);
+  await expectActionsAbsent(user, "Vehicle actions", "Archive vehicle", [
+    "Edit details",
+    "Change history",
+  ]);
+});
+
+test("GAP-239: Change history, via Vehicle actions, shows the registration change in plain words", async () => {
+  const user = userEvent.setup();
+  const get = withHistory(
+    baseGet(),
+    "/api/audit-log/vehicle/v1",
+    { registration: "CAB-1234" },
+    { registration: "CAB-1243" },
+  );
+  renderOverview({ get });
+
+  await chooseAction(user, "Vehicle actions", "Change history");
+  expect(
+    await screen.findByText("Registration changed from “CAB-1234” to “CAB-1243”"),
+  ).toBeInTheDocument();
 });

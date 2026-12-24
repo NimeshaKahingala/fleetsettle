@@ -264,7 +264,7 @@ function LoanCard({
 }
 
 /**
- * F-12.4 (UI §7.12, M-40): "what is left, and am I behind" on the vehicle's
+ * F-12.4 (UI §7.12, M-41): "what is left, and am I behind" on the vehicle's
  * own overview. The caller renders this only under `viewReports` — the gate
  * `GET /api/vehicle/{id}/loan` itself uses (W-70: the manager pays it, so he
  * sees it). Paying, settling and voiding are `dailyOperations`, checked here

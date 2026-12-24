@@ -29,7 +29,7 @@ export interface RecordLoanPaymentSheetProps {
 /**
  * F-12.2/UC-107 (UI §7.12): "one amount and one date. Nothing else is
  * asked." The monthly instalment is the pad's *expected* hint, never a
- * pre-fill (M-40) — a part payment is ordinary. "More than is left to pay"
+ * pre-fill (M-41) — a part payment is ordinary. "More than is left to pay"
  * is the server's refusal (`LOAN_PAYMENT_EXCEEDS_REMAINING`), never
  * pre-checked here; this sheet puts it into words with the server's own
  * figure and offers Settle and close, the flow F-12.2 points at. A refusal

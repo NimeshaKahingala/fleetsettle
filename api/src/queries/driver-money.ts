@@ -363,7 +363,36 @@ const DEPOSIT_COLUMNS = {
   holdReleaseDate: deposit.holdReleaseDate,
 };
 
-/** The one deposit currently held for this driver — DM §10.4 makes no promise there's ever more than one live at a time; this reads whichever isn't yet released or retained. */
+/**
+ * The deposit his view shows: the one he holds now (`held` — migration
+ * 0038's `deposit_one_held_per_driver` keeps that to one), or, holding none,
+ * his most recent finished one. Second-round review of GAP-232: a deposit
+ * applied, refunded, retained or reduced to nothing used to vanish from both
+ * his own view and the staff screen — with its history and the only Void
+ * button for a mistaken emptying movement. The caller labels it by `status`;
+ * a finished deposit is never presented as money held.
+ */
+export async function findCurrentOrLastDepositForDriver(
+  db: ReadDb,
+  businessId: string,
+  driverId: string,
+): Promise<DepositRow | undefined> {
+  const rows = await db
+    .select(DEPOSIT_COLUMNS)
+    .from(deposit)
+    .where(and(eq(deposit.businessId, businessId), eq(deposit.partyDriverId, driverId)))
+    // An open deposit (`held`, or `hold_window` should a driver's ever be put
+    // on hold) always beats a finished one, whatever their ages.
+    .orderBy(
+      sql`(${deposit.status} IN ('held', 'hold_window')) DESC`,
+      desc(deposit.createdAt),
+      desc(deposit.id),
+    )
+    .limit(1);
+  return rows[0] as DepositRow | undefined;
+}
+
+/** The one deposit he holds now, if any (`deposit_one_held_per_driver` keeps that to one) — what a void that would reopen an older deposit must not collide with. */
 export async function findHeldDepositForDriver(
   db: ReadDb,
   businessId: string,
@@ -555,24 +584,36 @@ export async function voidDepositMovementRow(
   return rows[0] as { voidedAt: string } | undefined;
 }
 
-/** GAP-12/W-61/INV-36 §3.4: `deposit.status`'s own recompute after a void — the newest surviving terminal (`refunded`/`retained`) movement, if any. `deposit.status` recomputes from this, falling back to `hold_window`/`held` when none remain (INV-35's archive guard depends on this never reading a status the void left stale). */
-export async function findNewestLiveTerminalMovement(
+/**
+ * GAP-12/W-61/INV-36 §3.4: `deposit.status`'s own recompute after a void —
+ * the newest surviving movement that drew the deposit down, if any.
+ *
+ * GAP-232: every draw (`applied`/`reduced`/`refunded`/`retained`), not only
+ * the two that can end a deposit. A deposit is only ever settled by the draw
+ * that took its balance to zero, so the recompute has to ask which draw was
+ * last, not which refund or retain was last — otherwise a partial retain
+ * followed by a refund of the rest would, once that refund is voided, fall
+ * back to the partial retain and mark the whole deposit `retained` again
+ * (INV-35's archive guard and `sumDepositsHeld` depend on this never reading
+ * a status the void left stale).
+ */
+export async function findNewestLiveDrawMovement(
   db: ReadDb,
   depositId: string,
-): Promise<{ movementType: "refunded" | "retained" } | undefined> {
+): Promise<{ movementType: "applied" | "reduced" | "refunded" | "retained" } | undefined> {
   const rows = await db
     .select({ movementType: depositMovement.movementType })
     .from(depositMovement)
     .where(
       and(
         eq(depositMovement.depositId, depositId),
-        sql`${depositMovement.movementType} IN ('refunded', 'retained')`,
+        sql`${depositMovement.movementType} IN ('applied', 'reduced', 'refunded', 'retained')`,
         isNull(depositMovement.voidedAt),
       ),
     )
     .orderBy(desc(depositMovement.id))
     .limit(1);
-  return rows[0] as { movementType: "refunded" | "retained" } | undefined;
+  return rows[0] as { movementType: "applied" | "reduced" | "refunded" | "retained" } | undefined;
 }
 
 /** GAP-103: one `INSERT` for a whole opening-balance batch's `deposit_held` entries (IG §3.1) — each row's `depositId` already resolved by the caller before this runs, so the two bulk inserts (`insertDeposits`, this one) need no round trip between them. */
@@ -641,17 +682,23 @@ export async function sumDepositMovementsBulk(
   return out;
 }
 
-/** GAP-103: a correction needs the original opening-balance movement's own amount to post an equal, opposite one — read by id directly, unfiltered by `voided_*`, since the caller already knows which exact row it means to reverse. */
+/**
+ * GAP-103: a correction needs the original opening-balance movement's own amount to post an equal, opposite one — read by id directly, unfiltered by `voided_*`, since the caller already knows which exact row it means to reverse.
+ * GAP-232 third review: `voided` too — a posting whose own movement was already voided has nothing left to reverse.
+ */
 export async function findDepositMovementAmount(
   db: ReadDb,
   movementId: string,
-): Promise<bigint | undefined> {
+): Promise<{ amountMinor: bigint; voided: boolean } | undefined> {
   const rows = await db
-    .select({ amountMinor: depositMovement.amountMinor })
+    .select({ amountMinor: depositMovement.amountMinor, voidedAt: depositMovement.voidedAt })
     .from(depositMovement)
     .where(eq(depositMovement.id, movementId))
     .limit(1);
-  return rows[0]?.amountMinor;
+  const row = rows[0];
+  return row === undefined
+    ? undefined
+    : { amountMinor: row.amountMinor, voided: row.voidedAt !== null };
 }
 
 export async function updateDepositStatus(

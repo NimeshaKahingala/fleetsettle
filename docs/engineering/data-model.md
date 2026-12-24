@@ -1,6 +1,10 @@
 # Data Model
 
-**Status:** v1.1.22 — **§4.4's "derived, never stored" corrected for the vehicle-loan split** (GAP-238 fourth review, 24 Dec 2026). It listed "the finance/principal split of any given payment" as derivable from the loan's four numbers and the sum of its live payments. Since `user-flows.md` v1.1.25 splits on the running total, that is true of principal outstanding but not of one payment's split, which depends on the running total when that payment was recorded. No schema change.
+**Status:** v1.1.24 — **§4.4's "derived, never stored" corrected for the vehicle-loan split** (GAP-238 fourth review, 24 Dec 2026). It listed "the finance/principal split of any given payment" as derivable from the loan's four numbers and the sum of its live payments. Since `user-flows.md` v1.1.30 splits on the running total, that is true of principal outstanding but not of one payment's split, which depends on the running total when that payment was recorded. No schema change.
+
+**v1.1.23** — **GAP-239's review absorbed, 23 Dec 2026.** §12: creating a driver or customer, and unlinking a driver, now record their actor — the "who created it" claim was not true until they ran in a transaction. §1.6: money input is bounded at `MAX_MONEY_MINOR`; overflow and unstorable text map to 400. §4: registrations compare ignoring case, spaces, hyphens and en/em dashes in the application, and one that is nothing but those is refused; the normalised unique index is §17's new D-22, unwritten. §13: the trigger count is re-measured at 60 — it read 45 and had drifted by twelve before `0041` added three. No money table changes; golden fixtures untouched.
+
+**v1.1.22** — **`driver`, `customer` and `vehicle` join the audit trail, 23 Dec 2026 (GAP-239, migration `0041`).** `user-flows.md` v1.1.26's F-1.12 makes them editable after creation, and §12's hand-attachment note came due: the three get `write_audit_log()` by hand, as `business_member` did, and stay outside `assert_period_open()`'s array — master data, not money. `0041` was the number §11.1 had pencilled in for P14's messaging migration; that one takes the next free number. Golden fixtures unmoved — no money table is touched.
 
 **v1.1.21** — **§11.1 specifies what P14 adds to the messaging schema, 13 Sept 2026 — for migration `0041`, not yet written.** `0001` shipped §11's four tables with no code behind them. Sizing the build against `use-cases.md` W-71–W-73 and `user-flows.md` INV-46–INV-50 found what they cannot hold: one mutable status cannot record a retried send, so attempts get their own table with an immutable snapshot (D-18); a delivery report can arrive before its send is recorded, so reports get an inbox; `message_event`'s `CHECK` cannot name the new transitions (D-19); and **`messaging_config`'s `UNIQUE` has never bound at business scope** — `scope_id` is NULL there and Postgres treats NULLs as distinct (D-20). **INV-11 is restated**: `one_message_per_trigger` guarantees a row, not a delivery. §17 gains D-18 to D-21, and **D-21 is decided by the owner: each business sends from its own WhatsApp account (W-74)** — `business_whatsapp_account` holds the connection, and webhook events route by the receiving number (INV-51). No money table changes; the golden fixtures are untouched.
 
@@ -80,6 +84,8 @@ Rates, ownership shares, arrangements and lease terms are all `(effective_from, 
 ### 1.6 Money is `bigint` minor units, direction is explicit
 
 No `numeric`, no `float`, no negative amounts standing in for a refund. Every amount is `>= 0` with a `direction` or `movement_type` saying which way it goes. A negative number that means "the other way" is readable exactly once.
+
+**The bound on input, 23 Dec 2026 (GAP-239 review).** `bigint` holds ±9.2 × 10^18, and the wire schema used to accept anything that parsed — so `"99999999999999999999"` reached Postgres and overflowed into a 500. Every money value arriving in a request is now bounded at **±999,999,999,999,999 minor units** (`MAX_MONEY_MINOR` in `packages/shared`, Rs 9,999,999,999,999.99): far above any real figure, low enough that a sum of bounded values cannot overflow the column either, and inside `Number.MAX_SAFE_INTEGER`, so an amount `to_jsonb` writes into `audit_log` as a JSON number reads back exact (§12). Values computed by the server are not input and are not bounded by it. A residual overflow (SQLSTATE `22003`) and text Postgres cannot store — a NUL (`22P05`/`22021`) — map to a 400 **on a request that sends input** (anything but `GET`/`HEAD`). On a read the same codes stay a 500, logged with their stack: nothing was sent, so an overflow there is a server-computed figure going wrong, and reporting it as the user's "too large to save" would hide a real bug (second review, 23 Dec 2026).
 
 ---
 
@@ -358,6 +364,18 @@ CREATE TABLE vehicle (
   created_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (business_id, registration)
 );
+
+-- GAP-239 review, 23 Dec 2026: the UNIQUE above compares bytes, so `nb-9999`
+-- and `NB 9999` would be two vehicles. Create and edit also refuse a
+-- registration equal to another vehicle's once case, spaces, hyphens and
+-- en/em dashes are ignored, and refuse one that is nothing but those — in the application, under a per-business advisory lock, because
+-- no index expresses it yet. The follow-up that makes the constraint the
+-- truth again is a unique index on
+--   (business_id, lower(regexp_replace(registration, '[[:space:]–—-]', '', 'g')))
+-- — unwritten (§17), since it fails to build if a business already holds
+-- such a pair, and the existing data has to be checked first. It must use
+-- exactly this expression, the one `normalisedRegistration` in
+-- api/src/queries/vehicle.ts uses, or the index and the check disagree.
 
 -- UC-94. §1 of the use cases: "every vehicle can move between them over time."
 CREATE TABLE vehicle_arrangement (
@@ -1574,6 +1592,8 @@ CREATE TABLE messaging_config (
 
 ### 11.1 What P14 adds — specified 13 September 2026, for migration `0041`
 
+> **⚑ Number taken, 23 Dec 2026.** `0041` is now GAP-239's audit-trigger migration (`0041_audit_parties_and_vehicles.sql`, §12). P14's messaging migration takes the next free number when it is written; read every `0041` in this section as "P14's migration". The SQL below is unchanged otherwise.
+
 **Not yet a migration.** §11 above is what `0001` created, and nothing has ever written to it. This is the shape the build migrates to; `use-cases.md` W-71–W-73 and `user-flows.md` ST-8 and INV-46–INV-50 own the behaviour, and `docs/evaluations/P14-MESSAGING-PLAN-2026-09-13.md` the sequencing.
 
 **Three layers, each answering one question.**
@@ -1830,6 +1850,14 @@ CREATE TRIGGER business_member_audit
   FOR EACH ROW EXECUTE FUNCTION write_audit_log();
 ```
 
+**The note above came due, 23 Dec 2026 (GAP-239, migration `0041`).** `driver`, `customer` and `vehicle` carry no `posted_period_id`, so the loop never covered them either — harmless while nothing ever changed a name, a number or a registration after creation, a real gap the moment FL F-1.12 made them editable: a corrected NIC would have left no record of what it used to say, or who changed it. The same hand-written attachment, once per table, `AFTER INSERT OR UPDATE`. **Not** added to `assert_period_open()`'s array — these are master data, not money facts, and correcting a name in December must still work after November has closed; the §13 drift query checks only `posted_period_id` tables, so it is unaffected. Rows created before `0041` have no insert entry: their trail starts at their first edit. **Corrected after review, 23 Dec 2026:** the claim that INSERT records "who created it" was not yet true for drivers and customers — their create, and a driver's unlink, wrote outside a transaction, where `withActor` sets no `fleetsettle.actor_id`, so `changed_by` was NULL ("the system"). All three now run inside one, as every other write to these tables already did, and a test asserts the actor on each. Snapshots are `to_jsonb` of the row: snake_case keys, `bigint` as a JSON number, `date` as `YYYY-MM-DD` — what the client's change-history sheet reads, pinned by its own integration test. `auditedTableNameSchema` (the audit-log route's own table list) gains the three names, so the trail is readable from the record (FL F-8.6).
+
+```sql
+CREATE TRIGGER driver_audit   AFTER INSERT OR UPDATE ON driver   FOR EACH ROW EXECUTE FUNCTION write_audit_log();
+CREATE TRIGGER customer_audit AFTER INSERT OR UPDATE ON customer FOR EACH ROW EXECUTE FUNCTION write_audit_log();
+CREATE TRIGGER vehicle_audit  AFTER INSERT OR UPDATE ON vehicle  FOR EACH ROW EXECUTE FUNCTION write_audit_log();
+```
+
 ---
 
 ## 13. Triggers that carry the remaining invariants
@@ -2026,10 +2054,10 @@ CREATE TRIGGER platform_admin_audit
 **Verification, after any migration:**
 
 ```sql
-SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 45
+SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 60 (at 0041)
 ```
 
-**⚑ Corrected 18 Aug 2026 — this read "expect 18" against a schema that, measured directly against QA (`br-square-sound-afb68wft`), carries 43 today, not 18.** The 18 in the original count was only ever the `_period_open` array's own length; it was never the total `pg_trigger` count even when first written, since `write_audit_log()`'s discovery loop (§12) attaches a matching `_audit` trigger to the same tables, plus `business_member_audit`, `business_has_owner`, `ownership_shares_total`, `trip_advances_settled` and `split_sums` besides. **Measuring it precisely found a second, independent drift**, not only a stale total: the live database carries **19** `_period_open`/`_audit` table pairs, not 18 — `trip` has both triggers live (consistent with INV-30 and `trip.posted_period_id`) but was missing from the array immediately above, silently, exactly the failure mode CLAUDE.md names by its own history ("the list is hand-maintained and has drifted once already"). Added back above. The full count: 19 period-open + 19 matching audit + `business_member_audit` + 4 others (`business_has_owner`, `ownership_shares_total`, `trip_advances_settled`, `split_sums`) = 43, **measured, not assumed** — this document's own convention for exactly this class of error. Plus the two added here (`platform_has_admin`, `platform_admin_audit`), **45**. Whoever next adds a trigger should re-run both this query and the `table_missing_period_trigger` check above rather than trust either comment.
+**⚑ Corrected 18 Aug 2026 — this read "expect 18" against a schema that, measured directly against QA (`br-square-sound-afb68wft`), carries 43 today, not 18.** The 18 in the original count was only ever the `_period_open` array's own length; it was never the total `pg_trigger` count even when first written, since `write_audit_log()`'s discovery loop (§12) attaches a matching `_audit` trigger to the same tables, plus `business_member_audit`, `business_has_owner`, `ownership_shares_total`, `trip_advances_settled` and `split_sums` besides. **Measuring it precisely found a second, independent drift**, not only a stale total: the live database carries **19** `_period_open`/`_audit` table pairs, not 18 — `trip` has both triggers live (consistent with INV-30 and `trip.posted_period_id`) but was missing from the array immediately above, silently, exactly the failure mode CLAUDE.md names by its own history ("the list is hand-maintained and has drifted once already"). Added back above. The full count: 19 period-open + 19 matching audit + `business_member_audit` + 4 others (`business_has_owner`, `ownership_shares_total`, `trip_advances_settled`, `split_sums`) = 43, **measured, not assumed** — this document's own convention for exactly this class of error. Plus the two added here (`platform_has_admin`, `platform_admin_audit`), **45**. Whoever next adds a trigger should re-run both this query and the `table_missing_period_trigger` check above rather than trust either comment. **⚑ Corrected again 23 Dec 2026 — measured, 60.** Re-run against the shared test branch, which holds exactly `0001`–`0041`: **60**. Migration `0041` adds three (`driver_audit`, `customer_audit`, `vehicle_audit`), so the schema stood at **57** at `0040` — this line's 45 had already drifted by twelve through migrations `0029`–`0040` without anyone re-running it, which is the reason the instruction above exists.
 
 **INV-18 (deposit not settled before the closure summary is shown)** is the one deliberately left to the application: it is a workflow-ordering rule, not a data rule, and a trigger would enforce it against imports and fixtures too.
 
@@ -2394,6 +2422,7 @@ Every flow in `user-flows.md` §6, and the tables it reads or writes. A flow wit
 | F-1.7 set up daily lease | `daily_lease`, `daily_lease_rate` |
 | F-1.8 link driver account | `driver_link_invite`, `driver.linked_user_id` |
 | F-1.9 mileage packages | `mileage_package`, copied to `lease` |
+| F-1.12 correct details | `driver`, `customer` (`number_verified_at` cleared when the mobile changes) or `vehicle` — one row; `audit_log` via `0041`'s triggers. No money table |
 | F-2.1 start rental | `lease`, `customer`, `billing_period`, `odometer_reading`, `deposit`, `attachment`, `vehicle_day_allocation` |
 | F-2.2 collect rent | `payment`, `payment_allocation`, `obligation`, `message` |
 | F-2.3 odometer & excess | `odometer_reading`, `mileage_assessment`, `mileage_assessment_split`, `obligation` |
@@ -2542,6 +2571,7 @@ The three walkthroughs seed a Neon preview branch (`tech-stack.md` §9) and asse
 | **D-19** | P14: how the new transitions are audited | **Specified 13 Sept 2026, unbuilt — every change to `message.status` or `message_attempt.outcome` writes exactly one `message_event` in the same transaction**, named for the state reached (`claimed` and `released` the two exceptions), with `attempt_id` and `actor_id` added. `0041` replaces the event `CHECK` and refuses to run if `message_event` already holds a row, since nothing has ever written one |
 | **D-20** | `messaging_config`'s `UNIQUE (business_id, scope_type, scope_id, message_type)` does not bind at business scope | **A defect in `0001`, harmless only because nothing writes the table.** `scope_id` is NULL for a business default and Postgres treats NULLs as distinct, so two conflicting defaults for one message type are both accepted. `0041` replaces it with `UNIQUE NULLS NOT DISTINCT` (Postgres 15 and later) |
 | **D-21** | P14: what `message.stage` may hold, and whose number sends | **Stage grammar specified 13 Sept 2026 (§11.1)** — free text with no `CHECK` today, deliberately kept so, and enforced by the single builder that mints stages. **Sending identity decided 13 Sept 2026 by the owner — per business (`use-cases.md` W-74).** `business_whatsapp_account` holds each business's account and number ids; the access token is one FleetSettle system-user token in the environment, never per business in Postgres. Declined: one FleetSettle number for every business (the sender is not recognised, it breaks Meta's display-name rule, one business's blocks slow all, and an unverified account holds two numbers), and self-service signup built now (a build and a Meta app review for one live business). **Connecting a business FleetSettle does not own requires Meta app review for advanced access — a gate before the second business, not the first** |
+| **D-22** | GAP-239 review: `vehicle`'s `UNIQUE (business_id, registration)` compares bytes, so one plate typed two ways (`nb-9999`, `NB 9999`) is two vehicles | **Open, 23 Dec 2026 — enforced in the application for now** (§4: a normalised comparison under a per-business advisory lock, on create and edit). The constraint-level fix is a unique index on `(business_id, lower(regexp_replace(registration, '[[:space:]–—-]', '', 'g')))`, then dropping the per-request check so the index is the truth again (CLAUDE.md → Writes). **The expression must be character-for-character the one `normalisedRegistration` (`api/src/queries/vehicle.ts`) uses** — en and em dashes count as hyphens since the second review (a phone keyboard autocorrects `-` to `–`), and the hyphen stays last in the bracket so it is literal. A registration that normalises to empty (only spaces, hyphens or dashes) is refused at the request schema, so the index never meets an empty key. **Not written, deliberately:** it fails to build if any business already holds such a pair, so the first step is a read of every environment for duplicates under the normalised form, and a decision about any found (merge is not possible — each carries its own history; one would be renamed). Production is internal testing only, which makes this cheap now and expensive after go-live. Declined: normalising the stored value itself (uppercasing on write) — it rewrites what a person typed, and the comparison is the only place the difference matters |
 
 ---
 

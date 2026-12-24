@@ -85,7 +85,7 @@ test("a date after the business's today is caught before saving, in words", asyn
   expect(post).not.toHaveBeenCalled();
 });
 
-test("the monthly instalment is shown as the expected figure, never pre-filled (M-40)", async () => {
+test("the monthly instalment is shown as the expected figure, never pre-filled (M-41)", async () => {
   const user = userEvent.setup();
   render();
 

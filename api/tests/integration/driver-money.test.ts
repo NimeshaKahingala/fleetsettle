@@ -1,7 +1,13 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { deposit, obligation, offsetAllocation, offsetRecord } from "../../src/db/schema.js";
+import {
+  deposit,
+  depositMovement,
+  obligation,
+  offsetAllocation,
+  offsetRecord,
+} from "../../src/db/schema.js";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -29,11 +35,30 @@ function get(path: string, token: string) {
  */
 async function setupDriverFixture(ctx: TestContext, db: ReturnType<typeof writer>) {
   const businessId = await ctx.createBusiness();
-  await ctx.createOpenPeriod(businessId);
+  const periodId = await ctx.createOpenPeriod(businessId);
   const driverId = await ctx.createDriver(businessId);
   const owner = await mintUser(db, ctx, businessId, "owner");
   const token = await signAccessToken(owner.asgardeoSub);
-  return { businessId, driverId, owner, token };
+  return { businessId, periodId, driverId, owner, token };
+}
+
+/**
+ * `POST /api/deposit` for this driver, tracked for cleanup — the opening of
+ * nearly every deposit test here. Extracted 23 Dec 2026 for the same reason
+ * `setupDriverFixture` was: SonarCloud's new-code duplication gate.
+ */
+async function takeDeposit(
+  ctx: TestContext,
+  token: string,
+  driverId: string,
+  amountMinor: string,
+  occurredOn = "2026-07-01",
+): Promise<{ id: string }> {
+  const res = await post("/api/deposit", token, { driverId, amountMinor, occurredOn });
+  expect(res.status).toBe(201);
+  const taken: { id: string } = await res.json();
+  ctx.trackCreatedDeposit(taken.id);
+  return taken;
 }
 
 describe("driver advances (P4, F-6.3/UC-53)", () => {
@@ -352,13 +377,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
     const ctx = new TestContext(db);
     const { driverId, token } = await setupDriverFixture(ctx, db);
 
-    const takeRes = await post("/api/deposit", token, {
-      driverId,
-      amountMinor: "50000",
-      occurredOn: "2026-07-01",
-    });
-    const taken: { id: string } = await takeRes.json();
-    ctx.trackCreatedDeposit(taken.id);
+    const taken = await takeDeposit(ctx, token, driverId, "50000");
 
     const res = await post(`/api/deposit/${taken.id}/movement`, token, {
       movementType: "reduced",
@@ -374,13 +393,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
     const ctx = new TestContext(db);
     const { driverId, token } = await setupDriverFixture(ctx, db);
 
-    const takeRes = await post("/api/deposit", token, {
-      driverId,
-      amountMinor: "50000",
-      occurredOn: "2026-07-01",
-    });
-    const taken: { id: string } = await takeRes.json();
-    ctx.trackCreatedDeposit(taken.id);
+    const taken = await takeDeposit(ctx, token, driverId, "50000");
 
     const retainRes = await post(`/api/deposit/${taken.id}/movement`, token, {
       movementType: "retained",
@@ -400,6 +413,195 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
     await ctx.cleanup();
   });
 
+  /**
+   * GAP-232: keeping or paying back *part* of a deposit is not the end of it.
+   * The rest is still his money in your hands — it must stay `held`, stay on
+   * his own view and in the cash position, and stay movable.
+   */
+  it("GAP-232 — a partial retain or partial refund leaves the rest held, visible and movable", async () => {
+    const ctx = new TestContext(db);
+    const { driverId, token } = await setupDriverFixture(ctx, db);
+
+    const taken = await takeDeposit(ctx, token, driverId, "50000");
+
+    const retainRes = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "retained",
+      amountMinor: "10000",
+      reason: "Cracked mirror",
+      occurredOn: "2026-07-10",
+    });
+    expect(retainRes.status).toBe(200);
+    expect(await retainRes.json()).toMatchObject({ status: "held", heldMinor: "40000" });
+
+    const refundRes = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "refunded",
+      amountMinor: "15000",
+      occurredOn: "2026-07-11",
+    });
+    expect(refundRes.status).toBe(200);
+    expect(await refundRes.json()).toMatchObject({ status: "held", heldMinor: "25000" });
+
+    const viewRes = await get(`/api/driver/${driverId}/view?from=2026-07-01&to=2026-07-31`, token);
+    expect(viewRes.status).toBe(200);
+    const view: { deposit: { id: string; heldMinor: string } | null } = await viewRes.json();
+    expect(view.deposit).toMatchObject({ id: taken.id, heldMinor: "25000" });
+
+    const cashRes = await get("/api/reports/cash-position", token);
+    expect(cashRes.status).toBe(200);
+    expect(await cashRes.json()).toMatchObject({ depositsHeldMinor: "25000" });
+
+    // Retaining exactly what is left settles it.
+    const finalRes = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "retained",
+      amountMinor: "25000",
+      reason: "Unreturned uniform",
+      occurredOn: "2026-07-12",
+    });
+    expect(finalRes.status).toBe(200);
+    expect(await finalRes.json()).toMatchObject({ status: "retained", heldMinor: "0" });
+
+    await ctx.cleanup();
+  });
+
+  /**
+   * GAP-232 follow-up: whichever draw empties a deposit finishes it — the
+   * order of a retain and an apply must not decide whether a Rs 0 deposit
+   * stays `held` forever (and, through `deposit_one_held_per_driver`, blocks
+   * every new deposit for the driver).
+   */
+  it("GAP-232 — retain part then apply the rest: the emptying apply finishes it, and a new deposit can be taken", async () => {
+    const ctx = new TestContext(db);
+    const { businessId, periodId, driverId, token } = await setupDriverFixture(ctx, db);
+    const obligationId = await ctx.createObligation(businessId, periodId, {
+      direction: "owed_to_us",
+      driverId,
+      amountMinor: 40_000n,
+      dueOn: "2026-07-05",
+    });
+
+    const taken = await takeDeposit(ctx, token, driverId, "50000");
+
+    const retainRes = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "retained",
+      amountMinor: "10000",
+      reason: "Cracked mirror",
+      occurredOn: "2026-07-10",
+    });
+    expect(await retainRes.json()).toMatchObject({ status: "held", heldMinor: "40000" });
+
+    const applyRes = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "applied",
+      amountMinor: "40000",
+      occurredOn: "2026-07-11",
+      obligationId,
+    });
+    expect(applyRes.status).toBe(200);
+    expect(await applyRes.json()).toMatchObject({ status: "applied", heldMinor: "0" });
+
+    const viewRes = await get(`/api/driver/${driverId}/view?from=2026-07-01&to=2026-07-31`, token);
+    // Second-round review (1): a finished deposit stays visible, labelled,
+    // with its history — never shown as money held, never simply gone.
+    const view: {
+      deposit: { id: string; status: string; heldMinor: string; movements: unknown[] } | null;
+    } = await viewRes.json();
+    expect(view.deposit).toMatchObject({ id: taken.id, status: "applied", heldMinor: "0" });
+    expect(view.deposit?.movements).toHaveLength(3);
+
+    const secondRes = await post("/api/deposit", token, {
+      driverId,
+      amountMinor: "20000",
+      occurredOn: "2026-07-12",
+    });
+    expect(secondRes.status).toBe(201);
+    const second: { id: string } = await secondRes.json();
+    ctx.trackCreatedDeposit(second.id);
+
+    // Once he holds a new deposit, that is the one his view shows.
+    const after: { deposit: { id: string; status: string } | null } = await (
+      await get(`/api/driver/${driverId}/view?from=2026-07-01&to=2026-07-31`, token)
+    ).json();
+    expect(after.deposit).toMatchObject({ id: second.id, status: "held" });
+
+    // Second-round review (2): voiding the apply would reopen the first
+    // deposit as `held` beside the newer one — refused in words he can act
+    // on, naming the deposit he holds, never a raw 500.
+    const firstMovements: { movements: { id: string; movementType: string }[] } = {
+      movements: await db
+        .select({ id: depositMovement.id, movementType: depositMovement.movementType })
+        .from(depositMovement)
+        .where(eq(depositMovement.depositId, taken.id)),
+    };
+    const applyMovement = firstMovements.movements.find((m) => m.movementType === "applied");
+    const voidRes = await post(
+      `/api/deposit/${taken.id}/movement/${applyMovement!.id}/void`,
+      token,
+      { reason: "applied to the wrong arrears" },
+    );
+    expect(voidRes.status).toBe(409);
+    const voidBody: {
+      code: string;
+      error: string;
+      details: { blocking: { kind: string; id: string }[] };
+    } = await voidRes.json();
+    expect(voidBody.code).toBe("VOID_BLOCKED");
+    expect(voidBody.error).toContain("another deposit");
+    expect(voidBody.details.blocking).toEqual([
+      expect.objectContaining({ kind: "deposit", id: second.id }),
+    ]);
+
+    // Third-round review: the held one is not always the newer one. Finish
+    // the second deposit, reopen the first by voiding its apply, then try to
+    // reopen the second — the deposit in the way is now the *older* one, so
+    // the words must not claim which is newer.
+    const refundSecond = await post(`/api/deposit/${second.id}/movement`, token, {
+      movementType: "refunded",
+      amountMinor: "20000",
+      occurredOn: "2026-07-13",
+    });
+    expect(await refundSecond.json()).toMatchObject({ status: "released", heldMinor: "0" });
+    const reopenFirst = await post(
+      `/api/deposit/${taken.id}/movement/${applyMovement!.id}/void`,
+      token,
+      { reason: "applied to the wrong arrears" },
+    );
+    expect(reopenFirst.status).toBe(200);
+    const [secondRefund] = await db
+      .select({ id: depositMovement.id })
+      .from(depositMovement)
+      .where(
+        and(eq(depositMovement.depositId, second.id), eq(depositMovement.movementType, "refunded")),
+      );
+    const blockedByOlder = await post(
+      `/api/deposit/${second.id}/movement/${secondRefund?.id ?? ""}/void`,
+      token,
+      { reason: "refunded by mistake" },
+    );
+    expect(blockedByOlder.status).toBe(409);
+    const olderBody: { error: string; details: { blocking: { id: string }[] } } =
+      await blockedByOlder.json();
+    expect(olderBody.error).not.toContain("newer");
+    expect(olderBody.details.blocking).toEqual([expect.objectContaining({ id: taken.id })]);
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-232 — reducing a deposit to nothing finishes it as released", async () => {
+    const ctx = new TestContext(db);
+    const { driverId, token } = await setupDriverFixture(ctx, db);
+
+    const taken = await takeDeposit(ctx, token, driverId, "10000");
+
+    const res = await post(`/api/deposit/${taken.id}/movement`, token, {
+      movementType: "reduced",
+      amountMinor: "10000",
+      occurredOn: "2026-07-10",
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "released", heldMinor: "0" });
+
+    await ctx.cleanup();
+  });
+
   it("404 — the deposit belongs to another business", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
@@ -411,13 +613,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
     const otherOwner = await mintUser(db, ctx, otherBusinessId, "owner");
     const otherToken = await signAccessToken(otherOwner.asgardeoSub);
 
-    const takeRes = await post("/api/deposit", otherToken, {
-      driverId: otherDriverId,
-      amountMinor: "50000",
-      occurredOn: "2026-07-01",
-    });
-    const taken: { id: string } = await takeRes.json();
-    ctx.trackCreatedDeposit(taken.id);
+    const taken = await takeDeposit(ctx, otherToken, otherDriverId, "50000");
 
     const res = await post(`/api/deposit/${taken.id}/movement`, token, {
       movementType: "topped_up",
@@ -431,11 +627,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
 
   it("GAP-6 — applied against an obligation settles it directly, no payment row minted", async () => {
     const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    const periodId = await ctx.createOpenPeriod(businessId);
-    const driverId = await ctx.createDriver(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
+    const { businessId, periodId, driverId, token } = await setupDriverFixture(ctx, db);
 
     const obligationId = await ctx.createObligation(businessId, periodId, {
       direction: "owed_to_us",
@@ -444,13 +636,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
       dueOn: "2026-07-05",
     });
 
-    const takeRes = await post("/api/deposit", token, {
-      driverId,
-      amountMinor: "30000",
-      occurredOn: "2026-07-01",
-    });
-    const taken: { id: string } = await takeRes.json();
-    ctx.trackCreatedDeposit(taken.id);
+    const taken = await takeDeposit(ctx, token, driverId, "30000");
 
     const res = await post(`/api/deposit/${taken.id}/movement`, token, {
       movementType: "applied",
@@ -459,7 +645,8 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
       obligationId,
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ heldMinor: "0", status: "held" });
+    // GAP-232 follow-up: the apply that empties the deposit finishes it.
+    expect(await res.json()).toMatchObject({ heldMinor: "0", status: "applied" });
 
     const [obRow] = await db.select().from(obligation).where(eq(obligation.id, obligationId));
     expect(obRow).toMatchObject({ settledMinor: 30_000n, status: "part_paid" });
@@ -471,13 +658,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
     const ctx = new TestContext(db);
     const { driverId, token } = await setupDriverFixture(ctx, db);
 
-    const takeRes = await post("/api/deposit", token, {
-      driverId,
-      amountMinor: "30000",
-      occurredOn: "2026-07-01",
-    });
-    const taken: { id: string } = await takeRes.json();
-    ctx.trackCreatedDeposit(taken.id);
+    const taken = await takeDeposit(ctx, token, driverId, "30000");
 
     const res = await post(`/api/deposit/${taken.id}/movement`, token, {
       movementType: "applied",
@@ -491,11 +672,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
 
   it("400 — obligationId given for a movementType other than 'applied'", async () => {
     const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    const periodId = await ctx.createOpenPeriod(businessId);
-    const driverId = await ctx.createDriver(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
+    const { businessId, periodId, driverId, token } = await setupDriverFixture(ctx, db);
 
     const obligationId = await ctx.createObligation(businessId, periodId, {
       direction: "owed_to_us",
@@ -503,13 +680,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
       amountMinor: 50_000n,
     });
 
-    const takeRes = await post("/api/deposit", token, {
-      driverId,
-      amountMinor: "30000",
-      occurredOn: "2026-07-01",
-    });
-    const taken: { id: string } = await takeRes.json();
-    ctx.trackCreatedDeposit(taken.id);
+    const taken = await takeDeposit(ctx, token, driverId, "30000");
 
     const res = await post(`/api/deposit/${taken.id}/movement`, token, {
       movementType: "topped_up",
@@ -537,13 +708,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
       amountMinor: 50_000n,
     });
 
-    const takeRes = await post("/api/deposit", token, {
-      driverId,
-      amountMinor: "30000",
-      occurredOn: "2026-07-01",
-    });
-    const taken: { id: string } = await takeRes.json();
-    ctx.trackCreatedDeposit(taken.id);
+    const taken = await takeDeposit(ctx, token, driverId, "30000");
 
     const res = await post(`/api/deposit/${taken.id}/movement`, token, {
       movementType: "applied",
@@ -558,11 +723,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
 
   it("400 — the named obligation is owed_by_us, not owed_to_us", async () => {
     const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    const periodId = await ctx.createOpenPeriod(businessId);
-    const driverId = await ctx.createDriver(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
+    const { businessId, periodId, driverId, token } = await setupDriverFixture(ctx, db);
 
     const obligationId = await ctx.createObligation(businessId, periodId, {
       direction: "owed_by_us",
@@ -570,13 +731,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
       amountMinor: 50_000n,
     });
 
-    const takeRes = await post("/api/deposit", token, {
-      driverId,
-      amountMinor: "30000",
-      occurredOn: "2026-07-01",
-    });
-    const taken: { id: string } = await takeRes.json();
-    ctx.trackCreatedDeposit(taken.id);
+    const taken = await takeDeposit(ctx, token, driverId, "30000");
 
     const res = await post(`/api/deposit/${taken.id}/movement`, token, {
       movementType: "applied",
@@ -591,11 +746,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
 
   it("400 — the application would exceed what remains outstanding on the obligation", async () => {
     const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    const periodId = await ctx.createOpenPeriod(businessId);
-    const driverId = await ctx.createDriver(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
+    const { businessId, periodId, driverId, token } = await setupDriverFixture(ctx, db);
 
     const obligationId = await ctx.createObligation(businessId, periodId, {
       direction: "owed_to_us",
@@ -603,13 +754,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
       amountMinor: 10_000n,
     });
 
-    const takeRes = await post("/api/deposit", token, {
-      driverId,
-      amountMinor: "30000",
-      occurredOn: "2026-07-01",
-    });
-    const taken: { id: string } = await takeRes.json();
-    ctx.trackCreatedDeposit(taken.id);
+    const taken = await takeDeposit(ctx, token, driverId, "30000");
 
     const res = await post(`/api/deposit/${taken.id}/movement`, token, {
       movementType: "applied",
@@ -639,13 +784,7 @@ describe("driver deposits (P4, F-6.7/UC-58/W-8)", () => {
       amountMinor: 50_000n,
     });
 
-    const takeRes = await post("/api/deposit", token, {
-      driverId,
-      amountMinor: "30000",
-      occurredOn: "2026-07-01",
-    });
-    const taken: { id: string } = await takeRes.json();
-    ctx.trackCreatedDeposit(taken.id);
+    const taken = await takeDeposit(ctx, token, driverId, "30000");
 
     const res = await post(`/api/deposit/${taken.id}/movement`, token, {
       movementType: "applied",
@@ -667,11 +806,7 @@ describe("offset and the two-balances query (P4, F-6.4/UC-56/W-2)", () => {
 
   it("happy path — never netted: two separate figures, and only an explicit offset moves both (INV-3)", async () => {
     const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    const periodId = await ctx.createOpenPeriod(businessId);
-    const driverId = await ctx.createDriver(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
+    const { businessId, periodId, driverId, token } = await setupDriverFixture(ctx, db);
 
     // He owes 8,000 (a shortfall); we owe him 12,000 (an unpaid trip fee) — §6.4's own walkthrough.
     await ctx.createObligation(businessId, periodId, {
@@ -708,11 +843,7 @@ describe("offset and the two-balances query (P4, F-6.4/UC-56/W-2)", () => {
 
   it("400 — an offset exceeding what the driver owes", async () => {
     const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    const periodId = await ctx.createOpenPeriod(businessId);
-    const driverId = await ctx.createDriver(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
+    const { businessId, periodId, driverId, token } = await setupDriverFixture(ctx, db);
 
     await ctx.createObligation(businessId, periodId, {
       direction: "owed_to_us",
@@ -737,11 +868,7 @@ describe("offset and the two-balances query (P4, F-6.4/UC-56/W-2)", () => {
 
   it("400 — an offset exceeding what the business owes the driver", async () => {
     const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    const periodId = await ctx.createOpenPeriod(businessId);
-    const driverId = await ctx.createDriver(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
+    const { businessId, periodId, driverId, token } = await setupDriverFixture(ctx, db);
 
     await ctx.createObligation(businessId, periodId, {
       direction: "owed_to_us",
@@ -766,11 +893,7 @@ describe("offset and the two-balances query (P4, F-6.4/UC-56/W-2)", () => {
 
   it("GAP-5a — two concurrent offsets against one obligation never both allocate past its own amount", async () => {
     const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    const periodId = await ctx.createOpenPeriod(businessId);
-    const driverId = await ctx.createDriver(businessId);
-    const owner = await mintUser(db, ctx, businessId, "owner");
-    const token = await signAccessToken(owner.asgardeoSub);
+    const { businessId, periodId, driverId, token } = await setupDriverFixture(ctx, db);
 
     const owedToUsId = await ctx.createObligation(businessId, periodId, {
       direction: "owed_to_us",

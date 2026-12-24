@@ -121,15 +121,11 @@ function HomeRoute() {
 }
 
 /** GAP-183: the bell's "Deposits to release" row needed a destination; Home's own section is the same list, so this screen is the linkable form of it. */
-function DepositReleasesRoute({ today }: Readonly<{ today: BusinessDate }>) {
+function DepositReleasesRoute() {
   const navigate = useNavigate();
   const selectParty = useSelectParty();
   return (
-    <DepositReleasesScreen
-      onBack={() => void navigate({ to: "/" })}
-      onSelectParty={selectParty}
-      today={today}
-    />
+    <DepositReleasesScreen onBack={() => void navigate({ to: "/" })} onSelectParty={selectParty} />
   );
 }
 
@@ -1326,7 +1322,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const depositReleasesRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/deposits-to-release",
-    component: () => <DepositReleasesRoute today={today} />,
+    component: () => <DepositReleasesRoute />,
   });
 
   // B0b: the Review shell's four tabs and the Mine shell's one screen —

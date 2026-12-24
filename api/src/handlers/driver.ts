@@ -3,6 +3,7 @@ import type { RouteHandler } from "@hono/zod-openapi";
 import { requireBusinessId, requireCapability, requireUserId } from "../auth/context.js";
 import { archiveDriver, unarchiveDriver } from "../domain/party-archive.js";
 import { getDriverOwnView } from "../domain/driver-view.js";
+import { editDriverDetails } from "../domain/entity-edit.js";
 import { inviteDriverLink } from "../domain/membership.js";
 import { NotFoundError } from "../errors/app-error.js";
 import {
@@ -23,6 +24,7 @@ import type {
   listDriversRoute,
   unarchiveDriverRoute,
   unlinkDriverRoute,
+  updateDriverRoute,
 } from "../route-defs/driver.js";
 import type { Env } from "../types.js";
 import { toDriverViewResponse } from "./driver-view.js";
@@ -51,19 +53,27 @@ export const createDriverHandler: RouteHandler<typeof createDriverRoute, Env> = 
   const body = c.req.valid("json");
   const id = newId();
 
-  await insertDriver(c.get("writer"), {
-    id,
-    businessId,
-    name: body.name,
-    ...(body.mobile !== undefined ? { mobile: body.mobile } : {}),
-    ...(body.driverDayFeeMinor !== undefined ? { driverDayFeeMinor: body.driverDayFeeMinor } : {}),
-    ...(body.driverTripFeeMinor !== undefined
-      ? { driverTripFeeMinor: body.driverTripFeeMinor }
-      : {}),
-    ...(body.licenceExpiry !== undefined ? { licenceExpiry: body.licenceExpiry } : {}),
-    ...(body.settlementRhythm !== undefined ? { settlementRhythm: body.settlementRhythm } : {}),
-    ...(body.settlementWeekday !== undefined ? { settlementWeekday: body.settlementWeekday } : {}),
-  });
+  // GAP-239: inside a transaction so `withActor` sets `fleetsettle.actor_id`
+  // and migration 0041's INSERT audit row records who created the driver.
+  await c.get("writer").transaction((tx) =>
+    insertDriver(tx, {
+      id,
+      businessId,
+      name: body.name,
+      ...(body.mobile !== undefined ? { mobile: body.mobile } : {}),
+      ...(body.driverDayFeeMinor !== undefined
+        ? { driverDayFeeMinor: body.driverDayFeeMinor }
+        : {}),
+      ...(body.driverTripFeeMinor !== undefined
+        ? { driverTripFeeMinor: body.driverTripFeeMinor }
+        : {}),
+      ...(body.licenceExpiry !== undefined ? { licenceExpiry: body.licenceExpiry } : {}),
+      ...(body.settlementRhythm !== undefined ? { settlementRhythm: body.settlementRhythm } : {}),
+      ...(body.settlementWeekday !== undefined
+        ? { settlementWeekday: body.settlementWeekday }
+        : {}),
+    }),
+  );
 
   return c.json(
     {
@@ -196,7 +206,9 @@ export const unlinkDriverHandler: RouteHandler<typeof unlinkDriverRoute, Env> = 
   const row = await findDriverForBusiness(c.get("reader"), businessId, id);
   if (!row) throw new NotFoundError();
 
-  await unlinkDriver(c.get("writer"), id);
+  // GAP-239: in a transaction for the same reason as create — the audit
+  // row must name who ended the driver's access.
+  await c.get("writer").transaction((tx) => unlinkDriver(tx, businessId, id));
   return c.json(toResponse(row), 200);
 };
 
@@ -227,5 +239,26 @@ export const unarchiveDriverHandler: RouteHandler<typeof unarchiveDriverRoute, E
   const { id } = c.req.valid("param");
 
   const row = await unarchiveDriver(c.get("reader"), c.get("writer"), businessId, id);
+  return c.json(toResponse(row), 200);
+};
+
+/** GAP-239/F-1.12. `manageEntities` — the same gate as `createDriverHandler`; W-3, a linked driver enters nothing, his own record included. */
+export const updateDriverHandler: RouteHandler<typeof updateDriverRoute, Env> = async (c) => {
+  requireCapability(c, "manageEntities");
+
+  const businessId = requireBusinessId(c);
+  const { id } = c.req.valid("param");
+  const body = c.req.valid("json");
+
+  const row = await editDriverDetails(c.get("writer"), businessId, id, {
+    ...(body.name !== undefined ? { name: body.name } : {}),
+    ...(body.mobile !== undefined ? { mobile: body.mobile } : {}),
+    ...(body.driverDayFeeMinor !== undefined ? { driverDayFeeMinor: body.driverDayFeeMinor } : {}),
+    ...(body.driverTripFeeMinor !== undefined
+      ? { driverTripFeeMinor: body.driverTripFeeMinor }
+      : {}),
+    ...(body.licenceExpiry !== undefined ? { licenceExpiry: body.licenceExpiry } : {}),
+  });
+
   return c.json(toResponse(row), 200);
 };

@@ -1,7 +1,7 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { customer, deposit, driver } from "../../src/db/schema.js";
+import { customer, deposit, depositMovement, driver } from "../../src/db/schema.js";
 import {
   insertBatch,
   insertEntries,
@@ -75,6 +75,26 @@ async function saveDepositOpeningBalance(
   expect(saveRes.status).toBe(200);
   const savedBatch: { id: string } = await saveRes.json();
   ctx.trackCreatedOpeningBalance(savedBatch.id);
+}
+
+/**
+ * A business holding a committed 20,000 opening-balance deposit for one
+ * driver; returns that deposit's id. Extracted 23 Dec 2026 (SonarCloud's
+ * new-code duplication gate): every deposit-correction test opens with it.
+ */
+async function commitOpeningDeposit(
+  ctx: TestContext,
+  db: ReturnType<typeof writer>,
+): Promise<{ driverId: string; token: string; depositId: string }> {
+  const { driverId, token } = await setupDepositOpeningBalanceBusiness(ctx, db);
+  await saveDepositOpeningBalance(ctx, token, driverId, "2000000");
+  expect((await commitOpeningBalance(token)).status).toBe(200);
+  const [dep] = await db
+    .select({ id: deposit.id })
+    .from(deposit)
+    .where(eq(deposit.partyDriverId, driverId));
+  expect(dep).toBeDefined();
+  return { driverId, token, depositId: dep?.id ?? "" };
 }
 
 /**
@@ -274,7 +294,7 @@ describe("go live mid-stream — opening balances (P2, F-0.2/UC-09)", () => {
     expect(correctionRes.status).toBe(200);
 
     // One held deposit, not two. The reversed one is `released` — the status
-    // `recordDepositMovement`'s TERMINAL map would have set had this path gone
+    // `recordDepositMovementTx`'s `depositStatusFor` would have set had this path gone
     // through it, which is the invariant 0038's repair restored for rows
     // written before this fix existed.
     const rows = await db
@@ -294,16 +314,7 @@ describe("go live mid-stream — opening balances (P2, F-0.2/UC-09)", () => {
 
   it("M-10: a topped-up opening-balance deposit is not released out of the cash position", async () => {
     const ctx = new TestContext(db);
-    const { driverId, token } = await setupDepositOpeningBalanceBusiness(ctx, db);
-    await saveDepositOpeningBalance(ctx, token, driverId, "2000000");
-    expect((await commitOpeningBalance(token)).status).toBe(200);
-
-    const [dep] = await db
-      .select({ id: deposit.id })
-      .from(deposit)
-      .where(eq(deposit.partyDriverId, driverId));
-    expect(dep).toBeDefined();
-    const depositId = dep?.id ?? "";
+    const { driverId, token, depositId } = await commitOpeningDeposit(ctx, db);
 
     // The driver hands over another 10,000 on top of the opening figure.
     const topUp = await request(`/api/deposit/${depositId}/movement`, {
@@ -338,6 +349,141 @@ describe("go live mid-stream — opening balances (P2, F-0.2/UC-09)", () => {
 
     const cash: { depositsHeldMinor: string } = await (await getCashPosition(token)).json();
     expect(cash.depositsHeldMinor).toBe("3000000");
+
+    await ctx.cleanup();
+  });
+
+  /**
+   * Second-round review of GAP-232 (5): the correction refunds the original
+   * posting's amount. If that money has already been retained (or applied,
+   * refunded, reduced), refunding it again would leave the deposit at
+   * −20,000 and flip its status to `released` — so it is refused, naming the
+   * draws (INV-36), the same rule GAP-234 gives a void.
+   */
+  it("409 — correcting a committed batch whose deposit has already been retained is refused, naming the retain", async () => {
+    const ctx = new TestContext(db);
+    const { driverId, token, depositId } = await commitOpeningDeposit(ctx, db);
+    const retain = await request(`/api/deposit/${depositId}/movement`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...bearer(token).headers },
+      body: JSON.stringify({
+        movementType: "retained",
+        amountMinor: "2000000",
+        reason: "Left without notice",
+        occurredOn: "2026-01-10",
+      }),
+    });
+    expect(retain.status).toBe(200);
+
+    const correctionRes = await putOpeningBalance(token, {
+      goLiveDate: "2026-01-01",
+      entries: [{ kind: "deposit_held", partyDriverId: driverId, amountMinor: "1500000" }],
+    });
+    expect(correctionRes.status).toBe(409);
+    const body: { code: string; error: string; details: { blocking: { kind: string }[] } } =
+      await correctionRes.json();
+    expect(body.code).toBe("VOID_BLOCKED");
+    expect(body.details.blocking).toEqual([expect.objectContaining({ kind: "deposit_movement" })]);
+    // The words name what to void, not only the details payload.
+    expect(body.error).toContain("retained Rs 20,000");
+
+    const rows = await db
+      .select({ status: deposit.status })
+      .from(deposit)
+      .where(eq(deposit.partyDriverId, driverId));
+    expect(rows).toEqual([{ status: "retained" }]);
+
+    await ctx.cleanup();
+  });
+
+  /**
+   * Third-round review of GAP-232: the refusal above fired on `held − original
+   * < 0`, which is also true when the opening posting's own `taken` was
+   * voided — nothing drawn, nothing to void, and every opening figure locked,
+   * since a correction reverses the whole batch. The exact probe: commit
+   * 20,000, void the `taken` (deposit `held` at Rs 0), then correct — even
+   * removing the entry.
+   */
+  /** `commitOpeningDeposit`, then void that deposit's own opening `taken` through the API — the deposit is left `held` at Rs 0. */
+  async function commitThenVoidOpeningTaken(ctx: TestContext) {
+    const committed = await commitOpeningDeposit(ctx, db);
+    const [taken] = await db
+      .select({ id: depositMovement.id })
+      .from(depositMovement)
+      .where(eq(depositMovement.depositId, committed.depositId));
+    const voidRes = await request(
+      `/api/deposit/${committed.depositId}/movement/${taken?.id ?? ""}/void`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...bearer(committed.token).headers },
+        body: JSON.stringify({ reason: "Never actually taken" }),
+      },
+    );
+    expect(voidRes.status).toBe(200);
+    return committed;
+  }
+
+  /** The old opening deposit after a correction: no reversing refund was written for it (nothing was in it), and it is `released`. */
+  async function expectOldDepositReleasedWithoutRefund(depositId: string) {
+    const [row] = await db
+      .select({ status: deposit.status })
+      .from(deposit)
+      .where(eq(deposit.id, depositId));
+    expect(row).toEqual({ status: "released" });
+    const movements = await db
+      .select({ type: depositMovement.movementType })
+      .from(depositMovement)
+      .where(eq(depositMovement.depositId, depositId));
+    expect(movements).toEqual([{ type: "taken" }]);
+  }
+
+  it("200 — a correction after the opening deposit's own taken was voided goes through, and the dead deposit is released", async () => {
+    const ctx = new TestContext(db);
+    const { driverId, token, depositId } = await commitThenVoidOpeningTaken(ctx);
+
+    const correctionRes = await putOpeningBalance(token, { goLiveDate: "2026-01-01", entries: [] });
+    expect(correctionRes.status).toBe(200);
+
+    // It no longer sits `held` at Rs 0 against his next deposit.
+    await expectOldDepositReleasedWithoutRefund(depositId);
+    expect(
+      await db.select({ id: deposit.id }).from(deposit).where(eq(deposit.partyDriverId, driverId)),
+    ).toEqual([{ id: depositId }]);
+
+    await ctx.cleanup();
+  });
+
+  /**
+   * GAP-232 third review, regression guard: the same voided-`taken` start,
+   * but the correction keeps a deposit for him at 15,000. Releasing the dead
+   * deposit is what lets the replacement in past `deposit_one_held_per_driver`,
+   * and the new money — not the voided 20,000 — is what the cash position holds.
+   */
+  it("200 — after the opening taken was voided, a correction keeping a 15,000 deposit replaces it", async () => {
+    const ctx = new TestContext(db);
+    const { driverId, token, depositId } = await commitThenVoidOpeningTaken(ctx);
+    const heldBefore: { depositsHeldMinor: string } = await (await getCashPosition(token)).json();
+    expect(heldBefore.depositsHeldMinor).toBe("0");
+
+    const correctionRes = await putOpeningBalance(token, {
+      goLiveDate: "2026-01-01",
+      entries: [{ kind: "deposit_held", partyDriverId: driverId, amountMinor: "1500000" }],
+    });
+    expect(correctionRes.status).toBe(200);
+
+    await expectOldDepositReleasedWithoutRefund(depositId);
+    const [replacement] = await db
+      .select({ id: deposit.id, status: deposit.status })
+      .from(deposit)
+      .where(and(eq(deposit.partyDriverId, driverId), ne(deposit.id, depositId)));
+    expect(replacement).toMatchObject({ status: "held" });
+    const replacementMovements = await db
+      .select({ type: depositMovement.movementType, amountMinor: depositMovement.amountMinor })
+      .from(depositMovement)
+      .where(eq(depositMovement.depositId, replacement?.id ?? ""));
+    expect(replacementMovements).toEqual([{ type: "taken", amountMinor: 1_500_000n }]);
+    const heldAfter: { depositsHeldMinor: string } = await (await getCashPosition(token)).json();
+    expect(heldAfter.depositsHeldMinor).toBe("1500000");
 
     await ctx.cleanup();
   });

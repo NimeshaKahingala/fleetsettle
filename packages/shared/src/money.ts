@@ -59,6 +59,19 @@ export function parse(wire: string): Minor {
   return brand(BigInt(wire));
 }
 
+/**
+ * GAP-239 review item 5: the largest magnitude a money value may have on the
+ * way in — fifteen digits of minor units, Rs 9,999,999,999,999.99. Far above
+ * any real figure for this business, and chosen below the `bigint` column's
+ * own limit (9.2 × 10^18) with room to spare, so that a sum of bounded
+ * values in SQL cannot overflow either. It also sits inside
+ * `Number.MAX_SAFE_INTEGER`, so a stored amount that `to_jsonb` writes into
+ * the audit trail as a JSON number reads back exact. Enforced by
+ * `moneyWireSchema` on request input only — `parse()` still reads any
+ * well-formed value, because a server-computed total is not input.
+ */
+export const MAX_MONEY_MINOR: Minor = brand(999_999_999_999_999n);
+
 /** The wire shape. Always a string, never a number, at both edges. */
 export const toWire = (v: Minor): string => v.toString();
 
