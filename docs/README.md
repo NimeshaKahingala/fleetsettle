@@ -69,7 +69,7 @@ Three rules that have already earned their place:
 | data-model | v1.1.21 | 13 Sept 2026 |
 | tech-stack | v1.6 | 13 Sept 2026 |
 | implementation-guidelines | v1.10 | 13 Sept 2026 |
-| ui-ux-guidelines | v1.11 | 23 Dec 2026 |
+| ui-ux-guidelines | v1.11.1 | 23 Dec 2026 |
 | brand-guidelines | v1.1.2 | 13 Sept 2026 |
 
 **Nothing is open across the suite.** The last item — the second template language — closed on 31 July 2026: **Sinhala** (UC §8, FL OQ-6, UI §16, BR §7).

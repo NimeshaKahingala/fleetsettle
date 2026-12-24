@@ -1,46 +1,85 @@
-import type { LoanPaymentResponse, VoidedResponse } from "@fleetsettle/shared/schemas";
+import type {
+  LoanPaymentResponse,
+  VehicleLoanResponse,
+  VoidedResponse,
+} from "@fleetsettle/shared/schemas";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "../../design/primitives/Button.js";
 import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
-import { ApiError } from "../../lib/api.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useLastNonNull } from "../../lib/useLastNonNull.js";
+import { isStaleLoanRefusal, loanRefusalMessage } from "./loanErrors.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
+
+/** `voidRequestSchema`'s own `reason` ceiling — checked here so the person sees why, not "Request failed validation". */
+const REASON_MAX = 500;
 
 export interface VoidLoanPaymentSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   vehicleId: string;
-  loanId: string;
+  loan: VehicleLoanResponse | null;
   payment: LoanPaymentResponse | null;
+  /** The owner the loan is in the name of, when it is — whose taken-out record this void also reverses. */
+  liabilityOwnerName?: string | undefined;
+}
+
+/** What voiding this payment will actually do, said before it is done (FL F-12.3, UC-107). */
+function consequences(
+  loan: VehicleLoanResponse | null,
+  payment: LoanPaymentResponse | null,
+  liabilityOwnerName: string | undefined,
+): string[] {
+  const lines: string[] = [];
+  if (payment?.isSettlement === true) {
+    lines.push(
+      "This was the payment that settled and closed the loan. Voiding it reopens the loan, and remaining to pay goes back to what it was before it.",
+    );
+  } else {
+    lines.push("Remaining to pay goes back up by this payment's amount.");
+  }
+  if (loan !== null && loan.liabilityOwnerUserId !== null) {
+    lines.push(
+      `It was recorded as money ${liabilityOwnerName ?? "the owner"} took out; that record is reversed too.`,
+    );
+  } else {
+    lines.push("Any interest and charges it recorded are removed from this vehicle's costs too.");
+  }
+  lines.push("The payment stays visible, struck through, with your reason attached.");
+  return lines;
 }
 
 /**
  * F-8.5/F-12.3 (UI §7.12): void-and-keep, never delete — the row stays in
- * the payments list, struck through, with this reason (INV-21). Voiding the
- * closing payment reopens the loan and voids its interest with it (FL
- * F-12.3), which the sheet says before it is done rather than after.
+ * the payments list, struck through, with this reason (INV-21). The server
+ * voids the payment together with whatever it wrote: its interest-and-charges
+ * expense when the business carries the loan, or the owner's taken-out
+ * payout when it is in an owner's name (`voidLoanPayment`). Voiding the
+ * closing payment also reopens the loan. On a closed loan only the closing
+ * payment can be voided (INV-36: undo in the order it was done) — the
+ * caller offers no other, and the server refuses one with `VOID_BLOCKED`.
  */
 export function VoidLoanPaymentSheet({
   open,
   onOpenChange,
   vehicleId,
-  loanId,
-  payment,
+  loan: loanProp,
+  payment: paymentProp,
+  liabilityOwnerName,
 }: VoidLoanPaymentSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
+  // Held through the close animation, so the text never flips as it slides away.
+  const loan = useLastNonNull(loanProp);
+  const payment = useLastNonNull(paymentProp);
   const [reason, setReason] = useState("");
-
-  useEffect(() => {
-    if (open) setReason("");
-  }, [open]);
 
   const mutation = useMutation({
     mutationFn: () => {
-      if (payment === null) throw new Error("Choose a payment");
-      return api.post<VoidedResponse>(`/api/vehicle-loan/${loanId}/payment/${payment.id}/void`, {
+      if (loan === null || payment === null) throw new Error("Choose a payment");
+      return api.post<VoidedResponse>(`/api/vehicle-loan/${loan.id}/payment/${payment.id}/void`, {
         reason: reason.trim(),
       });
     },
@@ -48,33 +87,45 @@ export function VoidLoanPaymentSheet({
       invalidateAfterLoanWrite(queryClient, vehicleId);
       onOpenChange(false);
     },
+    onError: (error) => {
+      if (isStaleLoanRefusal(error)) invalidateAfterLoanWrite(queryClient, vehicleId);
+    },
   });
+  const { reset } = mutation;
 
-  const alreadyVoided =
-    mutation.error instanceof ApiError && mutation.error.code === "LOAN_PAYMENT_ALREADY_VOIDED";
+  useEffect(() => {
+    if (!open) return;
+    setReason("");
+    reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
+  }, [open]);
+
+  const reasonTooLong = reason.trim().length > REASON_MAX;
+  const canSave = reason.trim() !== "" && !reasonTooLong && payment !== null;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Void loan payment">
       <div className="flex flex-col gap-4">
-        <p className="text-body-sm text-ink-secondary">
-          {payment?.isSettlement === true
-            ? "This was the payment that settled and closed the loan. Voiding it reopens the loan. The record stays visible, struck through, with your reason attached."
-            : "This corrects a mistake. The payment stays visible, struck through, with your reason attached, and remaining to pay goes back up by its amount."}
-        </p>
-        <NoteField label="Reason" value={reason} onChange={setReason} />
-        {alreadyVoided ? (
-          <p role="alert" className="text-body-sm text-critical-ink">
-            This payment has already been voided.
+        {consequences(loan, payment, liabilityOwnerName).map((line) => (
+          <p key={line} className="text-body-sm text-ink-secondary">
+            {line}
           </p>
-        ) : mutation.isError ? (
+        ))}
+        <NoteField label="Reason" value={reason} onChange={setReason} />
+        {reasonTooLong ? (
           <p role="alert" className="text-body-sm text-critical-ink">
-            {mutation.error.message}
+            Keep the reason to {REASON_MAX} characters or fewer.
+          </p>
+        ) : null}
+        {mutation.isError ? (
+          <p role="alert" className="text-body-sm text-critical-ink">
+            {loanRefusalMessage(mutation.error, "void")}
           </p>
         ) : null}
         <Button
           size="cta"
           variant="destructive"
-          disabled={reason.trim() === "" || payment === null || mutation.isPending}
+          disabled={!canSave || mutation.isPending}
           onClick={() => mutation.mutate()}
         >
           Void payment

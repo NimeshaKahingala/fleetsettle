@@ -74,21 +74,24 @@ function PaymentRow({
   const waived = parse(payment.waivedMinor);
   return (
     <div className="flex items-center justify-between gap-4 border-t border-line-hairline pt-2">
-      <div className={voided ? "line-through" : undefined}>
-        <p className="text-body text-ink-primary">
-          <Money value={parse(payment.amountMinor)} />
-        </p>
-        <p className="text-caption text-ink-muted">
-          {formatShortDate(payment.paidOn)}
-          {payment.isSettlement ? " · Settled and closed" : ""}
-        </p>
-        {payment.isSettlement && waived > 0n ? (
-          <p className="text-caption text-ink-muted">
-            Waived by the lender <Money value={waived} />
+      <div className="min-w-0">
+        {/* Only the figure and date are struck through — the reason stays readable. */}
+        <div className={voided ? "line-through" : undefined}>
+          <p className="text-body text-ink-primary">
+            <Money value={parse(payment.amountMinor)} />
           </p>
-        ) : null}
-        {voided ? (
           <p className="text-caption text-ink-muted">
+            {formatShortDate(payment.paidOn)}
+            {payment.isSettlement ? " · Settled and closed" : ""}
+          </p>
+          {payment.isSettlement && waived > 0n ? (
+            <p className="text-caption text-ink-muted">
+              Waived by the lender <Money value={waived} />
+            </p>
+          ) : null}
+        </div>
+        {voided ? (
+          <p className="text-caption break-words text-ink-muted">
             Voided{payment.voidedReason !== null ? ` — ${payment.voidedReason}` : ""}
           </p>
         ) : null}
@@ -97,6 +100,38 @@ function PaymentRow({
         <Button variant="ghost" onClick={onVoid}>
           Void
         </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** What is true of a closed loan: when it closed, what was paid to close it, and what the lender let go. */
+function ClosedSummary({
+  loan,
+  closing,
+}: {
+  loan: VehicleLoanResponse;
+  closing: LoanPaymentResponse | undefined;
+}) {
+  const waived = closing !== undefined ? parse(closing.waivedMinor) : null;
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="flex items-center gap-1 text-body-sm text-good-ink">
+        <CircleCheck className="size-4" aria-hidden />
+        <span>
+          Settled and closed on {formatShortDate(loan.closedOn ?? "")} · nothing left to pay
+        </span>
+      </p>
+      {closing !== undefined ? (
+        <p className="text-body-sm text-ink-secondary">
+          Paid to close <Money value={parse(closing.amountMinor)} />
+          {waived !== null && waived > 0n ? (
+            <>
+              {" "}
+              · Waived by the lender <Money value={waived} />
+            </>
+          ) : null}
+        </p>
       ) : null}
     </div>
   );
@@ -126,25 +161,32 @@ function LoanCard({
   // Newest first on screen; the read is oldest first.
   const payments = [...(paymentsQuery.data ?? [])].reverse();
   const open = loan.closedOn === null;
+  const closing = payments.find((p) => p.isSettlement && p.voidedAt === null);
+  // INV-36: on a closed loan only the closing payment can be undone — every
+  // earlier payment fed into its split, so they come after it, in order.
+  const canVoidRow = (payment: LoanPaymentResponse): boolean =>
+    canOperate && (open || payment.id === closing?.id);
 
   return (
     <Card className="flex flex-col gap-3">
       <div className="flex items-start justify-between gap-4">
-        <p className="text-body font-medium text-ink-primary">{loan.lender}</p>
-        <Badge variant={open ? "brand" : "neutral"}>{open ? "Open" : "Closed"}</Badge>
-      </div>
-      <div>
-        <p className="text-label text-ink-secondary">Remaining to pay</p>
-        <p className="text-title">
-          <Money value={parse(loan.remainingToPayMinor)} />
-        </p>
+        <p className="min-w-0 text-body font-medium break-words text-ink-primary">{loan.lender}</p>
+        <Badge variant={open ? "brand" : "neutral"} className="shrink-0">
+          {open ? "Open" : "Closed"}
+        </Badge>
       </div>
       {open ? (
-        <BehindBy loan={loan} />
+        <>
+          <div>
+            <p className="text-label text-ink-secondary">Remaining to pay</p>
+            <p className="text-title">
+              <Money value={parse(loan.remainingToPayMinor)} />
+            </p>
+          </div>
+          <BehindBy loan={loan} />
+        </>
       ) : (
-        <p className="text-body-sm text-ink-secondary">
-          Closed on {formatShortDate(loan.closedOn ?? "")}
-        </p>
+        <ClosedSummary loan={loan} closing={closing} />
       )}
       <p className="text-caption text-ink-muted">
         {loan.monthlyPaymentMinor !== null ? (
@@ -158,7 +200,8 @@ function LoanCard({
           : ""}
       </p>
       {open && canOperate ? (
-        <div className="flex flex-col gap-2">
+        // ≥ 16px apart: Settle and close ends the loan, so it is kept clear of the everyday action.
+        <div className="flex flex-col gap-4">
           <Button onClick={onRecordPayment}>Record a payment</Button>
           <Button variant="outline" onClick={onSettle}>
             Settle and close
@@ -171,8 +214,9 @@ function LoanCard({
           retry={paymentsState.retry}
           of="this loan's payments"
         />
-      ) : null}
-      {payments.length > 0 ? (
+      ) : paymentsState.kind === "pending" ? (
+        <p className="text-body-sm text-ink-muted">Loading payments…</p>
+      ) : payments.length > 0 ? (
         <Section
           title="Payments"
           count={payments.length}
@@ -180,7 +224,7 @@ function LoanCard({
             <PaymentRow
               key={payment.id}
               payment={payment}
-              canVoid={canOperate}
+              canVoid={canVoidRow(payment)}
               onVoid={() => onVoidPayment(payment)}
             />
           ))}
@@ -208,9 +252,10 @@ export function VehicleLoanSection({ vehicleId, today }: VehicleLoanSectionProps
 
   const [payingLoan, setPayingLoan] = useState<VehicleLoanResponse | null>(null);
   const [settlingLoan, setSettlingLoan] = useState<VehicleLoanResponse | null>(null);
-  const [voiding, setVoiding] = useState<{ loanId: string; payment: LoanPaymentResponse } | null>(
-    null,
-  );
+  const [voiding, setVoiding] = useState<{
+    loan: VehicleLoanResponse;
+    payment: LoanPaymentResponse;
+  } | null>(null);
 
   const loansQuery = useQuery({
     queryKey: vehicleLoansKey(vehicleId),
@@ -247,6 +292,9 @@ export function VehicleLoanSection({ vehicleId, today }: VehicleLoanSectionProps
       />
     );
   }
+  if (loansState.kind === "pending") {
+    return <p className="text-body-sm text-ink-muted">Loading this vehicle's loan…</p>;
+  }
   if (loans.length === 0) return null;
 
   return (
@@ -259,7 +307,7 @@ export function VehicleLoanSection({ vehicleId, today }: VehicleLoanSectionProps
         />
       ) : null}
       <Section
-        title="Loan"
+        title={loans.length === 1 ? "Loan" : "Loans"}
         count={loans.length}
         items={loans.map((loan) => (
           <LoanCard
@@ -269,7 +317,7 @@ export function VehicleLoanSection({ vehicleId, today }: VehicleLoanSectionProps
             liabilityOwnerName={nameOf(loan.liabilityOwnerUserId)}
             onRecordPayment={() => setPayingLoan(loan)}
             onSettle={() => setSettlingLoan(loan)}
-            onVoidPayment={(payment) => setVoiding({ loanId: loan.id, payment })}
+            onVoidPayment={(payment) => setVoiding({ loan, payment })}
           />
         ))}
       />
@@ -304,8 +352,9 @@ export function VehicleLoanSection({ vehicleId, today }: VehicleLoanSectionProps
               if (!open) setVoiding(null);
             }}
             vehicleId={vehicleId}
-            loanId={voiding?.loanId ?? ""}
+            loan={voiding?.loan ?? null}
             payment={voiding?.payment ?? null}
+            liabilityOwnerName={nameOf(voiding?.loan.liabilityOwnerUserId ?? null)}
           />
         </>
       ) : null}

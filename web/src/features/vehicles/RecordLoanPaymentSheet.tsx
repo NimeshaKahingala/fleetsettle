@@ -8,8 +8,9 @@ import { Money } from "../../components/Money.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
-import { ApiError } from "../../lib/api.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useLastNonNull } from "../../lib/useLastNonNull.js";
+import { exceedsRemainingFigure, isStaleLoanRefusal, loanRefusalMessage } from "./loanErrors.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
 
 export interface RecordLoanPaymentSheetProps {
@@ -29,29 +30,24 @@ export interface RecordLoanPaymentSheetProps {
  * asked." The monthly instalment is the pad's *expected* hint, never a
  * pre-fill (M-40) — a part payment is ordinary. "More than is left to pay"
  * is the server's refusal (`LOAN_PAYMENT_EXCEEDS_REMAINING`), never
- * pre-checked here; this sheet only puts it into words and offers Settle
- * and close, the flow F-12.2 points at.
+ * pre-checked here; this sheet puts it into words with the server's own
+ * figure and offers Settle and close, the flow F-12.2 points at. A refusal
+ * that means the card behind is stale refetches it.
  */
 export function RecordLoanPaymentSheet({
   open,
   onOpenChange,
   vehicleId,
-  loan,
+  loan: loanProp,
   liabilityOwnerName,
   today,
   onSettleInstead,
 }: RecordLoanPaymentSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const loan = useLastNonNull(loanProp);
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [paidOn, setPaidOn] = useState<BusinessDate>(today);
-
-  useEffect(() => {
-    if (!open) return;
-    setAmountMinor(null);
-    setPaidOn(today);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
-  }, [open]);
 
   const mutation = useMutation({
     mutationFn: (amount: Minor) => {
@@ -65,11 +61,23 @@ export function RecordLoanPaymentSheet({
       invalidateAfterLoanWrite(queryClient, vehicleId);
       onOpenChange(false);
     },
+    onError: (error) => {
+      if (isStaleLoanRefusal(error)) invalidateAfterLoanWrite(queryClient, vehicleId);
+    },
   });
+  const { reset } = mutation;
 
-  const exceedsRemaining =
-    mutation.error instanceof ApiError && mutation.error.code === "LOAN_PAYMENT_EXCEEDS_REMAINING";
-  const alreadyClosed = mutation.error instanceof ApiError && mutation.error.code === "LOAN_CLOSED";
+  useEffect(() => {
+    if (!open) return;
+    setAmountMinor(null);
+    setPaidOn(today);
+    reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
+  }, [open]);
+
+  const dateInFuture = paidOn > today;
+  const exceedsFigure = exceedsRemainingFigure(mutation.error);
+  const canSave = amountMinor !== null && amountMinor > 0n && !dateInFuture;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Record a loan payment">
@@ -77,11 +85,11 @@ export function RecordLoanPaymentSheet({
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (amountMinor !== null && amountMinor > 0n) mutation.mutate(amountMinor);
+          if (canSave && amountMinor !== null) mutation.mutate(amountMinor);
         }}
       >
         {loan !== null ? (
-          <p className="text-body-sm text-ink-secondary">
+          <p className="text-body-sm break-words text-ink-secondary">
             {loan.lender} · remaining to pay <Money value={parse(loan.remainingToPayMinor)} />
           </p>
         ) : null}
@@ -93,7 +101,14 @@ export function RecordLoanPaymentSheet({
             ? { expectedMinor: parse(loan.monthlyPaymentMinor) }
             : {})}
         />
-        <DateField label="Date paid" value={paidOn} today={today} onChange={setPaidOn} />
+        <div className="flex flex-col gap-1">
+          <DateField label="Date paid" value={paidOn} today={today} onChange={setPaidOn} />
+          {dateInFuture ? (
+            <p role="alert" className="text-body-sm text-critical-ink">
+              The date can't be after today.
+            </p>
+          ) : null}
+        </div>
         {loan !== null && loan.liabilityOwnerUserId !== null ? (
           <p className="text-caption text-ink-muted">
             This loan is in {liabilityOwnerName ?? "an owner"}'s name, so this payment counts as
@@ -101,30 +116,22 @@ export function RecordLoanPaymentSheet({
           </p>
         ) : null}
 
-        {exceedsRemaining && loan !== null ? (
+        {exceedsFigure !== null ? (
           <div role="alert" className="flex flex-col gap-2">
             <p className="text-body-sm text-critical-ink">
-              That is more than the <Money value={parse(loan.remainingToPayMinor)} /> left to pay.
-              If this payment ends the loan, settle and close it instead.
+              That is more than the <Money value={parse(exceedsFigure)} /> left to pay. If this
+              payment ends the loan, settle and close it instead.
             </p>
-            <Button variant="outline" onClick={onSettleInstead}>
+            <Button type="button" variant="outline" onClick={onSettleInstead}>
               Settle and close instead
             </Button>
           </div>
-        ) : alreadyClosed ? (
-          <p role="alert" className="text-body-sm text-critical-ink">
-            This loan is already closed, so no more payments can be recorded against it.
-          </p>
         ) : mutation.isError ? (
           <p role="alert" className="text-body-sm text-critical-ink">
-            {mutation.error.message}
+            {loanRefusalMessage(mutation.error, "record-payment")}
           </p>
         ) : null}
-        <Button
-          type="submit"
-          size="cta"
-          disabled={amountMinor === null || amountMinor <= 0n || mutation.isPending}
-        >
+        <Button type="submit" size="cta" disabled={!canSave || mutation.isPending}>
           Record the payment
         </Button>
       </form>

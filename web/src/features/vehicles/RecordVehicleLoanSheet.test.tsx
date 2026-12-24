@@ -1,6 +1,6 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import type { BusinessMemberResponse } from "@fleetsettle/shared/schemas";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
@@ -172,4 +172,149 @@ test("after saving, the vehicle's loan read and distributable cash both refetch"
 
   await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   expectLoanReadsInvalidated(queryClient);
+});
+
+test("level 2: a purchase price reaches the body on its own", async () => {
+  const user = userEvent.setup();
+  const { post } = render();
+
+  await fillLevelOne(user);
+  await user.click(screen.getByRole("button", { name: "More" }));
+  await enterMoney(user, "Purchase price", "3000");
+  await user.click(screen.getByRole("button", { name: "Record the loan" }));
+
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0]?.[1]).toMatchObject({ purchaseCostMinor: "3000" });
+  expect(post.mock.calls[0]?.[1]).not.toHaveProperty("downPaymentMinor");
+});
+
+test("a start date other than today is the date sent; one after today is caught in words", async () => {
+  const user = userEvent.setup();
+  const { post } = render();
+
+  await fillLevelOne(user);
+  fireEvent.change(screen.getByLabelText(/^Started on/), { target: { value: "2026-09-01" } });
+  expect(screen.getByText("The start date can't be after today.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Record the loan" })).toBeDisabled();
+
+  fireEvent.change(screen.getByLabelText(/^Started on/), { target: { value: "2025-03-01" } });
+  await user.click(screen.getByRole("button", { name: "Record the loan" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0]?.[1]).toMatchObject({ startedOn: "2025-03-01" });
+});
+
+test("an invalid payment day is named, opens the section, and blocks the save", async () => {
+  const user = userEvent.setup();
+  const { post } = render();
+
+  await fillLevelOne(user);
+  await user.click(screen.getByRole("button", { name: "More" }));
+  await user.type(screen.getByLabelText(/Payment day of the month/), "32");
+
+  expect(screen.getByText("Enter a day from 1 to 31")).toBeInTheDocument();
+  expect(screen.getByLabelText(/Payment day of the month/)).toHaveAttribute(
+    "aria-describedby",
+    "loan-payment-day-error",
+  );
+  expect(screen.getByRole("button", { name: "Record the loan" })).toBeDisabled();
+  expect(post).not.toHaveBeenCalled();
+});
+
+test("a term over the ceiling is a clean validation message, never a server overflow", async () => {
+  const user = userEvent.setup();
+  const { post } = render();
+
+  await user.type(screen.getByLabelText("Lender"), "People's Leasing");
+  await enterMoney(user, "Amount borrowed", "1000");
+  await enterMoney(user, "Total repayable", "1240");
+  await user.type(screen.getByLabelText("Term in months"), "601");
+
+  expect(screen.getByText("Enter a whole number of months, from 1 to 600")).toBeInTheDocument();
+  expect(screen.getByLabelText("Term in months")).toHaveAttribute(
+    "aria-describedby",
+    "loan-term-error",
+  );
+  expect(screen.getByRole("button", { name: "Record the loan" })).toBeDisabled();
+  expect(post).not.toHaveBeenCalled();
+});
+
+test("W-52: an owner named with no down payment is caught too", async () => {
+  const user = userEvent.setup();
+  render();
+
+  await fillLevelOne(user);
+  await user.click(screen.getByRole("button", { name: "More" }));
+  await user.selectOptions(await screen.findByLabelText(/Down payment paid by/), "Nimal");
+
+  expect(screen.getByText("Enter the down payment, or clear who paid it.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Record the loan" })).toBeDisabled();
+});
+
+test("a down payment left at Rs 0 is no down payment: no owner demanded, nothing sent", async () => {
+  const user = userEvent.setup();
+  const { post } = render();
+
+  await fillLevelOne(user);
+  await user.click(screen.getByRole("button", { name: "More" }));
+  await user.click(screen.getByRole("button", { name: "Enter down payment" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(screen.queryByText("Choose the one owner who paid it")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Record the loan" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0]?.[1]).not.toHaveProperty("downPaymentMinor");
+  expect(post.mock.calls[0]?.[1]).not.toHaveProperty("downPaymentByUserId");
+});
+
+test("PERIOD_CLOSED and the server's future-date wording are put into plain sentences", async () => {
+  const user = userEvent.setup();
+  const post = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new ApiError(
+        409,
+        "PERIOD_CLOSED",
+        "No accounting period covers this business date yet",
+        "r1",
+      ),
+    )
+    .mockRejectedValueOnce(
+      new ApiError(400, "VALIDATION_ERROR", "startedOn cannot be in the future", "r2"),
+    );
+  render(post);
+
+  await fillLevelOne(user);
+  await user.click(screen.getByRole("button", { name: "Record the loan" }));
+  expect(
+    await screen.findByText(/There is no open month to record this in yet/),
+  ).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Record the loan" }));
+  expect(await screen.findByText("The date can't be after today.")).toBeInTheDocument();
+  expect(screen.queryByText(/startedOn/)).not.toBeInTheDocument();
+});
+
+test("a refusal does not survive closing and reopening the sheet", async () => {
+  const user = userEvent.setup();
+  const post = vi
+    .fn()
+    .mockRejectedValue(new ApiError(404, "NOT_FOUND", "No such vehicle in this business", "r1"));
+  const get = vi.fn().mockResolvedValue(members);
+  const { rerender } = renderWithProviders(
+    <RecordVehicleLoanSheet open onOpenChange={() => {}} vehicleId="v1" today={today} />,
+    { get, post },
+  );
+
+  await fillLevelOne(user);
+  await user.click(screen.getByRole("button", { name: "Record the loan" }));
+  expect(await screen.findByText("No such vehicle in this business")).toBeInTheDocument();
+
+  rerender(
+    <RecordVehicleLoanSheet open={false} onOpenChange={() => {}} vehicleId="v1" today={today} />,
+  );
+  rerender(<RecordVehicleLoanSheet open onOpenChange={() => {}} vehicleId="v1" today={today} />);
+
+  await vi.waitFor(() =>
+    expect(screen.queryByText("No such vehicle in this business")).not.toBeInTheDocument(),
+  );
 });

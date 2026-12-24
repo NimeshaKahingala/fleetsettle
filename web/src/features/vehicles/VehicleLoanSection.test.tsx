@@ -4,7 +4,13 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
-import { openLoan, payment } from "../../test/loanFixtures.js";
+import {
+  closedLoan,
+  closingPayment,
+  enterMoney,
+  openLoan,
+  payment,
+} from "../../test/loanFixtures.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { VehicleLoanSection } from "./VehicleLoanSection.js";
 
@@ -68,22 +74,130 @@ test("zero behind reads as up to date, a different fact from not available", asy
   expect(await screen.findByText(/up to date/)).toHaveTextContent("Behind by Rs 0 · up to date");
 });
 
-test("a closed loan shows when it closed and offers no payment actions", async () => {
+test("a closed loan, as the server returns it, shows what is true: when it closed, what was paid, what was waived", async () => {
   renderWithProviders(
     <VehicleLoanSection vehicleId="v1" today={today} />,
-    {
-      get: getFor([
-        { ...openLoan, closedOn: "2026-08-10", remainingToPayMinor: "0", behindByMinor: "0" },
-      ]),
-    },
+    { get: getFor([closedLoan], [payment, closingPayment]) },
     undefined,
     owner,
   );
 
-  expect(await screen.findByText("Closed on 10 Aug 2026")).toBeInTheDocument();
+  expect(
+    await screen.findByText("Settled and closed on 14 Aug 2026 · nothing left to pay"),
+  ).toBeInTheDocument();
+  expect(await screen.findByText(/Paid to close/)).toHaveTextContent(
+    "Paid to close Rs 800,000 · Waived by the lender Rs 2,500",
+  );
   expect(screen.getByText("Closed")).toBeInTheDocument();
+  expect(screen.queryByText("Remaining to pay")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Behind by/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Record a payment" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Settle and close" })).not.toBeInTheDocument();
+});
+
+test("INV-36: on a closed loan only the closing payment offers Void", async () => {
+  renderWithProviders(
+    <VehicleLoanSection vehicleId="v1" today={today} />,
+    { get: getFor([closedLoan], [payment, closingPayment]) },
+    undefined,
+    manager,
+  );
+
+  expect(await screen.findByText("Payments · 2")).toBeInTheDocument();
+  const voids = screen.getAllByRole("button", { name: "Void" });
+  expect(voids).toHaveLength(1);
+  // The closing payment is the newest, so it is the first row.
+  expect(voids[0]?.closest("div.flex")).toHaveTextContent("Settled and closed");
+});
+
+test("two loans are headed 'Loans · 2', open first", async () => {
+  renderWithProviders(
+    <VehicleLoanSection vehicleId="v1" today={today} />,
+    {
+      get: getFor([
+        { ...closedLoan, id: "88888888-8888-4888-8888-888888888888", lender: "Old Leasing" },
+        openLoan,
+      ]),
+    },
+    undefined,
+    manager,
+  );
+
+  expect(await screen.findByText("Loans · 2")).toBeInTheDocument();
+  const lenders = screen.getAllByText(/Leasing$/).map((el) => el.textContent);
+  expect(lenders).toEqual(["People's Leasing", "Old Leasing"]);
+});
+
+test("while the loan read is in flight, it says so rather than showing nothing", () => {
+  const get = vi.fn().mockReturnValue(new Promise(() => {}));
+  renderWithProviders(
+    <VehicleLoanSection vehicleId="v1" today={today} />,
+    { get },
+    undefined,
+    manager,
+  );
+
+  expect(screen.getByText("Loading this vehicle's loan…")).toBeInTheDocument();
+});
+
+test("while a loan's payments are in flight, the card says so", async () => {
+  const get = vi
+    .fn()
+    .mockImplementation((path: string) =>
+      path === "/api/vehicle/v1/loan" ? Promise.resolve([openLoan]) : new Promise(() => {}),
+    );
+  renderWithProviders(
+    <VehicleLoanSection vehicleId="v1" today={today} />,
+    { get },
+    undefined,
+    manager,
+  );
+
+  expect(await screen.findByText("Loading payments…")).toBeInTheDocument();
+});
+
+test("a voided row's reason stays readable — only the figure and date are struck through", async () => {
+  renderWithProviders(
+    <VehicleLoanSection vehicleId="v1" today={today} />,
+    {
+      get: getFor(
+        [openLoan],
+        [{ ...payment, voidedAt: "2026-08-13T00:00:00Z", voidedReason: "Entered twice" }],
+      ),
+    },
+    undefined,
+    manager,
+  );
+
+  const reason = await screen.findByText("Voided — Entered twice");
+  expect(reason.closest(".line-through")).toBeNull();
+  const row = reason.parentElement;
+  if (row === null) throw new Error("expected the payment row");
+  expect(within(row).getByText("Rs 50,000").closest(".line-through")).not.toBeNull();
+});
+
+test("hand-off: a payment refused as more than is left opens Settle and close, with no second payment posted", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockRejectedValue(
+    new ApiError(409, "LOAN_PAYMENT_EXCEEDS_REMAINING", "more than left", "r1", {
+      remainingToPayMinor: "99000000",
+    }),
+  );
+  renderWithProviders(
+    <VehicleLoanSection vehicleId="v1" today={today} />,
+    { get: getFor([openLoan], [payment]), post },
+    undefined,
+    manager,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Record a payment" }));
+  await enterMoney(user, "Amount paid", "500");
+  await user.click(screen.getByRole("button", { name: "Record the payment" }));
+  await user.click(await screen.findByRole("button", { name: "Settle and close instead" }));
+
+  expect(await screen.findByRole("dialog", { name: "Settle and close" })).toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: "Record a loan payment" })).not.toBeInTheDocument();
+  expect(post).toHaveBeenCalledTimes(1);
 });
 
 test("a failed loan read shows a failure notice — never a zero remaining", async () => {
@@ -109,7 +223,7 @@ test("no loan on the vehicle renders nothing", async () => {
   );
 
   await vi.waitFor(() => expect(get).toHaveBeenCalledWith("/api/vehicle/v1/loan"));
-  expect(container).toBeEmptyDOMElement();
+  await vi.waitFor(() => expect(container).toBeEmptyDOMElement());
 });
 
 test("payments: newest first, a settlement says waived by the lender, a voided row stays with its reason", async () => {

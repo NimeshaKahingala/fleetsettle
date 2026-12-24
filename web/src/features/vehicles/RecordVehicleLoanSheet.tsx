@@ -1,4 +1,5 @@
 import type { BusinessDate, Minor } from "@fleetsettle/shared";
+import { LOAN_TERM_MONTHS_MAX } from "@fleetsettle/shared/schemas";
 import { toWire } from "@fleetsettle/shared";
 import type {
   BusinessMemberResponse,
@@ -18,6 +19,8 @@ import { NativeSelect } from "../../design/primitives/NativeSelect.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { fieldErrorId } from "../../lib/fieldErrorId.js";
+import { loanRefusalMessage } from "./loanErrors.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
 
 export interface RecordVehicleLoanSheetProps {
@@ -73,23 +76,6 @@ export function RecordVehicleLoanSheet({
   const [purchaseCostMinor, setPurchaseCostMinor] = useState<Minor | null>(null);
   const [liabilityOwnerUserId, setLiabilityOwnerUserId] = useState("");
 
-  useEffect(() => {
-    if (!open) return;
-    setLender("");
-    setPrincipalMinor(null);
-    setTotalRepayableMinor(null);
-    setTermText("");
-    setStartedOn(today);
-    setMonthlyPaymentMinor(null);
-    setPaymentDayText("");
-    setDownPaymentMinor(null);
-    setDownPaymentByUserId("");
-    setPurchaseCostMinor(null);
-    setLiabilityOwnerUserId("");
-    // Reset when the sheet opens; while open, edits stay local.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
-  }, [open]);
-
   const membersQuery = useQuery({
     queryKey: ["business-member"],
     queryFn: () => api.get<BusinessMemberResponse[]>("/api/business-member"),
@@ -99,15 +85,21 @@ export function RecordVehicleLoanSheet({
   const owners = (membersQuery.data ?? []).filter((m) => OWNER_ROLES.has(m.role));
 
   const termMonths = parseWholeNumber(termText);
-  const termInvalid = termText.trim() !== "" && (termMonths === null || termMonths < 1);
+  const termInvalid =
+    termText.trim() !== "" &&
+    (termMonths === null || termMonths < 1 || termMonths > LOAN_TERM_MONTHS_MAX);
   const paymentDay = parseWholeNumber(paymentDayText);
   const paymentDayInvalid =
     paymentDayText.trim() !== "" && (paymentDay === null || paymentDay < 1 || paymentDay > 31);
   const totalBelowBorrowed =
     principalMinor !== null && totalRepayableMinor !== null && totalRepayableMinor < principalMinor;
-  // W-52: a down payment names exactly one owner, or neither is given.
-  const downPaymentNeedsFunder = downPaymentMinor !== null && downPaymentByUserId === "";
-  const downPaymentNeedsAmount = downPaymentMinor === null && downPaymentByUserId !== "";
+  // W-52: a down payment names exactly one owner, or neither is given. Rs 0
+  // is "no down payment" — the pad has no clear, so 0 is how one is taken
+  // back out, the same reading the instalment and purchase price get.
+  const hasDownPayment = downPaymentMinor !== null && downPaymentMinor > 0n;
+  const downPaymentNeedsFunder = hasDownPayment && downPaymentByUserId === "";
+  const downPaymentNeedsAmount = !hasDownPayment && downPaymentByUserId !== "";
+  const startedInFuture = startedOn > today;
   const level2Invalid = paymentDayInvalid || downPaymentNeedsFunder || downPaymentNeedsAmount;
 
   const canSave =
@@ -118,7 +110,8 @@ export function RecordVehicleLoanSheet({
     totalRepayableMinor > 0n &&
     !totalBelowBorrowed &&
     termMonths !== null &&
-    termMonths >= 1 &&
+    !termInvalid &&
+    !startedInFuture &&
     !level2Invalid;
 
   const mutation = useMutation({
@@ -147,7 +140,7 @@ export function RecordVehicleLoanSheet({
           ? { monthlyPaymentMinor: toWire(monthlyPaymentMinor) }
           : {}),
         ...(paymentDay !== null ? { paymentDay } : {}),
-        ...(downPaymentMinor !== null && downPaymentByUserId !== ""
+        ...(hasDownPayment && downPaymentMinor !== null && downPaymentByUserId !== ""
           ? { downPaymentMinor: toWire(downPaymentMinor), downPaymentByUserId }
           : {}),
         ...(purchaseCostMinor !== null && purchaseCostMinor > 0n
@@ -162,6 +155,25 @@ export function RecordVehicleLoanSheet({
       onOpenChange(false);
     },
   });
+  const { reset } = mutation;
+
+  useEffect(() => {
+    if (!open) return;
+    setLender("");
+    setPrincipalMinor(null);
+    setTotalRepayableMinor(null);
+    setTermText("");
+    setStartedOn(today);
+    setMonthlyPaymentMinor(null);
+    setPaymentDayText("");
+    setDownPaymentMinor(null);
+    setDownPaymentByUserId("");
+    setPurchaseCostMinor(null);
+    setLiabilityOwnerUserId("");
+    reset();
+    // Reset when the sheet opens; while open, edits stay local.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
+  }, [open]);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Record a vehicle loan">
@@ -181,6 +193,7 @@ export function RecordVehicleLoanSheet({
             id="loan-lender"
             type="text"
             autoComplete="off"
+            maxLength={200}
             value={lender}
             onChange={(e) => setLender(e.target.value)}
           />
@@ -205,7 +218,11 @@ export function RecordVehicleLoanSheet({
         <Field
           label="Term in months"
           htmlFor="loan-term"
-          error={termInvalid ? "Enter a whole number of months, 1 or more" : undefined}
+          error={
+            termInvalid
+              ? `Enter a whole number of months, from 1 to ${String(LOAN_TERM_MONTHS_MAX)}`
+              : undefined
+          }
         >
           <Input
             id="loan-term"
@@ -213,10 +230,18 @@ export function RecordVehicleLoanSheet({
             inputMode="numeric"
             value={termText}
             aria-invalid={termInvalid}
+            aria-describedby={fieldErrorId("loan-term")}
             onChange={(e) => setTermText(e.target.value)}
           />
         </Field>
-        <DateField label="Started on" value={startedOn} today={today} onChange={setStartedOn} />
+        <div className="flex flex-col gap-1">
+          <DateField label="Started on" value={startedOn} today={today} onChange={setStartedOn} />
+          {startedInFuture ? (
+            <p role="alert" className="text-body-sm text-critical-ink">
+              The start date can't be after today.
+            </p>
+          ) : null}
+        </div>
 
         <Disclosure
           sectionName="Instalment, down payment and whose name it is in"
@@ -243,6 +268,7 @@ export function RecordVehicleLoanSheet({
                 inputMode="numeric"
                 value={paymentDayText}
                 aria-invalid={paymentDayInvalid}
+                aria-describedby={fieldErrorId("loan-payment-day")}
                 onChange={(e) => setPaymentDayText(e.target.value)}
               />
             </Field>
@@ -258,6 +284,9 @@ export function RecordVehicleLoanSheet({
               valueMinor={downPaymentMinor}
               onChange={setDownPaymentMinor}
             />
+            <p className="text-caption text-ink-muted">
+              Leave it at Rs 0 if there was no down payment.
+            </p>
             {downPaymentNeedsAmount ? (
               <p role="alert" className="text-body-sm text-critical-ink">
                 Enter the down payment, or clear who paid it.
@@ -273,6 +302,7 @@ export function RecordVehicleLoanSheet({
                 id="loan-down-payment-by"
                 value={downPaymentByUserId}
                 aria-invalid={downPaymentNeedsFunder}
+                aria-describedby={fieldErrorId("loan-down-payment-by")}
                 onChange={(e) => setDownPaymentByUserId(e.target.value)}
               >
                 <option value="">No down payment</option>
@@ -313,7 +343,7 @@ export function RecordVehicleLoanSheet({
 
         {mutation.isError ? (
           <p role="alert" className="text-body-sm text-critical-ink">
-            {mutation.error.message}
+            {loanRefusalMessage(mutation.error, "record-loan")}
           </p>
         ) : null}
         <Button type="submit" size="cta" disabled={!canSave || mutation.isPending}>
