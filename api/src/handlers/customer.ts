@@ -73,17 +73,20 @@ export const createCustomerHandler: RouteHandler<typeof createCustomerRoute, Env
           voidedAt: null,
         };
 
-  await insertCustomer(c.get("writer"), {
-    id,
-    businessId,
-    customerType: row.customerType,
-    name: row.name,
-    ...(row.nic !== null ? { nic: row.nic } : {}),
-    ...(row.registrationNo !== null ? { registrationNo: row.registrationNo } : {}),
-    ...(row.contactPerson !== null ? { contactPerson: row.contactPerson } : {}),
-    ...(row.mobile !== null ? { mobile: row.mobile } : {}),
-    ...(row.address !== null ? { address: row.address } : {}),
-  });
+  // GAP-239: inside a transaction so the INSERT audit row names its actor.
+  await c.get("writer").transaction((tx) =>
+    insertCustomer(tx, {
+      id,
+      businessId,
+      customerType: row.customerType,
+      name: row.name,
+      ...(row.nic !== null ? { nic: row.nic } : {}),
+      ...(row.registrationNo !== null ? { registrationNo: row.registrationNo } : {}),
+      ...(row.contactPerson !== null ? { contactPerson: row.contactPerson } : {}),
+      ...(row.mobile !== null ? { mobile: row.mobile } : {}),
+      ...(row.address !== null ? { address: row.address } : {}),
+    }),
+  );
 
   return c.json(toResponse(row), 201);
 };

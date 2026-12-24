@@ -18,6 +18,7 @@ import {
   FileText,
   FileX2,
   HandCoins,
+  History,
   Link2,
   MoreVertical,
   Pencil,
@@ -48,6 +49,7 @@ import { AdvanceSheet } from "./AdvanceSheet.js";
 import { DepositMovementSheet } from "./DepositMovementSheet.js";
 import { DepositSheet } from "./DepositSheet.js";
 import { DriverActivitySections } from "./DriverActivitySections.js";
+import { EntityHistorySheet } from "../history/EntityHistorySheet.js";
 import { EditDriverSheet } from "./EditDriverSheet.js";
 import { OffsetSheet } from "./OffsetSheet.js";
 import { PayDriverSheet } from "./PayDriverSheet.js";
@@ -115,6 +117,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
   const [voidWriteOffTarget, setVoidWriteOffTarget] = useState<WriteOffListRow | null>(null);
   const [recoveriesTarget, setRecoveriesTarget] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const driverQuery = useQuery({
     queryKey: ["driver", driverId],
@@ -143,6 +146,9 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
   // `<Can>`'s own rule (absent, never disabled), applied to an action-sheet
   // entry rather than a JSX child.
   const canEditDetails = selectedRole !== undefined && can(selectedRole, "manageEntities");
+  // GAP-239/F-1.12: `dailyOperations`, the gate on both reads the history
+  // sheet makes (`GET /api/audit-log/…` and `GET /api/business-member`).
+  const canViewHistory = selectedRole !== undefined && can(selectedRole, "dailyOperations");
   const writeOffsQuery = useQuery({
     queryKey: ["write-off", "driver", driverId],
     queryFn: () =>
@@ -246,6 +252,17 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
             label: "Edit details",
             icon: Pencil,
             onSelect: () => setEditOpen(true),
+          },
+        ]
+      : []),
+    // Offered archived or not — the trail is most wanted after the fact.
+    ...(canViewHistory
+      ? [
+          {
+            key: "driver-history",
+            label: "Change history",
+            icon: History,
+            onSelect: () => setHistoryOpen(true),
           },
         ]
       : []),
@@ -449,6 +466,13 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
           today={today}
         />
       ) : null}
+      <EntityHistorySheet
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        table="driver"
+        recordId={driverId}
+        of="this driver"
+      />
       <Sheet open={linkInviteOpen} onOpenChange={setLinkInviteOpen} title="Driver account link">
         <div className="flex flex-col gap-4">
           {linkInviteMutation.isPending ? (

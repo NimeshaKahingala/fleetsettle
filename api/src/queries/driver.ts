@@ -190,8 +190,15 @@ export async function linkDriverToUser(
 }
 
 /** F-1.8's "Unlink" alternate: "his access ends, his record and history are untouched" — clears the one column, touches nothing else. */
-export async function unlinkDriver(db: WriteDb, driverId: string): Promise<void> {
-  await db.update(driver).set({ linkedUserId: null }).where(eq(driver.id, driverId));
+export async function unlinkDriver(
+  db: WriteDb,
+  businessId: string,
+  driverId: string,
+): Promise<void> {
+  await db
+    .update(driver)
+    .set({ linkedUserId: null })
+    .where(and(eq(driver.businessId, businessId), eq(driver.id, driverId)));
 }
 
 /**

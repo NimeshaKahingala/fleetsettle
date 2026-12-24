@@ -70,11 +70,41 @@ function changedDriverFields(
 }
 
 /**
+ * A default fee that can be set, changed or removed — the same affordance
+ * licence expiry has (GAP-239 review). `MoneyField` alone cannot emit
+ * `null`, so without this the only way back from a fee set on the wrong
+ * driver is Rs 0, and a Rs 0 trip fee then pre-fills Rs 0 on every trip
+ * booked for him: zero and unknown must look different (web/CLAUDE.md).
+ */
+function RemovableFee({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: Minor | null;
+  onChange: (value: Minor | null) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <MoneyField label={label} valueMinor={value} onChange={onChange} />
+      {value !== null ? (
+        <Button type="button" variant="ghost" className="self-start" onClick={() => onChange(null)}>
+          Remove {label.toLowerCase()}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
  * GAP-239/F-1.12: correct a driver's name, mobile, licence expiry or default
  * fees — reached from the driver's own actions menu. Settlement rhythm is
- * deliberately absent (F-1.12 says why). The two fees are defaults that
- * pre-fill only what is entered from now on; the sheet says so, because the first
- * question a manager asks after changing one is whether last month moved.
+ * deliberately absent (F-1.12 says why). Of the two default fees only
+ * the driver trip fee is read anywhere (BookTripScreen pre-fills a new trip
+ * from it); the driver day fee is kept for reference. The sheet says both,
+ * because the first question a manager asks after changing one is whether
+ * last month moved.
  */
 export function EditDriverSheet({ open, onOpenChange, driver, today }: EditDriverSheetProps) {
   const api = useApi();
@@ -178,22 +208,19 @@ export function EditDriverSheet({ open, onOpenChange, driver, today }: EditDrive
           control={control}
           name="driverDayFeeMinor"
           render={({ field }) => (
-            <MoneyField label="Driver day fee" valueMinor={field.value} onChange={field.onChange} />
+            <RemovableFee label="Driver day fee" value={field.value} onChange={field.onChange} />
           )}
         />
         <Controller
           control={control}
           name="driverTripFeeMinor"
           render={({ field }) => (
-            <MoneyField
-              label="Driver trip fee"
-              valueMinor={field.value}
-              onChange={field.onChange}
-            />
+            <RemovableFee label="Driver trip fee" value={field.value} onChange={field.onChange} />
           )}
         />
         <p className="text-body-sm text-ink-secondary">
-          A new fee only pre-fills what you enter from now on. Nothing already recorded changes.
+          The driver trip fee fills in his fee on trips you book from now on. The driver day fee is
+          kept on his record for reference. Changing either never changes anything already recorded.
         </p>
 
         {nothingChanged ? (

@@ -2,6 +2,7 @@ import type { VehicleResponse } from "@fleetsettle/shared/schemas";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import { expectIdentityReadsInvalidated, seedIdentityReads } from "../../test/identityReads.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { EditVehicleSheet } from "./EditVehicleSheet.js";
 
@@ -97,4 +98,22 @@ test("nothing changed — no request", async () => {
 
   expect(await screen.findByText("Nothing has changed yet.")).toBeInTheDocument();
   expect(patch).not.toHaveBeenCalled();
+});
+
+test("GAP-239: a save invalidates every read that shows the vehicle's registration", async () => {
+  const user = userEvent.setup();
+  const patch = vi.fn().mockResolvedValue(vehicle);
+  const { queryClient } = renderWithProviders(
+    <EditVehicleSheet open onOpenChange={vi.fn()} vehicle={vehicle} />,
+    { patch },
+  );
+  seedIdentityReads(queryClient);
+
+  const registration = screen.getByLabelText("Registration");
+  await user.clear(registration);
+  await user.type(registration, "NEW-0001");
+  await user.click(screen.getByRole("button", { name: "Save vehicle details" }));
+
+  await vi.waitFor(() => expect(patch).toHaveBeenCalled());
+  await vi.waitFor(() => expectIdentityReadsInvalidated(queryClient));
 });

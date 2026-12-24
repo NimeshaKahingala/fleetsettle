@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   dayRecord,
@@ -146,6 +146,51 @@ export async function lockVehicleForUpdate(
     .limit(1)
     .for("update");
   return rows[0] as { lifecycle: "active" | "archived" | "disposed" } | undefined;
+}
+
+/**
+ * GAP-239 review item 4. `UNIQUE (business_id, registration)` (DM §5)
+ * compares bytes, so `nb-9999` and `NB 9999` could be two vehicles — one
+ * plate, two ledgers. A registration is compared here with case, spaces and
+ * hyphens ignored: no two real plates differ only in those, so refusing
+ * such a pair is the conservative answer. Done in SQL on both sides, so the
+ * stored and the offered value are normalised by the same function.
+ */
+const normalisedRegistration = (value: SQL | string) =>
+  sql`lower(regexp_replace(${value}, '[[:space:]-]', '', 'g'))`;
+
+/**
+ * Serialises every registration write in one business for the rest of the
+ * transaction. The normalised check below is a read, so without this two
+ * concurrent saves of `NB-1` and `nb 1` could both find nothing and both
+ * commit; the byte-level UNIQUE would not stop them. Transaction-scoped —
+ * released at commit or rollback, never held by an idle connection.
+ */
+export async function lockVehicleRegistrations(db: Tx, businessId: string): Promise<void> {
+  await db.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtextextended(${`vehicle_registration:${businessId}`}, 0))`,
+  );
+}
+
+/** True when another vehicle in this business already carries this plate, compared as `normalisedRegistration` describes — archived and disposed vehicles included, the same scope the UNIQUE constraint has. */
+export async function registrationTakenInBusiness(
+  db: Tx,
+  businessId: string,
+  registration: string,
+  exceptVehicleId?: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: vehicle.id })
+    .from(vehicle)
+    .where(
+      and(
+        eq(vehicle.businessId, businessId),
+        sql`${normalisedRegistration(sql`${vehicle.registration}`)} = ${normalisedRegistration(registration)}`,
+        ...(exceptVehicleId !== undefined ? [ne(vehicle.id, exceptVehicleId)] : []),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
 }
 
 /** GAP-239/F-1.12: registration and type only — every other column has its own flow. */

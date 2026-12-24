@@ -1212,7 +1212,12 @@ test("GAP-158: Book trip is present for arrangement A too — occupancy on the r
 
 const manager = { userId: "u1", businessId: "b1", role: "manager" as const };
 
-function renderOverview(api: Parameters<typeof renderWithProviders>[1], withRole = true) {
+const linkedDriver = { userId: "u9", businessId: "b1", role: "driver" as const, driverId: "d9" };
+
+function renderOverview(
+  api: Parameters<typeof renderWithProviders>[1],
+  me: Parameters<typeof renderWithProviders>[3] = manager,
+) {
   return renderWithProviders(
     <VehicleOverviewScreen
       vehicleId="v1"
@@ -1225,7 +1230,7 @@ function renderOverview(api: Parameters<typeof renderWithProviders>[1], withRole
     />,
     api,
     undefined,
-    withRole ? manager : undefined,
+    me,
   );
 }
 
@@ -1258,8 +1263,44 @@ test("GAP-239: Edit details is absent for an archived vehicle and without a mana
   expect(screen.queryByRole("button", { name: "Edit details" })).toBeNull();
   unmount();
 
-  renderOverview({ get: baseGet() }, false);
+  // A real role lacking the capability (the linked driver), not "no session".
+  renderOverview({ get: baseGet() }, linkedDriver);
   await user.click(await screen.findByRole("button", { name: "Vehicle actions" }));
   expect(await screen.findByRole("button", { name: "Archive vehicle" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Edit details" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Change history" })).toBeNull();
+});
+
+/** `baseGet` plus the two reads the history sheet makes. */
+function withHistory(get: ReturnType<typeof vi.fn>, auditPath: string, entries: unknown[]) {
+  const base = get.getMockImplementation() as (path: string) => Promise<unknown>;
+  get.mockImplementation((path: string) =>
+    path === auditPath
+      ? Promise.resolve({ entries })
+      : path === "/api/business-member"
+        ? Promise.resolve([{ id: "m1", userId: "u1", displayName: "Nimal", role: "owner" }])
+        : base(path),
+  );
+  return get;
+}
+
+test("GAP-239: Change history, via Vehicle actions, shows the registration change in plain words", async () => {
+  const user = userEvent.setup();
+  const get = withHistory(baseGet(), "/api/audit-log/vehicle/v1", [
+    {
+      id: "9",
+      action: "update",
+      changedBy: "u1",
+      changedAt: "2026-12-23 09:30:00+00",
+      before: { registration: "CAB-1234" },
+      after: { registration: "CAB-1243" },
+    },
+  ]);
+  renderOverview({ get });
+
+  await user.click(await screen.findByRole("button", { name: "Vehicle actions" }));
+  await user.click(await screen.findByRole("button", { name: "Change history" }));
+  expect(
+    await screen.findByText("Registration changed from “CAB-1234” to “CAB-1243”"),
+  ).toBeInTheDocument();
 });

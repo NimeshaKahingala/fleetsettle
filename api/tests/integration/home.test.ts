@@ -1,5 +1,7 @@
 import { addDays, businessToday } from "@fleetsettle/shared";
+import { eq } from "drizzle-orm";
 import { writer } from "../../src/db/client.js";
+import { driver as driverTable } from "../../src/db/schema.js";
 import { afterAll, describe, expect, it } from "vitest";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
@@ -110,6 +112,42 @@ describe("home screen reads (P13, F-10.1/F-2.7)", () => {
       });
       expect(bySubject.has(vehicleFar)).toBe(false);
       expect(bySubject.has(driverFar)).toBe(false);
+
+      await ctx.cleanup();
+    });
+
+    /**
+     * GAP-239 review item 7. F-1.11: archiving "removes him from pickers and
+     * new-record lists" — he is not driving, and F-1.12 refuses an edit to an
+     * archived driver, so his warning could only be cleared by unarchiving,
+     * editing and archiving again. An archived driver raises no warning; an
+     * unarchived one raises it again, since his record kept the date.
+     */
+    it("GAP-239 — an archived driver's licence raises no warning, and unarchiving brings it back", async () => {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const archived = await ctx.createDriver(businessId, {
+        name: "Left Us",
+        licenceExpiry: addDays(today, -10),
+      });
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+      await db
+        .update(driverTable)
+        .set({ voidedAt: "2026-12-01T00:00:00Z", voidedReason: "Left", voidedBy: owner.userId })
+        .where(eq(driverTable.id, archived));
+
+      const res = await getPaperworkWarnings(token);
+      expect(res.status).toBe(200);
+      const body: PaperworkWarningBody[] = await res.json();
+      expect(body.some((r) => r.subjectId === archived)).toBe(false);
+
+      await db
+        .update(driverTable)
+        .set({ voidedAt: null, voidedReason: null, voidedBy: null })
+        .where(eq(driverTable.id, archived));
+      const again: PaperworkWarningBody[] = await (await getPaperworkWarnings(token)).json();
+      expect(again.some((r) => r.subjectId === archived)).toBe(true);
 
       await ctx.cleanup();
     });

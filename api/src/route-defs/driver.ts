@@ -180,7 +180,13 @@ export const updateDriverRoute = createRoute({
   path: "/{id}",
   request: {
     params: driverIdParams,
-    body: { content: { "application/json": { schema: updateDriverRequestSchema } } },
+    // GAP-239 review item 6: `required` makes @hono/zod-openapi validate the
+    // body even when no JSON Content-Type was sent — without it the schema is
+    // skipped and the handler sees `{}`.
+    body: {
+      required: true,
+      content: { "application/json": { schema: updateDriverRequestSchema } },
+    },
   },
   responses: {
     200: {

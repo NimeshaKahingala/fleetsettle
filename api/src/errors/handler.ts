@@ -1,7 +1,13 @@
 import type { ErrorHandler } from "hono";
 import { WireFormatError, type ErrorBody } from "@fleetsettle/shared";
 import type { Env } from "../types.js";
-import { isInvalidDateViolation, isPartyArchivedViolation } from "../db/pg-error.js";
+import { HTTPException } from "hono/http-exception";
+import {
+  isInvalidDateViolation,
+  isNumericOutOfRangeViolation,
+  isPartyArchivedViolation,
+  isUnstorableTextViolation,
+} from "../db/pg-error.js";
 import { AppError, PartyArchivedError, ValidationError } from "./app-error.js";
 
 /**
@@ -12,6 +18,17 @@ import { AppError, PartyArchivedError, ValidationError } from "./app-error.js";
  * and marks the request so the logger middleware does not log it a second
  * time on the way back out.
  */
+/**
+ * GAP-239 review item 5: Hono's own validator throws `HTTPException(400)`
+ * for a body that does not parse ("Malformed JSON in request body"). It was
+ * not an `AppError`, so it reached the 500 branch below. Narrowed to a 400
+ * `HTTPException` — Hono's other uses of the class (a 401 from its own
+ * auth helpers, none of which this app mounts) keep falling through.
+ */
+function isMalformedBody(err: unknown): boolean {
+  return err instanceof HTTPException && err.status === 400;
+}
+
 export const errorHandler: ErrorHandler<Env> = (err, c) => {
   const requestId = c.get("requestId");
 
@@ -61,7 +78,15 @@ export const errorHandler: ErrorHandler<Env> = (err, c) => {
       ? new ValidationError("Not a valid calendar date")
       : err instanceof WireFormatError
         ? new ValidationError(err.message)
-        : err;
+        : isUnstorableTextViolation(err)
+          ? new ValidationError(
+              "Some text contains a character that cannot be saved — remove it and try again",
+            )
+          : isNumericOutOfRangeViolation(err)
+            ? new ValidationError("A number is too large to save")
+            : isMalformedBody(err)
+              ? new ValidationError("The request body is not valid JSON")
+              : err;
   const appError = mapped instanceof AppError ? mapped : undefined;
   const status = appError?.status ?? 500;
   const level = status >= 500 ? "error" : "warn";

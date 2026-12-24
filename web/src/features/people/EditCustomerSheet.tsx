@@ -31,10 +31,13 @@ function editCustomerFormSchema(customerType: CustomerResponse["customerType"]) 
     .object({
       name: z.string().trim().min(1, "Name is required").max(200),
       mobile: z.string().trim().max(30),
-      address: z.string().trim().max(500),
+      address: z.string().trim().max(500, "Address is too long — 500 characters at most"),
       nic: z.string().trim().max(30),
       registrationNo: z.string().trim().max(50),
-      contactPerson: z.string().trim().max(200),
+      contactPerson: z
+        .string()
+        .trim()
+        .max(200, "Contact person is too long — 200 characters at most"),
     })
     .superRefine((v, ctx) => {
       if (customerType === "person" && v.nic === "" && v.mobile === "") {
@@ -183,10 +186,17 @@ export function EditCustomerSheet({ open, onOpenChange, customer }: EditCustomer
                 {...register("registrationNo")}
               />
             </Field>
-            <Field label="Contact person" htmlFor="edit-customer-contact" optional>
+            <Field
+              label="Contact person"
+              htmlFor="edit-customer-contact"
+              optional
+              error={errors.contactPerson?.message}
+            >
               <Input
                 id="edit-customer-contact"
                 autoComplete="name"
+                aria-invalid={errors.contactPerson !== undefined}
+                aria-describedby={fieldErrorId("edit-customer-contact")}
                 {...register("contactPerson")}
               />
             </Field>
@@ -207,10 +217,17 @@ export function EditCustomerSheet({ open, onOpenChange, customer }: EditCustomer
             {...register("mobile")}
           />
         </Field>
-        <Field label="Address" htmlFor="edit-customer-address" optional>
+        <Field
+          label="Address"
+          htmlFor="edit-customer-address"
+          optional
+          error={errors.address?.message}
+        >
           <Input
             id="edit-customer-address"
             autoComplete="street-address"
+            aria-invalid={errors.address !== undefined}
+            aria-describedby={fieldErrorId("edit-customer-address")}
             {...register("address")}
           />
         </Field>

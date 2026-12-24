@@ -18,6 +18,7 @@ import {
   CalendarPlus,
   ChevronRight,
   FileText,
+  History,
   MoreVertical,
   Pencil,
   PiggyBank,
@@ -58,6 +59,7 @@ import { VEHICLE_DOC_TYPE_LABEL } from "../../lib/vehicleDocumentLabel.js";
 import { ChangeVehicleArrangementSheet } from "./ChangeVehicleArrangementSheet.js";
 import { ChangeDailyLeaseDriverSheet } from "./ChangeDailyLeaseDriverSheet.js";
 import { ChangeDailyLeaseRateSheet } from "./ChangeDailyLeaseRateSheet.js";
+import { EntityHistorySheet } from "../history/EntityHistorySheet.js";
 import { EditVehicleSheet } from "./EditVehicleSheet.js";
 import { EndDailyLeaseSheet } from "./EndDailyLeaseSheet.js";
 import { MarkVehicleUnavailableSheet } from "./MarkVehicleUnavailableSheet.js";
@@ -175,6 +177,10 @@ export function VehicleOverviewScreen({
   const session = queryClient.getQueryData<SessionResponse>(["session"]);
   const selectedRole = session !== undefined ? resolveSelectedMembership(session)?.role : undefined;
   const canEditDetails = selectedRole !== undefined && can(selectedRole, "manageEntities");
+  // GAP-239/F-1.12: `dailyOperations`, the gate on both reads the history
+  // sheet makes (`GET /api/audit-log/…` and `GET /api/business-member`).
+  const canViewHistory = selectedRole !== undefined && can(selectedRole, "dailyOperations");
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedDocument, setSelectedDocument] = useState<VehicleDocumentResponse | null>(null);
   const [selectedLeaseDayException, setSelectedLeaseDayException] =
     useState<LeaseDayExceptionResponse | null>(null);
@@ -274,6 +280,17 @@ export function VehicleOverviewScreen({
             label: "Edit details",
             icon: Pencil,
             onSelect: () => setEditVehicleOpen(true),
+          },
+        ]
+      : []),
+    // Offered whatever the lifecycle — the trail is most wanted after the fact.
+    ...(canViewHistory
+      ? [
+          {
+            key: "vehicle-history",
+            label: "Change history",
+            icon: History,
+            onSelect: () => setHistoryOpen(true),
           },
         ]
       : []),
@@ -687,6 +704,13 @@ export function VehicleOverviewScreen({
             open={editVehicleOpen}
             onOpenChange={setEditVehicleOpen}
             vehicle={vehicle}
+          />
+          <EntityHistorySheet
+            open={historyOpen}
+            onOpenChange={setHistoryOpen}
+            table="vehicle"
+            recordId={vehicleId}
+            of="this vehicle"
           />
           <SetServiceIntervalSheet
             open={serviceIntervalOpen}

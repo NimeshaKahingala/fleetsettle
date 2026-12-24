@@ -22,6 +22,8 @@ import {
 import {
   findVehicleForBusiness,
   lockVehicleForUpdate,
+  lockVehicleRegistrations,
+  registrationTakenInBusiness,
   updateVehicleRow,
   type VehicleDetailsPatch,
   type VehicleRow,
@@ -60,6 +62,17 @@ const ARCHIVED_DRIVER =
 const ARCHIVED_CUSTOMER =
   "This customer has been archived — unarchive them first, make the change, then archive them again";
 
+/**
+ * GAP-239 review item 6: an input naming no field is refused here, not only
+ * by the request schema's refine — the schema runs only on a body that
+ * arrived as JSON, and a domain rule should hold however the input got here.
+ */
+function assertSomethingToChange(input: object): void {
+  if (!Object.values(input).some((v) => v !== undefined)) {
+    throw new ValidationError("Nothing to change");
+  }
+}
+
 /** Keys of `patch` whose value differs from `current`. `bigint`, string and `null` all compare correctly with `!==`. */
 function changedOnly<T extends object>(current: Record<string, unknown>, patch: T): Partial<T> {
   const out: Record<string, unknown> = {};
@@ -77,6 +90,7 @@ export async function editDriverDetails(
   driverId: string,
   input: DriverDetailsInput,
 ): Promise<DriverRow> {
+  assertSomethingToChange(input);
   return writer.transaction(async (tx) => {
     const row = await findDriverForBusiness(tx, businessId, driverId, true);
     if (!row) throw new NotFoundError();
@@ -124,6 +138,7 @@ export async function editCustomerDetails(
   customerId: string,
   input: CustomerDetailsInput,
 ): Promise<CustomerRow> {
+  assertSomethingToChange(input);
   return writer.transaction(async (tx) => {
     const row = await findCustomerForBusiness(tx, businessId, customerId, true);
     if (!row) throw new NotFoundError();
@@ -142,21 +157,33 @@ export async function editCustomerDetails(
 }
 
 /**
- * Registration uniqueness is DM §4's own `UNIQUE (business_id, registration)`
- * — caught and mapped, never pre-checked (CLAUDE.md → Writes: the
- * constraint is the truth).
+ * Registration uniqueness: DM §4's own `UNIQUE (business_id, registration)`
+ * is still caught and mapped below, but it compares bytes — so the
+ * normalised check (`registrationTakenInBusiness`, under a per-business
+ * lock) runs first, the one deliberate pre-check here. It is not a second
+ * copy of the constraint's rule: it is a wider rule the constraint cannot
+ * yet express (GAP-239 review item 4; a unique index on the normalised
+ * value is the follow-up that would let it become the truth again).
  */
+const DISPOSED_VEHICLE = "This vehicle has been disposed of — its details can no longer be changed";
+const DUPLICATE_REGISTRATION = "Another vehicle in this business already has that registration";
+
 export async function editVehicleDetails(
   writer: Writer,
   businessId: string,
   vehicleId: string,
   input: VehicleDetailsPatch,
 ): Promise<VehicleRow> {
+  assertSomethingToChange(input);
   try {
     return await writer.transaction(async (tx) => {
       const locked = await lockVehicleForUpdate(tx, businessId, vehicleId);
       if (!locked) throw new NotFoundError();
-      if (locked.lifecycle !== "active") throw new VehicleArchivedError();
+      if (locked.lifecycle === "archived") throw new VehicleArchivedError();
+      // A disposed vehicle has no "unarchive" to point at — it has left the
+      // business (ST-1: `disposed` is terminal; no flow sets it yet), and its
+      // record stands as it was when it left.
+      if (locked.lifecycle === "disposed") throw new VehicleArchivedError(DISPOSED_VEHICLE);
 
       const row = await findVehicleForBusiness(tx, businessId, vehicleId);
       if (!row) throw new NotFoundError();
@@ -164,14 +191,22 @@ export async function editVehicleDetails(
       const changed = changedOnly(row as unknown as Record<string, unknown>, input);
       if (Object.keys(changed).length === 0) return row;
 
+      // GAP-239 review item 4: the same normalised check create makes, under
+      // the same per-business lock, excluding this vehicle itself — so a
+      // vehicle's own plate may change case, another's may not be copied.
+      if (changed.registration !== undefined) {
+        await lockVehicleRegistrations(tx, businessId);
+        if (await registrationTakenInBusiness(tx, businessId, changed.registration, vehicleId)) {
+          throw new VehicleAlreadyExistsError(DUPLICATE_REGISTRATION);
+        }
+      }
+
       await updateVehicleRow(tx, businessId, vehicleId, changed);
       return { ...row, ...changed };
     });
   } catch (err) {
     if (isUniqueViolation(err, "vehicle_business_id_registration_key")) {
-      throw new VehicleAlreadyExistsError(
-        "Another vehicle in this business already has that registration",
-      );
+      throw new VehicleAlreadyExistsError(DUPLICATE_REGISTRATION);
     }
     throw err;
   }

@@ -122,6 +122,35 @@ describe("PATCH /api/driver/{id} (GAP-239, F-1.12)", () => {
     await ctx.cleanup();
   });
 
+  /**
+   * The client's history sheet (EntityHistorySheet) reads these snapshots
+   * as the trigger wrote them: snake_case keys, a `bigint` as a JSON number,
+   * a `date` as `YYYY-MM-DD`. Pinned here so a change to `to_jsonb`'s
+   * output, or to the route, fails where it happens rather than as a
+   * history line that silently reads "Other details updated".
+   */
+  it("audit snapshots carry money as a JSON number and dates as YYYY-MM-DD — what the history sheet reads", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const driverId = await ctx.createDriver(businessId, { dailyFeeMinor: 150000n });
+    const { token } = await ownerToken(db, ctx, businessId);
+
+    const res = await patch(`/api/driver/${driverId}`, token, {
+      driverDayFeeMinor: "200000",
+      licenceExpiry: "2028-01-31",
+    });
+    expect(res.status).toBe(200);
+
+    const [update] = (await auditEntries(token, "driver", driverId)).filter(
+      (e) => e.action === "update",
+    );
+    expect(update?.before?.["driver_day_fee_minor"]).toBe(150000);
+    expect(update?.after?.["driver_day_fee_minor"]).toBe(200000);
+    expect(update?.after?.["licence_expiry"]).toBe("2028-01-31");
+
+    await ctx.cleanup();
+  });
+
   it("an unchanged value writes nothing — no empty 'update' entry in the trail", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
@@ -436,6 +465,37 @@ describe("PATCH /api/customer/{id} (GAP-239, F-1.12)", () => {
     await ctx.cleanup();
   });
 
+  it("A-39 — a customer's changed mobile clears number_verified_at; an unchanged one keeps it", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const customerId = await ctx.createCustomer(businessId);
+    await db
+      .update(customerTable)
+      .set({ mobile: "0773333333", numberVerifiedAt: "2026-07-01T00:00:00Z" })
+      .where(eq(customerTable.id, customerId));
+    const { token } = await ownerToken(db, ctx, businessId);
+    const verifiedAt = async () =>
+      (
+        await db
+          .select({ v: customerTable.numberVerifiedAt })
+          .from(customerTable)
+          .where(eq(customerTable.id, customerId))
+      )[0]?.v;
+
+    expect(
+      (await patch(`/api/customer/${customerId}`, token, { mobile: "0773333333", name: "R" }))
+        .status,
+    ).toBe(200);
+    expect(await verifiedAt()).not.toBeNull();
+
+    expect(
+      (await patch(`/api/customer/${customerId}`, token, { mobile: "0774444444" })).status,
+    ).toBe(200);
+    expect(await verifiedAt()).toBeNull();
+
+    await ctx.cleanup();
+  });
+
   it("400 — a field that belongs to the other customer type, or one this route does not edit", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
@@ -561,6 +621,54 @@ describe("PATCH /api/vehicle/{id} (GAP-239, F-1.12)", () => {
     await ctx.cleanup();
   });
 
+  /**
+   * GAP-239 review item 4: `UNIQUE (business_id, registration)` compares
+   * bytes, so `nb-9999` and `NB 9999` were two vehicles. One plate is one
+   * vehicle however it was typed — refused on create and on edit alike.
+   */
+  it("409 — the same plate typed in another case, or with a space for the hyphen, on edit and on create", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    await ctx.createVehicle(businessId, { registration: "nb-9999" });
+    const vehicleId = await ctx.createVehicle(businessId, { registration: "MINE-2" });
+    const { token } = await ownerToken(db, ctx, businessId);
+
+    for (const registration of ["NB-9999", "NB 9999", "nb9999"]) {
+      const res = await patch(`/api/vehicle/${vehicleId}`, token, { registration });
+      expect(res.status, registration).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "VEHICLE_ALREADY_EXISTS" });
+    }
+
+    const created = await post("/api/vehicle", token, {
+      registration: "NB-9999",
+      vehicleType: "Car",
+      defaultArrangement: "A",
+    });
+    expect(created.status).toBe(409);
+    expect(await created.json()).toMatchObject({ code: "VEHICLE_ALREADY_EXISTS" });
+
+    const [row] = await db
+      .select({ registration: vehicleTable.registration })
+      .from(vehicleTable)
+      .where(eq(vehicleTable.id, vehicleId));
+    expect(row?.registration).toBe("MINE-2");
+
+    await ctx.cleanup();
+  });
+
+  it("a vehicle's own registration may change case — it is not a duplicate of itself", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const vehicleId = await ctx.createVehicle(businessId, { registration: "cab-1234" });
+    const { token } = await ownerToken(db, ctx, businessId);
+
+    const res = await patch(`/api/vehicle/${vehicleId}`, token, { registration: "CAB-1234" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ registration: "CAB-1234" });
+
+    await ctx.cleanup();
+  });
+
   it("the same registration in another business is not a conflict", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
@@ -625,6 +733,27 @@ describe("PATCH /api/vehicle/{id} (GAP-239, F-1.12)", () => {
     await ctx.cleanup();
   });
 
+  it("409 — a disposed vehicle is refused in its own words, not told to 'unarchive'", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const vehicleId = await ctx.createVehicle(businessId);
+    const { token } = await ownerToken(db, ctx, businessId);
+    // No flow sets `disposed` yet (ST-1) — written directly, as the state exists in the schema.
+    await db
+      .update(vehicleTable)
+      .set({ lifecycle: "disposed" })
+      .where(eq(vehicleTable.id, vehicleId));
+
+    const res = await patch(`/api/vehicle/${vehicleId}`, token, { registration: "NEW-2" });
+    expect(res.status).toBe(409);
+    const body: { code: string; error: string } = await res.json();
+    expect(body.code).toBe("VEHICLE_ARCHIVED");
+    expect(body.error).toMatch(/disposed of/);
+    expect(body.error).not.toMatch(/unarchive/);
+
+    await ctx.cleanup();
+  });
+
   it("409 — an archived vehicle is not edited", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
@@ -636,6 +765,216 @@ describe("PATCH /api/vehicle/{id} (GAP-239, F-1.12)", () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: "VEHICLE_ARCHIVED" });
 
+    await ctx.cleanup();
+  });
+});
+
+/**
+ * GAP-239 review item 1. Migration 0041's triggers fire on INSERT too, and
+ * `audit_actor()` reads the transaction-local `fleetsettle.actor_id` that
+ * `withActor` sets only inside `writer.transaction`. A create or an unlink
+ * written outside a transaction recorded the row with `changed_by = NULL`
+ * — "the system" — which is not who created it.
+ */
+describe("audit trail names the actor on create and unlink (GAP-239)", () => {
+  const db = writer(TEST_DATABASE_URL);
+  afterAll(async () => {
+    await db.$client.end();
+  });
+
+  it("creating a driver records who created it", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const { owner, token } = await ownerToken(db, ctx, businessId);
+
+    const res = await post("/api/driver", token, { name: "New Driver" });
+    expect(res.status).toBe(201);
+    const { id }: { id: string } = await res.json();
+    ctx.trackCreatedDriver(id);
+
+    const inserts = (await auditEntries(token, "driver", id)).filter((e) => e.action === "insert");
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0]?.changedBy).toBe(owner.userId);
+
+    await ctx.cleanup();
+  });
+
+  it("creating a customer records who created it", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const { owner, token } = await ownerToken(db, ctx, businessId);
+
+    const res = await post("/api/customer", token, {
+      customerType: "person",
+      name: "New Customer",
+      mobile: "0771112223",
+    });
+    expect(res.status).toBe(201);
+    const { id }: { id: string } = await res.json();
+    ctx.trackCreatedCustomer(id);
+
+    const inserts = (await auditEntries(token, "customer", id)).filter(
+      (e) => e.action === "insert",
+    );
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0]?.changedBy).toBe(owner.userId);
+
+    await ctx.cleanup();
+  });
+
+  it("creating a vehicle records who created it (already in a transaction — a regression guard)", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const { owner, token } = await ownerToken(db, ctx, businessId);
+
+    const res = await post("/api/vehicle", token, {
+      registration: `ACT-${businessId.slice(0, 6)}`,
+      vehicleType: "Car",
+      defaultArrangement: "A",
+    });
+    expect(res.status).toBe(201);
+    const { id }: { id: string } = await res.json();
+    ctx.trackCreatedVehicle(id);
+
+    const inserts = (await auditEntries(token, "vehicle", id)).filter((e) => e.action === "insert");
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0]?.changedBy).toBe(owner.userId);
+
+    await ctx.cleanup();
+  });
+
+  it("unlinking a driver's account records who unlinked it", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const driverId = await ctx.createDriver(businessId);
+    await mintLinkedDriver(db, ctx, driverId);
+    const { owner, token } = await ownerToken(db, ctx, businessId);
+
+    const res = await post(`/api/driver/${driverId}/unlink`, token);
+    expect(res.status).toBe(200);
+
+    const unlinks = (await auditEntries(token, "driver", driverId)).filter(
+      (e) =>
+        e.action === "update" &&
+        e.before?.["linked_user_id"] !== null &&
+        e.after?.["linked_user_id"] === null,
+    );
+    expect(unlinks).toHaveLength(1);
+    expect(unlinks[0]?.changedBy).toBe(owner.userId);
+
+    await ctx.cleanup();
+  });
+});
+
+/**
+ * GAP-239 review items 5 and 6: awkward input this feature makes easy to
+ * send must be a clean 400 in words, never a 500 and never a silent 200.
+ */
+describe("awkward input is a clean 400 (GAP-239)", () => {
+  const db = writer(TEST_DATABASE_URL);
+  afterAll(async () => {
+    await db.$client.end();
+  });
+
+  async function driverRow(driverId: string) {
+    const [row] = await db.select().from(driverTable).where(eq(driverTable.id, driverId));
+    return row;
+  }
+
+  it("a money value beyond what the column can hold — on edit and on create", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const driverId = await ctx.createDriver(businessId);
+    const { token } = await ownerToken(db, ctx, businessId);
+    const before = await driverRow(driverId);
+
+    const res = await patch(`/api/driver/${driverId}`, token, {
+      driverDayFeeMinor: "99999999999999999999",
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "VALIDATION_ERROR" });
+
+    const created = await post("/api/driver", token, {
+      name: "Big Fee",
+      driverTripFeeMinor: "9223372036854775808",
+    });
+    expect(created.status).toBe(400);
+
+    expect(await driverRow(driverId)).toEqual(before);
+    await ctx.cleanup();
+  });
+
+  it("a NUL character in a text field — mapped globally, so a create route is covered too", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const driverId = await ctx.createDriver(businessId);
+    const { token } = await ownerToken(db, ctx, businessId);
+
+    const res = await patch(`/api/driver/${driverId}`, token, { name: "Sunil\u0000Perera" });
+    expect(res.status).toBe(400);
+    const body: { code: string; error: string } = await res.json();
+    expect(body.code).toBe("VALIDATION_ERROR");
+    expect(body.error).toMatch(/character that cannot be saved/);
+
+    const created = await post("/api/customer", token, {
+      customerType: "person",
+      name: "Nul\u0000Customer",
+      mobile: "0771112224",
+    });
+    expect(created.status).toBe(400);
+
+    await ctx.cleanup();
+  });
+
+  it("a malformed JSON body", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const vehicleId = await ctx.createVehicle(businessId);
+    const { token } = await ownerToken(db, ctx, businessId);
+
+    const res = await request(`/api/vehicle/${vehicleId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...bearer(token).headers },
+      body: '{"registration": "NB-1',
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "VALIDATION_ERROR" });
+
+    await ctx.cleanup();
+  });
+
+  it("a PATCH with no Content-Type is the same 'Nothing to change' 400 as an empty body — and changes nothing", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const driverId = await ctx.createDriver(businessId, { name: "Unchanged" });
+    const customerId = await ctx.createCustomer(businessId);
+    const vehicleId = await ctx.createVehicle(businessId);
+    const { token } = await ownerToken(db, ctx, businessId);
+
+    for (const [path, body] of [
+      [`/api/driver/${driverId}`, { name: "Changed" }],
+      [`/api/customer/${customerId}`, { name: "Changed" }],
+      [`/api/vehicle/${vehicleId}`, { registration: "CHANGED-1" }],
+    ] as const) {
+      const res = await request(path, {
+        method: "PATCH",
+        headers: bearer(token).headers,
+        body: JSON.stringify(body),
+      });
+      expect(res.status, path).toBe(400);
+      const err: { code: string; error: string; details?: { formErrors?: string[] } } =
+        await res.json();
+      expect(err.code).toBe("VALIDATION_ERROR");
+      expect(err.details?.formErrors).toContain("Nothing to change");
+
+      // The same answer, word for word, as an empty JSON body.
+      const empty = await patch(path, token, {});
+      const emptyErr: typeof err = await empty.json();
+      expect(empty.status).toBe(400);
+      expect({ ...err, requestId: undefined }).toEqual({ ...emptyErr, requestId: undefined });
+    }
+
+    expect((await driverRow(driverId))?.name).toBe("Unchanged");
     await ctx.cleanup();
   });
 });

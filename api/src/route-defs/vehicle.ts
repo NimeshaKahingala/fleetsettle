@@ -396,7 +396,13 @@ export const updateVehicleRoute = createRoute({
   path: "/{id}",
   request: {
     params: vehicleIdParams,
-    body: { content: { "application/json": { schema: updateVehicleRequestSchema } } },
+    // GAP-239 review item 6: `required` makes @hono/zod-openapi validate the
+    // body even when no JSON Content-Type was sent — without it the schema is
+    // skipped and the handler sees `{}`.
+    body: {
+      required: true,
+      content: { "application/json": { schema: updateVehicleRequestSchema } },
+    },
   },
   responses: {
     200: {

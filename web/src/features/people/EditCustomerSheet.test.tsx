@@ -2,6 +2,7 @@ import type { CustomerResponse } from "@fleetsettle/shared/schemas";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import { expectIdentityReadsInvalidated, seedIdentityReads } from "../../test/identityReads.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { EditCustomerSheet } from "./EditCustomerSheet.js";
 
@@ -121,4 +122,41 @@ test("nothing changed — no request", async () => {
 
   expect(await screen.findByText("Nothing has changed yet.")).toBeInTheDocument();
   expect(patch).not.toHaveBeenCalled();
+});
+
+/** GAP-239 review: an over-long contact person or address blocked Save with no word on screen. */
+test("an over-long contact person or address is refused on the field, in words, and nothing is sent", async () => {
+  const user = userEvent.setup();
+  const patch = renderSheet(organisation);
+
+  await user.clear(screen.getByLabelText("Contact person (optional)"));
+  await user.click(screen.getByLabelText("Contact person (optional)"));
+  await user.paste("R".repeat(201));
+  await user.click(screen.getByLabelText("Address (optional)"));
+  await user.paste("A".repeat(501));
+  await user.click(screen.getByRole("button", { name: "Save customer details" }));
+
+  expect(
+    await screen.findByText("Contact person is too long — 200 characters at most"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Address is too long — 500 characters at most")).toBeInTheDocument();
+  expect(screen.getByLabelText("Address (optional)")).toHaveAttribute("aria-invalid", "true");
+  expect(patch).not.toHaveBeenCalled();
+});
+
+test("GAP-239: a save invalidates every read that shows the customer's name or number", async () => {
+  const user = userEvent.setup();
+  const patch = vi.fn().mockResolvedValue(person);
+  const { queryClient } = renderWithProviders(
+    <EditCustomerSheet open onOpenChange={vi.fn()} customer={person} />,
+    { patch },
+  );
+  seedIdentityReads(queryClient);
+
+  await user.clear(screen.getByLabelText("Name"));
+  await user.type(screen.getByLabelText("Name"), "Nimal Fernando");
+  await user.click(screen.getByRole("button", { name: "Save customer details" }));
+
+  await vi.waitFor(() => expect(patch).toHaveBeenCalled());
+  await vi.waitFor(() => expectIdentityReadsInvalidated(queryClient));
 });

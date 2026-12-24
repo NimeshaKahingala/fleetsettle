@@ -53,19 +53,27 @@ export const createDriverHandler: RouteHandler<typeof createDriverRoute, Env> = 
   const body = c.req.valid("json");
   const id = newId();
 
-  await insertDriver(c.get("writer"), {
-    id,
-    businessId,
-    name: body.name,
-    ...(body.mobile !== undefined ? { mobile: body.mobile } : {}),
-    ...(body.driverDayFeeMinor !== undefined ? { driverDayFeeMinor: body.driverDayFeeMinor } : {}),
-    ...(body.driverTripFeeMinor !== undefined
-      ? { driverTripFeeMinor: body.driverTripFeeMinor }
-      : {}),
-    ...(body.licenceExpiry !== undefined ? { licenceExpiry: body.licenceExpiry } : {}),
-    ...(body.settlementRhythm !== undefined ? { settlementRhythm: body.settlementRhythm } : {}),
-    ...(body.settlementWeekday !== undefined ? { settlementWeekday: body.settlementWeekday } : {}),
-  });
+  // GAP-239: inside a transaction so `withActor` sets `fleetsettle.actor_id`
+  // and migration 0041's INSERT audit row records who created the driver.
+  await c.get("writer").transaction((tx) =>
+    insertDriver(tx, {
+      id,
+      businessId,
+      name: body.name,
+      ...(body.mobile !== undefined ? { mobile: body.mobile } : {}),
+      ...(body.driverDayFeeMinor !== undefined
+        ? { driverDayFeeMinor: body.driverDayFeeMinor }
+        : {}),
+      ...(body.driverTripFeeMinor !== undefined
+        ? { driverTripFeeMinor: body.driverTripFeeMinor }
+        : {}),
+      ...(body.licenceExpiry !== undefined ? { licenceExpiry: body.licenceExpiry } : {}),
+      ...(body.settlementRhythm !== undefined ? { settlementRhythm: body.settlementRhythm } : {}),
+      ...(body.settlementWeekday !== undefined
+        ? { settlementWeekday: body.settlementWeekday }
+        : {}),
+    }),
+  );
 
   return c.json(
     {
@@ -198,7 +206,9 @@ export const unlinkDriverHandler: RouteHandler<typeof unlinkDriverRoute, Env> = 
   const row = await findDriverForBusiness(c.get("reader"), businessId, id);
   if (!row) throw new NotFoundError();
 
-  await unlinkDriver(c.get("writer"), id);
+  // GAP-239: in a transaction for the same reason as create — the audit
+  // row must name who ended the driver's access.
+  await c.get("writer").transaction((tx) => unlinkDriver(tx, businessId, id));
   return c.json(toResponse(row), 200);
 };
 
