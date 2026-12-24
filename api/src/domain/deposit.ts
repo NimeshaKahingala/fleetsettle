@@ -235,6 +235,10 @@ export async function recordDepositMovementTx(
   if (!allowedStatuses.includes(dep.status)) {
     throw new ValidationError(`This deposit is already ${dep.status}`);
   }
+  // Second review of GAP-231: a top-up adds money, and a deposit left open
+  // at Rs 0 does not stop its party being archived — so this is the other
+  // way an archived party could come to hold money again.
+  if (ADDS.has(input.movementType)) await refuseIfPartyArchived(tx, dep, "topUp");
 
   const held = await sumDepositMovements(tx, input.depositId);
   const isDraw = !ADDS.has(input.movementType);
@@ -381,8 +385,28 @@ export interface VoidedDepositMovement {
   heldMinor: Minor;
 }
 
-/** GAP-231 review (F1): the archived-party check a void of a draw makes, for either party type. */
-async function refuseIfPartyArchived(tx: Tx, dep: DepositRow): Promise<void> {
+/** Words for each way money could come back into an archived party's deposit, in the interface's own "Unarchive". */
+const ARCHIVED_REFUSAL = {
+  void: (party: string) =>
+    `This ${party} has been archived, and voiding this would put money back into their deposit — unarchive them first, then void it`,
+  topUp: (party: string) =>
+    `This ${party} has been archived, so nothing can be added to their deposit — unarchive them first, then top it up`,
+} as const;
+
+/**
+ * GAP-231 review (F1, and its second review): INV-35 archives a party only
+ * once his deposit holds nothing, and the archive guard is `BEFORE INSERT`
+ * on other tables only — so nothing else stops money coming back into an
+ * archived party's deposit. Both ways it can — voiding a draw, and a top-up
+ * — call this, for either party type. The party row is locked `FOR SHARE`
+ * after the deposit row (the order every deposit write takes), so an archive
+ * landing in between waits rather than slips past.
+ */
+async function refuseIfPartyArchived(
+  tx: Tx,
+  dep: DepositRow,
+  action: keyof typeof ARCHIVED_REFUSAL,
+): Promise<void> {
   const archivedAt =
     dep.partyType === "customer" && dep.partyCustomerId !== null
       ? (await lockCustomersForShare(tx, [dep.partyCustomerId])).get(dep.partyCustomerId)
@@ -390,9 +414,7 @@ async function refuseIfPartyArchived(tx: Tx, dep: DepositRow): Promise<void> {
         ? (await lockDriversForShare(tx, [dep.partyDriverId])).get(dep.partyDriverId)
         : null;
   if (archivedAt !== null && archivedAt !== undefined) {
-    throw new PartyArchivedError(
-      `This ${dep.partyType} has been archived, and voiding this would put money back into their deposit — restore them first, then void it`,
-    );
+    throw new PartyArchivedError(ARCHIVED_REFUSAL[action](dep.partyType));
   }
 }
 
@@ -443,14 +465,9 @@ export async function voidDepositMovement(
       if (!dep) throw new NotFoundError("No such deposit in this business");
 
       // GAP-231 review (F1)/INV-35: voiding a draw puts money back into the
-      // deposit. An archived party must not end up holding money — the
-      // archive guard is `BEFORE INSERT` only, so a void (an UPDATE) passed
-      // it and reopened a finished deposit for a party already archived.
-      // Refused in words he can act on; the party row is locked `FOR SHARE`
-      // (after the deposit, the order every deposit write takes) so an
-      // archive landing in between waits rather than slips past.
+      // deposit; an archived party must not end up holding money.
       if (movement.movementType !== "taken" && movement.movementType !== "topped_up") {
-        await refuseIfPartyArchived(tx, dep);
+        await refuseIfPartyArchived(tx, dep, "void");
       }
 
       // GAP-234/INV-36 "cascade or refuse": money already paid out, applied
@@ -676,7 +693,8 @@ export interface ReleasedDeposit {
  * is that each one is a deliberate, reasoned submission (the sheet disables
  * itself while one is in flight). A duplicate is undone by voiding it: since
  * GAP-231 the void endpoint takes a customer's deposit too, and the customer
- * screen lists its deposits with a Void button per movement.
+ * screen lists its deposits with a Void on each live handover, top-up,
+ * refund and retain — the movements a screen can enter again (UI M-40).
  */
 export async function releaseHeldDeposit(
   writer: Writer,

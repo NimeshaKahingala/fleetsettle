@@ -186,7 +186,10 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
       : []),
     // Second-round review of GAP-232: only a deposit he still holds takes a
     // new movement — a finished one is shown for its history, not moved.
-    ...(historyQuery.data?.deposit?.status === "held"
+    // Second review of GAP-231: nor an archived driver's — a top-up would
+    // have him holding money again, which the server refuses (PARTY_ARCHIVED).
+    ...(historyQuery.data?.deposit?.status === "held" &&
+    (driverQuery.data?.archivedAt === null || driverQuery.data?.archivedAt === undefined)
       ? [
           {
             key: "deposit-movement",

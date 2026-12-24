@@ -193,7 +193,9 @@ export function DepositCard({
           })}
         </div>
       ) : null}
-      {actions}
+      {/* The card's own gap-3 (12px) plus mt-1 (4px): the actions sit 16px from
+          the last movement's Void, the distance UI §5 asks beside a destructive target. */}
+      {actions !== undefined && actions !== null ? <div className="mt-1">{actions}</div> : null}
     </Card>
   );
 }

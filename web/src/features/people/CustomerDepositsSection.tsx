@@ -23,8 +23,11 @@ export interface CustomerDepositsSectionProps {
 /**
  * The movements a void here can be followed by entering again from this
  * screen: `taken`/`topped_up` by a top-up, `refunded`/`retained` by Settle.
- * `applied` and `reduced` have no customer-screen entry, so voiding one would
- * leave a correction nobody can finish — they get no Void (GAP-231 review).
+ * No screen records an `applied` or `reduced` movement on a customer's
+ * deposit — closure and release offer refund and retain, this card offers
+ * only a top-up — so none should exist here, and one that does (written
+ * through the API) has nothing on this screen to enter again: no Void
+ * (GAP-231 review).
  */
 const REENTERABLE: readonly DriverViewDepositMovement["movementType"][] = [
   "taken",

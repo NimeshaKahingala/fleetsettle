@@ -180,6 +180,53 @@ describe("a customer's deposit — record, void and read (GAP-231)", () => {
     return rows;
   }
 
+  type DepositSet = Awaited<ReturnType<typeof setUpCustomerDeposit>>;
+
+  /** The closed lease's rent is open money, which archiving refuses — paid, so the customer can be archived. */
+  async function payCustomerRent(ctx: TestContext, set: DepositSet) {
+    const paid = await post("/api/payment", set.token, {
+      partyType: "customer",
+      partyId: set.customerId,
+      amountMinor: "3100000",
+      occurredOn: "2026-01-22",
+    });
+    expect(paid.status).toBe(201);
+    const payment: { id: string } = await paid.json();
+    ctx.trackCreatedPayment(payment.id);
+    return `/api/customer/${set.customerId}`;
+  }
+
+  /** A driver's own deposit of 20,000 in the same business. */
+  async function takeDriverDeposit(ctx: TestContext, set: DepositSet) {
+    const driverId = await ctx.createDriver(set.businessId);
+    const taken = await post("/api/deposit", set.token, {
+      driverId,
+      amountMinor: "20000",
+      occurredOn: "2026-01-20",
+    });
+    expect(taken.status).toBe(201);
+    const takenBody: { id: string } = await taken.json();
+    ctx.trackCreatedDeposit(takenBody.id);
+    return { depositId: takenBody.id, partyPath: `/api/driver/${driverId}` };
+  }
+
+  /** Every movement type recorded against the deposit, voided or not — a refused top-up writes none. */
+  async function movementTypesOf(depositId: string) {
+    const rows = await db
+      .select({ movementType: depositMovement.movementType })
+      .from(depositMovement)
+      .where(eq(depositMovement.depositId, depositId));
+    return rows.map((r) => r.movementType);
+  }
+
+  async function expectPartyArchived(res: Response, action: RegExp) {
+    expect(res.status).toBe(409);
+    const body: { code: string; error: string } = await res.json();
+    expect(body.code).toBe("PARTY_ARCHIVED");
+    expect(body.error).toMatch(/unarchive them first/);
+    expect(body.error).toMatch(action);
+  }
+
   it("record — a movement on a customer's held deposit is a 200 naming the customer, not a 500", async () => {
     const ctx = new TestContext(db);
     const { customerId, token, depositId } = await setUpCustomerDeposit(ctx);
@@ -543,28 +590,9 @@ describe("a customer's deposit — record, void and read (GAP-231)", () => {
       if (partyType === "customer") {
         refundId = await closeRefundAndCloseOut(set.token, set.leaseId, set.depositId);
         depositId = set.depositId;
-        // The closed lease's rent is open money, which archiving refuses.
-        const paid = await post("/api/payment", set.token, {
-          partyType: "customer",
-          partyId: set.customerId,
-          amountMinor: "3100000",
-          occurredOn: "2026-01-22",
-        });
-        expect(paid.status).toBe(201);
-        const payment: { id: string } = await paid.json();
-        ctx.trackCreatedPayment(payment.id);
-        partyPath = `/api/customer/${set.customerId}`;
+        partyPath = await payCustomerRent(ctx, set);
       } else {
-        const driverId = await ctx.createDriver(set.businessId);
-        const taken = await post("/api/deposit", set.token, {
-          driverId,
-          amountMinor: "20000",
-          occurredOn: "2026-01-20",
-        });
-        expect(taken.status).toBe(201);
-        const takenBody: { id: string } = await taken.json();
-        depositId = takenBody.id;
-        ctx.trackCreatedDeposit(depositId);
+        ({ depositId, partyPath } = await takeDriverDeposit(ctx, set));
         const refunded: DepositBody = await (
           await ok(`/api/deposit/${depositId}/movement`, set.token, {
             movementType: "refunded",
@@ -574,20 +602,53 @@ describe("a customer's deposit — record, void and read (GAP-231)", () => {
         ).json();
         expect(refunded.status).toBe("released");
         refundId = refunded.movementId;
-        partyPath = `/api/driver/${driverId}`;
       }
       await ok(`${partyPath}/archive`, set.token, { reason: "Left the business" });
 
-      const res = await voidMovement(set.token, depositId, refundId);
-      expect(res.status).toBe(409);
-      const body: { code: string; error: string } = await res.json();
-      expect(body.code).toBe("PARTY_ARCHIVED");
-      expect(body.error).toMatch(/restore them first/);
+      await expectPartyArchived(
+        await voidMovement(set.token, depositId, refundId),
+        /voiding this would put money back/,
+      );
       const [row] = await db
         .select({ status: deposit.status })
         .from(deposit)
         .where(eq(deposit.id, depositId));
       expect(row).toEqual({ status: "released" });
+
+      await ok(`${partyPath}/unarchive`, set.token);
+      await ctx.cleanup();
+    },
+    LONG,
+  );
+  /**
+   * Second review of GAP-231: the void was guarded, the top-up was not. A
+   * deposit left open at Rs 0 does not block archiving (INV-35 counts held
+   * money), so an archived party's Rs 0 deposit could be topped up and he
+   * held money again. Both party types: a customer's on hold, a driver's held.
+   */
+  it.each(["customer", "driver"] as const)(
+    "409 PARTY_ARCHIVED — topping up an archived %s's deposit at Rs 0 is refused",
+    async (partyType) => {
+      const ctx = new TestContext(db);
+      const set = await setUpCustomerDeposit(ctx);
+      let partyPath: string;
+      let depositId: string;
+      if (partyType === "customer") {
+        await closeLease(set.token, set.leaseId);
+        await settleDeposit(set.token, set.leaseId, "hold");
+        depositId = set.depositId;
+        partyPath = await payCustomerRent(ctx, set);
+      } else {
+        ({ depositId, partyPath } = await takeDriverDeposit(ctx, set));
+      }
+      const emptied: VoidBody = await (
+        await voidMovement(set.token, depositId, await movementIdOf(depositId, "taken"))
+      ).json();
+      expect(emptied.deposit.heldMinor).toBe("0");
+      await ok(`${partyPath}/archive`, set.token, { reason: "Left the business" });
+
+      await expectPartyArchived(await topUp(set.token, depositId, "20000"), /nothing can be added/);
+      expect(await movementTypesOf(depositId)).not.toContain("topped_up");
 
       await ok(`${partyPath}/unarchive`, set.token);
       await ctx.cleanup();

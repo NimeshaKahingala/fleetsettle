@@ -1261,3 +1261,24 @@ test("an archived driver's deposit movements are shown with no Void", async () =
   expect(screen.getByText("Archived")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Void deposit movement/ })).not.toBeInTheDocument();
 });
+
+/**
+ * Second review of GAP-231: a deposit left open at Rs 0 does not stop a
+ * driver being archived, and a top-up would have him holding money again —
+ * the server refuses it (PARTY_ARCHIVED), and the screen does not offer it.
+ */
+test("an archived driver's held deposit offers no new movement", async () => {
+  const user = userEvent.setup();
+  const history: DriverViewResponse = {
+    ...emptyHistory,
+    deposit: { id: "dep1", status: "held", heldMinor: "0", movements: [] },
+  };
+  renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, {
+    get: baseGet(history, "0", "0", "2026-08-20T00:00:00.000Z"),
+  });
+
+  expect(await screen.findByText("Archived")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Driver money" }));
+  expect(await screen.findByText("Pay the driver")).toBeInTheDocument();
+  expect(screen.queryByText("Record deposit movement")).not.toBeInTheDocument();
+});
