@@ -1,6 +1,8 @@
 # Key User Flows
 
-**Status:** v1.1.22 — **F-10's messaging mechanics specified for build (P14), 13 Sept 2026: ST-8 redrawn, INV-46 to INV-51 added, F-8.2's re-arm given a mechanism, A-34 to A-42 added.** Carries `use-cases.md` v1.2.20's W-71 (the verification hold), W-72 (no automatic resend of an attempt that may have arrived), W-73 (reversal rounds) and W-74 (each business sends from its own WhatsApp account; F-11.3 connects one). Owner answers on the template wording add UC-110's driver receipt to F-10.3 and drop the odometer-photo request from the rent reminder. **INV-11 is restated as what a unique index can actually promise** — one message *row* — with the delivery-side guarantee moved to INV-46, because a queue that delivers at least once can turn one row into two sends. Confirmations no longer depend on the 15-minute dispatcher (EC-09-004). Schema: `data-model.md` v1.1.21 §11.1. No golden-fixture figure moves.
+**Status:** v1.1.23 — **F-1.12 added, with INV-52 and A-43 to A-45: the business settings become changeable (GAP-240, 24 Dec 2026).** Mechanises `use-cases.md` v1.2.21's **W-75**. Four figures the system already read from `business_settings` — the waiver limit for small extra-mileage charges, the deposit hold window, the paperwork warning window and the trip hold length — had no writer. §2.3 gains its row (owners only); INV-52 is the forward-only rule, checked per figure against the code that reads it, which found every reader already behaves that way: each writes the figure's effect onto the record at the moment it is made, except the paperwork window, which is a live view and changes Home at once by design. ⚑ Not yet audited — `business_settings` is not on `write_audit_log()` (`data-model.md` D-22).
+
+**v1.1.22** — **F-10's messaging mechanics specified for build (P14), 13 Sept 2026: ST-8 redrawn, INV-46 to INV-51 added, F-8.2's re-arm given a mechanism, A-34 to A-42 added.** Carries `use-cases.md` v1.2.20's W-71 (the verification hold), W-72 (no automatic resend of an attempt that may have arrived), W-73 (reversal rounds) and W-74 (each business sends from its own WhatsApp account; F-11.3 connects one). Owner answers on the template wording add UC-110's driver receipt to F-10.3 and drop the odometer-photo request from the rent reminder. **INV-11 is restated as what a unique index can actually promise** — one message *row* — with the delivery-side guarantee moved to INV-46, because a queue that delivers at least once can turn one row into two sends. Confirmations no longer depend on the 15-minute dispatcher (EC-09-004). Schema: `data-model.md` v1.1.21 §11.1. No golden-fixture figure moves.
 
 **v1.1.21** — **F-4.5's weekly-settler criterion is built, GAP-135 closed, 12 Sept 2026.** `driver.settlement_weekday` derives `effective_due_on` for real now (`data-model.md` D-5); `SETTLEMENT_RHYTHM_UNSUPPORTED` retires. **F-9.3's PDF deferral is re-recorded, not lifted**: `tech-stack.md` §7 now records an off-Worker rendering option, so the deferral's original runtime-limits premise no longer settles the question by itself — it now rests on its stronger, always-true reason instead: nothing has asked for a document, and the spreadsheet plus a printed screen already get the numbers out. Also corrects a stale citation this note carried since 17 Aug 2026: `TS §7` ("Platform constraints"), not `TS §8` (the environment-bindings table). Neither closure moves a golden fixture.
 
@@ -17,7 +19,7 @@
 **v1.1.14** — **three flows given honest delivery status, none weakened.** **F-6.6** splits: the printed slip is phase 1, the no-login share link phase 2 — it would be the first route in the client outside the login, carrying a full financial position, so it earns W-49's isolation class and its own expiry and revocation tests rather than a corner of a release. "Not optional" stands; print satisfies it, and F-6.8/UC-59 already gives a linked driver the same figures. **F-9.3** splits the same way: CSV ships, PDF defers — no renderer has a home in this runtime (`TS §8`), and the alternatives are a dependency inside the money-write runtime or an outside service that would see every figure. **F-4.5's weekly-settler criterion is recorded as unmet**: nothing derives `effective_due_on` from `driver.settlement_rhythm`, so confirming a day for a non-`'daily'` driver now **refuses** (`SETTLEMENT_RHYTHM_UNSUPPORTED`) rather than writing a due date that reads as overdue — W-56's rule applied to a write. All three criteria stay as written; what changed is that the documents now say which are built. Mirrors `use-cases.md` v1.2.13; see `data-model.md` D-5. Decided 17 Aug 2026.
 **v1.1.13** — **F-4.8** added, arrangement B's own closure flow, with a new **INV-37**: ending a daily-lease assignment never refuses on an open driver balance, unlike F-1.11's archive — the debt stays exactly where it was, on the driver's own page. Mechanises `use-cases.md`'s **W-62**/**UC-101**, closing GAP-25 for Wave 5 Track 5A. **F-3.5** corrected the same sitting: the maintenance prompt's own mechanism is now specified — an optional per-vehicle service interval, prompting on the vehicle's own page only once one is set, never a guessed figure. Mechanises `use-cases.md`'s corrected **UC-13**, closing GAP-68 for Wave 5 Track 5B. §8's traceability updated to match. Both decided 15 Aug 2026, ahead of Wave 5's remaining build.
 **v1.1.12** — **INV-36** and **F-8.5** extended: the nine remaining void-cascade tables (`adjustment`, `offset_record`, `deposit_movement`, `advance`, `advance_settlement`, `write_off`, `write_off_recovery`, `incident_recovery`, `obligation`) each get their exact mechanics — which cascade, which recompute a status, which refuse and on what, naming the blocking rows. Mechanises `use-cases.md`'s **W-61**, closing GAP-12 for Wave 5 Track 5B — the nine void endpoints are unblocked by this. §8's traceability updated to match. Decided 14 Aug 2026. **v1.1.11** — **F-1.11** corrected: its Steps and Writes now say a reason is required, matching `use-cases.md` v1.2.10's UC-100 correction — migration `0023`'s own `CHECK` on `driver`/`customer` already required it (`voided_at` set with `voided_reason` null or empty is refused), the flow just hadn't said so. **v1.1.10** added **INV-35** and **F-1.11** themselves: archiving a driver or customer is refused while any obligation, deposit or (driver only) advance tied to him is still open, naming every open figure separately and never netting a driver's two balances (INV-3). §8's traceability updated to match. Mechanises `use-cases.md`'s **W-60**/**UC-100**, closing GAP-36's Step 0 — Wave 5 Track 5B's A9b archive endpoints are unblocked by this. Decided 14 Aug 2026
-**Date:** 13 September 2026
+**Date:** 24 December 2026
 **Purpose:** the validation spine. Every entity, every screen and every test is checked against this file.
 
 > **What changed in v1.1.** Every flow now cites a real use case — v1.0 had nine marked *(new)* because the behaviour existed only here. All nine open questions are resolved and carry the decision that settled them. Four invariants were added, two flows written, the report catalogue built out, and the phasing corrections in §11.2 became confirmations once v1.2 adopted them. §13 lists it all.
@@ -142,6 +144,7 @@ Not stated anywhere in v1.1 of the use-case document, and it blocked row-level d
 | Close a period (F-9.1) | ✓ | ✓ | ✗ | — |
 | Ownership shares, capital, payouts | ✓ | ✓ (own vehicles — INV-34) | **✗** | — |
 | Messaging config + kill switch | ✓ | ✓ | ✓ (kill switch only) | — |
+| Business settings (F-1.12) — waiver limit, hold and warning days *(added v1.1.23)* | ✓ | ✓ | **✗** | — |
 | Invite, revoke or change a member's role (F-1.4) | ✓ | ✓ | **✗** | — |
 | See another driver's data | ✓ | ✓ | ✓ | **✗ — hard boundary** |
 | Any write at all | — | — | — | **✗ (W-3)** |
@@ -375,6 +378,7 @@ Each is a property test, not a unit test. Each cites its source.
 | **INV-49** | The reminder round a payment reversal starts is determined by the correction itself, so re-running the same correction's re-arm yields the same round, never another. The same transaction stops every unsent reminder of the round it replaces | W-73, UC-93 |
 | **INV-50** | An attempt's snapshot — destination number, template and language, rendered text, transport, and the configuration that allowed it — never changes once written. Delivery reports only move an outcome forward, and a duplicate report changes nothing | UC-87, U-9 |
 | **INV-51** | A webhook event is applied only inside the business that owns the receiving number. The business is found from the receiving phone-number id against the stored connection, never from anything else in the payload, and a provider id that belongs to another business's attempt is recorded and ignored, not applied. A business with no connected account has no message rows written for it at all | W-74, W-49 |
+| **INV-52** *(added v1.1.23)* | A change to a business setting never rewrites a record already written. Each reader writes the setting's effect onto the record at the moment it is made — the deposit's release date, the hold's expiry, the excess's waived amount — and never re-reads the setting for a record that already exists. The paperwork warning window alone is read live, because it is a view of documents, not a record | W-75, UC-08 |
 
 ---
 
@@ -397,7 +401,7 @@ Each is a property test, not a unit test. Each cites its source.
 · A new business has exactly one owner
 · Currency and timezone are set once and are not editable from any operational screen
 · **The settings row and the first accounting period are created in the same transaction.** Neither is optional and neither defaults itself into existence: settings is a one-row-per-business table keyed on the business, and *every money record requires an open period to post to*. Without both, the first expense the user records fails on a constraint and the app appears broken on day one
-· Defaults applied: auto-waive threshold **zero** (W-43), send window 08:00–20:00, paperwork warning 30 days.
+· Defaults applied: auto-waive threshold **zero** (W-43), send window 08:00–20:00, paperwork warning 30 days, deposit hold 30 days, trip hold 7 days — the last four changeable afterwards through F-1.12.
 
 **⚑ Noted, v1.1.15 — this is now the mechanism for any business under the requester's allowance, not only the identity's first.** An identity below its allowance (W-64, default five active owner/owner-manager memberships) runs this exact flow again for a second, third, fourth or fifth business — same steps, same writes, same Accept clauses, unremarked. Nothing here changes; what changes is that it is no longer the *only* way a business comes to exist — see F-0.3 for what happens at or above the allowance.
 
@@ -536,6 +540,31 @@ Voided rows (`voided_at IS NOT NULL`) never count — a voided obligation was al
 · An archived driver or customer still resolves by id — a voided expense that names him, a closed month's rent that names him, keeps rendering exactly as before (W-58); archiving removes him from pickers and "new record" lists, it does not touch anything already written
 · A closed month's totals never move because someone archived a driver or customer afterward — nothing about archiving is a money write against any period
 · Archiving is never offered as "Delete" (U-6) — the interface says which one it means.
+
+
+#### F-1.12 Change the business settings *(added v1.1.23)*
+*Actor:* Owner or owner-manager · *Source:* UC-08, UC-03, W-75 (with W-29, W-31, W-43, ST-5) · *Phase:* 1 *(GAP-240)*
+**Pre** none — the settings row exists from F-0.1.
+**Steps** More → Settings. Change any of the four figures; save once for the screen.
+
+| Figure | Default | Allowed | What reads it |
+|---|---|---|---|
+| Waiver limit for small extra-mileage charges (W-43) | 0 — waive nothing | whole minor units, 0 to Rs 100,000 | F-2.3: an excess **at or below** it is recorded as waived automatically. F-2.4: a manager may waive up to it himself; above it needs an owner (§2.3) |
+| Deposit hold days (W-29) | 30 | whole days, 1 to 365 | F-2.6 step 6 "hold": the release date is the day the deposit is held plus this many days — and the closing message tells the customer that date |
+| Paperwork warning days (W-31) | 30 | whole days, 1 to 365 | F-10.1: Home warns this many days before an expiry |
+| Trip hold days (ST-5) | 7 | whole days, 1 to 365 | F-5.1 "hold": the hold expires this many days after the booking date |
+
+**System** writes only the figures sent; a request that names none of them is refused as "Nothing to change". The business is the signed-in one — never named in the request (§2.2).
+**Writes** `business_settings`.
+**Alternates** · Refused for a manager and a linked driver (§2.3) · a figure out of range is refused with what is allowed, and nothing is written.
+**Accept**
+· **INV-52** — a change applies to records made after it and never rewrites one already made: a deposit already in its hold window keeps its release date, a hold keeps its expiry, an assessed excess keeps its waived or charged amount, a waiver already given stays given
+· The paperwork window is a view, not a record: a change moves which documents Home warns about at once, and no document row changes
+· Raising the waiver limit lets a manager waive more from that moment; lowering it does not reopen a waiver he already gave
+· A change in one business never touches another business's settings
+· Currency, timezone and the business name are not on this screen and no request can change them (W-54, W-75)
+· ⚑ **Not yet audited.** `business_settings` is not on `write_audit_log()`, and its key is `business_id`, not `id` — `data-model.md` D-22 records the migration it needs. Until it lands, F-8.6 cannot answer "who changed the waiver limit"
+**Not taken** · a manager reading the screen — the figures are owner decisions and the screen is hidden from him entirely; he meets the waiver limit only as the point where his waiver needs an owner · the messaging settings (send window, pause, second language, verification hold) — they are F-10.2's, built with P14 · per-vehicle or per-lease overrides of any figure — nobody has asked for one, and the trip hold is already editable per hold (ST-5)
 
 ---
 
@@ -1070,7 +1099,7 @@ A year of transactions to CSV, a statement to PDF, for an accountant or a tax fi
 *Actor:* Owner or manager · *Source:* UC-92, W-31 · *Phase:* **1** (see §11.2)
 Insurance, registration, revenue licence, permits, emissions, plus the driver's licence.
 **Accept**
-· Warns 30 days ahead on the home screen and **keeps warning until the new date is entered**
+· Warns 30 days ahead on the home screen — the business's own figure, changeable through F-1.12 — and **keeps warning until the new date is entered**
 · **Warns again where it counts** — at F-2.1 and F-5.1, when you are about to send out a vehicle whose insurance or registration has lapsed. A home-screen widget is easy to scroll past on the one morning it matters
 · Per U-7 it warns, records that you proceeded anyway, and does not block
 · *Why it is the cheapest feature here:* an expired insurance converts the next accident from a claim into an absorbed loss, and F-3.4 will show exactly what the oversight cost.
@@ -1228,7 +1257,7 @@ The ordering principle: *things that are silently getting worse* come before *th
 | **Incident** | F-3.4 | §6.6 container |
 | **Money/cash** | F-7.2, F-7.4, F-7.5 | U-6 |
 | **Reports** | F-9.2, F-9.3 | degradation rule §6.9 |
-| **Settings** | F-10.2, thresholds (OQ-3), packages | U-2 level 3, set once |
+| **Settings** | F-1.12 (added v1.1.23), F-10.2, thresholds (OQ-3), packages | U-2 level 3, set once |
 | **Get started / business picker** (added v1.1.15) | F-0.1, F-0.3, F-0.4 | U-1, M-1 (mobile-first, no exception for this screen) |
 | **Admin panel** (added v1.1.15) | F-11.1, F-11.2 | M-1, M-3 (a platform surface reached from within whichever shell the admin already has, or standing alone with none — never a fourth *role* shell, `ui-ux-guidelines.md` §1.1) |
 
@@ -1272,6 +1301,7 @@ The ordering principle: *things that are silently getting worse* come before *th
 | F-10.2–F-10.4 | UC-80…UC-87, UC-110 | W-71, W-72, W-74, INV-46, INV-47, INV-48, INV-50, INV-51 — *added v1.1.22* |
 | F-11.3 | UC-86 | W-74, INV-38, INV-51 — *added v1.1.22* |
 | F-8.2 | UC-93 | W-73, INV-49 — *added v1.1.22* |
+| F-1.12 | UC-08, UC-03 | W-29, W-31, W-43, W-75, INV-52 — *added v1.1.23* |
 
 **Use cases with no flow:** none.
 **Flows with no use case:** none. In v1.0 there were nine; v1.2 of the use-case document wrote them all up, so both directions now close.
@@ -1384,6 +1414,9 @@ The last row is fully derivable and every step is an assertion: combined allowan
 | A-40 *(added v1.1.22)* | The re-arm step for one payment correction runs twice — a retried request or a replayed job | One new reminder round, not two; the old round's unsent reminders stopped once (INV-49) |
 | A-41 *(added v1.1.22)* | WhatsApp reports `read`, then `delivered`, then `read` again, for an attempt whose send is not yet recorded | Reports held until the attempt is recorded, then applied; final outcome `read`; one log event per real change (INV-50) |
 | A-42 *(added v1.1.22)* | A delivery report arrives on business A's number carrying a provider id that belongs to business B's attempt | Applied to neither business; kept in the inbox as unmatched (INV-51) |
+| A-43 *(added v1.1.23)* | The owner shortens the deposit hold from 30 days to 10 while one deposit is already being held | The held deposit keeps its 30-day release date; the next deposit held gets 10 (INV-52) |
+| A-44 *(added v1.1.23)* | The owner raises the waiver limit to 5,000 after a 3,500 excess was already charged | The 3,500 stays charged; the next 3,500 excess is waived automatically and counts in goodwill given (INV-52, UC-77) |
+| A-45 *(added v1.1.23)* | A manager sends a crafted request to raise the waiver limit | Refused (§2.3); nothing written — otherwise he could raise his own waiver ceiling |
 
 ---
 

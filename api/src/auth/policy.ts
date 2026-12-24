@@ -59,7 +59,8 @@ export type Capability =
   | "viewOwnerOnlyReports" // P11/UC-77/79/73/99 (GAP-18): "Sees: owner, owner-manager" only
   | "viewOwnData" // F-6.8/UC-59, P12: the linked driver's own read-only view — no other role has any use for it
   | "messagingKillSwitch"
-  | "messagingConfig"; // full config, not just the kill switch
+  | "messagingConfig" // full config, not just the kill switch
+  | "manageBusinessSettings"; // GAP-240/F-1.12/W-75: the business's working figures — waiver limit, deposit hold, paperwork warning, trip hold days. Owners only: the waiver limit is also the line writeOffOrWaiveAboveThreshold escalates at, so a role that could move it could grant itself any waiver
 
 const MATRIX: Record<Capability, readonly Role[]> = {
   dailyOperations: STAFF,
@@ -77,6 +78,7 @@ const MATRIX: Record<Capability, readonly Role[]> = {
   viewOwnData: LINKED_DRIVER,
   messagingKillSwitch: STAFF,
   messagingConfig: OWNERS,
+  manageBusinessSettings: OWNERS,
 };
 
 export function can(role: Role, capability: Capability): boolean {

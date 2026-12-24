@@ -28,7 +28,8 @@ export type Capability =
   | "viewOwnerOnlyReports"
   | "viewOwnData"
   | "messagingKillSwitch"
-  | "messagingConfig";
+  | "messagingConfig"
+  | "manageBusinessSettings";
 
 const MATRIX: Record<Capability, readonly MeRole[]> = {
   dailyOperations: STAFF,
@@ -45,6 +46,7 @@ const MATRIX: Record<Capability, readonly MeRole[]> = {
   viewOwnData: LINKED_DRIVER,
   messagingKillSwitch: STAFF,
   messagingConfig: OWNERS,
+  manageBusinessSettings: OWNERS,
 };
 
 export function can(role: MeRole, capability: Capability): boolean {

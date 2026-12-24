@@ -1,6 +1,8 @@
 # Data Model
 
-**Status:** v1.1.21 — **§11.1 specifies what P14 adds to the messaging schema, 13 Sept 2026 — for migration `0041`, not yet written.** `0001` shipped §11's four tables with no code behind them. Sizing the build against `use-cases.md` W-71–W-73 and `user-flows.md` INV-46–INV-50 found what they cannot hold: one mutable status cannot record a retried send, so attempts get their own table with an immutable snapshot (D-18); a delivery report can arrive before its send is recorded, so reports get an inbox; `message_event`'s `CHECK` cannot name the new transitions (D-19); and **`messaging_config`'s `UNIQUE` has never bound at business scope** — `scope_id` is NULL there and Postgres treats NULLs as distinct (D-20). **INV-11 is restated**: `one_message_per_trigger` guarantees a row, not a delivery. §17 gains D-18 to D-21, and **D-21 is decided by the owner: each business sends from its own WhatsApp account (W-74)** — `business_whatsapp_account` holds the connection, and webhook events route by the receiving number (INV-51). No money table changes; the golden fixtures are untouched.
+**Status:** v1.1.22 — **`business_settings` gets a writer, and §3 catches up to it (GAP-240, 24 Dec 2026).** `user-flows.md` F-1.12 lets an owner change four columns this table has always held — `auto_waive_threshold_minor`, `deposit_hold_days`, `paperwork_warn_days`, `hold_expiry_days`. §3's DDL never showed `hold_expiry_days` (migration `0020`) — added as the `ALTER` it was. **D-22 added: the table is not audited, and cannot be by the existing trigger as written** — `write_audit_log()` reads `NEW.id`, and this table's key is `business_id`. No migration in this change; D-22 states what the next one (`0042`) must do. §16 gains F-1.12.
+
+**v1.1.21** — **§11.1 specifies what P14 adds to the messaging schema, 13 Sept 2026 — for migration `0041`, not yet written.** `0001` shipped §11's four tables with no code behind them. Sizing the build against `use-cases.md` W-71–W-73 and `user-flows.md` INV-46–INV-50 found what they cannot hold: one mutable status cannot record a retried send, so attempts get their own table with an immutable snapshot (D-18); a delivery report can arrive before its send is recorded, so reports get an inbox; `message_event`'s `CHECK` cannot name the new transitions (D-19); and **`messaging_config`'s `UNIQUE` has never bound at business scope** — `scope_id` is NULL there and Postgres treats NULLs as distinct (D-20). **INV-11 is restated**: `one_message_per_trigger` guarantees a row, not a delivery. §17 gains D-18 to D-21, and **D-21 is decided by the owner: each business sends from its own WhatsApp account (W-74)** — `business_whatsapp_account` holds the connection, and webhook events route by the receiving number (INV-51). No money table changes; the golden fixtures are untouched.
 
 **v1.1.20** — **D-5 closed and GAP-187's residual gap closed, 12 Sept 2026.** Migration `0040` adds `driver.settlement_weekday`, paired with `settlement_rhythm` by a `CHECK`; `confirmDay`'s `daily_amount` obligation now derives `effective_due_on` for real, and `SETTLEMENT_RHYTHM_UNSUPPORTED` retires with it — §17's D-5 row and §10.6's `opening_balance_entry` note both carry the full account. Golden fixtures unmoved — neither closure touches a table any of G-1/G-2/G-3 reads.
 
@@ -23,7 +25,7 @@
 **v1.1.10** — **a platform tier above `business`, and `business_member` no longer capped at one row per user.** §3's own comment calling multi-business membership undescribed anywhere (`one_active_business_per_user`'s header) is corrected — it is now described, in `use-cases.md` Group L and `user-flows.md` §2.4/F-0.3/F-0.4/F-11. That index is **dropped**; `business_member_active_pair` alone now enforces "not the same business twice." New: `app_user.business_allowance`, `platform_admin`, `business_creation_request`, `platform_audit_log`; `driver.linked_user_id` becomes business-scoped. New triggers `platform_admin_audit` and `assert_platform_has_admin()`, mirroring `business_member_audit`/`assert_business_has_owner()` one level up. **§13.1's trigger count was found stale while adding these** — it read "expect 18" against a live schema carrying 43 (measured against QA 18 Aug 2026, not assumed); corrected to the measured figure, now 45 with the two added here. Mechanises `use-cases.md` W-63 to W-67/UC-102 to UC-105 and `user-flows.md` INV-38 to INV-42. Decided 17-18 Aug 2026.
 **v1.1.9** — **D-5 guarded.** The unbuilt `effective_due_on` derivation is now unreachable rather than merely known: `confirmDay` refuses a non-`'daily'` driver (`SETTLEMENT_RHYTHM_UNSUPPORTED`, 409) instead of writing a due date it cannot derive, so FL F-4.5's "a weekly settler is not in arrears on Thursday" can no longer be violated silently — it fails loudly instead. Deliberately **not** a `CHECK` pinning `settlement_rhythm` to `'daily'`: UC-31/UC-37/F-4.5 describe weekly settlement as a real arrangement, and constraining it away would put the schema in contradiction with the product. GAP-135 stays open as the feature it always was. Decided 17 Aug 2026.
 **v1.1.8** — **D-5** resolved: "worth confirming" is now confirmed negative. `confirmDay.ts` (the driver-side obligation write path) sets `effective_due_on` unconditionally to the business date and never reads `driver.settlement_rhythm`; the column itself is written by no endpoint and read nowhere in the codebase. Filed as **GAP-135**, found investigating an unrelated PR review comment on the customer-side ageing chip
-**Date:** 13 September 2026
+**Date:** 24 December 2026
 **Derived from:** `use-cases.md` v1.2.8 · `user-flows.md` v1.1.9
 **Platform:** Neon Postgres — see `tech-stack.md` §7 for the four constraints that shaped this
 
@@ -200,6 +202,17 @@ CREATE TABLE business_settings (
   send_window_start       time NOT NULL DEFAULT '08:00', -- W-23
   send_window_end         time NOT NULL DEFAULT '20:00'
 );
+
+-- Migration 0020 (D-13/GAP-7, ST-5): the trip hold's business default.
+ALTER TABLE business_settings ADD COLUMN hold_expiry_days integer NOT NULL DEFAULT 7;
+```
+
+**Who writes it after creation** *(added v1.1.22, GAP-240)*: `user-flows.md` F-1.12, owners only — the four working figures above (`auto_waive_threshold_minor`, `deposit_hold_days`, `paperwork_warn_days`, `hold_expiry_days`), one `UPDATE … WHERE business_id = $1` of only the columns sent. The messaging columns stay F-10.2's. Two facts the schema does not yet carry, both recorded rather than assumed:
+
+- **The day columns have no `CHECK`.** F-1.12's ranges (1 to 365 days; 0 to Rs 100,000 for the threshold) are enforced by the request schema, the only writer. The threshold's own `>= 0` is the one bound the column already holds.
+- **Not audited — D-22.** None of the four is a money record, but each decides one: who raised the waiver limit before a run of waivers is exactly the question F-8.6 exists to answer.
+
+```sql
 
 -- W-40 / UC-98. The ACCOUNTING period. Billing periods are a different table (§5).
 CREATE TABLE accounting_period (
@@ -2380,6 +2393,7 @@ Every flow in `user-flows.md` §6, and the tables it reads or writes. A flow wit
 | Flow | Tables |
 |---|---|
 | F-0.1 create business | `business`, `app_user`, `business_member`, `business_settings`, `accounting_period` (§3.1) |
+| F-1.12 change the business settings *(added v1.1.22)* | `business_settings` (§3) — and `audit_log` once D-22's migration lands |
 | F-0.2 opening balances | `opening_balance_batch`, `opening_balance_entry`, `obligation`, `deposit`, `advance` |
 | F-1.1 add vehicle | `vehicle`, `vehicle_arrangement`, `vehicle_document` |
 | F-1.2 change arrangement | `vehicle_arrangement` (exclusion constraint prevents overlap) |
@@ -2538,6 +2552,7 @@ The three walkthroughs seed a Neon preview branch (`tech-stack.md` §9) and asse
 | **D-19** | P14: how the new transitions are audited | **Specified 13 Sept 2026, unbuilt — every change to `message.status` or `message_attempt.outcome` writes exactly one `message_event` in the same transaction**, named for the state reached (`claimed` and `released` the two exceptions), with `attempt_id` and `actor_id` added. `0041` replaces the event `CHECK` and refuses to run if `message_event` already holds a row, since nothing has ever written one |
 | **D-20** | `messaging_config`'s `UNIQUE (business_id, scope_type, scope_id, message_type)` does not bind at business scope | **A defect in `0001`, harmless only because nothing writes the table.** `scope_id` is NULL for a business default and Postgres treats NULLs as distinct, so two conflicting defaults for one message type are both accepted. `0041` replaces it with `UNIQUE NULLS NOT DISTINCT` (Postgres 15 and later) |
 | **D-21** | P14: what `message.stage` may hold, and whose number sends | **Stage grammar specified 13 Sept 2026 (§11.1)** — free text with no `CHECK` today, deliberately kept so, and enforced by the single builder that mints stages. **Sending identity decided 13 Sept 2026 by the owner — per business (`use-cases.md` W-74).** `business_whatsapp_account` holds each business's account and number ids; the access token is one FleetSettle system-user token in the environment, never per business in Postgres. Declined: one FleetSettle number for every business (the sender is not recognised, it breaks Meta's display-name rule, one business's blocks slow all, and an unverified account holds two numbers), and self-service signup built now (a build and a Meta app review for one live business). **Connecting a business FleetSettle does not own requires Meta app review for advanced access — a gate before the second business, not the first** |
+| **D-22** | GAP-240: `business_settings` changes are not audited | **Open, 24 Dec 2026 — needs migration `0042`.** `write_audit_log()` (migration `0002`) attaches by discovering `posted_period_id`, which this table lacks, so it was never covered — harmless while nothing but F-0.1 wrote it, not once F-1.12 does. Attaching the existing function by hand, as `business_member_audit` did (§12), **would break every write**: the function reads `NEW.id`, and this table's key is `business_id` (`record has no field "id"`). The migration needs either a variant that writes `record_id = NEW.business_id`, or the shared function reading the key through `to_jsonb(NEW)` the way it already reads `voided_at`. The same migration is the natural place for `CHECK`s matching F-1.12's day ranges (§3). Not written in GAP-240: `0041` is taken on an unmerged branch, so the number needs coordinating |
 
 ---
 
