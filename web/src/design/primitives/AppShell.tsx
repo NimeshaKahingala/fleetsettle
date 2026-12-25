@@ -147,6 +147,11 @@ function ShellNav({
  * to `<body>`. React can only keep a node while reordering it among keyed
  * siblings, and there it may choose to move the *content column* instead,
  * losing scroll and focus mid-form; hence a portal into a node placed by hand.
+ *
+ * React does not know where this node sits. That is safe only while the
+ * content column is always rendered and nothing is conditionally rendered
+ * before it in the shell: a conditional sibling added ahead of the column
+ * would be inserted between the rail and the content at `lg`.
  */
 function useNavHost(wide: boolean) {
   const columnRef = useRef<HTMLDivElement>(null);
