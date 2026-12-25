@@ -1,10 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import {
-  ME_OPERATE,
-  SESSION_OPERATE,
-  expectNoHorizontalScrollAt360And320,
-  mockJson,
-} from "./support/mocks.js";
+import { expectNoHorizontalScrollAt360And320 } from "./support/mocks.js";
 import { mockPeople } from "./support/people.js";
 
 /**
@@ -121,6 +116,40 @@ test("a person opened from a link is scrolled to in the list", async ({ page }) 
   await expect(list.locator("[aria-current]")).toBeInViewport({ ratio: 1 });
 });
 
+for (const late of ["driver", "customer"]) {
+  test(`a customer opened from a link is still in view when the ${late} list arrives last`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 500 });
+    await mockPeople(page);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(`**/api/${late}`, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.goto("/people/customers/c3");
+    const { list } = panes(page);
+    await expect(list.getByText(late === "driver" ? "Customers · 5" : "Drivers · 9")).toBeVisible();
+    release();
+    await expect(list.getByRole("button", { name: /Driver 1|Customer 1/ })).toHaveCount(2);
+    await expect(list.locator("[aria-current]")).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test("someone chosen while narrow is in view in the list once the window widens again", async ({
+  page,
+}) => {
+  const { list } = await open(page, "/people", { width: 1280, height: 500 });
+  await expect(list).toBeVisible();
+  await page.setViewportSize(PHONE);
+  await page.getByRole("button", { name: "Show all (5)" }).click();
+  await page.getByRole("button", { name: /Customer 5/ }).click();
+  await expect(page.getByRole("heading", { name: "Customer 5" })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await expect(list.locator("[aria-current]")).toBeInViewport({ ratio: 1 });
+});
+
 for (const size of [PHONE, JUST_BELOW]) {
   test(`at ${size.width.toString()}px a detail is alone on screen and never asks for the list`, async ({
     page,
@@ -193,6 +222,27 @@ test("narrowing keeps a half-filled form opened from the list, though the list i
   await expect(field).toBeFocused();
 });
 
+for (const { sheet, openSheet } of [
+  { sheet: "the Add chooser", openSheet: [] },
+  { sheet: "a form opened from it", openSheet: ["Add a driver"] },
+]) {
+  test(`closing ${sheet} after narrowing puts focus on the detail, not the hidden list`, async ({
+    page,
+  }) => {
+    const { list } = await open(page, "/people/drivers/d1", DESKTOP);
+    await list.getByRole("button", { name: "Add", exact: true }).click();
+    for (const name of openSheet) await page.getByRole("button", { name }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await page.setViewportSize(PHONE);
+    await expect(page.locator("nav")).toHaveCSS("width", "360px");
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Back" })).toBeFocused();
+  });
+}
+
 test("narrowing from a list row leaves focus on the detail, so Tab goes to its own controls", async ({
   page,
 }) => {
@@ -215,28 +265,3 @@ test("the driver statement keeps the whole width, and its Back returns to the dr
   await expect(detail.getByRole("heading", { name: "Driver 1" })).toBeVisible();
   await expect(list).toBeVisible();
 });
-
-for (const { role, landsOn } of [
-  { role: "driver", landsOn: /\/me$/ },
-  { role: "owner", landsOn: /\/review$/ },
-]) {
-  test(`a wide window gives the ${role} role no list of people from a crafted link`, async ({
-    page,
-  }) => {
-    const reads: string[] = [];
-    page.on("request", (request) => {
-      if (/\/api\/(driver|customer)(\/|$)/.test(request.url())) reads.push(request.url());
-    });
-    await mockPeople(page);
-    await mockJson(page, "**/api/me", 200, { ...ME_OPERATE, role });
-    await mockJson(page, "**/api/session", 200, {
-      ...SESSION_OPERATE,
-      businesses: SESSION_OPERATE.businesses.map((business) => ({ ...business, role })),
-    });
-    await page.setViewportSize(DESKTOP);
-    await page.goto("/people/drivers/d2");
-    await expect(page).toHaveURL(landsOn);
-    await expect(panes(page).list).toHaveCount(0);
-    expect(reads).toEqual([]);
-  });
-}

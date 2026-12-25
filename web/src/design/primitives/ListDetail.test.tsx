@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { WIDE_QUERY } from "../../lib/useIsWide.js";
 import { mockMatchMedia } from "../../test/mockMatchMedia.js";
@@ -148,4 +149,33 @@ test("wide, a detail closed under the focus hands it to the list", () => {
   screen.getByLabelText("Draft").focus();
   rerender(<Subject selectedKey={null} />);
   expect(screen.getByRole("region", LIST)).toHaveFocus();
+});
+
+test("closing something the list opened, after narrowing, moves focus to the detail", async () => {
+  const media = mockMatchMedia(WIDE_QUERY);
+  function Portalled() {
+    const [open, setOpen] = useState(true);
+    return open
+      ? createPortal(
+          <button type="button" onClick={() => setOpen(false)}>
+            Close
+          </button>,
+          document.body,
+        )
+      : null;
+  }
+  render(
+    <>
+      <Subject selectedKey="a" />
+      <Portalled />
+    </>,
+  );
+  screen.getByRole("button", { name: "Row" }).focus();
+  const close = screen.getByRole("button", { name: "Close" });
+  close.focus();
+  media.change();
+  expect(close).toHaveFocus();
+  await userEvent.click(close);
+  await waitFor(() => expect(document.activeElement).toContainElement(draft()));
+  expect(document.activeElement).not.toBe(document.body);
 });

@@ -11,6 +11,7 @@ import {
   createRoute,
   createRouter,
   Outlet,
+  rootRouteId,
   useNavigate,
   useParams,
   useRouter,
@@ -359,14 +360,9 @@ function IncidentDetailRoute({ today }: { today: BusinessDate }) {
  * nothing — with nobody selected, `ListDetail` shows the list and, from `lg`,
  * an empty pane. The statement is not under it: it prints, and its Back goes
  * to the driver rather than the list.
- *
- * Only Operate has a People tab. The other shells redirect a crafted
- * `/people/…` link, but the router can render the old match once more while
- * they do, which was enough to send the list's requests.
  */
 function PeopleLayout() {
   const navigate = useNavigate();
-  const { role } = useMe();
   const { driverId, customerId } = useParams({ strict: false });
   let selected: SelectedPerson | null = null;
   let detailLabel = "Details";
@@ -377,7 +373,6 @@ function PeopleLayout() {
     selected = { kind: "customer", id: customerId };
     detailLabel = "Customer details";
   }
-  if (role === "owner" || role === "driver") return null;
   return (
     <ListDetail
       listLabel="People"
@@ -1022,10 +1017,36 @@ function isReviewTopLevelPathname(pathname: string): boolean {
   );
 }
 
+const isReviewPath = (path: string) => path.startsWith("/review") || path.startsWith("/reports");
+const isMinePath = (path: string) => path === "/me";
+const isAdminPath = (path: string) => path.startsWith("/admin");
+const isOperatePath = (path: string) => !isBlockedOperatePathname(path);
+
+/**
+ * Whether the route `<Outlet />` would draw right now is one of this shell's.
+ *
+ * `state.location` cannot answer that. It moves as soon as a redirect starts,
+ * while `<Outlet />` goes on drawing the committed match until the new one has
+ * loaded — so a shell that checked only the location mounted the refused
+ * screen once, and that screen sent its requests (W-49: a linked driver's
+ * client must not even ask for another driver's data).
+ *
+ * The root on its own is let through: it has no screen, only "Not found".
+ */
+function useOutletBelongsTo(isShellPath: (path: string) => boolean): boolean {
+  return useRouterState({
+    select: ({ matches }) => {
+      const leaf = matches.at(-1);
+      return leaf !== undefined && (leaf.routeId === rootRouteId || isShellPath(leaf.fullPath));
+    },
+  });
+}
+
 function ReviewLayout() {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const inReview = pathname.startsWith("/review") || pathname.startsWith("/reports");
+  const inReview = isReviewPath(pathname);
+  const outletIsReview = useOutletBelongsTo(isReviewPath);
   const selected = useSelectedBusiness();
   const switcher = useBusinessSwitcherToggle();
 
@@ -1044,7 +1065,7 @@ function ReviewLayout() {
       onSwitchBusiness={switcher.openSwitcher}
       topLevel={isReviewTopLevelPathname(pathname)}
     >
-      {inReview ? <Outlet /> : null}
+      {inReview && outletIsReview ? <Outlet /> : null}
       <BusinessSwitcherSheet
         open={switcher.open}
         onOpenChange={switcher.onOpenChange}
@@ -1061,7 +1082,8 @@ function ReviewLayout() {
 function MineLayout() {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const inMine = pathname === "/me";
+  const inMine = isMinePath(pathname);
+  const outletIsMine = useOutletBelongsTo(isMinePath);
   const selected = useSelectedBusiness();
   const switcher = useBusinessSwitcherToggle();
 
@@ -1079,7 +1101,7 @@ function MineLayout() {
       onSwitchBusiness={switcher.openSwitcher}
       topLevel
     >
-      {inMine ? <Outlet /> : null}
+      {inMine && outletIsMine ? <Outlet /> : null}
       <BusinessSwitcherSheet
         open={switcher.open}
         onOpenChange={switcher.onOpenChange}
@@ -1099,16 +1121,18 @@ function MineLayout() {
  * once a role resolves, regardless of pathname, so an out-of-shell URL needs
  * steering back in. This shell only ever mounts because `FirstRunGate`
  * already gated it on the pathname being under `/admin` (see `RootLayout`
- * below), so there is nothing to redirect from.
+ * below), so there is nothing to redirect from. The route it was opened from
+ * can still be the committed one for a moment, though, hence the check.
  */
 function AdminLayout() {
   const navigate = useNavigate();
+  const outletIsAdmin = useOutletBelongsTo(isAdminPath);
   return (
     <AppShell
       shell="admin"
       onExit={{ label: "Leave admin panel", onClick: () => void navigate({ to: "/" }) }}
     >
-      <Outlet />
+      {outletIsAdmin ? <Outlet /> : null}
     </AppShell>
   );
 }
@@ -1132,6 +1156,7 @@ function OperateLayout({ today }: { today: BusinessDate }) {
   const selected = useSelectedBusiness();
   const switcher = useBusinessSwitcherToggle();
   const blockedShellPathname = isBlockedOperatePathname(pathname);
+  const outletIsOperate = useOutletBelongsTo(isOperatePath);
   // M-36 (21 Aug 2026): the exact 4 pathnames for Operate's own tab roots —
   // deliberately excludes `/review`, `/reports` and every other pathname
   // `tabForPathname` also maps to "more" (`/cash`, `/members`, …), since
@@ -1169,7 +1194,7 @@ function OperateLayout({ today }: { today: BusinessDate }) {
       onSwitchBusiness={switcher.openSwitcher}
       topLevel={isOperateTopLevel}
     >
-      {blockedShellPathname ? null : <Outlet />}
+      {!blockedShellPathname && outletIsOperate ? <Outlet /> : null}
       <QuickAddSheet
         open={quickAddOpen}
         onOpenChange={setQuickAddOpen}

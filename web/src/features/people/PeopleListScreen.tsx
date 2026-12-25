@@ -1,7 +1,7 @@
 import type { CustomerResponse, DriverResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, ChevronRight, Plus, UserRound } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { ActionSheet } from "../../design/primitives/ActionSheet.js";
 import { Badge } from "../../design/primitives/Badge.js";
@@ -39,17 +39,26 @@ interface PersonRowProps {
   kindLabel: string;
   mobile?: string | null;
   selected: boolean;
+  /** Attached to the selected row only. */
+  selectedRef: Ref<HTMLButtonElement>;
   onSelect: () => void;
 }
 
-function PersonRow({ avatar, name, kindLabel, mobile, selected, onSelect }: PersonRowProps) {
+function PersonRow({
+  avatar,
+  name,
+  kindLabel,
+  mobile,
+  selected,
+  selectedRef,
+  onSelect,
+}: PersonRowProps) {
   return (
     <button
       type="button"
       onClick={onSelect}
       aria-current={selected ? "true" : undefined}
-      // Opened from a link, the person may be further down the list than the pane shows.
-      ref={selected ? scrollIntoView : undefined}
+      ref={selected ? selectedRef : undefined}
       className="w-full text-left"
     >
       <Card
@@ -87,10 +96,6 @@ function PersonRow({ avatar, name, kindLabel, mobile, selected, onSelect }: Pers
       </Card>
     </button>
   );
-}
-
-function scrollIntoView(row: HTMLElement | null): void {
-  row?.scrollIntoView({ block: "nearest" });
 }
 
 /** §3.1's People tab: drivers and customers. A driver's own page (the two-balance screen) is F-6.x's territory, not built here. */
@@ -134,6 +139,17 @@ export function PeopleListScreen({
   const drivers = driversQuery.data;
   const customers = customersQuery.data;
 
+  // Opened from a link, the person may be further down than the pane shows.
+  // Not before both lists have settled: they load separately, and drivers
+  // arriving second would push a customer's row back out of view.
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  const settled = [driversState, customersState].every(
+    ({ kind }) => kind === "ready" || kind === "error",
+  );
+  useEffect(() => {
+    if (inPane && settled) selectedRow.current?.scrollIntoView({ block: "nearest" });
+  }, [inPane, settled, selectedKind, selectedId]);
+
   return (
     <Screen title="People" action={{ label: "Add", icon: Plus, onClick: () => setAddOpen(true) }}>
       <div className="flex flex-col gap-6">
@@ -154,6 +170,7 @@ export function PeopleListScreen({
                 kindLabel="Driver"
                 mobile={driver.mobile}
                 selected={isSelected("driver", driver.id)}
+                selectedRef={selectedRow}
                 onSelect={() => onSelectDriver(driver)}
               />
             ))}
@@ -185,6 +202,7 @@ export function PeopleListScreen({
                 name={customer.name}
                 kindLabel={customerTypeLabel(customer.customerType)}
                 selected={isSelected("customer", customer.id)}
+                selectedRef={selectedRow}
                 onSelect={() => onSelectCustomer(customer)}
               />
             ))}
