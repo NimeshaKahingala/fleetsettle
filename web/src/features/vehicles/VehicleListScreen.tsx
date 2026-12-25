@@ -74,7 +74,10 @@ export function VehicleListScreen({
             const selected = vehicle.id === selectedId;
             const arrangement =
               vehicle.arrangement !== undefined ? (
-                <Badge variant={ARRANGEMENT_BADGE_VARIANT[vehicle.arrangement]}>
+                <Badge
+                  variant={ARRANGEMENT_BADGE_VARIANT[vehicle.arrangement]}
+                  className={cn(inPane && "shrink-0")}
+                >
                   {ARRANGEMENT_LABEL[vehicle.arrangement] ?? vehicle.arrangement}
                 </Badge>
               ) : null;

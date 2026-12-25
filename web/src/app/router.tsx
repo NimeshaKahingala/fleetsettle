@@ -5,7 +5,7 @@ import type {
   SessionResponse,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   createRootRoute,
   createRoute,
@@ -78,7 +78,6 @@ import { StartLeaseScreen } from "../features/vehicles/StartLeaseScreen.js";
 import { VehicleCalendarScreen } from "../features/vehicles/VehicleCalendarScreen.js";
 import { VehicleListScreen } from "../features/vehicles/VehicleListScreen.js";
 import { VehicleOverviewScreen } from "../features/vehicles/VehicleOverviewScreen.js";
-import { resolveSelectedMembership } from "../lib/selectedMembership.js";
 import { useMe } from "../lib/useMe.js";
 import { useSelectedBusiness } from "../lib/useSelectedBusiness.js";
 import { useApi } from "../lib/ApiContext.js";
@@ -148,20 +147,10 @@ function DepositReleasesRoute() {
  * `PeopleLayout` is for people. A vehicle's calendar and its three start
  * flows are not under it: their Back goes to the vehicle, not the list, and
  * a month grid or a form is work for the whole width.
- *
- * Only Operate's roles are given anything to render, for the reason
- * `PeopleLayout` gives: a crafted link can be drawn once more while another
- * shell is redirecting it, which is enough to send its requests. The role is
- * read as `<Can>` reads it, not through `useMe()`, which throws when nobody
- * has a role: this can also be drawn with no business (a platform admin
- * opening the panel from here) or an emptied cache (signing out).
  */
 function VehiclesLayout({ today }: { today: BusinessDate }) {
   const navigate = useNavigate();
-  const session = useQueryClient().getQueryData<SessionResponse>(["session"]);
-  const role = session !== undefined ? resolveSelectedMembership(session)?.role : undefined;
   const { vehicleId = null } = useParams({ strict: false });
-  if (role !== "owner_manager" && role !== "manager") return null;
   return (
     <ListDetail
       listLabel="Vehicles"

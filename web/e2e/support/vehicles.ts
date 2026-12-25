@@ -4,7 +4,7 @@ import { ME_OPERATE, SESSION_OPERATE, mockJson, mockVehicleOverviewSections } fr
 const TYPES = ["Bus", "Car", "Van"];
 const ARRANGEMENTS = ["B", "A", "C"];
 
-const vehicle = (n: number) => ({
+export const vehicle = (n: number) => ({
   id: `v${n.toString()}`,
   registration: `WP CAB-${(1000 + n).toString()}`,
   vehicleType: TYPES[(n - 1) % 3],

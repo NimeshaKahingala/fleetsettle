@@ -1,17 +1,19 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   ME_OPERATE,
   SESSION_OPERATE,
   expectNoHorizontalScrollAt360And320,
   mockJson,
 } from "./support/mocks.js";
-import { LOAN, mockVehicles } from "./support/vehicles.js";
+import { LOAN, mockVehicles, vehicle } from "./support/vehicles.js";
 
 /**
  * GAP-248: M-46's two panes on Vehicles. `list-detail.spec.ts` covers what
  * `ListDetail` does for any list; this covers what is particular to the
  * busiest detail in the client and its many sheets.
  */
+
+const FULL_WIDTH_ROUTES = ["calendar", "lease/new", "daily-lease/new", "trip/new"];
 
 const PHONE = { width: 360, height: 640 };
 const JUST_BELOW = { width: 1023, height: 768 };
@@ -32,9 +34,17 @@ function recordVehicleReads(page: Page): string[] {
   const reads: string[] = [];
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
-    if (/^\/api\/(vehicle|vehicle-loan|daily-lease)(\/|$)/.test(pathname)) reads.push(pathname);
+    if (/^\/api\/(vehicle|daily-lease|lease|trip)/.test(pathname)) reads.push(pathname);
   });
   return reads;
+}
+
+/** The computed width of a row's `::after` bar, `null` when it draws none. */
+function edgeMarkerWidth(row: Locator): Promise<string | null> {
+  return row.locator("> div").evaluate((card) => {
+    const bar = getComputedStyle(card, "::after");
+    return bar.content === "none" ? null : bar.width;
+  });
 }
 
 async function chooseAction(page: Page, name: string) {
@@ -79,6 +89,9 @@ test("choosing a vehicle opens it beside the list, marks the row and leaves focu
   await expect(row).toHaveAttribute("aria-current", "true");
   await expect(list.locator("[aria-current]")).toHaveCount(1);
   await expect(row).toBeFocused();
+  // The bar is what marks the row without colour; an unchosen row has none.
+  expect(await edgeMarkerWidth(row)).toBe("4px");
+  expect(await edgeMarkerWidth(list.getByRole("button", { name: /CAB-1003/ }))).toBeNull();
 
   // From the last row, Tab carries on into the detail beside it.
   await list.getByRole("button", { name: /CAB-1012/ }).focus();
@@ -277,20 +290,26 @@ test("a vehicle can be added while another is open, and the open one stays", asy
   await expect(page).toHaveURL(/\/vehicles\/v2$/);
 });
 
-test("archiving the open vehicle takes it off the list and leaves its details open", async ({
+test("archiving the open vehicle keeps it chosen in the list, and its details say Archived", async ({
   page,
 }) => {
   const { list, detail } = await open(page, "/vehicles/v2", DESKTOP);
-  await expect(list.getByRole("button", { name: /CAB-1002/ })).toBeVisible();
-  await mockJson(page, "**/api/vehicle/v2/archive", 200, {});
-  await mockJson(page, "**/api/vehicle", 200, []);
+  const row = list.getByRole("button", { name: /CAB-1002/ });
+  await expect(row).toBeVisible();
+  // `GET /api/vehicle` has no lifecycle filter: an archived vehicle is still in it.
+  const archived = { ...vehicle(2), lifecycle: "archived" };
+  await mockJson(page, "**/api/vehicle/v2/archive", 200, archived);
+  await mockJson(page, "**/api/vehicle/v2", 200, archived);
+  await mockJson(page, "**/api/vehicle", 200, [vehicle(1), archived]);
   await chooseAction(page, "Archive vehicle");
   await page.getByRole("dialog").getByRole("button", { name: "Archive vehicle" }).click();
-  await expect(list.getByText("No vehicles yet.")).toBeVisible();
-  await expect(detail.getByRole("heading", { name: "WP CAB-1002" })).toBeVisible();
+  await expect(detail.getByText("Archived", { exact: true })).toBeVisible();
+  // Two rows, not twelve: the list has been read again since.
+  await expect(list.locator("li")).toHaveCount(2);
+  await expect(row).toHaveAttribute("aria-current", "true");
 });
 
-for (const path of ["calendar", "lease/new", "daily-lease/new", "trip/new"]) {
+for (const path of FULL_WIDTH_ROUTES) {
   test(`/${path} keeps the whole width, and its Back returns to the vehicle beside the list`, async ({
     page,
   }) => {
@@ -319,22 +338,23 @@ for (const { role, landsOn } of [
   { role: "driver", landsOn: /\/me$/ },
   { role: "owner", landsOn: /\/review$/ },
 ]) {
-  for (const { path, size } of [
-    { path: "/vehicles", size: PHONE },
-    { path: "/vehicles", size: DESKTOP },
-    { path: "/vehicles/v1", size: PHONE },
-    { path: "/vehicles/v1", size: DESKTOP },
+  for (const path of [
+    "/vehicles",
+    "/vehicles/v1",
+    ...FULL_WIDTH_ROUTES.map((route) => `/vehicles/v1/${route}`),
   ]) {
-    test(`the ${role} role sends no vehicle request from a crafted ${path} link at ${size.width.toString()}px`, async ({
-      page,
-    }) => {
-      const reads = recordVehicleReads(page);
-      await openAs(page, role, path, size);
-      await expect(page).toHaveURL(landsOn);
-      await page.waitForLoadState("networkidle");
-      await expect(page.getByRole("region", { name: "Vehicles", exact: true })).toHaveCount(0);
-      expect(reads).toEqual([]);
-    });
+    for (const size of [PHONE, DESKTOP]) {
+      test(`the ${role} role sends no vehicle request from a crafted ${path} link at ${size.width.toString()}px`, async ({
+        page,
+      }) => {
+        const reads = recordVehicleReads(page);
+        await openAs(page, role, path, size);
+        await expect(page).toHaveURL(landsOn);
+        await page.waitForLoadState("networkidle");
+        await expect(page.getByRole("region", { name: "Vehicles", exact: true })).toHaveCount(0);
+        expect(reads).toEqual([]);
+      });
+    }
   }
 }
 
