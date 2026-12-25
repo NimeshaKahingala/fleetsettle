@@ -314,6 +314,8 @@ test("F-8.1: late entries keep their 'Belongs to' label, in both months", async 
   expect(screen.getByText("Spent · Repairs")).toBeInTheDocument();
   expect(await screen.findByText("Belongs to May 2026")).toBeInTheDocument();
   expect(screen.getByText("Recorded in June 2026")).toBeInTheDocument();
+  // Once per month's list, beside the totals each belongs to.
+  expect(screen.getAllByText("The figures above already allow for these")).toHaveLength(2);
 });
 
 test("a manager newly given a vehicle (reached by typed address; an owner's two months always list the same vehicles): it has no bar, no zero and no change, and the total refuses to compare", async () => {

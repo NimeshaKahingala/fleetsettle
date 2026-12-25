@@ -91,4 +91,5 @@ test("F-8.1: a late entry inside the month's totals keeps its 'Belongs to' label
 
   expect(await screen.findByText("Belongs to June 2026")).toBeInTheDocument();
   expect(screen.getByText("Rs 4,500")).toBeInTheDocument();
+  expect(screen.getByText("The figures above already allow for these")).toBeInTheDocument();
 });

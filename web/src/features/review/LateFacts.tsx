@@ -7,11 +7,11 @@ import { formatPeriodLabel } from "../../lib/formatPeriodLabel.js";
 
 /**
  * F-8.1/GAP-188: the entries inside a month's totals that belong to an
- * earlier one. Named, and deliberately not captioned "already counted above":
- * the API lists a late receivable at its full amount while the totals count it
- * less any waiver, so an automatically waived mileage charge is listed here
- * and adds nothing to "Earned". Spans throughout, because the vehicle card
- * that holds it is a button.
+ * earlier one. The caption says the figures "allow for" them, never that they
+ * were counted at the amount listed: the API lists a late receivable in full
+ * while the totals count it less any waiver, so an automatically waived
+ * mileage charge is listed here and adds nothing to "Earned". Spans
+ * throughout, because the vehicle card that holds it is a button.
  */
 export function LateFacts({
   facts,
@@ -23,6 +23,7 @@ export function LateFacts({
   if (facts === undefined || facts.length === 0) return null;
   return (
     <span className={cn("flex flex-col gap-2 border-t border-line-hairline pt-2", className)}>
+      <span className="text-caption text-ink-muted">The figures above already allow for these</span>
       {facts.map((fact) => (
         <span key={fact.id} className="flex items-start justify-between gap-2 text-body-sm">
           <span className="flex min-w-0 flex-col items-start gap-1 text-ink-secondary">
