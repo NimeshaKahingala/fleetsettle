@@ -43,7 +43,7 @@ import { useQueryState } from "../../lib/useQueryState.js";
 import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
 import { ConfirmDayCard } from "../daily/ConfirmDayCard.js";
 import { ConfirmWeekGroupCard } from "../daily/ConfirmWeekGroupCard.js";
-import { homeHasPanes, homeLayoutClass } from "./homeLayout.js";
+import { homeLayoutClass, paneHasContent, waitingWorkBeside } from "./homeLayout.js";
 
 export interface HomeScreenProps {
   onSelectVehicle: (vehicleId: string) => void;
@@ -191,9 +191,6 @@ function HomeSummaryItem({
   );
 }
 
-/** §3.2: more today-cards than this collapse to one summary row. */
-const MAX_TODAY_CARDS = 3;
-
 /**
  * §3.2's 1 / 2–3 / 4+ collapse. "Most-recently-used elevated" (2–3 case)
  * degrades to "first in a stable order elevated": nothing in this schema
@@ -219,7 +216,7 @@ function TodayCards({ leases, today }: { leases: ActiveDailyLeaseRow[]; today: B
     />
   ));
 
-  if (leases.length <= MAX_TODAY_CARDS || expanded) {
+  if (leases.length <= 3 || expanded) {
     return <div className="flex flex-col gap-3">{cards}</div>;
   }
 
@@ -411,20 +408,18 @@ export function HomeScreen({
     receivablesState.kind === "ready" &&
     depositReleasesState.kind === "ready" &&
     tripsState.kind === "ready";
-  const unconfirmedGroups = groupUnconfirmedByLease(unconfirmedDays);
-  const failedReads = (...states: { kind: string }[]) =>
-    states.filter((state) => state.kind === "error").length;
+  const nothingToday = !anySectionHasContent && !anySectionErrored && allSectionsReady;
   // §3.2's items 1–4 against 5–8: the order runs down one pane, then the other.
-  const primaryEntries =
-    paperworkWarnings.length +
-    (activeLeases.length > MAX_TODAY_CARDS ? 1 : activeLeases.length) +
-    unconfirmedGroups.length +
-    failedReads(paperworkState, activeLeasesState, unconfirmedState);
-  const secondaryEntries =
-    rentDue.length +
-    depositReleases.length +
-    inProgressTrips.length +
-    failedReads(receivablesState, depositReleasesState, tripsState);
+  const waitingBeside = waitingWorkBeside([
+    { state: paperworkState, count: paperworkWarnings.length },
+    { state: activeLeasesState, count: activeLeases.length },
+    { state: unconfirmedState, count: unconfirmedDays.length },
+  ]);
+  const hasWaitingWork = paneHasContent([
+    { state: receivablesState, count: rentDue.length },
+    { state: depositReleasesState, count: depositReleases.length },
+    { state: tripsState, count: inProgressTrips.length },
+  ]);
 
   // M-36a (21 Aug 2026): §3.2's items 1/2/4–7, never item 3 — `activeLeases`
   // (today's own elevated card) is deliberately excluded from every one of
@@ -467,16 +462,17 @@ export function HomeScreen({
           ...(bellBadge !== undefined ? { badge: bellBadge } : {}),
         }}
       >
-        <div className={homeLayoutClass(homeHasPanes(primaryEntries, secondaryEntries))}>
-          <div className="flex min-w-0 flex-col gap-4">
-            {!anySectionHasContent && !anySectionErrored && allSectionsReady ? (
+        <div className={homeLayoutClass(waitingBeside)}>
+          {/* The empty message is centred across the page; it has no button to keep in place. */}
+          <div className={cn("flex min-w-0 flex-col gap-4", nothingToday && "lg:col-span-2")}>
+            {nothingToday ? (
               <EmptyState message="Nothing needs you today" detail={formatHomeDate(today)} />
             ) : null}
             {!anySectionHasContent && !anySectionErrored && !allSectionsReady ? (
               <p className="p-4 text-body-sm text-ink-muted">Loading…</p>
             ) : null}
 
-            <div className="flex flex-col gap-2 lg:empty:hidden">
+            <div className="flex flex-col gap-2">
               {paperworkState.kind === "error" ? (
                 <QueryStateFailure
                   error={paperworkState.error}
@@ -592,7 +588,7 @@ export function HomeScreen({
               </Card>
             ) : null}
 
-            <div className="flex flex-col gap-4 lg:empty:hidden">
+            <div className="flex flex-col gap-4">
               {activeLeasesState.kind === "error" ? (
                 <QueryStateFailure
                   error={activeLeasesState.error}
@@ -629,7 +625,7 @@ export function HomeScreen({
                   <Section
                     title="Earlier days"
                     count={unconfirmedDays.length}
-                    items={unconfirmedGroups.flatMap((group) => {
+                    items={groupUnconfirmedByLease(unconfirmedDays).flatMap((group) => {
                       if (group.days.length >= 2) {
                         return [
                           <ConfirmWeekGroupCard
@@ -661,7 +657,7 @@ export function HomeScreen({
             </div>
           </div>
 
-          {secondaryEntries > 0 ? (
+          {hasWaitingWork ? (
             <aside className="flex flex-col gap-4" aria-label="Waiting work">
               {receivablesState.kind === "error" ? (
                 <QueryStateFailure

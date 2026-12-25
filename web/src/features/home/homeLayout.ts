@@ -1,37 +1,42 @@
 import { cn } from "../../lib/cn.js";
 
-/** Fewer than this is about one laptop screen as a single stack; splitting it only makes two short columns. */
-const MIN_ENTRIES_FOR_PANES = 4;
+/** One Home read, as its pane sees it: where the read has got to, and how many rows it gave. */
+export interface PaneRead {
+  state: { kind: "idle" | "pending" | "error" | "ready" };
+  count: number;
+}
 
-/**
- * UI §14, M-47: Home splits into two panes at `lg` only when each pane has
- * something in it and there are at least four entries between them. An entry
- * is one thing drawn on the screen: an alert, a card, a row, or the notice
- * for a read that failed (never nothing, W-56).
- */
-export function homeHasPanes(primaryEntries: number, secondaryEntries: number): boolean {
-  return (
-    primaryEntries > 0 &&
-    secondaryEntries > 0 &&
-    primaryEntries + secondaryEntries >= MIN_ENTRIES_FOR_PANES
-  );
+/** A failed read counts: its notice and retry are drawn in the pane (never nothing, W-56). */
+export function paneHasContent(reads: PaneRead[]): boolean {
+  return reads.some((read) => read.count > 0 || read.state.kind === "error");
 }
 
 /**
- * Classes only, on the same elements in the same order. Everything `lg:` here
- * is appearance, so crossing the breakpoint, or a refetch that changes the
- * answer above, never remounts a card with something half-entered in it.
- *
- * The stack is 640px, what every other screen gives its rows inside `Screen`'s
- * default measure. The secondary pane is not sticky: with three sections it is
- * taller than a laptop screen, and a stuck pane keeps its own end out of view
- * until the primary pane has been scrolled to the bottom.
+ * UI §14, M-47: waiting work sits beside the primary pane unless every
+ * primary read has answered and there is nothing to do there. A read still on
+ * its way is not an empty one: treating it so would put rent rows where the
+ * day cards are about to land.
  */
-export function homeLayoutClass(panes: boolean): string {
+export function waitingWorkBeside(primary: PaneRead[]): boolean {
+  return paneHasContent(primary) || primary.some((read) => read.state.kind !== "ready");
+}
+
+/**
+ * The columns are the same whichever answer the rule above gives, so the
+ * primary pane, where days are confirmed and money is recorded, never moves
+ * sideways under the pointer. Only waiting work changes column, and its rows
+ * only navigate.
+ *
+ * Classes only, on the same elements in the same order, so neither a refetch
+ * nor crossing `lg` remounts a card with something half-entered in it.
+ *
+ * The secondary pane is not sticky: with three sections it is taller than a
+ * laptop screen, and a stuck pane keeps its own end out of view until the
+ * primary pane has been scrolled to the bottom.
+ */
+export function homeLayoutClass(beside: boolean): string {
   return cn(
-    "grid grid-cols-1 gap-4",
-    panes
-      ? "lg:grid-cols-[minmax(0,1.15fr)_minmax(20rem,0.85fr)] lg:items-start lg:gap-x-6"
-      : "lg:mx-auto lg:max-w-160",
+    "grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(20rem,0.85fr)] lg:items-start lg:gap-x-6",
+    !beside && "lg:*:col-start-1",
   );
 }

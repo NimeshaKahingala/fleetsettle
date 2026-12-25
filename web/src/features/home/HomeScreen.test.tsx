@@ -556,3 +556,61 @@ test("GAP-183: a bell row with no destination stays inert rather than looking ta
   expect(await screen.findByText("Trips in progress")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Trips in progress/ })).not.toBeInTheDocument();
 });
+
+/** Where the rent section goes at `lg` is one class on the grid (M-47); jsdom has no layout to measure. */
+async function waitingWorkGrid(get: ReturnType<typeof baseGet>): Promise<HTMLElement | null> {
+  renderWithProviders(<HomeScreen {...homeNavProps()} />, { get });
+  return (await screen.findByRole("complementary", { name: "Waiting work" })).parentElement;
+}
+
+const oneRentRow: ReceivableRow[] = [
+  {
+    partyType: "customer",
+    partyId: "c1",
+    partyName: "Perera Tours",
+    outstandingMinor: "1500000",
+    oldestDueOn: "2026-07-01",
+  },
+];
+
+test.each(["/api/home/paperwork-warnings", "/api/daily-lease", "/api/day-record"])(
+  "M-47: a failed %s keeps waiting work beside its notice, not under it",
+  async (failing) => {
+    const get = baseGet({ "/api/reports/receivables": oneRentRow });
+    const answer = get.getMockImplementation();
+    get.mockImplementation((path: string) =>
+      path === failing
+        ? Promise.reject(new ApiError(500, "INTERNAL_ERROR", "boom", "req-1"))
+        : (answer?.(path) as Promise<unknown>),
+    );
+    const grid = await waitingWorkGrid(get);
+    expect(await screen.findByText(/^Something went wrong loading/)).toBeInTheDocument();
+    expect(grid).not.toHaveClass("lg:*:col-start-1");
+  },
+);
+
+test("M-47: with nothing to do, waiting work takes the primary column once every read has answered", async () => {
+  const grid = await waitingWorkGrid(baseGet({ "/api/reports/receivables": oneRentRow }));
+  await waitFor(() => expect(grid).toHaveClass("lg:*:col-start-1"));
+});
+
+test("M-47: two days of one lease keep waiting work beside them", async () => {
+  const day = (id: string, daysAgo: number): UnconfirmedDayRecordRow => ({
+    id,
+    dailyLeaseId: "dl1",
+    vehicleId: "v1",
+    vehicleRegistration: "CAB-1111",
+    driverId: "d1",
+    driverName: "Nimal",
+    businessDate: addDays(today, -daysAgo),
+    expectedMinor: "500000",
+  });
+  const grid = await waitingWorkGrid(
+    baseGet({
+      "/api/reports/receivables": oneRentRow,
+      "/api/day-record": [day("dr1", 2), day("dr2", 1)],
+    }),
+  );
+  expect(await screen.findByText("Confirm all 2 at expected amount")).toBeInTheDocument();
+  expect(grid).not.toHaveClass("lg:*:col-start-1");
+});

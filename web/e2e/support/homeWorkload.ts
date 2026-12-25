@@ -89,15 +89,10 @@ export const FULL_DAY: HomeWork = {
 };
 
 export const ONE_ALERT: HomeWork = { alerts: [alert(1, "insurance", 5)] };
-/** Something on each side, but not enough of it to fill two panes. */
+/** One thing on each side. */
 export const QUIET_DAY: HomeWork = {
   today: [lease(1, "Nimal Silva")],
   rent: [rent(1, "Perera Tours", "13400000", 12)],
-};
-/** Five day cards, which §3.2 draws as one summary row. */
-export const COLLAPSED_BUSES: HomeWork = {
-  today: [1, 2, 3, 4, 5].map((n) => lease(n, `Driver ${n.toString()}`)),
-  rent: QUIET_DAY.rent ?? [],
 };
 /** Plenty waiting, nothing in the primary pane. */
 export const ONLY_WAITING: HomeWork = {
@@ -105,7 +100,12 @@ export const ONLY_WAITING: HomeWork = {
   deposits: FULL_DAY.deposits ?? [],
 };
 
-export async function openHomeWith(page: Page, work: HomeWork): Promise<void> {
+/** `override` registers routes after these, which is how Playwright lets them win. */
+export async function openHomeWith(
+  page: Page,
+  work: HomeWork,
+  override?: () => Promise<void>,
+): Promise<void> {
   await mockJson(page, "**/api/me", 200, ME_OPERATE);
   await mockJson(page, "**/api/session", 200, SESSION_OPERATE);
   await mockOperateDashboardEndpoints(page);
@@ -131,5 +131,6 @@ export async function openHomeWith(page: Page, work: HomeWork): Promise<void> {
     effectiveTo: null,
     dailyLeaseAmountMinor: DAILY_LEASE_AMOUNT,
   });
+  await override?.();
   await page.goto("/");
 }
