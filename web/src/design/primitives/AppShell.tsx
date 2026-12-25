@@ -12,6 +12,7 @@ import {
 import { createContext } from "react";
 import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
+import { useIsWide } from "../../lib/useIsWide.js";
 import { ToastViewport } from "./Toast.js";
 
 /**
@@ -37,7 +38,12 @@ interface TabDef {
   icon: LucideIcon;
 }
 
-/** §3.1: fixed order, never reordered or filtered — muscle memory is the point. */
+/**
+ * §3.1: fixed order, never reordered or filtered — muscle memory is the
+ * point. **The only navigation lists there are**: the bottom bar and the
+ * `lg` rail both render from them (M-45), so neither can gain, lose or
+ * rename an entry the other does not.
+ */
 const OPERATE_TABS: TabDef[] = [
   { key: "home", label: "Home", icon: Home },
   { key: "vehicles", label: "Vehicles", icon: Truck },
@@ -52,6 +58,82 @@ const REVIEW_TABS: TabDef[] = [
   { key: "money", label: "My money", icon: Wallet },
   { key: "reports", label: "Reports", icon: MoreHorizontal },
 ];
+
+interface ShellNavProps {
+  tabs: TabDef[];
+  placement: "bar" | "rail";
+  label: string;
+  activeTab: AppShellProps["activeTab"];
+  onTabChange: AppShellProps["onTabChange"];
+  onQuickAdd: AppShellProps["onQuickAdd"];
+}
+
+/**
+ * One nav, two placements. The rail makes exactly one change to the list it
+ * is given: `＋` moves to the top, as a button that looks like one (§3.1) —
+ * it opens a sheet rather than going anywhere, and only the bottom bar has a
+ * thumb-reach reason to keep it in the middle. The destinations keep their
+ * order.
+ */
+function ShellNav({
+  tabs,
+  placement,
+  label: navLabel,
+  activeTab,
+  onTabChange,
+  onQuickAdd,
+}: ShellNavProps) {
+  const rail = placement === "rail";
+  const isAdd = (tab: TabDef) => tab.key === "add";
+  const items = rail ? [...tabs.filter(isAdd), ...tabs.filter((tab) => !isAdd(tab))] : tabs;
+
+  return (
+    <nav
+      className={cn(
+        "flex shrink-0 border-line-hairline bg-surface",
+        rail
+          ? "h-full w-22 flex-col gap-2 overflow-y-auto border-r px-2 pt-4 pb-[max(16px,env(safe-area-inset-bottom))]"
+          : "h-14 border-t pb-[env(safe-area-inset-bottom)] max-md:landscape:h-11",
+      )}
+      aria-label={navLabel}
+    >
+      {items.map((tab) => {
+        const { key, label, icon: Icon } = tab;
+        const isActive = activeTab === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            aria-current={isActive ? "page" : undefined}
+            onClick={() => {
+              if (isAdd(tab)) {
+                onQuickAdd?.();
+              } else {
+                onTabChange?.(key as OperateTabKey | ReviewTabKey);
+              }
+            }}
+            className={cn(
+              "relative flex min-h-tap flex-col items-center justify-center gap-0.5",
+              rowButtonFocus,
+              rail
+                ? "w-full shrink-0 rounded-sm py-2 active:bg-brand-wash"
+                : "flex-1 max-md:landscape:gap-0",
+              isActive ? "text-brand-ink before:absolute before:bg-brand" : "text-ink-secondary",
+              isActive &&
+                (rail
+                  ? "before:inset-y-2 before:-left-2 before:w-0.5"
+                  : "before:top-0 before:h-0.5 before:w-8 before:rounded-full"),
+              rail && isAdd(tab) && "bg-brand-wash text-brand-ink",
+            )}
+          >
+            <Icon className="size-5" aria-hidden />
+            <span className={cn("text-caption", !rail && "max-md:landscape:sr-only")}>{label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
 
 export interface AppShellProps {
   /**
@@ -114,13 +196,13 @@ export interface AppShellProps {
  * strip's *content* doesn't change, only whether it's visually detached
  * from what `Screen` renders directly beneath it.
  *
-
- * §14/M-31 (GAP-124a, Wave 5 Step 0): at `lg`, the same tab bar becomes a
- * persistent left rail — same destinations, same order, `lg:order-first`
- * rather than a JSX reorder, since the DOM position (after `children`)
- * still matters for the mobile bottom-bar case. The active indicator moves
- * from a top strip to a left-edge strip at that breakpoint; a strip on the
- * wrong edge of a vertical rail would read as broken, not merely unstyled.
+ * **§14/M-45 (GAP-243): at `lg` the bar becomes a left rail.** Which one
+ * renders is decided in script (`useIsWide`), not with `lg:order-first`,
+ * because the two belong at different points in the *document*: the rail is
+ * drawn first and so must be reached first by keyboard and screen reader,
+ * the bar is drawn last. It also means there is only ever one `nav` in the
+ * page. `children` keeps its position in the tree either way, so crossing
+ * the breakpoint (rotating a tablet mid-form) never remounts the screen.
  */
 export function AppShell({
   shell,
@@ -133,11 +215,29 @@ export function AppShell({
   topLevel = false,
   children,
 }: AppShellProps) {
+  const wide = useIsWide();
   const tabs = shell === "operate" ? OPERATE_TABS : shell === "review" ? REVIEW_TABS : null;
+  const nav =
+    tabs !== null ? (
+      <ShellNav
+        tabs={tabs}
+        placement={wide ? "rail" : "bar"}
+        label={shell === "operate" ? "Operate" : "Review"}
+        activeTab={activeTab}
+        onTabChange={onTabChange}
+        onQuickAdd={onQuickAdd}
+      />
+    ) : null;
 
   return (
-    <div className="flex h-[100svh] flex-col bg-page pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] lg:flex-row">
-      <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className={cn(
+        "flex h-[100svh] bg-page pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]",
+        wide ? "flex-row" : "flex-col",
+      )}
+    >
+      {wide ? nav : null}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {businessName !== undefined || onExit !== undefined ? (
           onSwitchBusiness !== undefined ? (
             <button
@@ -189,42 +289,11 @@ export function AppShell({
         <div className="min-h-0 flex-1">
           <AppBarMergeContext.Provider value={topLevel}>{children}</AppBarMergeContext.Provider>
         </div>
+        {/* Inside the content column here: as a sibling of a row it would be a third column. */}
+        {wide ? <ToastViewport /> : null}
       </div>
-      {tabs !== null ? (
-        <nav
-          className="flex h-14 shrink-0 border-t border-line-hairline bg-surface pb-[env(safe-area-inset-bottom)] max-md:landscape:h-11 lg:order-first lg:h-full lg:w-20 lg:flex-col lg:justify-start lg:gap-1 lg:border-t-0 lg:border-r lg:pb-4 lg:pt-4"
-          aria-label={shell === "operate" ? "Operate" : "Review"}
-        >
-          {tabs.map(({ key, label, icon: Icon }) => {
-            const isAdd = key === "add";
-            const isActive = activeTab === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-current={isActive ? "page" : undefined}
-                onClick={() => {
-                  if (isAdd) {
-                    onQuickAdd?.();
-                  } else {
-                    onTabChange?.(key as OperateTabKey | ReviewTabKey);
-                  }
-                }}
-                className={cn(
-                  "relative flex min-h-tap flex-1 flex-col items-center justify-center gap-0.5 max-md:landscape:gap-0 lg:flex-none lg:w-full lg:py-3",
-                  isActive
-                    ? "text-brand-ink before:absolute before:top-0 before:h-0.5 before:w-8 before:rounded-full before:bg-brand lg:before:inset-y-2 lg:before:left-0 lg:before:h-auto lg:before:w-0.5"
-                    : "text-ink-secondary",
-                )}
-              >
-                <Icon className="size-5" aria-hidden />
-                <span className="text-caption max-md:landscape:sr-only">{label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      ) : null}
-      <ToastViewport />
+      {wide ? null : nav}
+      {wide ? null : <ToastViewport />}
     </div>
   );
 }

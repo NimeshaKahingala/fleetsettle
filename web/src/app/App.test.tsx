@@ -5,9 +5,15 @@ import type {
 } from "@fleetsettle/shared/schemas";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { ApiError } from "../lib/api.js";
+import { WIDE_QUERY } from "../lib/useIsWide.js";
+import { mockMatchMedia } from "../test/mockMatchMedia.js";
 import { renderWithRouter } from "../test/renderWithRouter.js";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const EMPTY_DRIVER_VIEW = {
   owedToUsMinor: "0",
@@ -387,22 +393,30 @@ test("Review's tabs navigate between its own routes, and owner_manager never rea
 });
 
 /** B4-REPORTS-DESIGN.md §10: route-level, since `<Can>` around a card does nothing if the route itself renders for a role holding only `viewOwnData` — a `driver` reaching `/reports` must redirect to `/me`, the same way any non-`/me` path already does for that shell (B0b's `MineLayout`). */
-test("a driver deep-linking to /reports lands on the Mine shell instead (W-49)", async () => {
-  const get = vi.fn();
-  get.mockImplementation((path: string) => {
-    if (path === "/api/session") {
-      return Promise.resolve(sessionFor("u3", "b1", "driver", { driverId: "d1" }));
-    }
-    if (path.startsWith("/api/driver-view?")) return Promise.resolve(EMPTY_DRIVER_VIEW);
-    throw new Error(`unexpected path ${path}`);
-  });
+test.each([
+  ["a phone", []],
+  ["a wide screen", [WIDE_QUERY]],
+])(
+  "a driver deep-linking to /reports on %s lands on the Mine shell instead (W-49)",
+  async (_where, matching) => {
+    mockMatchMedia(...matching);
+    const get = vi.fn();
+    get.mockImplementation((path: string) => {
+      if (path === "/api/session") {
+        return Promise.resolve(sessionFor("u3", "b1", "driver", { driverId: "d1" }));
+      }
+      if (path.startsWith("/api/driver-view?")) return Promise.resolve(EMPTY_DRIVER_VIEW);
+      throw new Error(`unexpected path ${path}`);
+    });
 
-  const { router } = renderWithRouter("/reports", { get });
+    const { router } = renderWithRouter("/reports", { get });
 
-  expect(await screen.findByRole("heading", { name: "Mine" })).toBeInTheDocument();
-  await waitFor(() => expect(router.state.location.pathname).toBe("/me"));
-  expect(screen.queryByText("How was this month")).not.toBeInTheDocument();
-});
+    expect(await screen.findByRole("heading", { name: "Mine" })).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.pathname).toBe("/me"));
+    expect(screen.queryByText("How was this month")).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  },
+);
 
 /** GAP-98/B4-REPORTS-DESIGN.md §5.1: the phase-1 nine, now that UC-77/78/79 moved to phase 1 (11 Aug 2026) and this catalogue caught up — a plain `manager` (`viewOwnerOnlyReports`'s `OWNERS` set is `owner`/`owner_manager` only, per UC-77/79's own "Sees: owner, owner-manager") sees the staff-visible seven but not the two owner-only ones. */
 test("the catalogue renders the nine phase-1 cards, owner-only ones filtered for a plain manager", async () => {

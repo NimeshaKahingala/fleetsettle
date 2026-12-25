@@ -1,7 +1,14 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
-import { AppShell } from "./AppShell.js";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { WIDE_QUERY } from "../../lib/useIsWide.js";
+import { mockMatchMedia } from "../../test/mockMatchMedia.js";
+import { AppShell, type AppShellProps } from "./AppShell.js";
+import { ToastProvider, useToast } from "./Toast.js";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 test("operate shell renders the 5 fixed tabs, in order, labels visible", () => {
   render(
@@ -144,21 +151,118 @@ test("the business-name strip is shell-level chrome — same one line on every s
   expect(screen.getByText("TestBusinesByChamath")).toBeInTheDocument();
 });
 
-test("GAP-124a/§14: at lg the tab bar becomes a left rail, ahead of the bottom bar in source order", () => {
-  const { container } = render(
-    <AppShell shell="operate" activeTab="vehicles">
-      <p>Vehicles content</p>
-    </AppShell>,
-  );
+describe("M-45: the rail that replaces the bottom bar at lg", () => {
+  function navLabels(props: Omit<AppShellProps, "children">): (string | null)[] {
+    const { unmount } = render(
+      <AppShell {...props}>
+        <p>Content</p>
+      </AppShell>,
+    );
+    const labels = within(screen.getByRole("navigation"))
+      .getAllByRole("button")
+      .map((button) => button.textContent);
+    unmount();
+    return labels;
+  }
 
-  const outer = container.firstElementChild;
-  expect(outer).toHaveClass("lg:flex-row");
+  test.each([
+    { shell: "operate", activeTab: "home", rail: ["Add", "Home", "Vehicles", "People", "More"] },
+    {
+      shell: "review",
+      activeTab: "month",
+      rail: ["This month", "Vehicles", "My money", "Reports"],
+    },
+  ] as const)("$shell: the same entries as the bar, ＋ first", ({ shell, activeTab, rail }) => {
+    const bar = navLabels({ shell, activeTab });
+    mockMatchMedia(WIDE_QUERY);
+    const wide = navLabels({ shell, activeTab });
 
-  const nav = container.querySelector("nav");
-  expect(nav).toHaveClass("lg:order-first", "lg:h-full", "lg:w-20", "lg:flex-col", "lg:border-r");
+    expect(wide).toEqual(rail);
+    expect([...wide].sort()).toEqual([...bar].sort());
+  });
 
-  const activeButton = screen.getByRole("button", { name: "Vehicles" });
-  expect(activeButton).toHaveClass("lg:flex-none", "lg:w-full");
-  expect(activeButton.className).toContain("lg:before:left-0");
-  expect(activeButton.className).toContain("lg:before:w-0.5");
+  test.each(["mine", "admin"] as const)("%s has no rail, as it has no bar", (shell) => {
+    mockMatchMedia(WIDE_QUERY);
+    render(
+      <AppShell shell={shell}>
+        <p>Content</p>
+      </AppShell>,
+    );
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  function homeShell(children: React.ReactNode) {
+    return (
+      <AppShell shell="operate" activeTab="home">
+        {children}
+      </AppShell>
+    );
+  }
+
+  test("the rail comes before the screen in the document, the bar after it", () => {
+    const navPosition = () =>
+      screen.getByText("Content").compareDocumentPosition(screen.getByRole("navigation"));
+
+    const { unmount } = render(homeShell(<p>Content</p>));
+    expect(navPosition()).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    unmount();
+
+    mockMatchMedia(WIDE_QUERY);
+    render(homeShell(<p>Content</p>));
+    expect(navPosition()).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  });
+
+  test("marks the current item, navigates, and ＋ still opens quick add", async () => {
+    mockMatchMedia(WIDE_QUERY);
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    const onQuickAdd = vi.fn();
+    render(
+      <AppShell
+        shell="operate"
+        activeTab="people"
+        onTabChange={onTabChange}
+        onQuickAdd={onQuickAdd}
+      >
+        <p>People</p>
+      </AppShell>,
+    );
+    const rail = within(screen.getByRole("navigation", { name: "Operate" }));
+
+    expect(rail.getByRole("button", { current: "page" })).toHaveTextContent("People");
+    await user.click(rail.getByRole("button", { name: "More" }));
+    await user.click(rail.getByRole("button", { name: "Add" }));
+
+    expect(onTabChange.mock.calls).toEqual([["more"]]);
+    expect(onQuickAdd).toHaveBeenCalledOnce();
+  });
+
+  test("crossing the breakpoint keeps what was typed on the screen", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(homeShell(<input aria-label="Note" />));
+    await user.type(screen.getByLabelText("Note"), "half-typed");
+
+    mockMatchMedia(WIDE_QUERY);
+    rerender(homeShell(<input aria-label="Note" />));
+
+    expect(screen.getAllByRole("button")[0]).toHaveTextContent("Add");
+    expect(screen.getByLabelText("Note")).toHaveValue("half-typed");
+  });
+
+  test("a toast sits in the content column, not beside it as a third one", async () => {
+    mockMatchMedia(WIDE_QUERY);
+    const user = userEvent.setup();
+    function SaveButton() {
+      const { showToast } = useToast();
+      return <button onClick={() => showToast({ title: "Saved" })}>Save</button>;
+    }
+    const { container } = render(<ToastProvider>{homeShell(<SaveButton />)}</ToastProvider>);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    const [rail, column, ...rest] = container.firstElementChild?.children ?? [];
+    expect(rail).toBe(screen.getByRole("navigation"));
+    expect(column).toContainElement(screen.getByRole("status"));
+    expect(rest).toEqual([]);
+  });
 });

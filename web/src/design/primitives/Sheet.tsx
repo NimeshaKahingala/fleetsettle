@@ -22,6 +22,9 @@ export interface SheetProps {
  * underlying Radix Dialog; the mobile history-back behaviour (§3.3) is
  * `useCloseWatcherDismiss`, layered on top rather than reimplemented here.
  *
+ * From `md` it is centred and capped at the measure `Screen` gives a form
+ * (M-45), so a sheet's fields are never wider than the same fields on a page.
+ *
  * `autoFocus` is **not** vaul's default and must not be removed (GAP-50).
  * vaul ships `autoFocus: false`, which calls `preventDefault()` on Radix's
  * open-auto-focus so that a drawer opening on a phone does not summon the
@@ -74,7 +77,7 @@ export function Sheet({ open, onOpenChange, title, description, children, classN
             if (opener !== null && opener.isConnected) opener.focus();
           }}
           className={cn(
-            "fixed inset-x-0 bottom-0 z-50 flex max-h-[90svh] flex-col rounded-t-lg bg-surface shadow-sheet outline-none",
+            "fixed inset-x-0 bottom-0 z-50 flex max-h-[90svh] flex-col md:mx-auto md:max-w-2xl rounded-t-lg bg-surface shadow-sheet outline-none",
             className,
           )}
         >
