@@ -1,12 +1,12 @@
 import { parse, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { LostDaysResponse, LostReason } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
-import { DateField } from "../../components/DateField.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { LOST_REASON_OPTIONS } from "../../lib/lostReasonLabel.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { ColumnChart, type ColumnDatum } from "./charts/ColumnChart.js";
+import { ReportDateRangeFields } from "./ReportDateRangeFields.js";
 import { ReportScreen } from "./ReportScreen.js";
 import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
 
@@ -176,20 +176,7 @@ export function LostDaysReportScreen({
   });
 
   const paramsForm = (
-    <div className="flex gap-3">
-      <DateField
-        label="From"
-        value={from}
-        today={today}
-        onChange={(date) => onParamsChange({ from: date, to })}
-      />
-      <DateField
-        label="To"
-        value={to}
-        today={today}
-        onChange={(date) => onParamsChange({ from, to: date })}
-      />
-    </div>
+    <ReportDateRangeFields from={from} to={to} today={today} onParamsChange={onParamsChange} />
   );
 
   const state = useQueryState(query);

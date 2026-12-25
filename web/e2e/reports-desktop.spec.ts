@@ -186,6 +186,25 @@ test("a sort survives the window narrowing and coming back, and paper ignores it
   expect(await firstCells(page)).toEqual(byDate);
 });
 
+test("a sort outlasts its table being put away, on a report whose phone form shows the chart first", async ({
+  page,
+}) => {
+  await open(page, "trips");
+  await page.getByRole("button", { name: "Agreed" }).click();
+  await page.getByRole("button", { name: "Agreed" }).click();
+  const byAgreed = ["CAA-9012", "CAB-5678", "NB-1234"];
+  expect(await firstCells(page)).toEqual(byAgreed);
+
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await expect(page.locator("table")).toHaveCount(0);
+  await page.setViewportSize(LAPTOP);
+  await expect.poll(() => firstCells(page)).toEqual(byAgreed);
+  await expect(page.getByRole("columnheader", { name: "Agreed" })).toHaveAttribute(
+    "aria-sort",
+    "ascending",
+  );
+});
+
 test("the catalogue is a grid with nothing folded away on a laptop, and a folded list on a phone", async ({
   page,
 }) => {

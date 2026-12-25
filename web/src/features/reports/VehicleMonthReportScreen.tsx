@@ -81,6 +81,15 @@ const SHARE_COLUMNS: ReportTableColumn<
 
 type VehicleReportRow = VehicleMonthResponse["vehicles"][number];
 
+/**
+ * Heads the late lines, for all of them together. Without it a late cost
+ * under "Spent" reads as an amount still to be added. It says "allow for",
+ * not "include": a late rent, daily amount or mileage charge is listed at its
+ * full amount, while the figure above took it less whatever was waived — so a
+ * wholly waived charge is listed at Rs 400 and added nothing.
+ */
+const LATE_FACTS_NOTE = "The figures above already allow for these";
+
 /** GAP-162's own test: gated on earned/costs, never on a profit that can net to zero. */
 function hasNoActivity(vehicle: VehicleReportRow): boolean {
   return parse(vehicle.earnedMinor) === 0n && parse(vehicle.costsMinor) === 0n;
@@ -133,15 +142,14 @@ export function VehicleRow({ vehicle }: { vehicle: VehicleMonthResponse["vehicle
               bare
             />
           ) : null}
-          {/* GAP-188/F-8.1: each line is already inside earnedMinor/costsMinor
-              above — this never adds to the total, it only names which of
-              that total's own inputs is late, the same inline pattern
-              IncidentScreen/DriverActivitySections already use (INV-10).
-              Same brand/direction-payable marker as Earned/Spent above
-              (Gitar review, PR #135) — otherwise a late cost and a late
-              earning are indistinguishable except by reading the label. */}
+          {/* GAP-188/F-8.1: lines about the figures above, never a second way
+              of adding them up (INV-10) — see LATE_FACTS_NOTE. Same
+              brand/direction-payable marker as Earned/Spent above (Gitar
+              review, PR #135) — otherwise a late cost and a late earning are
+              indistinguishable except by reading the label. */}
           {vehicle.lateFacts !== undefined && vehicle.lateFacts.length > 0 ? (
             <div className="flex flex-col gap-2 border-t border-line-hairline pt-3">
+              <p className="text-caption text-ink-muted">{LATE_FACTS_NOTE}</p>
               {vehicle.lateFacts.map((fact) => (
                 <div
                   key={fact.id}
@@ -185,13 +193,15 @@ const VEHICLE_COLUMNS: ReportTableColumn<VehicleReportRow>[] = [
  * profit would not know to look for.
  */
 function toDetailLines(vehicle: VehicleReportRow): ReportTableDetailLine[] {
+  const lateFacts = vehicle.lateFacts ?? [];
   return [
     ...vehicle.ownerShares.map((share) => ({
       key: share.userId,
       label: `${share.displayName ?? "Unnamed owner"} · ${(share.shareBp / 100).toString()}% profit share`,
       amounts: { profit: parse(share.profitShareMinor) },
     })),
-    ...(vehicle.lateFacts ?? []).map((fact) => ({
+    ...(lateFacts.length > 0 ? [{ key: "late-note", label: LATE_FACTS_NOTE }] : []),
+    ...lateFacts.map((fact) => ({
       key: fact.id,
       label: (
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">

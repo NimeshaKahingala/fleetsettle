@@ -5,28 +5,16 @@ import { QueryStateFailure } from "../../components/QueryState.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { formatShortDate } from "../../lib/formatShortDate.js";
 import { useQueryState } from "../../lib/useQueryState.js";
-import { PartyName } from "./PartyName.js";
+import { PARTY_COLUMNS } from "./partyColumns.js";
 import { ReportScreen } from "./ReportScreen.js";
 import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
-import { PARTY_TYPE_LABEL } from "../../lib/partyTypeLabel.js";
 
 export interface ReceivablesReportScreenProps {
   onBack: () => void;
 }
 
 const COLUMNS: ReportTableColumn<ReceivablesResponse[number]>[] = [
-  {
-    key: "party",
-    header: "Who",
-    render: (row) => <PartyName value={row.partyName} type={row.partyType} />,
-    sort: (row) => ({ kind: "text", value: row.partyName }),
-  },
-  {
-    key: "type",
-    header: "Type",
-    render: (row) => PARTY_TYPE_LABEL[row.partyType],
-    sort: (row) => ({ kind: "text", value: PARTY_TYPE_LABEL[row.partyType] }),
-  },
+  ...PARTY_COLUMNS,
   {
     key: "outstanding",
     header: "Outstanding",

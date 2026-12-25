@@ -7,10 +7,9 @@ import { Badge } from "../../design/primitives/Badge.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { AGEING_BUCKET_LABEL, AGEING_BUCKET_VARIANT } from "../../lib/ageingBucket.js";
 import { useQueryState } from "../../lib/useQueryState.js";
-import { PartyName } from "./PartyName.js";
+import { PARTY_COLUMNS } from "./partyColumns.js";
 import { ReportScreen } from "./ReportScreen.js";
 import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
-import { PARTY_TYPE_LABEL } from "../../lib/partyTypeLabel.js";
 
 export interface AgeingReportScreenProps {
   asOfDate: BusinessDate;
@@ -20,18 +19,7 @@ export interface AgeingReportScreenProps {
 }
 
 const COLUMNS: ReportTableColumn<AgeingResponse[number]>[] = [
-  {
-    key: "party",
-    header: "Who",
-    render: (row) => <PartyName value={row.partyName} type={row.partyType} />,
-    sort: (row) => ({ kind: "text", value: row.partyName }),
-  },
-  {
-    key: "type",
-    header: "Type",
-    render: (row) => PARTY_TYPE_LABEL[row.partyType],
-    sort: (row) => ({ kind: "text", value: PARTY_TYPE_LABEL[row.partyType] }),
-  },
+  ...PARTY_COLUMNS,
   {
     key: "bucket",
     header: "Age",

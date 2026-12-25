@@ -1,6 +1,6 @@
 import type { Minor } from "@fleetsettle/shared";
 import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment } from "react";
 import { Money } from "../../components/Money.js";
 import { NotAvailable } from "../../components/NotAvailable.js";
 import { Card } from "../../design/primitives/Card.js";
@@ -13,6 +13,7 @@ import {
   type ReportSort,
   type SortValue,
 } from "./reportSort.js";
+import { useChosenSort } from "./sortMemory.js";
 import { TABLE_WIDE_PX, useContainerAtLeast } from "./useContainerAtLeast.js";
 import { usePrinting } from "./usePrinting.js";
 
@@ -203,9 +204,8 @@ function DetailRow<Row>({
  * separate bleed-and-restore math, and `overflow-hidden` on the same `Card`
  * stops a horizontally-scrolled row from painting over the rounded corners.
  *
- * **Sorting is a view of the rows and nothing else (M-48).** It is held here,
- * so nothing a report fetches, exports or totals can see it; and it is set
- * aside while the page prints, so paper carries the report's own order
+ * **Sorting is a view of the rows and nothing else (M-48).** Nothing a report
+ * fetches, exports or totals can see it, and it is set aside while the page prints, so paper carries the report's own order
  * whatever the reader last pressed.
  */
 export function ReportTable<Row>({
@@ -220,7 +220,7 @@ export function ReportTable<Row>({
   totalLabel,
 }: ReportTableProps<Row>) {
   const [measureRef, fits] = useContainerAtLeast(TABLE_WIDE_PX);
-  const [chosen, setChosen] = useState<ReportSort | null>(null);
+  const [chosen, setChosen] = useChosenSort(columns);
   const printing = usePrinting();
 
   const wide = sortable && fits;

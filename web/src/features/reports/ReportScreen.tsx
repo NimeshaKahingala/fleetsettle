@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Screen } from "../../design/primitives/Screen.js";
 import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
+import { SortMemoryContext, useSortMemory } from "./sortMemory.js";
 import { REPORT_WIDE_PX, useContainerAtLeast } from "./useContainerAtLeast.js";
 
 /**
@@ -49,8 +50,8 @@ const BESIDE = {
  * than showing both at once, which a 360px screen has no room for.
  *
  * M-48: from `REPORT_WIDE_PX` of content width there is room, so both show
- * and the toggle goes. The two views keep their places in the tree across
- * that change, so resizing a window does not discard a table's sort order.
+ * and the toggle goes. The report, not the table, holds the reader's sort, so
+ * it outlasts the table being put away when a window narrows.
  */
 export function ReportScreen({
   title,
@@ -64,6 +65,7 @@ export function ReportScreen({
 }: ReportScreenProps) {
   const [showTable, setShowTable] = useState(false);
   const [measureRef, wide] = useContainerAtLeast(REPORT_WIDE_PX);
+  const sortMemory = useSortMemory();
   const chartShown = chart !== undefined && (wide || !showTable);
   const tableShown = chart === undefined || wide || showTable;
 
@@ -84,12 +86,12 @@ export function ReportScreen({
         >
           {chartShown ? (
             <div key="chart" className="min-w-0">
-              {show(chart, wide)}
+              <SortMemoryContext value={sortMemory}>{show(chart, wide)}</SortMemoryContext>
             </div>
           ) : null}
           {tableShown ? (
             <div key="table" className="min-w-0">
-              {show(table, wide)}
+              <SortMemoryContext value={sortMemory}>{show(table, wide)}</SortMemoryContext>
             </div>
           ) : null}
         </div>

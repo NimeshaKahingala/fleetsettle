@@ -82,7 +82,18 @@ test("a late cost shows without a tap, says its own month, and sits under Spent 
   expect(label?.colSpan).toBe(2);
   expect(spent).toHaveTextContent("Rs 8,500");
   expect(profit).toBeEmptyDOMElement();
+  // The note heads the late lines and speaks for them together, once.
+  expect(late.previousSibling).toHaveTextContent("The figures above already allow for these");
+  expect(screen.getAllByText("The figures above already allow for these")).toHaveLength(1);
   expect(screen.getByText("No activity yet")).toBeInTheDocument();
+});
+
+test("the phone card says the same of its late lines, and nothing where there are none", async () => {
+  renderWithProviders(<VehicleReportTable vehicles={VEHICLES} />);
+  await userEvent.click(screen.getByRole("button", { name: /CAB-5678/ }));
+  expect(screen.queryByText("The figures above already allow for these")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /NB-1234/ }));
+  expect(screen.getByText("The figures above already allow for these")).toBeInTheDocument();
 });
 
 test("ageing sorts by how late, and keeps one row per age when a party has several", async () => {

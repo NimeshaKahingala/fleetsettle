@@ -1,8 +1,6 @@
-import { parse, type BusinessDate } from "@fleetsettle/shared";
-import type { FuelEfficiencyResponse, VehicleResponse } from "@fleetsettle/shared/schemas";
+import { parse } from "@fleetsettle/shared";
+import type { FuelEfficiencyResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
-import { DateField } from "../../components/DateField.js";
-import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
 import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { useApi } from "../../lib/ApiContext.js";
@@ -11,13 +9,9 @@ import { useQueryState } from "../../lib/useQueryState.js";
 import { TrendLineChart, type TrendLineDatum } from "./charts/TrendLineChart.js";
 import { ReportScreen } from "./ReportScreen.js";
 import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
+import { VehicleReportControls, type VehicleReportParams } from "./VehicleReportControls.js";
 
-export interface FuelEfficiencyReportScreenProps {
-  vehicleId?: string;
-  from: BusinessDate;
-  to: BusinessDate;
-  today: BusinessDate;
-  onParamsChange: (params: { vehicleId: string; from: BusinessDate; to: BusinessDate }) => void;
+export interface FuelEfficiencyReportScreenProps extends VehicleReportParams {
   onBack: () => void;
 }
 
@@ -101,11 +95,6 @@ export function FuelEfficiencyReportScreen({
 }: FuelEfficiencyReportScreenProps) {
   const api = useApi();
 
-  const vehiclesQuery = useQuery({
-    queryKey: ["vehicle"],
-    queryFn: () => api.get<VehicleResponse[]>("/api/vehicle"),
-  });
-
   const reportQuery = useQuery({
     queryKey: ["reports", "fuel-efficiency", vehicleId, from, to],
     queryFn: () => {
@@ -116,49 +105,16 @@ export function FuelEfficiencyReportScreen({
     },
     enabled: vehicleId !== undefined,
   });
-  const vehiclesState = useQueryState(vehiclesQuery);
   const reportState = useQueryState(reportQuery);
 
-  const vehicleOptions: EntityOption[] = (vehiclesQuery.data ?? []).map((v) => ({
-    id: v.id,
-    label: v.registration,
-  }));
-  const selectedVehicle = vehicleOptions.find((v) => v.id === vehicleId) ?? null;
-
   const paramsForm = (
-    <div className="flex flex-col gap-3">
-      {vehiclesState.kind === "error" ? (
-        <QueryStateFailure
-          error={vehiclesState.error}
-          retry={vehiclesState.retry}
-          of="the vehicle list"
-        />
-      ) : null}
-      <EntityPicker
-        label="Vehicle"
-        options={vehicleOptions}
-        value={selectedVehicle}
-        onChange={(option) => onParamsChange({ vehicleId: option.id, from, to })}
-      />
-      <div className="flex gap-3">
-        <DateField
-          label="From"
-          value={from}
-          today={today}
-          onChange={(date) => {
-            if (vehicleId !== undefined) onParamsChange({ vehicleId, from: date, to });
-          }}
-        />
-        <DateField
-          label="To"
-          value={to}
-          today={today}
-          onChange={(date) => {
-            if (vehicleId !== undefined) onParamsChange({ vehicleId, from, to: date });
-          }}
-        />
-      </div>
-    </div>
+    <VehicleReportControls
+      {...(vehicleId !== undefined ? { vehicleId } : {})}
+      from={from}
+      to={to}
+      today={today}
+      onParamsChange={onParamsChange}
+    />
   );
 
   if (vehicleId === undefined) {

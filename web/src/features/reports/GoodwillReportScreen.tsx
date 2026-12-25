@@ -1,12 +1,12 @@
 import { parse, type BusinessDate } from "@fleetsettle/shared";
 import type { AdjustmentType, GoodwillResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
-import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { ReportDateRangeFields } from "./ReportDateRangeFields.js";
 import { ReportScreen } from "./ReportScreen.js";
 import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
 
@@ -66,20 +66,7 @@ export function GoodwillReportScreen({
   const state = useQueryState(query);
 
   const paramsForm = (
-    <div className="flex gap-3">
-      <DateField
-        label="From"
-        value={from}
-        today={today}
-        onChange={(date) => onParamsChange({ from: date, to })}
-      />
-      <DateField
-        label="To"
-        value={to}
-        today={today}
-        onChange={(date) => onParamsChange({ from, to: date })}
-      />
-    </div>
+    <ReportDateRangeFields from={from} to={to} today={today} onParamsChange={onParamsChange} />
   );
 
   return (
