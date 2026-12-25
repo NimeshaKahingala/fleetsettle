@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "../../lib/cn.js";
 import { useIsWide } from "../../lib/useIsWide.js";
 
@@ -46,6 +46,10 @@ export interface ListDetailProps {
  * colour. A detail's `onBack` must lead to the list, because `Screen` hides
  * it when the list is beside it: a route whose Back goes anywhere else
  * (a statement, a calendar, a form) belongs outside the layout route.
+ *
+ * **Choosing another row discards the detail without asking.** Put anything a
+ * person types in a detail inside a sheet, which covers the list while it is
+ * open. A field on the detail itself would lose its input to one click.
  *
  * **Crossing `lg`** keeps the visible panes' elements in place, so focus,
  * scroll position and typed input stay. Once a list has been shown beside a
@@ -113,6 +117,10 @@ export function ListDetail({
  * goes to the pane now showing the active content, not to `<body>`, which
  * would send the next Tab to the top of the page.
  *
+ * A sheet opened from the list and closed after the window narrowed is the
+ * same case one step later: `Sheet` gives focus back to a control that is now
+ * hidden, which does nothing.
+ *
  * On a narrow window a route change is left alone — one screen replacing
  * another there is what every other route does.
  */
@@ -121,6 +129,7 @@ function usePaneFocus(wide: boolean, selectedKey: string | null) {
   const detailRef = useRef<HTMLDivElement>(null);
   const lastFocused = useRef<HTMLElement | null>(null);
   const wasWide = useRef(wide);
+  const listHidden = !wide && selectedKey !== null;
 
   useLayoutEffect(() => {
     const crossed = wasWide.current !== wide;
@@ -129,17 +138,36 @@ function usePaneFocus(wide: boolean, selectedKey: string | null) {
 
     const last = lastFocused.current;
     if (last === null) return;
-    const listHidden = !wide && selectedKey !== null;
     const gone = !last.isConnected || (listHidden && listRef.current?.contains(last) === true);
     // Something else holding focus (an open sheet, the navigation) keeps it.
     const { activeElement } = document;
     if (!gone || (activeElement !== document.body && activeElement !== last)) return;
 
-    const pane = selectedKey === null ? listRef.current : detailRef.current;
-    if (pane === null) return;
-    pane.tabIndex = -1;
-    pane.focus({ preventScroll: true });
-  }, [wide, selectedKey]);
+    focusPane(selectedKey === null ? listRef.current : detailRef.current);
+  }, [wide, selectedKey, listHidden]);
+
+  useEffect(() => {
+    if (!listHidden) return undefined;
+    let timer: number | undefined;
+    // A sheet is a child of `<body>`, so its removal is seen here. The wait
+    // lets it finish handing focus back first.
+    const observer = new MutationObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const dropped =
+          document.activeElement === document.body &&
+          document.querySelector('[role="dialog"]') === null;
+        if (dropped && listRef.current?.contains(lastFocused.current) === true) {
+          focusPane(detailRef.current);
+        }
+      });
+    });
+    observer.observe(document.body, { childList: true });
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [listHidden]);
 
   return {
     listRef,
@@ -149,4 +177,10 @@ function usePaneFocus(wide: boolean, selectedKey: string | null) {
       if (event.currentTarget.contains(event.target)) lastFocused.current = event.target;
     },
   };
+}
+
+function focusPane(pane: HTMLDivElement | null): void {
+  if (pane === null) return;
+  pane.tabIndex = -1;
+  pane.focus({ preventScroll: true });
 }
