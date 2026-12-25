@@ -5,84 +5,12 @@ import type {
   PartnerSummaryResponse,
   VehicleMonthResponse,
 } from "@fleetsettle/shared/schemas";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
-import {
-  ReviewThisMonthScreen,
-  computeDeltaPercent,
-  computeMyShare,
-} from "./ReviewThisMonthScreen.js";
-
-function minor(v: bigint) {
-  return v as never;
-}
-
-describe("computeMyShare", () => {
-  test("sums this user's own share across every vehicle", () => {
-    const vehicles: VehicleMonthResponse["vehicles"] = [
-      {
-        vehicleId: "v1",
-        registration: "NB-1234",
-        earnedMinor: "0",
-        costsMinor: "0",
-        profitMinor: "13400000",
-        ownerShares: [
-          { userId: "u1", displayName: "Me", shareBp: 6000, profitShareMinor: "8040000" },
-          { userId: "u2", displayName: "Partner", shareBp: 4000, profitShareMinor: "5360000" },
-        ],
-      },
-      {
-        vehicleId: "v2",
-        registration: "CAR-5678",
-        earnedMinor: "0",
-        costsMinor: "0",
-        profitMinor: "1000000",
-        ownerShares: [
-          { userId: "u1", displayName: "Me", shareBp: 10000, profitShareMinor: "1000000" },
-        ],
-      },
-    ];
-
-    expect(computeMyShare(vehicles, "u1")).toBe(9040000n);
-  });
-
-  test("a vehicle this user holds no share of contributes nothing, not an error", () => {
-    const vehicles: VehicleMonthResponse["vehicles"] = [
-      {
-        vehicleId: "v1",
-        registration: "NB-1234",
-        earnedMinor: "0",
-        costsMinor: "0",
-        profitMinor: "1000000",
-        ownerShares: [
-          { userId: "u2", displayName: "Partner", shareBp: 10000, profitShareMinor: "1000000" },
-        ],
-      },
-    ];
-    expect(computeMyShare(vehicles, "u1")).toBe(0n);
-  });
-});
-
-describe("computeDeltaPercent", () => {
-  test("a real increase", () => {
-    expect(computeDeltaPercent(minor(11000n), minor(10000n))).toBeCloseTo(10, 5);
-  });
-
-  test("a real decrease", () => {
-    expect(computeDeltaPercent(minor(9000n), minor(10000n))).toBeCloseTo(-10, 5);
-  });
-
-  test("no predecessor period — omitted, not zero", () => {
-    expect(computeDeltaPercent(minor(10000n), undefined)).toBeNull();
-  });
-
-  test("a predecessor share of exactly zero — omitted, not a division by zero", () => {
-    expect(computeDeltaPercent(minor(10000n), minor(0n))).toBeNull();
-  });
-});
+import { ReviewThisMonthScreen } from "./ReviewThisMonthScreen.js";
 
 const me: MeResponse = { userId: "u1", businessId: "b1", role: "owner" };
 
@@ -144,8 +72,14 @@ test("first period: no predecessor, so the delta line is omitted entirely — an
   expect(await screen.findByText("NB-1234")).toBeInTheDocument();
   expect(screen.getAllByText("Rs 134,000")).not.toHaveLength(0);
   expect(screen.queryByText(/vs last month/)).not.toBeInTheDocument();
-  expect(await screen.findByText("Overheads (no vehicle)")).toBeInTheDocument();
-  expect(screen.getByText("Rs 2,000")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Compare with/ })).not.toBeInTheDocument();
+  expect(
+    within(screen.getByRole("group", { name: "NB-1234, month by month" })).getAllByLabelText(
+      "Not available: no earlier month",
+    ),
+  ).toHaveLength(4);
+  expect(await screen.findAllByText("Overheads (no vehicle)")).not.toHaveLength(0);
+  expect(screen.getAllByText("Rs 2,000")).not.toHaveLength(0);
   expect(await screen.findByText("What I'm owed")).toBeInTheDocument();
 });
 
@@ -253,4 +187,161 @@ test("GAP-101: overheads and 'What I'm owed' each fail in place — a failed sec
   ).toBeInTheDocument();
   expect(screen.queryByText("Overheads (no vehicle)")).not.toBeInTheDocument();
   expect(screen.queryByText("What I'm owed")).not.toBeInTheDocument();
+});
+
+const juneReport: VehicleMonthResponse = {
+  period: { id: "p-jun", periodStart: "2026-06-01", periodEnd: "2026-06-30" },
+  vehicles: [
+    {
+      vehicleId: "v1",
+      registration: "NB-1234",
+      earnedMinor: "16000000",
+      costsMinor: "5000000",
+      profitMinor: "11000000",
+      ownerShares: [
+        { userId: "u1", displayName: "Me", shareBp: 10000, profitShareMinor: "11000000" },
+      ],
+      lateFacts: [
+        {
+          id: "late-jun",
+          label: "Fuel",
+          amountMinor: "300000",
+          sign: "cost",
+          belongsToPeriodStart: "2026-05-01",
+        },
+      ],
+    },
+  ],
+};
+
+const twoPeriods: AccountingPeriodListRow[] = [
+  ...periods,
+  {
+    id: "p-jun",
+    periodStart: "2026-06-01",
+    periodEnd: "2026-06-30",
+    status: "closed",
+    closedAt: "2026-07-01T00:00:00Z",
+  },
+];
+
+function renderTwoMonths({
+  julyReport = currentReport,
+  june = () => Promise.resolve(juneReport),
+}: {
+  julyReport?: VehicleMonthResponse;
+  june?: () => Promise<VehicleMonthResponse>;
+} = {}) {
+  const get = vi.fn().mockImplementation((path: string) => {
+    if (path === "/api/accounting-period") return Promise.resolve(twoPeriods);
+    if (path === "/api/reports/vehicle-month?periodId=p-jul") return Promise.resolve(julyReport);
+    if (path === "/api/reports/vehicle-month?periodId=p-jun") return june();
+    if (path === "/api/reports/overheads?periodId=p-jul") return Promise.resolve(overheads);
+    if (path === "/api/reports/overheads?periodId=p-jun") {
+      return Promise.resolve({ totalMinor: "0" });
+    }
+    if (path === "/api/partner/u1") return Promise.resolve(partner);
+    return Promise.resolve([]);
+  });
+  renderWithProviders(
+    <ReviewThisMonthScreen onSelectVehicle={() => {}} onSelectMyMoney={() => {}} />,
+    { get },
+    undefined,
+    me,
+  );
+}
+
+test("M-49: this month beside last month, for the whole fleet, each vehicle and the overheads", async () => {
+  renderTwoMonths();
+  const vehicle = await screen.findByRole("group", { name: "NB-1234, month by month" });
+  expect(await within(vehicle).findByText("Rs 160,000")).toBeInTheDocument();
+  expect(within(vehicle).getAllByText(/22% · Rs 24,000 more/)).toHaveLength(2);
+  expect(within(vehicle).getByText(/8% · Rs 4,000 less/)).toBeInTheDocument();
+  expect(within(vehicle).getAllByTestId("amount-bar")).toHaveLength(8);
+
+  const fleet = screen.getByRole("group", { name: "All vehicles, month by month" });
+  expect(within(fleet).getByText("Rs 160,000")).toBeInTheDocument();
+  // A total over several vehicles is on no vehicle's scale, so it draws no bar.
+  expect(within(fleet).queryByTestId("amount-bar")).not.toBeInTheDocument();
+
+  // Last month's overheads were a real zero: shown, with no percentage of it.
+  const overheadsGroup = screen.getByRole("group", { name: "Overheads, month by month" });
+  expect(await within(overheadsGroup).findByText("Rs 0")).toBeInTheDocument();
+  expect(within(overheadsGroup).getByText("Rs 2,000 more")).toBeInTheDocument();
+});
+
+test("M-49: a phone opens the comparison with a button naming the month", async () => {
+  const user = userEvent.setup();
+  renderTwoMonths();
+  const button = await screen.findByRole("button", { name: "Compare with June 2026" });
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  await user.click(button);
+  expect(screen.getByRole("button", { name: "Hide June 2026" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+});
+
+test("F-8.1: late entries keep their 'Belongs to' label, in both months", async () => {
+  const [vehicle] = currentReport.vehicles;
+  if (vehicle === undefined) throw new Error("fixture has a vehicle");
+  renderTwoMonths({
+    julyReport: {
+      ...currentReport,
+      vehicles: [
+        {
+          ...vehicle,
+          lateFacts: [
+            {
+              id: "late-jul",
+              label: "Repairs",
+              amountMinor: "450000",
+              sign: "cost",
+              belongsToPeriodStart: "2026-06-01",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  expect(await screen.findByText("Belongs to June 2026")).toBeInTheDocument();
+  expect(screen.getByText("Spent · Repairs")).toBeInTheDocument();
+  expect(await screen.findByText("Belongs to May 2026")).toBeInTheDocument();
+  expect(screen.getByText("Counted in June 2026")).toBeInTheDocument();
+});
+
+test("W-56: a vehicle last month did not report has no bar, no zero and no change, and the total refuses to compare", async () => {
+  const [vehicle] = currentReport.vehicles;
+  if (vehicle === undefined) throw new Error("fixture has a vehicle");
+  renderTwoMonths({
+    julyReport: {
+      ...currentReport,
+      vehicles: [vehicle, { ...vehicle, vehicleId: "v2", registration: "CAR-5678" }],
+    },
+  });
+  const added = await screen.findByRole("group", { name: "CAR-5678, month by month" });
+  expect(
+    await within(added).findAllByLabelText("Not available: not in that month's report"),
+  ).toHaveLength(4);
+  expect(within(added).getAllByLabelText("Not available: can't compare")).toHaveLength(4);
+  expect(within(added).getAllByTestId("amount-bar")).toHaveLength(4);
+  expect(within(added).queryByText("Rs 0")).not.toBeInTheDocument();
+  expect(within(added).queryByText(/%/)).not.toBeInTheDocument();
+
+  const fleet = screen.getByRole("group", { name: "All vehicles, month by month" });
+  expect(
+    within(fleet).getAllByLabelText("Not available: different vehicles that month"),
+  ).toHaveLength(4);
+  expect(screen.queryByText("vs last month")).not.toBeInTheDocument();
+});
+
+test("M-49: last month failing to load says so, and invents neither a figure nor a 'not available'", async () => {
+  renderTwoMonths({
+    june: () => Promise.reject(new ApiError(500, "INTERNAL_ERROR", "boom", "req-1")),
+  });
+  expect(await screen.findByText("Something went wrong loading last month.")).toBeInTheDocument();
+  const vehicle = screen.getByRole("group", { name: "NB-1234, month by month" });
+  expect(within(vehicle).getAllByTestId("amount-bar")).toHaveLength(4);
+  expect(within(vehicle).queryByLabelText(/Not available/)).not.toBeInTheDocument();
+  expect(screen.queryByText("vs last month")).not.toBeInTheDocument();
 });
