@@ -1,6 +1,8 @@
 # Key User Flows
 
-**Status:** v1.1.31 — **INV-45 states its two exceptions, and F-12.2 says what its split is** (GAP-238 fourth review, 24 Dec 2026). v1.1.30 called the running-total rule a departure from the shared split and said the lifetime sums were exact "by construction … never carried"; neither was quite true. The rule **is** W-54's largest-remainder `split()` — applied to the running total, each payment's parts being the increments (checked: for two shares it equals rounding principal half up, over every small case and 20,000 random ones). And the sums are exact for a loan whose history has no void of an earlier payment and no payment recorded before this rule; INV-45 now names both exceptions, marked ⚑ for the owner to confirm. No mechanism changes.
+**Status:** v1.1.32 — **F-1.13 added, with INV-52 and A-43 to A-45: the business settings become changeable (GAP-240, 24 Dec 2026).** Mechanises `use-cases.md` v1.2.21's **W-75**. Four figures the system already read from `business_settings` — the waiver limit for small extra-mileage charges, the deposit hold window, the paperwork warning window and the trip hold length — had no writer. §2.3 gains its row (owners only); INV-52 is the forward-only rule, checked per figure against the code that reads it, which found every reader already behaves that way: each writes the figure's effect onto the record at the moment it is made, except the paperwork window, which is a live view and changes Home at once by design. ⚑ Not yet audited — `business_settings` is not on `write_audit_log()` (`data-model.md` D-23).
+
+**v1.1.31** — **INV-45 states its two exceptions, and F-12.2 says what its split is** (GAP-238 fourth review, 24 Dec 2026). v1.1.30 called the running-total rule a departure from the shared split and said the lifetime sums were exact "by construction … never carried"; neither was quite true. The rule **is** W-54's largest-remainder `split()` — applied to the running total, each payment's parts being the increments (checked: for two shares it equals rounding principal half up, over every small case and 20,000 random ones). And the sums are exact for a loan whose history has no void of an earlier payment and no payment recorded before this rule; INV-45 now names both exceptions, marked ⚑ for the owner to confirm. No mechanism changes.
 
 **v1.1.30** — **F-12.2's split is rounded on the running total, so INV-45 holds for every loan paid to term; F-12.3 gains its premise check** (GAP-238 third review, 24 Dec 2026). v1.1.29 had amended F-12.3 to let a loan paid off by its instalments close with its rounding "left where its instalments put it" — which contradicted INV-45, and the drift was not a cent: rounding each payment's split on its own runs the same way every time on equal instalments (60 × Rs 77,000 on 3,500,000 / 4,620,000 left 20 cents of principal outstanding; 48 × Rs 31,250 on 1,000,000 / 1,500,000 left 16). INV-45 is kept and the mechanism changed instead: each ordinary payment's principal part now brings principal repaid up to the loan's ratio of **everything paid so far**, rounded half-up once on that running total, so the final instalment absorbs at most a cent and the lifetime sums are exact *(corrected in v1.1.31: exact within INV-45's two stated exceptions — a void of an earlier payment, and payments recorded before this rule)*. **A settlement can now carry the remaining-to-pay it was decided on**, and is refused (`LOAN_REMAINING_CHANGED`, naming the server's figure) when that has changed — a paid-in-full close on a stale screen would otherwise waive whatever a voided instalment had put back. One review remedy declined, recorded under F-12.2.
 
@@ -160,6 +162,7 @@ Not stated anywhere in v1.1 of the use-case document, and it blocked row-level d
 | Close a period (F-9.1) | ✓ | ✓ | ✗ | — |
 | Ownership shares, capital, payouts | ✓ | ✓ (own vehicles — INV-34) | **✗** | — |
 | Messaging config + kill switch | ✓ | ✓ | ✓ (kill switch only) | — |
+| Business settings (F-1.13) — waiver limit, hold and warning days *(added v1.1.32)* | ✓ | ✓ | **✗** | — |
 | Invite, revoke or change a member's role (F-1.4) | ✓ | ✓ | **✗** | — |
 | See another driver's data | ✓ | ✓ | ✓ | **✗ — hard boundary** |
 | Any write at all | — | — | — | **✗ (W-3)** |
@@ -398,6 +401,7 @@ Each is a property test, not a unit test. Each cites its source.
 | **INV-49** | The reminder round a payment reversal starts is determined by the correction itself, so re-running the same correction's re-arm yields the same round, never another. The same transaction stops every unsent reminder of the round it replaces | W-73, UC-93 |
 | **INV-50** | An attempt's snapshot — destination number, template and language, rendered text, transport, and the configuration that allowed it — never changes once written. Delivery reports only move an outcome forward, and a duplicate report changes nothing | UC-87, U-9 |
 | **INV-51** | A webhook event is applied only inside the business that owns the receiving number. The business is found from the receiving phone-number id against the stored connection, never from anything else in the payload, and a provider id that belongs to another business's attempt is recorded and ignored, not applied. A business with no connected account has no message rows written for it at all | W-74, W-49 |
+| **INV-52** *(added v1.1.32)* | A change to a business setting never rewrites a record already written. Each reader writes the setting's effect onto the record at the moment it is made — the deposit's release date, the hold's expiry, the excess's waived amount — and never re-reads the setting for a record that already exists. The paperwork warning window alone is read live, because it is a view of documents, not a record | W-75, UC-08 |
 
 ---
 
@@ -420,7 +424,7 @@ Each is a property test, not a unit test. Each cites its source.
 · A new business has exactly one owner
 · Currency and timezone are set once and are not editable from any operational screen
 · **The settings row and the first accounting period are created in the same transaction.** Neither is optional and neither defaults itself into existence: settings is a one-row-per-business table keyed on the business, and *every money record requires an open period to post to*. Without both, the first expense the user records fails on a constraint and the app appears broken on day one
-· Defaults applied: auto-waive threshold **zero** (W-43), send window 08:00–20:00, paperwork warning 30 days.
+· Defaults applied: auto-waive threshold **zero** (W-43), send window 08:00–20:00, paperwork warning 30 days, deposit hold 30 days, trip hold 7 days — the last four changeable afterwards through F-1.13.
 
 **⚑ Noted, v1.1.15 — this is now the mechanism for any business under the requester's allowance, not only the identity's first.** An identity below its allowance (W-64, default five active owner/owner-manager memberships) runs this exact flow again for a second, third, fourth or fifth business — same steps, same writes, same Accept clauses, unremarked. Nothing here changes; what changes is that it is no longer the *only* way a business comes to exist — see F-0.3 for what happens at or above the allowance.
 
@@ -586,6 +590,30 @@ F-8.5 already said "non-money fields may be edited with the change captured in t
 · After saving, no screen keeps the old name or number — lists, detail pages, pickers, Home's cards and the reports all re-read.
 · A value the system cannot store — an amount beyond 15 digits of minor units (DM §1.6's `MAX_MONEY_MINOR`), a NUL character in text, a body that is not valid JSON — is a 400 in words, never a 500; the amount pad stops accepting digits at the same bound
 · An archived driver raises no licence warning on Home (F-10.1) — he is not driving, and his details cannot be edited while archived; unarchiving brings the warning back
+
+#### F-1.13 Change the business settings *(added v1.1.32)*
+*Actor:* Owner or owner-manager · *Source:* UC-08, UC-03, W-75 (with W-29, W-31, W-43, ST-5) · *Phase:* 1 *(GAP-240)*
+**Pre** none — the settings row exists from F-0.1.
+**Steps** More → Settings. Change any of the four figures; save once for the screen.
+
+| Figure | Default | Allowed | What reads it |
+|---|---|---|---|
+| Waiver limit for small extra-mileage charges (W-43) | 0 — waive nothing | whole minor units, 0 to Rs 100,000 | F-2.3: an excess **at or below** it is recorded as waived automatically. F-2.4: a manager may waive up to it himself; above it needs an owner (§2.3) |
+| Deposit hold days (W-29) | 30 | whole days, 1 to 365 | F-2.6 step 6 "hold": the release date is the day the deposit is held plus this many days — and the closing message tells the customer that date |
+| Paperwork warning days (W-31) | 30 | whole days, 1 to 365 | F-10.1: Home warns this many days before an expiry |
+| Trip hold days (ST-5) | 7 | whole days, 1 to 365 | F-5.1 "hold": the hold expires this many days after the booking date |
+
+**System** writes only the figures sent; a request that names none of them is refused as "Nothing to change". The business is the signed-in one — never named in the request (§2.2).
+**Writes** `business_settings`.
+**Alternates** · Refused for a manager and a linked driver (§2.3) · a figure out of range is refused with what is allowed, and nothing is written.
+**Accept**
+· **INV-52** — a change applies to records made after it and never rewrites one already made: a deposit already in its hold window keeps its release date, a hold keeps its expiry, an assessed excess keeps its waived or charged amount, a waiver already given stays given
+· The paperwork window is a view, not a record: a change moves which documents Home warns about at once, and no document row changes
+· Raising the waiver limit lets a manager waive more from that moment; lowering it does not reopen a waiver he already gave
+· A change in one business never touches another business's settings
+· Currency, timezone and the business name are not on this screen and no request can change them (W-54, W-75)
+· ⚑ **Not yet audited.** `business_settings` is not on `write_audit_log()`, and its key is `business_id`, not `id` — `data-model.md` D-23 records the migration it needs. Until it lands, F-8.6 cannot answer "who changed the waiver limit"
+**Not taken** · a manager reading the screen — the figures are owner decisions and the screen is hidden from him entirely; he meets the waiver limit only as the point where his waiver needs an owner · the messaging settings (send window, pause, second language, verification hold) — they are F-10.2's, built with P14 · per-vehicle or per-lease overrides of any figure — nobody has asked for one, and the trip hold is already editable per hold (ST-5)
 
 ---
 
@@ -1122,7 +1150,7 @@ A year of transactions to CSV, a statement to PDF, for an accountant or a tax fi
 *Actor:* Owner or manager · *Source:* UC-92, W-31 · *Phase:* **1** (see §11.2)
 Insurance, registration, revenue licence, permits, emissions, plus the driver's licence.
 **Accept**
-· Warns 30 days ahead on the home screen and **keeps warning until the new date is entered**
+· Warns 30 days ahead on the home screen — the business's own figure, changeable through F-1.13 — and **keeps warning until the new date is entered**
 · **Warns again where it counts** — at F-2.1 and F-5.1, when you are about to send out a vehicle whose insurance or registration has lapsed. A home-screen widget is easy to scroll past on the one morning it matters
 · Per U-7 it warns, records that you proceeded anyway, and does not block
 · *Why it is the cheapest feature here:* an expired insurance converts the next accident from a claim into an absorbed loss, and F-3.4 will show exactly what the oversight cost.
@@ -1291,7 +1319,7 @@ The ordering principle: *things that are silently getting worse* come before *th
 | **Incident** | F-3.4 | §6.6 container |
 | **Money/cash** | F-7.2, F-7.4, F-7.5 | U-6 |
 | **Reports** | F-9.2, F-9.3 | degradation rule §6.9 |
-| **Settings** | F-10.2, thresholds (OQ-3), packages | U-2 level 3, set once |
+| **Settings** | F-1.13 (added v1.1.32), F-10.2, thresholds (OQ-3), packages | U-2 level 3, set once |
 | **Get started / business picker** (added v1.1.15) | F-0.1, F-0.3, F-0.4 | U-1, M-1 (mobile-first, no exception for this screen) |
 | **Admin panel** (added v1.1.15) | F-11.1, F-11.2 | M-1, M-3 (a platform surface reached from within whichever shell the admin already has, or standing alone with none — never a fourth *role* shell, `ui-ux-guidelines.md` §1.1) |
 
@@ -1336,6 +1364,7 @@ The ordering principle: *things that are silently getting worse* come before *th
 | F-11.3 | UC-86 | W-74, INV-38, INV-51 — *added v1.1.22* |
 | F-8.2 | UC-93 | W-73, INV-49 — *added v1.1.22* |
 | F-1.12 | UC-01, UC-04, UC-10, UC-96 | U-5, W-3, W-50, W-60 — *added v1.1.26* |
+| F-1.13 | UC-08, UC-03 | W-29, W-31, W-43, W-75, INV-52 — *added v1.1.32* |
 
 **Use cases with no flow:** none.
 **Flows with no use case:** none. In v1.0 there were nine; v1.2 of the use-case document wrote them all up, so both directions now close.
@@ -1448,6 +1477,9 @@ The last row is fully derivable and every step is an assertion: combined allowan
 | A-40 *(added v1.1.22)* | The re-arm step for one payment correction runs twice — a retried request or a replayed job | One new reminder round, not two; the old round's unsent reminders stopped once (INV-49) |
 | A-41 *(added v1.1.22)* | WhatsApp reports `read`, then `delivered`, then `read` again, for an attempt whose send is not yet recorded | Reports held until the attempt is recorded, then applied; final outcome `read`; one log event per real change (INV-50) |
 | A-42 *(added v1.1.22)* | A delivery report arrives on business A's number carrying a provider id that belongs to business B's attempt | Applied to neither business; kept in the inbox as unmatched (INV-51) |
+| A-43 *(added v1.1.32)* | The owner shortens the deposit hold from 30 days to 10 while one deposit is already being held | The held deposit keeps its 30-day release date; the next deposit held gets 10 (INV-52) |
+| A-44 *(added v1.1.32)* | The owner raises the waiver limit to 5,000 after a 3,500 excess was already charged | The 3,500 stays charged; the next 3,500 excess is waived automatically and counts in goodwill given (INV-52, UC-77) |
+| A-45 *(added v1.1.32)* | A manager sends a crafted request to raise the waiver limit | Refused (§2.3); nothing written — otherwise he could raise his own waiver ceiling |
 
 ---
 

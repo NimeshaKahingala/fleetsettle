@@ -39,6 +39,7 @@ import { IncidentScreen } from "../features/incidents/IncidentScreen.js";
 import { CloseLeaseScreen } from "../features/leases/CloseLeaseScreen.js";
 import { LeaseHubScreen } from "../features/leases/LeaseHubScreen.js";
 import { MembersScreen } from "../features/members/MembersScreen.js";
+import { BusinessSettingsScreen } from "../features/settings/BusinessSettingsScreen.js";
 import { MineScreen } from "../features/mine/MineScreen.js";
 import { MoreScreen } from "../features/more/MoreScreen.js";
 import { OpeningBalanceScreen } from "../features/opening-balance/OpeningBalanceScreen.js";
@@ -427,6 +428,12 @@ function PartnerSetupRoute({ today }: { today: BusinessDate }) {
 function MileagePackagesRoute() {
   const navigate = useNavigate();
   return <MileagePackagesScreen onBack={() => void navigate({ to: "/more" })} />;
+}
+
+/** UI M-42/F-1.13 (GAP-240): §3.3's `/settings`, reached from More's own row — gated `<Can cap="manageBusinessSettings">` there and re-checked inside the screen. */
+function BusinessSettingsRoute() {
+  const navigate = useNavigate();
+  return <BusinessSettingsScreen onBack={() => void navigate({ to: "/more" })} />;
 }
 
 /**
@@ -829,7 +836,8 @@ function tabForPathname(pathname: string): OperateTabKey {
     pathname.startsWith("/cash") ||
     pathname.startsWith("/partners") ||
     pathname.startsWith("/vehicle-sharing") ||
-    pathname.startsWith("/mileage-packages")
+    pathname.startsWith("/mileage-packages") ||
+    pathname.startsWith("/settings")
   ) {
     return "more";
   }
@@ -1319,6 +1327,12 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     component: MileagePackagesRoute,
   });
 
+  const businessSettingsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/settings",
+    component: BusinessSettingsRoute,
+  });
+
   const depositReleasesRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/deposits-to-release",
@@ -1590,6 +1604,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     partnerDetailRoute,
     partnerSetupRoute,
     mileagePackagesRoute,
+    businessSettingsRoute,
     depositReleasesRoute,
     reviewThisMonthRoute,
     reviewVehiclesRoute,

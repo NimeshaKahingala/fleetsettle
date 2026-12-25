@@ -26,6 +26,7 @@ const EXPECTED: Record<Capability, readonly MeRole[]> = {
   viewOwnData: ["driver"],
   messagingKillSwitch: ["owner", "owner_manager", "manager"],
   messagingConfig: ["owner", "owner_manager"],
+  manageBusinessSettings: ["owner", "owner_manager"],
 };
 
 describe("can()", () => {

@@ -1,6 +1,8 @@
 # Data Model
 
-**Status:** v1.1.24 — **§4.4's "derived, never stored" corrected for the vehicle-loan split** (GAP-238 fourth review, 24 Dec 2026). It listed "the finance/principal split of any given payment" as derivable from the loan's four numbers and the sum of its live payments. Since `user-flows.md` v1.1.30 splits on the running total, that is true of principal outstanding but not of one payment's split, which depends on the running total when that payment was recorded. No schema change.
+**Status:** v1.1.25 — **`business_settings` gets a writer, and §3 catches up to it (GAP-240, 24 Dec 2026).** `user-flows.md` F-1.13 lets an owner change four columns this table has always held — `auto_waive_threshold_minor`, `deposit_hold_days`, `paperwork_warn_days`, `hold_expiry_days`. §3's DDL never showed `hold_expiry_days` (migration `0020`) — added as the `ALTER` it was. **D-23 added: the table is not audited, and cannot be by the existing trigger as written** — `write_audit_log()` reads `NEW.id`, and this table's key is `business_id`. No migration in this change; D-23 states what the next one (`0042`) must do. §16 gains F-1.13.
+
+**v1.1.24** — **§4.4's "derived, never stored" corrected for the vehicle-loan split** (GAP-238 fourth review, 24 Dec 2026). It listed "the finance/principal split of any given payment" as derivable from the loan's four numbers and the sum of its live payments. Since `user-flows.md` v1.1.30 splits on the running total, that is true of principal outstanding but not of one payment's split, which depends on the running total when that payment was recorded. No schema change.
 
 **v1.1.23** — **GAP-239's review absorbed, 23 Dec 2026.** §12: creating a driver or customer, and unlinking a driver, now record their actor — the "who created it" claim was not true until they ran in a transaction. §1.6: money input is bounded at `MAX_MONEY_MINOR`; overflow and unstorable text map to 400. §4: registrations compare ignoring case, spaces, hyphens and en/em dashes in the application, and one that is nothing but those is refused; the normalised unique index is §17's new D-22, unwritten. §13: the trigger count is re-measured at 60 — it read 45 and had drifted by twelve before `0041` added three. No money table changes; golden fixtures untouched.
 
@@ -208,6 +210,17 @@ CREATE TABLE business_settings (
   send_window_start       time NOT NULL DEFAULT '08:00', -- W-23
   send_window_end         time NOT NULL DEFAULT '20:00'
 );
+
+-- Migration 0020 (D-13/GAP-7, ST-5): the trip hold's business default.
+ALTER TABLE business_settings ADD COLUMN hold_expiry_days integer NOT NULL DEFAULT 7;
+```
+
+**Who writes it after creation** *(added v1.1.25, GAP-240)*: `user-flows.md` F-1.13, owners only — the four working figures above (`auto_waive_threshold_minor`, `deposit_hold_days`, `paperwork_warn_days`, `hold_expiry_days`), one `UPDATE … WHERE business_id = $1` of only the columns sent. The messaging columns stay F-10.2's. Two facts the schema does not yet carry, both recorded rather than assumed:
+
+- **The day columns have no `CHECK`.** F-1.13's ranges (1 to 365 days; 0 to Rs 100,000 for the threshold) are enforced by the request schema, the only writer. The threshold's own `>= 0` is the one bound the column already holds.
+- **Not audited — D-23.** None of the four is a money record, but each decides one: who raised the waiver limit before a run of waivers is exactly the question F-8.6 exists to answer.
+
+```sql
 
 -- W-40 / UC-98. The ACCOUNTING period. Billing periods are a different table (§5).
 CREATE TABLE accounting_period (
@@ -2412,6 +2425,7 @@ Every flow in `user-flows.md` §6, and the tables it reads or writes. A flow wit
 | Flow | Tables |
 |---|---|
 | F-0.1 create business | `business`, `app_user`, `business_member`, `business_settings`, `accounting_period` (§3.1) |
+| F-1.13 change the business settings *(added v1.1.25)* | `business_settings` (§3) — and `audit_log` once D-23's migration lands |
 | F-0.2 opening balances | `opening_balance_batch`, `opening_balance_entry`, `obligation`, `deposit`, `advance` |
 | F-1.1 add vehicle | `vehicle`, `vehicle_arrangement`, `vehicle_document` |
 | F-1.2 change arrangement | `vehicle_arrangement` (exclusion constraint prevents overlap) |
@@ -2572,6 +2586,7 @@ The three walkthroughs seed a Neon preview branch (`tech-stack.md` §9) and asse
 | **D-20** | `messaging_config`'s `UNIQUE (business_id, scope_type, scope_id, message_type)` does not bind at business scope | **A defect in `0001`, harmless only because nothing writes the table.** `scope_id` is NULL for a business default and Postgres treats NULLs as distinct, so two conflicting defaults for one message type are both accepted. `0041` replaces it with `UNIQUE NULLS NOT DISTINCT` (Postgres 15 and later) |
 | **D-21** | P14: what `message.stage` may hold, and whose number sends | **Stage grammar specified 13 Sept 2026 (§11.1)** — free text with no `CHECK` today, deliberately kept so, and enforced by the single builder that mints stages. **Sending identity decided 13 Sept 2026 by the owner — per business (`use-cases.md` W-74).** `business_whatsapp_account` holds each business's account and number ids; the access token is one FleetSettle system-user token in the environment, never per business in Postgres. Declined: one FleetSettle number for every business (the sender is not recognised, it breaks Meta's display-name rule, one business's blocks slow all, and an unverified account holds two numbers), and self-service signup built now (a build and a Meta app review for one live business). **Connecting a business FleetSettle does not own requires Meta app review for advanced access — a gate before the second business, not the first** |
 | **D-22** | GAP-239 review: `vehicle`'s `UNIQUE (business_id, registration)` compares bytes, so one plate typed two ways (`nb-9999`, `NB 9999`) is two vehicles | **Open, 23 Dec 2026 — enforced in the application for now** (§4: a normalised comparison under a per-business advisory lock, on create and edit). The constraint-level fix is a unique index on `(business_id, lower(regexp_replace(registration, '[[:space:]–—-]', '', 'g')))`, then dropping the per-request check so the index is the truth again (CLAUDE.md → Writes). **The expression must be character-for-character the one `normalisedRegistration` (`api/src/queries/vehicle.ts`) uses** — en and em dashes count as hyphens since the second review (a phone keyboard autocorrects `-` to `–`), and the hyphen stays last in the bracket so it is literal. A registration that normalises to empty (only spaces, hyphens or dashes) is refused at the request schema, so the index never meets an empty key. **Not written, deliberately:** it fails to build if any business already holds such a pair, so the first step is a read of every environment for duplicates under the normalised form, and a decision about any found (merge is not possible — each carries its own history; one would be renamed). Production is internal testing only, which makes this cheap now and expensive after go-live. Declined: normalising the stored value itself (uppercasing on write) — it rewrites what a person typed, and the comparison is the only place the difference matters |
+| **D-23** | GAP-240: `business_settings` changes are not audited | **Open, 24 Dec 2026 — needs migration `0042`.** `write_audit_log()` (migration `0002`) attaches by discovering `posted_period_id`, which this table lacks, so it was never covered — harmless while nothing but F-0.1 wrote it, not once F-1.13 does. Attaching the existing function by hand, as `business_member_audit` did (§12), **would break every write**: the function reads `NEW.id`, and this table's key is `business_id` (`record has no field "id"`). The migration needs either a variant that writes `record_id = NEW.business_id`, or the shared function reading the key through `to_jsonb(NEW)` the way it already reads `voided_at`. The same migration is the natural place for `CHECK`s matching F-1.13's day ranges (§3). Not written in GAP-240: `0041` is taken on an unmerged branch, so the number needs coordinating |
 
 ---
 
