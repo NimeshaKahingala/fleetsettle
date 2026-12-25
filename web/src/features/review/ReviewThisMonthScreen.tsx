@@ -1,4 +1,4 @@
-import { parse, type Minor } from "@fleetsettle/shared";
+import { parse } from "@fleetsettle/shared";
 import type {
   AccountingPeriodListRow,
   OverheadsResponse,
@@ -7,15 +7,29 @@ import type {
   VehicleMonthResponse,
 } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Money } from "../../components/Money.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Screen } from "../../design/primitives/Screen.js";
-import { StatTile } from "../../design/primitives/StatTile.js";
+import { cn } from "../../lib/cn.js";
+import { formatPeriodLabel } from "../../lib/formatPeriodLabel.js";
+import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useMe } from "../../lib/useMe.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
+import { LateFacts } from "./LateFacts.js";
+import { HeadlineShare } from "./HeadlineShare.js";
+import { AmountWithWord, ComparisonKey, MonthComparison } from "./MonthComparison.js";
+import {
+  compareTotals,
+  compareVehicles,
+  axisForMeasures,
+  type Measure,
+  type PreviousMonth,
+} from "./compareMonths.js";
+import { useTrackFits } from "./useTrackFits.js";
 import { VehiclePerformanceCard } from "./VehiclePerformanceCard.js";
 
 export interface ReviewThisMonthScreenProps {
@@ -24,34 +38,13 @@ export interface ReviewThisMonthScreenProps {
   onBack?: () => void;
 }
 
-/** This signed-in user's own share of one period's combined profit — the sum of every vehicle's own `ownerShares` row matching `userId`, zero if they hold no share anywhere this period. */
-export function computeMyShare(vehicles: VehicleMonthResponse["vehicles"], userId: string): Minor {
-  let total = 0n;
-  for (const v of vehicles) {
-    const mine = v.ownerShares.find((s) => s.userId === userId);
-    if (mine !== undefined) total += parse(mine.profitShareMinor);
-  }
-  return total as Minor;
-}
-
-/**
- * §5.4, decided 7 Aug 2026: omitted entirely (not `0%`, not `NotAvailable`)
- * when there is no predecessor period, or when the predecessor's own share
- * was exactly zero — a percentage change against zero is not a number,
- * it's an undefined operation, the same "nothing to compare against" case
- * the spec already names for a first period.
- */
-export function computeDeltaPercent(current: Minor, previous: Minor | undefined): number | null {
-  if (previous === undefined || previous === 0n) return null;
-  const currentRaw: bigint = current;
-  const previousRaw: bigint = previous;
-  const changeRaw = currentRaw - previousRaw;
-  const magnitudeRaw = previousRaw < 0n ? -previousRaw : previousRaw;
-  // eslint-disable-next-line no-restricted-syntax -- a percentage change between two bigints, not a money value itself
-  const change = Number(changeRaw);
-  // eslint-disable-next-line no-restricted-syntax -- a percentage change between two bigints, not a money value itself
-  const magnitude = Number(magnitudeRaw);
-  return (change / magnitude) * 100;
+function overheadsMeasure(current: OverheadsResponse, previous: Measure["previous"]): Measure {
+  return {
+    key: "overheads",
+    label: "Overheads (no vehicle)",
+    current: { value: parse(current.totalMinor) },
+    ...(previous !== undefined ? { previous } : {}),
+  };
 }
 
 /**
@@ -75,6 +68,8 @@ export function ReviewThisMonthScreen({
 }: ReviewThisMonthScreenProps) {
   const api = useApi();
   const me = useMe();
+  const { fits: barsFit, trackRef } = useTrackFits();
+  const [comparing, setComparing] = useState(false);
 
   const periodsQuery = useQuery({
     queryKey: ["accounting-period"],
@@ -113,6 +108,15 @@ export function ReviewThisMonthScreen({
     enabled: current !== undefined,
   });
 
+  const previousOverheadsQuery = useQuery({
+    queryKey: ["reports", "overheads", previous?.id],
+    queryFn: () => {
+      if (previous === undefined) throw new Error("no previous period");
+      return api.get<OverheadsResponse>(`/api/reports/overheads?periodId=${previous.id}`);
+    },
+    enabled: previous !== undefined,
+  });
+
   const warningsQuery = useQuery({
     queryKey: ["home", "paperwork-warnings"],
     queryFn: () => api.get<PaperworkWarningRow[]>("/api/home/paperwork-warnings"),
@@ -127,17 +131,23 @@ export function ReviewThisMonthScreen({
   const currentReportState = useQueryState(currentReportQuery);
   const previousReportState = useQueryState(previousReportQuery);
   const overheadsState = useQueryState(overheadsQuery);
+  const previousOverheadsState = useQueryState(previousOverheadsQuery);
   const warningsState = useQueryState(warningsQuery);
   const partnerState = useQueryState(partnerQuery);
 
+  const screenProps = {
+    title: "This month",
+    contentWidth: "wide" as const,
+    ...(onBack !== undefined ? { onBack } : {}),
+  };
+
   // GAP-101: `periodsQuery` failing is checked first — without it `current`
   // never resolves, so `currentReportQuery` stays `idle` forever, not
-  // `pending`. `previousReportQuery` failing is not blocking here: a missing
-  // delta already reads as "nothing to compare against" (§5.4's own rule),
-  // the same honest omission a genuinely first period gets.
+  // `pending`. `previousReportQuery` failing is not blocking here: this
+  // month still renders, and the comparison says last month did not load.
   if (periodsState.kind === "error") {
     return (
-      <Screen title="This month" {...(onBack !== undefined ? { onBack } : {})}>
+      <Screen {...screenProps}>
         <QueryStateFailure
           error={periodsState.error}
           retry={periodsState.retry}
@@ -148,7 +158,7 @@ export function ReviewThisMonthScreen({
   }
   if (currentReportState.kind === "error") {
     return (
-      <Screen title="This month" {...(onBack !== undefined ? { onBack } : {})}>
+      <Screen {...screenProps}>
         <QueryStateFailure
           error={currentReportState.error}
           retry={currentReportState.retry}
@@ -159,21 +169,37 @@ export function ReviewThisMonthScreen({
   }
   if (currentReportState.kind !== "ready") {
     return (
-      <Screen title="This month" {...(onBack !== undefined ? { onBack } : {})}>
+      <Screen {...screenProps}>
         <p className="text-body text-ink-muted">Loading…</p>
       </Screen>
     );
   }
 
   const currentReport = currentReportState.data;
-  const myShare = computeMyShare(currentReport.vehicles, me.userId);
-  const previousShare =
-    previousReportState.kind === "ready"
-      ? computeMyShare(previousReportState.data.vehicles, me.userId)
-      : undefined;
-  const delta = computeDeltaPercent(myShare, previousShare);
-  // eslint-disable-next-line no-restricted-syntax -- rounding a display percentage, not a money amount
-  const deltaRounded = delta !== null ? Math.abs(Math.round(delta)) : null;
+  const vehicles = currentReport.vehicles;
+
+  const previousMonth: PreviousMonth =
+    previous === undefined
+      ? { missing: "no earlier month" }
+      : previousReportState.kind === "ready"
+        ? previousReportState.data
+        : undefined;
+
+  const months = {
+    current: currentReport.period.periodStart,
+    previous: previous?.periodStart,
+  };
+  const totals = compareTotals(vehicles, previousMonth, me.userId);
+  const share = totals.find((m) => m.key === "share");
+  const stillOpen = current?.status === "open";
+  const comparisons = compareVehicles(vehicles, previousMonth, me.userId);
+  const axis = axisForMeasures(comparisons.flatMap((c) => c.measures));
+  const vehicleById = new Map(vehicles.map((v) => [v.vehicleId, v]));
+
+  // M-49: the same elements at every width. A phone opens the comparison
+  // with a button; a wide screen always has it open.
+  const block = comparing ? "" : "hidden @min-[54rem]:block";
+  const summary = comparing ? "hidden" : "@min-[54rem]:hidden";
 
   // GAP-125/S0-3: gated on `ready`, not `?? []` — a failed or in-flight read
   // must not silently read as "no vehicle has an expiring document" (W-56).
@@ -189,77 +215,197 @@ export function ReviewThisMonthScreen({
   );
 
   return (
-    <Screen title="This month" {...(onBack !== undefined ? { onBack } : {})}>
-      <div className="flex flex-col gap-4">
-        <StatTile
-          label="My share this month"
-          value={<Money value={myShare} />}
-          size="hero"
-          {...(delta !== null && deltaRounded !== null
-            ? {
-                delta: {
-                  value: `${deltaRounded.toString()}%`,
-                  direction: delta >= 0 ? "up" : "down",
-                  sentiment: delta >= 0 ? "good" : "serious",
-                  label: "vs last month",
-                },
-              }
-            : {})}
-        />
-
-        {warningsState.kind === "error" ? (
-          <QueryStateFailure
-            error={warningsState.error}
-            retry={warningsState.retry}
-            of="paperwork warnings"
-          />
-        ) : null}
-
-        <div className="flex flex-col gap-2">
-          {currentReport.vehicles.map((v) => {
-            const mine = v.ownerShares.find((s) => s.userId === me.userId);
-            const warning = vehicleWarnings.get(v.vehicleId);
-            return (
-              <VehiclePerformanceCard
-                key={v.vehicleId}
-                vehicle={v}
-                myShareMinor={mine?.profitShareMinor}
-                {...(warning !== undefined ? { warning } : {})}
-                onClick={() => {
-                  if (current !== undefined) onSelectVehicle(v.vehicleId, current.id);
-                }}
+    <Screen {...screenProps}>
+      <div className="@container">
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-4 @min-[54rem]:grid @min-[54rem]:grid-cols-3">
+            {share !== undefined ? (
+              <HeadlineShare
+                share={share}
+                stillOpen={stillOpen}
+                previousMonth={
+                  previous !== undefined ? formatPeriodLabel(previous.periodStart) : ""
+                }
               />
-            );
-          })}
-        </div>
+            ) : null}
 
-        {overheadsState.kind === "error" ? (
-          <QueryStateFailure
-            error={overheadsState.error}
-            retry={overheadsState.retry}
-            of="overheads"
-          />
-        ) : overheadsState.kind === "ready" ? (
-          <Card className="flex justify-between">
-            <span className="text-body-sm text-ink-secondary">Overheads (no vehicle)</span>
-            <Money value={parse(overheadsState.data.totalMinor)} />
-          </Card>
-        ) : null}
-
-        {partnerState.kind === "error" ? (
-          <QueryStateFailure
-            error={partnerState.error}
-            retry={partnerState.retry}
-            of="what you're owed"
-          />
-        ) : partnerState.kind === "ready" ? (
-          <button type="button" onClick={onSelectMyMoney} className="w-full text-left">
-            <Card className="flex items-center justify-between">
-              <span className="text-body text-ink-primary">What I'm owed</span>
-              <Money value={parse(partnerState.data.balanceMinor)} className="font-medium" />
+            {previous !== undefined ? (
+              <button
+                type="button"
+                aria-expanded={comparing}
+                onClick={() => setComparing((v) => !v)}
+                className={cn(
+                  "min-h-tap self-start rounded-sm bg-surface-sunken px-3 text-body text-ink-primary @min-[54rem]:hidden",
+                  rowButtonFocus,
+                )}
+              >
+                {comparing ? "Hide" : "Compare with"} {formatPeriodLabel(previous.periodStart)}
+              </button>
+            ) : null}
+            <Card className="flex flex-col gap-2 @min-[54rem]:col-span-2">
+              <h2 className="text-label font-medium text-ink-secondary">All vehicles</h2>
+              <div className={cn("flex flex-col gap-2", summary)}>
+                {totals.slice(0, 3).map((m) => (
+                  <div
+                    key={m.key}
+                    className="flex justify-between gap-2 text-body-sm text-ink-secondary"
+                  >
+                    <span>{m.label}</span>
+                    {"value" in m.current ? (
+                      <span className="text-right">
+                        <AmountWithWord value={m.current.value} />
+                      </span>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+              <div className={block}>
+                <MonthComparison
+                  subject="All vehicles"
+                  measures={totals}
+                  months={months}
+                  className="@min-[54rem]:grid-cols-2"
+                />
+              </div>
             </Card>
-          </button>
-        ) : null}
+          </div>
+
+          <ComparisonKey
+            months={months}
+            stillOpen={stillOpen}
+            bars={barsFit}
+            className={comparing ? "flex" : "hidden @min-[54rem]:flex"}
+          />
+          {previousReportState.kind === "error" ? (
+            <div className={block}>
+              <QueryStateFailure
+                error={previousReportState.error}
+                retry={previousReportState.retry}
+                of="last month"
+              />
+            </div>
+          ) : previousReportState.kind === "pending" ? (
+            <p className={cn("text-body text-ink-muted", block)}>Loading last month…</p>
+          ) : null}
+
+          {warningsState.kind === "error" ? (
+            <QueryStateFailure
+              error={warningsState.error}
+              retry={warningsState.retry}
+              of="paperwork warnings"
+            />
+          ) : null}
+
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-2 @min-[54rem]:grid-cols-2 @min-[54rem]:gap-4 @min-[68rem]:grid-cols-3">
+            {comparisons.map((c, index) => {
+              const vehicle = vehicleById.get(c.vehicleId);
+              const warning = vehicleWarnings.get(c.vehicleId);
+              const comparison = (
+                <>
+                  <MonthComparison
+                    subject={c.registration}
+                    measures={c.measures}
+                    months={months}
+                    axis={axis}
+                    drawBars={barsFit}
+                    {...(index === 0 ? { trackRef } : {})}
+                  />
+                  {c.previousLateFacts.length > 0 && months.previous !== undefined ? (
+                    <div className="mt-3 flex flex-col gap-2">
+                      <p className="text-caption text-ink-muted">
+                        Recorded in {formatPeriodLabel(months.previous)}
+                      </p>
+                      <LateFacts facts={c.previousLateFacts} />
+                    </div>
+                  ) : null}
+                </>
+              );
+              // Only last month knew this vehicle: nothing to open, but leaving
+              // it out would make the others look like all of them.
+              if (vehicle === undefined) {
+                return (
+                  <Card key={c.vehicleId} className={block}>
+                    <p className="pb-2 text-body font-medium text-ink-primary">{c.registration}</p>
+                    {comparison}
+                  </Card>
+                );
+              }
+              const mine = vehicle.ownerShares.find((s) => s.userId === me.userId);
+              return (
+                <div key={c.vehicleId} className="flex min-w-0 flex-col">
+                  <VehiclePerformanceCard
+                    vehicle={vehicle}
+                    myShareMinor={mine?.profitShareMinor}
+                    {...(warning !== undefined ? { warning } : {})}
+                    className={comparing ? "rounded-b-none" : "@min-[54rem]:rounded-b-none"}
+                    rowsClassName={summary}
+                    onClick={() => {
+                      if (current !== undefined) onSelectVehicle(c.vehicleId, current.id);
+                    }}
+                  />
+                  <Card className={cn("flex-1 rounded-t-none border-t-0", block)}>
+                    {comparison}
+                  </Card>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-col gap-4 @min-[54rem]:grid @min-[54rem]:grid-cols-2 @min-[54rem]:items-start">
+            {overheadsState.kind === "error" ? (
+              <QueryStateFailure
+                error={overheadsState.error}
+                retry={overheadsState.retry}
+                of="overheads"
+              />
+            ) : overheadsState.kind === "ready" ? (
+              <Card>
+                <div className={cn("flex justify-between", summary)}>
+                  <span className="text-body-sm text-ink-secondary">Overheads (no vehicle)</span>
+                  <Money value={parse(overheadsState.data.totalMinor)} />
+                </div>
+                <div className={block}>
+                  <MonthComparison
+                    subject="Overheads"
+                    measures={[
+                      overheadsMeasure(
+                        overheadsState.data,
+                        previous === undefined
+                          ? { missing: "no earlier month" }
+                          : previousOverheadsState.kind === "ready"
+                            ? { value: parse(previousOverheadsState.data.totalMinor) }
+                            : undefined,
+                      ),
+                    ]}
+                    months={months}
+                  />
+                  {previousOverheadsState.kind === "error" ? (
+                    <QueryStateFailure
+                      error={previousOverheadsState.error}
+                      retry={previousOverheadsState.retry}
+                      of="last month's overheads"
+                    />
+                  ) : null}
+                </div>
+              </Card>
+            ) : null}
+
+            {partnerState.kind === "error" ? (
+              <QueryStateFailure
+                error={partnerState.error}
+                retry={partnerState.retry}
+                of="what you're owed"
+              />
+            ) : partnerState.kind === "ready" ? (
+              <button type="button" onClick={onSelectMyMoney} className="w-full text-left">
+                <Card className="flex items-center justify-between">
+                  <span className="text-body text-ink-primary">What I'm owed</span>
+                  <Money value={parse(partnerState.data.balanceMinor)} className="font-medium" />
+                </Card>
+              </button>
+            ) : null}
+          </div>
+        </div>
       </div>
     </Screen>
   );
