@@ -199,7 +199,10 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
       : []),
     // Second-round review of GAP-232: only a deposit he still holds takes a
     // new movement — a finished one is shown for its history, not moved.
-    ...(historyQuery.data?.deposit?.status === "held"
+    // Second review of GAP-231: nor an archived driver's — a top-up would
+    // have him holding money again, which the server refuses (PARTY_ARCHIVED).
+    ...(historyQuery.data?.deposit?.status === "held" &&
+    (driverQuery.data?.archivedAt === null || driverQuery.data?.archivedAt === undefined)
       ? [
           {
             key: "deposit-movement",
@@ -386,7 +389,14 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
               }}
               onViewAdvanceSettlements={(advance) => setSettlementsTarget(advance.id)}
               onVoidOffset={(offset) => setVoidOffsetTarget(offset)}
-              onVoidDepositMovement={(movement) => setVoidDepositMovementTarget(movement)}
+              // GAP-231 review (F1): the server refuses a void that would put
+              // money back into an archived driver's deposit — none is offered.
+              {...(driverQuery.data.archivedAt === null || driverQuery.data.archivedAt === undefined
+                ? {
+                    onVoidDepositMovement: (movement: DriverViewDepositMovement) =>
+                      setVoidDepositMovementTarget(movement),
+                  }
+                : {})}
             />
           )}
           {canRecordRecovery && writeOffsState.kind === "error" ? (
@@ -609,7 +619,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
       <DepositMovementSheet
         open={depositMovementOpen}
         onOpenChange={setDepositMovementOpen}
-        driverId={driverId}
+        party={{ type: "driver", id: driverId }}
         depositId={historyQuery.data?.deposit?.id ?? null}
         obligations={historyQuery.data?.owedToUsObligations ?? []}
         today={today}
@@ -619,7 +629,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
         onOpenChange={(open) => {
           if (!open) setVoidDepositMovementTarget(null);
         }}
-        driverId={driverId}
+        party={{ type: "driver", id: driverId }}
         depositId={historyQuery.data?.deposit?.id ?? null}
         movement={voidDepositMovementTarget}
       />

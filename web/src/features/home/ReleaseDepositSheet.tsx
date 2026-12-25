@@ -24,6 +24,16 @@ export interface ReleaseDepositSheetProps {
   depositId: string;
   heldMinor: Minor;
   today: BusinessDate;
+  /**
+   * GAP-231 review (B1): a `held` deposit on a lease already closed out — a
+   * closure refund or retain voided afterwards — is settled through closure's
+   * own `POST /api/lease/{id}/settle-deposit`, which accepts any lease past
+   * step 1. Given, this sheet posts there; absent, to the release endpoint
+   * for a deposit on hold (F-2.7). Same refund-or-retain choice either way.
+   */
+  settleThroughLeaseId?: string;
+  /** Where the rest is left after a partial retain, in the words of the screen that opened this. */
+  retainHint?: string;
 }
 
 /**
@@ -81,6 +91,8 @@ export function ReleaseDepositSheet({
   depositId,
   heldMinor,
   today,
+  settleThroughLeaseId,
+  retainHint = "Anything you don't retain stays held, and stays on this list to refund.",
 }: Readonly<ReleaseDepositSheetProps>) {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -106,7 +118,11 @@ export function ReleaseDepositSheet({
   const mutation = useMutation({
     mutationFn: (values: ReleaseDepositFormValues) => {
       const reason = values.reason?.trim();
-      return api.post<ReleaseDepositResponse>(`/api/deposit/${depositId}/release`, {
+      const path =
+        settleThroughLeaseId !== undefined
+          ? `/api/lease/${settleThroughLeaseId}/settle-deposit`
+          : `/api/deposit/${depositId}/release`;
+      return api.post<ReleaseDepositResponse>(path, {
         action: values.action,
         ...(values.action === "retain" && values.amountMinor !== undefined
           ? { amountMinor: toWire(values.amountMinor) }
@@ -117,6 +133,10 @@ export function ReleaseDepositSheet({
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["home", "deposit-releases"] });
+      // GAP-231: the customer screen lists the same deposit, and the cash
+      // position counts it.
+      void queryClient.invalidateQueries({ queryKey: ["customer"] });
+      void queryClient.invalidateQueries({ queryKey: ["reports"] });
       onOpenChange(false);
     },
   });
@@ -180,9 +200,7 @@ export function ReleaseDepositSheet({
             {errors.amountMinor ? (
               <p className="text-body-sm text-critical-ink">{errors.amountMinor.message}</p>
             ) : null}
-            <p className="text-body-sm text-ink-muted">
-              Anything you don&apos;t retain stays held, and stays on this list to refund.
-            </p>
+            <p className="text-body-sm text-ink-muted">{retainHint}</p>
           </div>
         ) : null}
 

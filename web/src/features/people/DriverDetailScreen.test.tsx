@@ -46,6 +46,7 @@ function baseGet(
   history: DriverViewResponse = emptyHistory,
   owedToUsMinor = "0",
   owedByUsMinor = "0",
+  archivedAt: string | null = null,
 ) {
   const get = vi.fn();
   get.mockImplementation((path: string) => {
@@ -57,6 +58,7 @@ function baseGet(
         driverDayFeeMinor: null,
         driverTripFeeMinor: null,
         licenceExpiry: null,
+        ...(archivedAt !== null ? { archivedAt } : {}),
       } satisfies DriverResponse);
     }
     if (path === "/api/driver/d1/balances") {
@@ -1264,4 +1266,102 @@ test("GAP-232 — a finished deposit stays visible with its history, is never sh
     }),
   );
   expect(await screen.findByText(refusal)).toBeInTheDocument();
+});
+
+/**
+ * GAP-231 follow-up: a deposit whose own `taken` was voided and whose opening
+ * balance was then corrected ends `released` with no live movement at all.
+ * Nothing was paid back, so the page must not say so — only that nothing is
+ * held. A real refund still reads "paid back" (the customer screen's test).
+ */
+test("a finished deposit with no live refund says only that nothing is held, never 'paid back'", async () => {
+  const history: DriverViewResponse = {
+    ...emptyHistory,
+    deposit: {
+      id: "dep1",
+      status: "released",
+      heldMinor: "0",
+      movements: [
+        {
+          id: "dm1",
+          movementType: "taken",
+          amountMinor: "250000",
+          occurredOn: "2026-08-01",
+          reason: null,
+          belongsToPeriodStart: null,
+          voidedAt: "2026-08-02T00:00:00.000Z",
+          voidedReason: "Opening balance entered twice",
+        },
+      ],
+    },
+  };
+  renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, {
+    get: baseGet(history),
+  });
+
+  expect(await screen.findByText("Last deposit")).toBeInTheDocument();
+  expect(screen.getByText("Nothing held")).toBeInTheDocument();
+  expect(screen.queryByText(/paid back/)).not.toBeInTheDocument();
+  // Its one movement is voided — shown struck through, nothing left to void.
+  expect(screen.getByText(/Opening balance entered twice/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Void deposit movement/ })).not.toBeInTheDocument();
+});
+
+/**
+ * GAP-231 review (F1): the server refuses a void that would put money back
+ * into an archived driver's deposit (PARTY_ARCHIVED); the screen offers none.
+ */
+test("an archived driver's deposit movements are shown with no Void", async () => {
+  const live = { belongsToPeriodStart: null, reason: null, voidedAt: null, voidedReason: null };
+  const history: DriverViewResponse = {
+    ...emptyHistory,
+    deposit: {
+      id: "dep1",
+      status: "released",
+      heldMinor: "0",
+      movements: [
+        {
+          ...live,
+          id: "dm2",
+          movementType: "refunded",
+          amountMinor: "250000",
+          occurredOn: "2026-08-10",
+        },
+        {
+          ...live,
+          id: "dm1",
+          movementType: "taken",
+          amountMinor: "250000",
+          occurredOn: "2026-08-01",
+        },
+      ],
+    },
+  };
+  const get = baseGet(history, "0", "0", "2026-08-20T00:00:00.000Z");
+  renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, { get });
+
+  expect(await screen.findByText("Nothing held — paid back")).toBeInTheDocument();
+  expect(screen.getByText("Archived")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Void deposit movement/ })).not.toBeInTheDocument();
+});
+
+/**
+ * Second review of GAP-231: a deposit left open at Rs 0 does not stop a
+ * driver being archived, and a top-up would have him holding money again —
+ * the server refuses it (PARTY_ARCHIVED), and the screen does not offer it.
+ */
+test("an archived driver's held deposit offers no new movement", async () => {
+  const user = userEvent.setup();
+  const history: DriverViewResponse = {
+    ...emptyHistory,
+    deposit: { id: "dep1", status: "held", heldMinor: "0", movements: [] },
+  };
+  renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, {
+    get: baseGet(history, "0", "0", "2026-08-20T00:00:00.000Z"),
+  });
+
+  expect(await screen.findByText("Archived")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Driver money" }));
+  expect(await screen.findByText("Pay the driver")).toBeInTheDocument();
+  expect(screen.queryByText("Record deposit movement")).not.toBeInTheDocument();
 });

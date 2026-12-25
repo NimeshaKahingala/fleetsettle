@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { uuidSchema } from "./common.js";
+import { driverViewDepositSchema } from "./driver-view.js";
 import { leaseObligationRowSchema } from "./lease-billing.js";
 
 /**
@@ -91,3 +93,38 @@ export type ArchiveCustomerRequest = z.infer<typeof archiveCustomerRequestSchema
  */
 export const listCustomerObligationsResponseSchema = z.array(leaseObligationRowSchema);
 export type ListCustomerObligationsResponse = z.infer<typeof listCustomerObligationsResponseSchema>;
+
+/**
+ * GAP-231: `GET /api/customer/{id}/deposit` — every deposit this customer has
+ * handed over (one per lease that took one; DM §10.4 makes no
+ * one-held-per-customer promise, unlike the driver's migration 0038 index),
+ * open ones first, then newest. The same shape the driver's own deposit
+ * read uses (`driverViewDepositSchema`: status, held figure, every movement
+ * including voided ones), plus the lease it was taken on and the hold's
+ * release date — so the customer screen can show, and correct, what the
+ * closure and release flows did to it.
+ */
+export const customerDepositSchema = driverViewDepositSchema.extend({
+  leaseId: uuidSchema.nullable(),
+  // Plain strings, as in `driverViewDepositSchema` (its `occurredOn`): a
+  // response the client reads, not a request it must parse.
+  holdReleaseDate: z.string().nullable(),
+  /**
+   * GAP-231 review (F3): which lease, so two deposits never read as the same
+   * card — its vehicle and dates — and its status, which decides where the
+   * deposit's money can still be moved from (closure owns an `active` or
+   * `closing` lease; the customer screen settles one on a `closed` lease).
+   */
+  lease: z
+    .object({
+      status: z.enum(["draft", "active", "closing", "closed"]),
+      startDate: z.string(),
+      /** The planned end while the lease runs; closure (F-2.6 step 1) sets it to the real closing date. */
+      endDate: z.string().nullable(),
+      vehicleRegistration: z.string(),
+    })
+    .nullable(),
+});
+export type CustomerDeposit = z.infer<typeof customerDepositSchema>;
+export const listCustomerDepositsResponseSchema = z.array(customerDepositSchema);
+export type ListCustomerDepositsResponse = z.infer<typeof listCustomerDepositsResponseSchema>;

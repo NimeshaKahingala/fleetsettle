@@ -5,6 +5,7 @@ import {
   DepositMovementAlreadyVoidedError,
   DriverAlreadyHoldingDepositError,
   NotFoundError,
+  PartyArchivedError,
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
@@ -12,6 +13,8 @@ import {
   VoidBlockedError,
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
+import { lockCustomersForShare } from "../queries/customer.js";
+import { lockDriversForShare } from "../queries/driver.js";
 import {
   findDepositForBusiness,
   findDepositMovementForBusiness,
@@ -232,6 +235,10 @@ export async function recordDepositMovementTx(
   if (!allowedStatuses.includes(dep.status)) {
     throw new ValidationError(`This deposit is already ${dep.status}`);
   }
+  // Second review of GAP-231: a top-up adds money, and a deposit left open
+  // at Rs 0 does not stop its party being archived — so this is the other
+  // way an archived party could come to hold money again.
+  if (ADDS.has(input.movementType)) await refuseIfPartyArchived(tx, dep, "topUp");
 
   const held = await sumDepositMovements(tx, input.depositId);
   const isDraw = !ADDS.has(input.movementType);
@@ -340,6 +347,21 @@ export async function recordDepositMovementTx(
   };
 }
 
+/**
+ * The statuses the public `POST /api/deposit/{id}/movement` may write
+ * against. Draws stay `held` only — a deposit on hold is drawn from by
+ * `releaseHeldDeposit`, with its own rules (GAP-230). A `topped_up` may also
+ * land on a `hold_window` deposit (GAP-231 review, B1b): adding money to a
+ * deposit on hold keeps it held and on hold, and it is the only way to
+ * re-enter a handover amount whose `taken` was voided after the hold began —
+ * without it that deposit sits at Rs 0 with every exit refused.
+ */
+export function statusesAcceptingMovement(
+  movementType: RecordDepositMovementInput["movementType"],
+): DepositRow["status"][] {
+  return movementType === "topped_up" ? ["held", "hold_window"] : ["held"];
+}
+
 export async function recordDepositMovement(
   writer: Writer,
   input: RecordDepositMovementInput,
@@ -361,6 +383,39 @@ export interface VoidedDepositMovement {
   voidedAt: string;
   deposit: DepositRow;
   heldMinor: Minor;
+}
+
+/** Words for each way money could come back into an archived party's deposit, in the interface's own "Unarchive". */
+const ARCHIVED_REFUSAL = {
+  void: (party: string) =>
+    `This ${party} has been archived, and voiding this would put money back into their deposit — unarchive them first, then void it`,
+  topUp: (party: string) =>
+    `This ${party} has been archived, so nothing can be added to their deposit — unarchive them first, then top it up`,
+} as const;
+
+/**
+ * GAP-231 review (F1, and its second review): INV-35 archives a party only
+ * once his deposit holds nothing, and the archive guard is `BEFORE INSERT`
+ * on other tables only — so nothing else stops money coming back into an
+ * archived party's deposit. Both ways it can — voiding a draw, and a top-up
+ * — call this, for either party type. The party row is locked `FOR SHARE`
+ * after the deposit row (the order every deposit write takes), so an archive
+ * landing in between waits rather than slips past.
+ */
+async function refuseIfPartyArchived(
+  tx: Tx,
+  dep: DepositRow,
+  action: keyof typeof ARCHIVED_REFUSAL,
+): Promise<void> {
+  const archivedAt =
+    dep.partyType === "customer" && dep.partyCustomerId !== null
+      ? (await lockCustomersForShare(tx, [dep.partyCustomerId])).get(dep.partyCustomerId)
+      : dep.partyDriverId !== null
+        ? (await lockDriversForShare(tx, [dep.partyDriverId])).get(dep.partyDriverId)
+        : null;
+  if (archivedAt !== null && archivedAt !== undefined) {
+    throw new PartyArchivedError(ARCHIVED_REFUSAL[action](dep.partyType));
+  }
 }
 
 /**
@@ -408,6 +463,12 @@ export async function voidDepositMovement(
       // checking against, so the two must serialize on the same row.
       const dep = await findDepositForBusiness(tx, input.businessId, movement.depositId, true);
       if (!dep) throw new NotFoundError("No such deposit in this business");
+
+      // GAP-231 review (F1)/INV-35: voiding a draw puts money back into the
+      // deposit; an archived party must not end up holding money.
+      if (movement.movementType !== "taken" && movement.movementType !== "topped_up") {
+        await refuseIfPartyArchived(tx, dep, "void");
+      }
 
       // GAP-234/INV-36 "cascade or refuse": money already paid out, applied
       // or retained came out of what this movement put in. Voiding it would
@@ -479,7 +540,16 @@ export async function voidDepositMovement(
       // holds another one (older or newer) — a raw 23505 before. Refused here, in
       // words he can act on, naming the deposit he holds; the catch below maps
       // the constraint itself too, should a concurrent take slip past this.
-      if (newStatus === "held" && dep.status !== "held" && dep.partyDriverId !== null) {
+      // GAP-231: a driver's deposit only. `deposit_one_held_per_driver` is
+      // `WHERE party_type = 'driver'` (migration 0038) and DM §10.4 makes no
+      // one-held promise for a customer, who may hold one per lease — so a
+      // customer's deposit reopens beside another held one without refusal.
+      if (
+        newStatus === "held" &&
+        dep.status !== "held" &&
+        dep.partyType === "driver" &&
+        dep.partyDriverId !== null
+      ) {
         const other = await findHeldDepositForDriver(tx, input.businessId, dep.partyDriverId);
         if (other !== undefined && other.id !== dep.id) {
           const otherHeld = await sumDepositMovements(tx, other.id);
@@ -621,11 +691,10 @@ export interface ReleasedDeposit {
  * always was: a follow-up call disposes of what remains. The cost is that a
  * genuinely repeated partial retain is not refused by status; what stops it
  * is that each one is a deliberate, reasoned submission (the sheet disables
- * itself while one is in flight). **A duplicate on a lease deposit cannot be
- * undone today**: the only screen that voids a deposit movement is the
- * driver's (`VoidDepositMovementSheet`), and the void endpoint itself still
- * 500s for any customer deposit (GAP-231) — so a mistaken retain on a
- * customer's deposit has no correction path until GAP-231 lands.
+ * itself while one is in flight). A duplicate is undone by voiding it: since
+ * GAP-231 the void endpoint takes a customer's deposit too, and the customer
+ * screen lists its deposits with a Void on each live handover, top-up,
+ * refund and retain — the movements a screen can enter again (UI M-44).
  */
 export async function releaseHeldDeposit(
   writer: Writer,

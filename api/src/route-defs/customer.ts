@@ -3,6 +3,7 @@ import {
   archiveCustomerRequestSchema,
   createCustomerRequestSchema,
   customerResponseSchema,
+  listCustomerDepositsResponseSchema,
   listCustomerObligationsResponseSchema,
   listPaymentsResponseSchema,
   updateCustomerRequestSchema,
@@ -88,6 +89,29 @@ export const listCustomerPaymentsRoute = createRoute({
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot read a customer's payments" },
+    // Cross-tenant is 404, never 403 (CLAUDE.md → Tenancy).
+    404: { description: "No such customer in this business" },
+  },
+});
+
+/**
+ * GAP-231: the customer detail screen's deposits — every one this customer
+ * has handed over, open ones first, each with every movement (voided ones
+ * kept, struck through by the client), so a mistaken movement on a customer's
+ * deposit can be found and voided. `dailyOperations`, the same gate as the
+ * void it leads to and as this screen's dues and payments.
+ */
+export const listCustomerDepositsRoute = createRoute({
+  method: "get",
+  path: "/{id}/deposit",
+  request: { params: customerIdParams },
+  responses: {
+    200: {
+      content: { "application/json": { schema: listCustomerDepositsResponseSchema } },
+      description: "Every deposit this customer has handed over, open ones first, then newest",
+    },
+    401: { description: "Missing or invalid access token" },
+    403: { description: "This role cannot read a customer's deposits" },
     // Cross-tenant is 404, never 403 (CLAUDE.md → Tenancy).
     404: { description: "No such customer in this business" },
   },

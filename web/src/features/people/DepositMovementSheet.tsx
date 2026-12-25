@@ -22,10 +22,18 @@ import { OBLIGATION_KIND_LABEL } from "../../lib/obligationStatusLabel.js";
 export interface DepositMovementSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  driverId: string;
+  /** Whose deposit — decides which reads refresh. GAP-231 review (B1b): a customer's too. */
+  party: { type: "driver" | "customer"; id: string };
   depositId: string | null;
   obligations: LeaseObligationRow[];
   today: BusinessDate;
+  /**
+   * Which movements to offer; all of them when absent (the driver's screen).
+   * The customer screen offers only a top-up — the way a handover amount
+   * whose `taken` was voided is recorded again; a lease deposit's draws are
+   * closure's and release's (F-2.6, F-2.7).
+   */
+  movementTypes?: readonly DepositMovementFormValues["movementType"][];
 }
 
 const depositMovementFormSchema = z
@@ -62,11 +70,17 @@ const MOVEMENT_LABEL: Record<DepositMovementFormValues["movementType"], string> 
 export function DepositMovementSheet({
   open,
   onOpenChange,
-  driverId,
+  party,
   depositId,
   obligations,
   today,
+  movementTypes,
 }: DepositMovementSheetProps) {
+  const offered = Object.entries(MOVEMENT_LABEL).filter(
+    ([value]) =>
+      movementTypes === undefined ||
+      movementTypes.includes(value as DepositMovementFormValues["movementType"]),
+  );
   const api = useApi();
   const queryClient = useQueryClient();
   const {
@@ -104,8 +118,14 @@ export function DepositMovementSheet({
       } satisfies DepositMovementWireRequest);
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
-      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "view"] });
+      if (party.type === "driver") {
+        void queryClient.invalidateQueries({ queryKey: ["driver", party.id, "balances"] });
+        void queryClient.invalidateQueries({ queryKey: ["driver", party.id, "view"] });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: ["customer", party.id, "deposit"] });
+        void queryClient.invalidateQueries({ queryKey: ["home", "deposit-releases"] });
+        void queryClient.invalidateQueries({ queryKey: ["reports"] });
+      }
       onOpenChange(false);
     },
   });
@@ -127,7 +147,7 @@ export function DepositMovementSheet({
             aria-describedby={fieldErrorId("deposit-movement-type")}
             {...register("movementType")}
           >
-            {Object.entries(MOVEMENT_LABEL).map(([value, label]) => (
+            {offered.map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
               </option>

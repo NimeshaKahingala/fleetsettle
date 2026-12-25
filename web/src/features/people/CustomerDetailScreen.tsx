@@ -2,6 +2,7 @@ import { businessToday, parse, type Minor } from "@fleetsettle/shared";
 import type {
   CustomerResponse,
   LeaseObligationRow,
+  ListCustomerDepositsResponse,
   ListPaymentsResponse,
   ListWriteOffsResponse,
   SessionResponse,
@@ -33,6 +34,7 @@ import { PAYMENT_STATUS_LABEL } from "../../lib/paymentStatusLabel.js";
 import { resolveSelectedMembership } from "../../lib/selectedMembership.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CollectPaymentSheet } from "../leases/CollectPaymentSheet.js";
+import { CustomerDepositsSection } from "./CustomerDepositsSection.js";
 import { EditCustomerSheet } from "./EditCustomerSheet.js";
 import { EntityHistorySheet } from "../history/EntityHistorySheet.js";
 import { VoidObligationSheet } from "./VoidObligationSheet.js";
@@ -152,7 +154,19 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
     enabled: canRecordRecovery,
   });
 
+  // GAP-231: a customer's deposits (one per lease that took one) and their
+  // movements, so one recorded by mistake at closure or release can be
+  // voided here — `listCustomerDepositsHandler` and the void are both
+  // `dailyOperations`, the same gate as `canVoidObligation`.
+  const canVoidDepositMovement = selectedRole !== undefined && can(selectedRole, "dailyOperations");
+  const depositsQuery = useQuery({
+    queryKey: ["customer", customerId, "deposit"],
+    queryFn: () => api.get<ListCustomerDepositsResponse>(`/api/customer/${customerId}/deposit`),
+    enabled: canVoidDepositMovement,
+  });
+
   const customerState = useQueryState(customerQuery);
+  const depositsState = useQueryState(depositsQuery);
   const duesState = useQueryState(duesQuery);
   const paymentsState = useQueryState(paymentsQuery);
   const writeOffsState = useQueryState(writeOffsQuery);
@@ -391,6 +405,23 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
                   <Money value={parse(payment.amountMinor)} />
                 </Card>
               ))}
+            />
+          )}
+
+          {!canVoidDepositMovement ? null : depositsState.kind === "error" ? (
+            <QueryStateFailure
+              error={depositsState.error}
+              retry={depositsState.retry}
+              of="this customer's deposits"
+            />
+          ) : depositsQuery.data === undefined ? (
+            <p className="text-body-sm text-ink-muted">Loading deposits…</p>
+          ) : (
+            <CustomerDepositsSection
+              customerId={customerId}
+              deposits={depositsQuery.data}
+              archived={customer.archivedAt !== null && customer.archivedAt !== undefined}
+              today={today}
             />
           )}
 

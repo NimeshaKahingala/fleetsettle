@@ -3,8 +3,23 @@ import type { RouteHandler } from "@hono/zod-openapi";
 import { requireBusinessId, requireCapability, requireDriverId } from "../auth/context.js";
 import { computeObligationStatus } from "../domain/obligation-status.js";
 import { getDriverOwnView, type DriverOwnView } from "../domain/driver-view.js";
+import type { DepositMovementHistoryRow } from "../queries/driver-money.js";
 import type { getDriverViewRoute } from "../route-defs/driver-view.js";
 import type { Env } from "../types.js";
+
+/** One deposit movement on the wire — the driver's view and (GAP-231) the customer's deposit read share it, so the two screens can never describe the same movement differently. */
+export function toDepositMovementResponse(m: DepositMovementHistoryRow) {
+  return {
+    id: m.id,
+    movementType: m.movementType,
+    amountMinor: toWire(m.amountMinor as Minor),
+    occurredOn: m.occurredOn,
+    reason: m.reason,
+    belongsToPeriodStart: m.belongsToPeriodStart,
+    voidedAt: m.voidedAt,
+    voidedReason: m.voidedReason,
+  };
+}
 
 /** Shared with A5's staff-facing twin (`getDriverHistoryHandler` in `handlers/driver.ts`) — one wire shape for one domain view, never mirrored by hand. */
 export function toDriverViewResponse(view: DriverOwnView) {
@@ -43,16 +58,7 @@ export function toDriverViewResponse(view: DriverOwnView) {
           id: view.deposit.id,
           status: view.deposit.status,
           heldMinor: toWire(view.deposit.heldMinor as Minor),
-          movements: view.deposit.movements.map((m) => ({
-            id: m.id,
-            movementType: m.movementType,
-            amountMinor: toWire(m.amountMinor as Minor),
-            occurredOn: m.occurredOn,
-            reason: m.reason,
-            belongsToPeriodStart: m.belongsToPeriodStart,
-            voidedAt: m.voidedAt,
-            voidedReason: m.voidedReason,
-          })),
+          movements: view.deposit.movements.map(toDepositMovementResponse),
         }
       : null,
     owedToUsObligations: view.owedToUsObligations.map((o) => ({

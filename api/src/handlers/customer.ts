@@ -11,12 +11,18 @@ import {
   listCustomersForBusiness,
   type CustomerRow,
 } from "../queries/customer.js";
+import {
+  listDepositMovementsForDeposits,
+  listDepositsForCustomer,
+  sumDepositMovementsBulk,
+} from "../queries/driver-money.js";
 import { findOutstandingObligationsForParty } from "../queries/obligation.js";
 import { listPaymentsForBusiness } from "../queries/payment.js";
 import type {
   archiveCustomerRoute,
   createCustomerRoute,
   getCustomerRoute,
+  listCustomerDepositsRoute,
   listCustomerObligationsRoute,
   listCustomerPaymentsRoute,
   listCustomersRoute,
@@ -24,6 +30,7 @@ import type {
   updateCustomerRoute,
 } from "../route-defs/customer.js";
 import type { Env } from "../types.js";
+import { toDepositMovementResponse } from "./driver-view.js";
 import { toListRow as paymentListRowToResponse } from "./payment.js";
 
 function toResponse(row: CustomerRow) {
@@ -178,6 +185,48 @@ export const listCustomerPaymentsHandler: RouteHandler<
   });
 
   return c.json(rows.map(paymentListRowToResponse), 200);
+};
+
+/**
+ * GAP-231. `dailyOperations` — the gate the void endpoint itself uses. Three
+ * reads whatever the number of deposits (the deposits, their balances in one
+ * `sumDepositMovementsBulk`, their movements in one query) — never one per
+ * deposit (L-3/GAP-145). The held figure is the SUM of live movements
+ * (DM §10.4), the same one every other deposit read reports.
+ */
+export const listCustomerDepositsHandler: RouteHandler<
+  typeof listCustomerDepositsRoute,
+  Env
+> = async (c) => {
+  requireCapability(c, "dailyOperations");
+
+  const businessId = requireBusinessId(c);
+  const { id } = c.req.valid("param");
+  const reader = c.get("reader");
+
+  const customer = await findCustomerForBusiness(reader, businessId, id);
+  if (!customer) throw new NotFoundError();
+
+  const deposits = await listDepositsForCustomer(reader, businessId, id);
+  const ids = deposits.map((d) => d.id);
+  const [held, movements] = await Promise.all([
+    sumDepositMovementsBulk(reader, ids),
+    listDepositMovementsForDeposits(reader, businessId, ids),
+  ]);
+
+  return c.json(
+    deposits.map((d) => ({
+      id: d.id,
+      leaseId: d.leaseId,
+      status: d.status,
+      // `sumDepositMovementsBulk` seeds 0n for every id it is given, and every deposit id here was.
+      heldMinor: toWire((held.get(d.id) ?? 0n) as Minor),
+      holdReleaseDate: d.holdReleaseDate,
+      lease: d.lease,
+      movements: movements.filter((m) => m.depositId === d.id).map(toDepositMovementResponse),
+    })),
+    200,
+  );
 };
 
 /** F-1.11/UC-100/W-60/GAP-36. `manageEntities` — same gate as F-2.1 (add a customer). */

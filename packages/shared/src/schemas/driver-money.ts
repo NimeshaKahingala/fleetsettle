@@ -107,9 +107,20 @@ export const depositMovementRequestSchema = z
   });
 export type DepositMovementRequest = z.infer<typeof depositMovementRequestSchema>;
 
-export const depositResponseSchema = z.object({
+/**
+ * GAP-231: a deposit belongs to a driver *or* a customer (DM §10.4 — the
+ * handover deposit a lease takes is the customer's). This used to say
+ * `partyDriverId: uuid` and nothing else, and both handlers that return it
+ * threw for a customer's deposit, so recording or voiding a movement on one
+ * was a 500. The party is said the way the row says it: `partyType`, then
+ * exactly the matching id set and the other null — enforced below, not
+ * only described (GAP-231 review, F2).
+ */
+const depositResponseObject = z.object({
   id: z.string().uuid(),
-  partyDriverId: z.string().uuid(),
+  partyType: z.enum(["customer", "driver"]),
+  partyCustomerId: z.string().uuid().nullable(),
+  partyDriverId: z.string().uuid().nullable(),
   status: z.enum(["held", "hold_window", "released", "applied", "retained"]),
   heldMinor: z.string(),
   /** GAP-12/W-61/INV-36 §3.3: the movement this write just recorded — what a later void targets. */
@@ -118,13 +129,33 @@ export const depositResponseSchema = z.object({
   // itself carries no `replaces_id` column, only `deposit_movement` does.
   movementReplacesId: z.string().uuid().nullable(),
 });
+
+const namesExactlyItsParty = (v: {
+  partyType: "customer" | "driver";
+  partyCustomerId: string | null;
+  partyDriverId: string | null;
+}) =>
+  v.partyType === "customer"
+    ? v.partyCustomerId !== null && v.partyDriverId === null
+    : v.partyDriverId !== null && v.partyCustomerId === null;
+const PARTY_MESSAGE = {
+  message: "A deposit names exactly one party, the one its partyType says",
+  path: ["partyType"],
+};
+
+export const depositResponseSchema = depositResponseObject.refine(
+  namesExactlyItsParty,
+  PARTY_MESSAGE,
+);
 export type DepositResponse = z.infer<typeof depositResponseSchema>;
 
 /** GAP-12/W-61/INV-36 §3.3/§3.4: void, never delete — `deposit` comes back with `status` already recomputed from what's left live. */
 export const voidedDepositMovementResponseSchema = z.object({
   id: uuidSchema,
   voidedAt: z.string(),
-  deposit: depositResponseSchema.omit({ movementId: true, movementReplacesId: true }),
+  deposit: depositResponseObject
+    .omit({ movementId: true, movementReplacesId: true })
+    .refine(namesExactlyItsParty, PARTY_MESSAGE),
 });
 export type VoidedDepositMovementResponse = z.infer<typeof voidedDepositMovementResponseSchema>;
 

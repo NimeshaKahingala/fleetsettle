@@ -4,9 +4,11 @@ import { requireBusinessId, requireCapability, requireUserId } from "../auth/con
 import {
   recordDepositMovement,
   releaseHeldDeposit,
+  statusesAcceptingMovement,
   takeDriverDeposit,
   voidDepositMovement,
 } from "../domain/deposit.js";
+import { depositParty } from "../domain/deposit-party.js";
 import { NotFoundError } from "../errors/app-error.js";
 import { findDriverForBusiness } from "../queries/driver.js";
 import type { DepositRow } from "../queries/driver-money.js";
@@ -19,17 +21,15 @@ import type {
 import type { Env } from "../types.js";
 import { assertNotFutureBusinessDate } from "../validation.js";
 
-/** `row.partyDriverId` is passed alongside rather than read off `row` — every deposit this API creates is `party_type='driver'`, but the column itself stays nullable for the `party_type='customer'` deposits DM §10.4 also allows. */
 function toResponse(
   row: DepositRow,
-  partyDriverId: string,
   heldMinor: bigint,
   movementId: string,
   movementReplacesId: string | null,
 ) {
   return {
     id: row.id,
-    partyDriverId,
+    ...depositParty(row),
     status: row.status,
     heldMinor: toWire(heldMinor as Minor),
     movementId,
@@ -72,7 +72,6 @@ export const takeDriverDepositHandler: RouteHandler<typeof takeDriverDepositRout
         status: "held",
         holdReleaseDate: null,
       },
-      body.driverId,
       body.amountMinor,
       movementId,
       null,
@@ -81,6 +80,7 @@ export const takeDriverDepositHandler: RouteHandler<typeof takeDriverDepositRout
   );
 };
 
+/** F-2.7/F-6.7. `dailyOperations`. A driver's deposit or a customer's (GAP-231) — the domain write never cared which. */
 export const recordDepositMovementHandler: RouteHandler<
   typeof recordDepositMovementRoute,
   Env
@@ -93,31 +93,24 @@ export const recordDepositMovementHandler: RouteHandler<
 
   assertNotFutureBusinessDate(c, asBusinessDate(body.occurredOn), "occurredOn");
 
-  const result = await recordDepositMovement(c.get("writer"), {
-    businessId,
-    depositId: id,
-    movementType: body.movementType,
-    amountMinor: body.amountMinor,
-    occurredOn: asBusinessDate(body.occurredOn),
-    ...(body.reason !== undefined ? { reason: body.reason } : {}),
-    ...(body.obligationId !== undefined ? { obligationId: body.obligationId } : {}),
-    userId,
-    ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
-  });
+  const result = await recordDepositMovement(
+    c.get("writer"),
+    {
+      businessId,
+      depositId: id,
+      movementType: body.movementType,
+      amountMinor: body.amountMinor,
+      occurredOn: asBusinessDate(body.occurredOn),
+      ...(body.reason !== undefined ? { reason: body.reason } : {}),
+      ...(body.obligationId !== undefined ? { obligationId: body.obligationId } : {}),
+      userId,
+      ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    },
+    statusesAcceptingMovement(body.movementType),
+  );
 
-  if (result.deposit.partyDriverId === null) {
-    throw new Error(
-      "deposit has no party_driver_id — every deposit this API creates is a driver's",
-    );
-  }
   return c.json(
-    toResponse(
-      result.deposit,
-      result.deposit.partyDriverId,
-      result.heldMinor,
-      result.movementId,
-      body.replacesId ?? null,
-    ),
+    toResponse(result.deposit, result.heldMinor, result.movementId, body.replacesId ?? null),
     200,
   );
 };
@@ -156,7 +149,7 @@ export const releaseDepositHandler: RouteHandler<typeof releaseDepositRoute, Env
   );
 };
 
-/** GAP-12/W-61/INV-36 §3.3/§3.4. `dailyOperations` — the same gate recording a movement uses. */
+/** GAP-12/W-61/INV-36 §3.3/§3.4. `dailyOperations` — the same gate recording a movement uses. A driver's deposit or a customer's (GAP-231). */
 export const voidDepositMovementHandler: RouteHandler<
   typeof voidDepositMovementRoute,
   Env
@@ -175,19 +168,13 @@ export const voidDepositMovementHandler: RouteHandler<
     userId,
   });
 
-  if (result.deposit.partyDriverId === null) {
-    throw new Error(
-      "deposit has no party_driver_id — every deposit this API creates is a driver's",
-    );
-  }
-
   return c.json(
     {
       id: result.id,
       voidedAt: result.voidedAt,
       deposit: {
         id: result.deposit.id,
-        partyDriverId: result.deposit.partyDriverId,
+        ...depositParty(result.deposit),
         status: result.deposit.status,
         heldMinor: toWire(result.heldMinor),
       },

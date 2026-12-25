@@ -113,12 +113,22 @@ export async function listDepositsDueForRelease(
     db,
     rows.map((r) => r.id),
   );
-  return rows.map((row) => ({
-    depositId: row.id,
-    partyType: row.partyType as "customer" | "driver",
-    partyId: (row.partyCustomerId ?? row.partyDriverId) as string,
-    holdReleaseDate: row.holdReleaseDate as string,
-    // eslint-disable-next-line no-restricted-syntax -- allow: sums is seeded with 0n for every id in rows above, so row.id always has an entry here
-    heldMinor: sums.get(row.id) ?? 0n,
-  }));
+  return (
+    rows
+      .map((row) => ({
+        depositId: row.id,
+        partyType: row.partyType as "customer" | "driver",
+        partyId: (row.partyCustomerId ?? row.partyDriverId) as string,
+        holdReleaseDate: row.holdReleaseDate as string,
+        // eslint-disable-next-line no-restricted-syntax -- allow: sums is seeded with 0n for every id in rows above, so row.id always has an entry here
+        heldMinor: sums.get(row.id) ?? 0n,
+      }))
+      // GAP-231 review (B1b): a deposit on hold with nothing in it — its
+      // `taken` voided after the hold began — has nothing to release, and
+      // every release action on it is refused; listing it would be a row
+      // no one can clear (the GAP-236 defect, reached another way). It stays
+      // open and on the customer's own screen, where the handover amount
+      // can be recorded again as a top-up.
+      .filter((row) => row.heldMinor > 0n)
+  );
 }

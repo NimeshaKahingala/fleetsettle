@@ -30,7 +30,7 @@ test("shows the arrears option in Rs, not raw minor units", async () => {
     <DepositMovementSheet
       open
       onOpenChange={vi.fn()}
-      driverId="d1"
+      party={{ type: "driver", id: "d1" }}
       depositId="dep1"
       obligations={[obligation]}
       today={today}
@@ -69,7 +69,7 @@ test("every arrears kind this screen can actually show renders its plain-English
     <DepositMovementSheet
       open
       onOpenChange={vi.fn()}
-      driverId="d1"
+      party={{ type: "driver", id: "d1" }}
       depositId="dep1"
       obligations={[dailyAmount, mileageExcess, postClosureCharge]}
       today={today}
@@ -92,7 +92,7 @@ test("submitting 'Apply to arrears' with nothing chosen shows the friendly requi
     <DepositMovementSheet
       open
       onOpenChange={vi.fn()}
-      driverId="d1"
+      party={{ type: "driver", id: "d1" }}
       depositId="dep1"
       obligations={[obligation]}
       today={today}
@@ -128,7 +128,7 @@ function tree(open: boolean, onOpenChange: (open: boolean) => void, queryClient:
           <DepositMovementSheet
             open={open}
             onOpenChange={onOpenChange}
-            driverId="d1"
+            party={{ type: "driver", id: "d1" }}
             depositId="dep1"
             obligations={[obligation]}
             today={today}
