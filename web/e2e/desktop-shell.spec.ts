@@ -85,3 +85,100 @@ test("narrowing the window swaps the rail for the bar without leaving the page",
   await expect(nav).toHaveCount(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(PHONE.width);
 });
+
+/** Both directions: the nav changes place in the document on each, by a different route. */
+const CROSSINGS = [
+  { name: "narrowing", from: DESKTOP, to: { width: 900, height: 800 }, navHeight: 56 },
+  { name: "widening", from: { width: 900, height: 800 }, to: DESKTOP, navHeight: DESKTOP.height },
+];
+
+for (const { name, from, to, navHeight } of CROSSINGS) {
+  test(`${name} with quick add open keeps the nav hidden behind it, and closing returns focus to ＋`, async ({
+    page,
+  }) => {
+    const nav = await openHome(page, from);
+    await nav.getByRole("button", { name: "Add", exact: true }).click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet).toBeVisible();
+    // Role queries skip `aria-hidden` content, so "no navigation" is the
+    // claim itself: a screen reader cannot reach it behind the sheet.
+    await expect(nav).toHaveCount(0);
+
+    await page.setViewportSize(to);
+    await expect
+      .poll(async () => (await box(page.locator("nav"))).height, "the crossing happened")
+      .toBe(navHeight);
+    await expect(sheet).toBeVisible();
+    await expect(nav).toHaveCount(0);
+
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(nav).toHaveCount(1);
+    await expect(nav.getByRole("button", { name: "Add", exact: true })).toBeFocused();
+  });
+
+  test(`${name} keeps focus on a nav button that has it`, async ({ page }) => {
+    const nav = await openHome(page, from);
+    for (const label of ["Add", "People"]) {
+      await page.setViewportSize(from);
+      const button = nav.getByRole("button", { name: label, exact: true });
+      await button.focus();
+      await page.setViewportSize(to);
+      await expect.poll(async () => (await box(nav)).height).toBe(navHeight);
+      await expect(button).toBeFocused();
+    }
+  });
+
+  test(`${name} keeps an open in-screen sheet, what was typed in it, and the caret`, async ({
+    page,
+  }) => {
+    await mockJson(page, "**/api/vehicle", 200, []);
+    await openHome(page, from);
+    await page.getByRole("navigation").getByRole("button", { name: "Vehicles" }).click();
+    await page.getByRole("button", { name: "Add a vehicle" }).click();
+    const field = page.getByLabel("Registration");
+    await field.fill("CAB-12");
+
+    await page.setViewportSize(to);
+    await expect.poll(async () => (await box(page.locator("nav"))).height).toBe(navHeight);
+    await expect(field).toBeFocused();
+    await page.keyboard.type("34");
+    await expect(field).toHaveValue("CAB-1234");
+  });
+
+  test(`${name} mid-form keeps typed input, focus and scroll position on the page itself`, async ({
+    page,
+  }) => {
+    await mockJson(page, "**/api/vehicle/v1", 200, {
+      id: "v1",
+      registration: "CAB-1234",
+      vehicleType: "Bus",
+      lifecycle: "active",
+      arrangement: "C",
+      serviceIntervalKm: null,
+    });
+    await mockJson(page, "**/api/customer", 200, []);
+    await mockJson(page, "**/api/driver", 200, []);
+    // Short enough that the form has to scroll at either width.
+    const short = { height: 420 };
+    await openHome(page, { ...from, ...short });
+    await page.goto("/vehicles/v1/trip/new");
+    const field = page.getByLabel("Destination (optional)");
+    await field.fill("Kan");
+    const scroller = page.locator("header + div");
+    const before = await scroller.evaluate((el) => {
+      el.scrollTop = 60;
+      return el.scrollTop;
+    });
+    expect(before).toBeGreaterThan(0);
+
+    await page.setViewportSize({ ...to, ...short });
+    await expect
+      .poll(async () => (await box(page.locator("nav"))).width)
+      .toBe(to.width >= 1024 ? 88 : to.width);
+    await expect(field).toBeFocused();
+    expect(await scroller.evaluate((el) => el.scrollTop)).toBe(before);
+    await page.keyboard.type("dy");
+    await expect(field).toHaveValue("Kandy");
+  });
+}

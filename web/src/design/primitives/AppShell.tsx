@@ -9,7 +9,8 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import { createContext } from "react";
+import { createContext, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useIsWide } from "../../lib/useIsWide.js";
@@ -135,6 +136,40 @@ function ShellNav({
   );
 }
 
+/**
+ * The element the nav is rendered into, moved to before or after the content
+ * column as the breakpoint is crossed (M-45).
+ *
+ * Moved, not re-rendered in a second place: an open sheet holds on to this
+ * exact node twice over — it is marked `aria-hidden` while the sheet is up,
+ * and its `＋` is where focus goes back to on closing. A freshly mounted nav
+ * is neither, so it was readable behind the sheet and closing dropped focus
+ * to `<body>`. React can only keep a node while reordering it among keyed
+ * siblings, and there it may choose to move the *content column* instead,
+ * losing scroll and focus mid-form; hence a portal into a node placed by hand.
+ */
+function useNavHost(wide: boolean) {
+  const columnRef = useRef<HTMLDivElement>(null);
+  const [host] = useState(() => {
+    const element = document.createElement("div");
+    // No box of its own: the nav lays out as a direct child of the shell.
+    element.className = "contents";
+    return element;
+  });
+
+  useLayoutEffect(() => {
+    // Moving a node blurs whatever is focused inside it.
+    const { activeElement } = document;
+    const focused =
+      activeElement instanceof HTMLElement && host.contains(activeElement) ? activeElement : null;
+    if (wide) columnRef.current?.before(host);
+    else columnRef.current?.after(host);
+    focused?.focus();
+  }, [host, wide]);
+
+  return { columnRef, host };
+}
+
 export interface AppShellProps {
   /**
    * §3.1: three shells, never a fourth — the owner-manager gets `operate`,
@@ -201,8 +236,8 @@ export interface AppShellProps {
  * because the two belong at different points in the *document*: the rail is
  * drawn first and so must be reached first by keyboard and screen reader,
  * the bar is drawn last. It also means there is only ever one `nav` in the
- * page. `children` keeps its position in the tree either way, so crossing
- * the breakpoint (rotating a tablet mid-form) never remounts the screen.
+ * page. Crossing the breakpoint (rotating a tablet mid-form) moves that one
+ * `nav` and nothing else — see `useNavHost`.
  */
 export function AppShell({
   shell,
@@ -216,6 +251,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const wide = useIsWide();
+  const { columnRef, host } = useNavHost(wide);
   const tabs = shell === "operate" ? OPERATE_TABS : shell === "review" ? REVIEW_TABS : null;
   const nav =
     tabs !== null ? (
@@ -236,8 +272,8 @@ export function AppShell({
         wide ? "flex-row" : "flex-col",
       )}
     >
-      {wide ? nav : null}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {createPortal(nav, host)}
+      <div ref={columnRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
         {businessName !== undefined || onExit !== undefined ? (
           onSwitchBusiness !== undefined ? (
             <button
@@ -292,7 +328,6 @@ export function AppShell({
         {/* Inside the content column here: as a sibling of a row it would be a third column. */}
         {wide ? <ToastViewport /> : null}
       </div>
-      {wide ? null : nav}
       {wide ? null : <ToastViewport />}
     </div>
   );

@@ -238,16 +238,49 @@ describe("M-45: the rail that replaces the bottom bar at lg", () => {
     expect(onQuickAdd).toHaveBeenCalledOnce();
   });
 
-  test("crossing the breakpoint keeps what was typed on the screen", async () => {
+  test("crossing the breakpoint moves the one nav and leaves the screen alone", async () => {
     const user = userEvent.setup();
-    const { rerender } = render(homeShell(<input aria-label="Note" />));
-    await user.type(screen.getByLabelText("Note"), "half-typed");
+    const viewport = mockMatchMedia();
+    render(homeShell(<input aria-label="Note" />));
+    const note = screen.getByLabelText("Note");
+    const nav = screen.getByRole("navigation");
+    await user.type(note, "half-typed");
 
-    mockMatchMedia(WIDE_QUERY);
-    rerender(homeShell(<input aria-label="Note" />));
-
+    // No `rerender`: only the media query's own `change` event can cause this.
+    viewport.change(WIDE_QUERY);
     expect(screen.getAllByRole("button")[0]).toHaveTextContent("Add");
-    expect(screen.getByLabelText("Note")).toHaveValue("half-typed");
+    expect(nav.compareDocumentPosition(note)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    viewport.change();
+    expect(screen.getAllByRole("button")[0]).toHaveTextContent("Home");
+    expect(nav.compareDocumentPosition(note)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+
+    // The same nodes throughout, not look-alikes: a sheet holds on to both.
+    expect(screen.getByRole("navigation")).toBe(nav);
+    expect(screen.getByLabelText("Note")).toBe(note);
+    expect(note).toHaveValue("half-typed");
+    expect(note).toHaveFocus();
+  });
+
+  test("a focused nav button keeps focus across the breakpoint", () => {
+    const viewport = mockMatchMedia(WIDE_QUERY);
+    render(homeShell(<p>Content</p>));
+    const add = screen.getByRole("button", { name: "Add" });
+    add.focus();
+
+    viewport.change();
+    expect(add).toHaveFocus();
+    viewport.change(WIDE_QUERY);
+    expect(add).toHaveFocus();
+  });
+
+  test("stops listening to the viewport once unmounted", () => {
+    const viewport = mockMatchMedia();
+    const { unmount } = render(homeShell(<p>Content</p>));
+    expect(viewport.listenerCount(WIDE_QUERY)).toBe(1);
+
+    unmount();
+    expect(viewport.listenerCount(WIDE_QUERY)).toBe(0);
   });
 
   test("a toast sits in the content column, not beside it as a third one", async () => {
@@ -261,7 +294,7 @@ describe("M-45: the rail that replaces the bottom bar at lg", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     const [rail, column, ...rest] = container.firstElementChild?.children ?? [];
-    expect(rail).toBe(screen.getByRole("navigation"));
+    expect(rail).toContainElement(screen.getByRole("navigation"));
     expect(column).toContainElement(screen.getByRole("status"));
     expect(rest).toEqual([]);
   });
