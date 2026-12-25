@@ -4,6 +4,7 @@ import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { AppBarMergeContext } from "./AppShell.js";
 import { Button } from "./Button.js";
+import { usePane } from "./ListDetail.js";
 
 export interface ScreenAction {
   label: string;
@@ -29,7 +30,7 @@ export interface ScreenPrimaryAction {
 
 export interface ScreenProps {
   title: string;
-  /** A drill-down screen's own way back to its list (UI §7.5/§7.2 wireframes: "← Trip #21", "← 5 days to confirm") — absent on a tab's own top-level screen. */
+  /** A drill-down screen's own way back to its list (UI §7.5/§7.2 wireframes: "← Trip #21", "← 5 days to confirm") — absent on a tab's own top-level screen. Not drawn in the detail pane of a `ListDetail` (M-46): the list it leads to is already beside it. */
   onBack?: () => void;
   /** One contextual action in the app bar (§4.2) — never more than one. */
   action?: ScreenAction;
@@ -78,6 +79,10 @@ export interface ScreenProps {
  * actually adopting the two-pane list+detail treatment §14 also names —
  * that split is per-route work for Wave 7 (GAP-124b), not this primitive's.
  * The header stays full width; only the content people read as rows narrows.
+ *
+ * §14/M-46 (GAP-244): inside a `ListDetail` pane this is the same frame at the
+ * pane's width — its own app bar, its own scroll region, and the action row
+ * still a sibling below that region.
  */
 export function Screen({
   title,
@@ -90,6 +95,7 @@ export function Screen({
 }: ScreenProps) {
   const ActionIcon = action?.icon;
   const merged = useContext(AppBarMergeContext);
+  const showBack = usePane() !== "detail";
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header
@@ -99,7 +105,7 @@ export function Screen({
         )}
       >
         <div className="flex min-w-0 items-center gap-1">
-          {onBack !== undefined ? (
+          {onBack !== undefined && showBack ? (
             <button type="button" onClick={onBack} aria-label="Back" className={iconButton}>
               <ChevronLeft className="size-5" aria-hidden />
             </button>
