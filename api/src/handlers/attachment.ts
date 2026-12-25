@@ -12,6 +12,7 @@ import {
   ValidationError,
 } from "../errors/app-error.js";
 import { findExpenseForBusiness } from "../queries/expense.js";
+import { findLeaseForBusiness } from "../queries/lease.js";
 import {
   findAttachmentForBusiness,
   listAttachmentsForSubject,
@@ -41,10 +42,21 @@ interface AttachmentSubjectSupport {
 /**
  * A7's plan, decision 5: "legal in the database" (migration 0013's CHECK,
  * every `AttachmentSubjectType`) and "supported by this branch's API" are
- * two separate gates. Only `expense` is populated — every other legal
- * subject type fails here with a deliberate 400, not a missing-map-entry
- * exception (finding D). A second branch adds a row here per new call site,
- * never a hardcoded capability check bypassing this map.
+ * two separate gates. `expense` and `lease` are populated — every other
+ * legal subject type (incident, odometer_reading, post_closure_charge)
+ * still fails here with a deliberate 400, not a missing-map-entry exception
+ * (finding D). A later branch adds a row here per new call site, never a
+ * hardcoded capability check bypassing this map.
+ *
+ * GAP-241/W-30: the lease's two condition sets (`condition_handover`,
+ * `condition_return`) are evidence for the deposit decision at close
+ * (F-2.6 step 5), gated by `leaseAndTripLifecycle` — the same STAFF
+ * capability that gates starting (F-2.1) and closing (F-2.6) the lease a
+ * photo is attached to. A lease belongs to a customer, never to a linked
+ * driver, so a driver (who holds only `viewOwnData`) is refused here with a
+ * 403 the same way the driver-isolation case for `expense` already is; a
+ * lease has no soft-delete column, so `voidedAt` is always null (a lease
+ * in any status — draft, active, closing, closed — may still carry photos).
  */
 const SUPPORTED_ATTACHMENT_SUBJECTS: Partial<
   Record<AttachmentSubjectType, AttachmentSubjectSupport>
@@ -54,6 +66,13 @@ const SUPPORTED_ATTACHMENT_SUBJECTS: Partial<
     findSubject: async (reader, businessId, subjectId) => {
       const row = await findExpenseForBusiness(reader, businessId, subjectId);
       return row ? { voidedAt: row.voidedAt } : undefined;
+    },
+  },
+  lease: {
+    capability: "leaseAndTripLifecycle",
+    findSubject: async (reader, businessId, subjectId) => {
+      const row = await findLeaseForBusiness(reader, businessId, subjectId);
+      return row ? { voidedAt: null } : undefined;
     },
   },
 };
