@@ -44,11 +44,17 @@ export function ReviewVehiclesScreen({ onSelectVehicle, onBack }: ReviewVehicles
   const periodsState = useQueryState(periodsQuery);
   const reportState = useQueryState(reportQuery);
 
+  const screenProps = {
+    title: "Vehicles",
+    contentWidth: "wide" as const,
+    ...(onBack !== undefined ? { onBack } : {}),
+  };
+
   // GAP-101: `periodsQuery` failing is checked first — without it `current`
   // never resolves, so `reportQuery` stays `idle` forever, not `pending`.
   if (periodsState.kind === "error") {
     return (
-      <Screen title="Vehicles" {...(onBack !== undefined ? { onBack } : {})}>
+      <Screen {...screenProps}>
         <QueryStateFailure
           error={periodsState.error}
           retry={periodsState.retry}
@@ -59,7 +65,7 @@ export function ReviewVehiclesScreen({ onSelectVehicle, onBack }: ReviewVehicles
   }
   if (reportState.kind === "error") {
     return (
-      <Screen title="Vehicles" {...(onBack !== undefined ? { onBack } : {})}>
+      <Screen {...screenProps}>
         <QueryStateFailure
           error={reportState.error}
           retry={reportState.retry}
@@ -70,28 +76,30 @@ export function ReviewVehiclesScreen({ onSelectVehicle, onBack }: ReviewVehicles
   }
   if (reportState.kind !== "ready") {
     return (
-      <Screen title="Vehicles" {...(onBack !== undefined ? { onBack } : {})}>
+      <Screen {...screenProps}>
         <p className="text-body text-ink-muted">Loading…</p>
       </Screen>
     );
   }
 
   return (
-    <Screen title="Vehicles" {...(onBack !== undefined ? { onBack } : {})}>
-      <div className="flex flex-col gap-2">
-        {reportState.data.vehicles.map((v) => {
-          const mine = v.ownerShares.find((s) => s.userId === me.userId);
-          return (
-            <VehiclePerformanceCard
-              key={v.vehicleId}
-              vehicle={v}
-              myShareMinor={mine?.profitShareMinor}
-              onClick={() => {
-                if (current !== undefined) onSelectVehicle(v.vehicleId, current.id);
-              }}
-            />
-          );
-        })}
+    <Screen {...screenProps}>
+      <div className="@container">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-2 @min-[54rem]:grid-cols-2 @min-[54rem]:items-start @min-[54rem]:gap-4 @min-[68rem]:grid-cols-3">
+          {reportState.data.vehicles.map((v) => {
+            const mine = v.ownerShares.find((s) => s.userId === me.userId);
+            return (
+              <VehiclePerformanceCard
+                key={v.vehicleId}
+                vehicle={v}
+                myShareMinor={mine?.profitShareMinor}
+                onClick={() => {
+                  if (current !== undefined) onSelectVehicle(v.vehicleId, current.id);
+                }}
+              />
+            );
+          })}
+        </div>
       </div>
     </Screen>
   );

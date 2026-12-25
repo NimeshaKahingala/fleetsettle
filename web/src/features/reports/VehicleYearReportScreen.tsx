@@ -9,7 +9,12 @@ import { useQueryState } from "../../lib/useQueryState.js";
 import { HorizontalBarChart } from "./charts/HorizontalBarChart.js";
 import { ReportDateRangeFields } from "./ReportDateRangeFields.js";
 import { ReportScreen } from "./ReportScreen.js";
-import { toChartData, toKpiTotals, VehicleRow } from "./VehicleMonthReportScreen.js";
+import {
+  toChartData,
+  toKpiTotals,
+  VehicleKpiTiles,
+  VehicleReportTable,
+} from "./VehicleMonthReportScreen.js";
 
 export interface VehicleYearReportScreenProps {
   from: BusinessDate;
@@ -56,9 +61,9 @@ export function VehicleYearReportScreen({
       <ReportScreen
         title="How was the year"
         onBack={onBack}
+        controls={paramsForm}
         table={
-          <div className="flex flex-col gap-4">
-            {paramsForm}
+          <div className="pt-1">
             <QueryStateFailure error={state.error} retry={state.retry} of="how the year went" />
           </div>
         }
@@ -70,9 +75,9 @@ export function VehicleYearReportScreen({
       <ReportScreen
         title="How was the year"
         onBack={onBack}
+        controls={paramsForm}
         table={
-          <div className="flex flex-col gap-4">
-            {paramsForm}
+          <div className="pt-1">
             <p className="text-body text-ink-muted">Loading…</p>
           </div>
         }
@@ -82,41 +87,31 @@ export function VehicleYearReportScreen({
 
   const report = state.data;
   const totals = toKpiTotals(report.vehicles);
+  const overheads = (
+    <StatTile label="Overheads" value={<Money value={parse(report.overheadsMinor)} />} />
+  );
 
   return (
     <ReportScreen
+      arrangement="roomy"
       title="How was the year"
       subtitle={`${from} – ${to}`}
       onBack={onBack}
-      chart={
+      controls={paramsForm}
+      summary={
         <div className="flex flex-col gap-3">
-          {paramsForm}
-          <div className="grid grid-cols-3 gap-2">
-            <StatTile
-              label="Earned"
-              value={<Money value={totals.earnedMinor} />}
-              className="border-l-[3px] border-l-brand"
-            />
-            <StatTile
-              label="Spent"
-              value={<Money value={totals.costsMinor} />}
-              className="border-l-[3px] border-l-direction-payable"
-            />
-            <StatTile label="Profit" value={<Money value={totals.profitMinor} />} />
-          </div>
-          <StatTile label="Overheads" value={<Money value={parse(report.overheadsMinor)} />} />
-          <HorizontalBarChart data={toChartData(report.vehicles)} />
+          <VehicleKpiTiles totals={totals} />
+          {overheads}
         </div>
       }
-      table={
-        <div className="flex flex-col gap-2">
-          {paramsForm}
-          <StatTile label="Overheads" value={<Money value={parse(report.overheadsMinor)} />} />
-          {report.vehicles.map((v) => (
-            <VehicleRow key={v.vehicleId} vehicle={v} />
-          ))}
+      chart={(wide) => <HorizontalBarChart data={toChartData(report.vehicles)} fitLabels={wide} />}
+      table={(wide) => (
+        // The summary already carries overheads where both views show.
+        <div className={wide ? undefined : "-mt-1 flex flex-col gap-2"}>
+          {wide ? null : overheads}
+          <VehicleReportTable vehicles={report.vehicles} />
         </div>
-      }
+      )}
     />
   );
 }

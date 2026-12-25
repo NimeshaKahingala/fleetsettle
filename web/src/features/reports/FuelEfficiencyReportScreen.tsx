@@ -1,8 +1,6 @@
-import { parse, type BusinessDate } from "@fleetsettle/shared";
-import type { FuelEfficiencyResponse, VehicleResponse } from "@fleetsettle/shared/schemas";
+import { parse } from "@fleetsettle/shared";
+import type { FuelEfficiencyResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
-import { DateField } from "../../components/DateField.js";
-import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
 import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { useApi } from "../../lib/ApiContext.js";
@@ -11,13 +9,9 @@ import { useQueryState } from "../../lib/useQueryState.js";
 import { TrendLineChart, type TrendLineDatum } from "./charts/TrendLineChart.js";
 import { ReportScreen } from "./ReportScreen.js";
 import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
+import { VehicleReportControls, type VehicleReportParams } from "./VehicleReportControls.js";
 
-export interface FuelEfficiencyReportScreenProps {
-  vehicleId?: string;
-  from: BusinessDate;
-  to: BusinessDate;
-  today: BusinessDate;
-  onParamsChange: (params: { vehicleId: string; from: BusinessDate; to: BusinessDate }) => void;
+export interface FuelEfficiencyReportScreenProps extends VehicleReportParams {
   onBack: () => void;
 }
 
@@ -39,8 +33,20 @@ export function toChartData(points: FuelEfficiencyResponse["points"]): TrendLine
   }));
 }
 
-const COLUMNS: ReportTableColumn<FuelEfficiencyResponse["points"][number]>[] = [
-  { key: "date", header: "Date", render: (row) => formatShortDate(row.spentOn) },
+type FillRow = FuelEfficiencyResponse["points"][number] & { id: string };
+
+/** A fill has no id on the wire and two can share a day, so its place in the report is what names it — fixed before any sorting. */
+function toFillRows(points: FuelEfficiencyResponse["points"]): FillRow[] {
+  return points.map((point, index) => ({ ...point, id: index.toString() }));
+}
+
+const COLUMNS: ReportTableColumn<FillRow>[] = [
+  {
+    key: "date",
+    header: "Date",
+    render: (row) => formatShortDate(row.spentOn),
+    sort: (row) => ({ kind: "date", value: row.spentOn }),
+  },
   {
     key: "amount",
     header: "Amount",
@@ -54,6 +60,7 @@ const COLUMNS: ReportTableColumn<FuelEfficiencyResponse["points"][number]>[] = [
     render: (row) =>
       // eslint-disable-next-line no-restricted-syntax -- a fuel volume, not money
       row.litres === null ? <NotAvailable reason="no litres recorded" /> : row.litres.toFixed(1),
+    sort: (row) => ({ kind: "number", value: row.litres }),
   },
   {
     key: "kmPerLitre",
@@ -66,6 +73,7 @@ const COLUMNS: ReportTableColumn<FuelEfficiencyResponse["points"][number]>[] = [
         // eslint-disable-next-line no-restricted-syntax -- a fuel-efficiency ratio, not money
         row.kmPerLitre.toFixed(2)
       ),
+    sort: (row) => ({ kind: "number", value: row.kmPerLitre }),
   },
 ];
 
@@ -87,11 +95,6 @@ export function FuelEfficiencyReportScreen({
 }: FuelEfficiencyReportScreenProps) {
   const api = useApi();
 
-  const vehiclesQuery = useQuery({
-    queryKey: ["vehicle"],
-    queryFn: () => api.get<VehicleResponse[]>("/api/vehicle"),
-  });
-
   const reportQuery = useQuery({
     queryKey: ["reports", "fuel-efficiency", vehicleId, from, to],
     queryFn: () => {
@@ -102,53 +105,27 @@ export function FuelEfficiencyReportScreen({
     },
     enabled: vehicleId !== undefined,
   });
-  const vehiclesState = useQueryState(vehiclesQuery);
   const reportState = useQueryState(reportQuery);
 
-  const vehicleOptions: EntityOption[] = (vehiclesQuery.data ?? []).map((v) => ({
-    id: v.id,
-    label: v.registration,
-  }));
-  const selectedVehicle = vehicleOptions.find((v) => v.id === vehicleId) ?? null;
-
   const paramsForm = (
-    <div className="flex flex-col gap-3">
-      {vehiclesState.kind === "error" ? (
-        <QueryStateFailure
-          error={vehiclesState.error}
-          retry={vehiclesState.retry}
-          of="the vehicle list"
-        />
-      ) : null}
-      <EntityPicker
-        label="Vehicle"
-        options={vehicleOptions}
-        value={selectedVehicle}
-        onChange={(option) => onParamsChange({ vehicleId: option.id, from, to })}
-      />
-      <div className="flex gap-3">
-        <DateField
-          label="From"
-          value={from}
-          today={today}
-          onChange={(date) => {
-            if (vehicleId !== undefined) onParamsChange({ vehicleId, from: date, to });
-          }}
-        />
-        <DateField
-          label="To"
-          value={to}
-          today={today}
-          onChange={(date) => {
-            if (vehicleId !== undefined) onParamsChange({ vehicleId, from, to: date });
-          }}
-        />
-      </div>
-    </div>
+    <VehicleReportControls
+      {...(vehicleId !== undefined ? { vehicleId } : {})}
+      from={from}
+      to={to}
+      today={today}
+      onParamsChange={onParamsChange}
+    />
   );
 
   if (vehicleId === undefined) {
-    return <ReportScreen title="Is the bus drinking fuel" onBack={onBack} table={paramsForm} />;
+    return (
+      <ReportScreen
+        title="Is the bus drinking fuel"
+        onBack={onBack}
+        controls={paramsForm}
+        table={null}
+      />
+    );
   }
 
   if (reportState.kind === "error") {
@@ -157,15 +134,15 @@ export function FuelEfficiencyReportScreen({
         title="Is the bus drinking fuel"
         subtitle={`${from} – ${to}`}
         onBack={onBack}
+        controls={paramsForm}
         table={
-          <div className="flex flex-col gap-3">
-            {paramsForm}
+          <>
             <QueryStateFailure
               error={reportState.error}
               retry={reportState.retry}
               of="this vehicle's fuel efficiency"
             />
-          </div>
+          </>
         }
       />
     );
@@ -177,11 +154,11 @@ export function FuelEfficiencyReportScreen({
         title="Is the bus drinking fuel"
         subtitle={`${from} – ${to}`}
         onBack={onBack}
+        controls={paramsForm}
         table={
-          <div className="flex flex-col gap-3">
-            {paramsForm}
+          <>
             <p className="text-body text-ink-muted">Loading this vehicle's fuel efficiency…</p>
-          </div>
+          </>
         }
       />
     );
@@ -194,30 +171,28 @@ export function FuelEfficiencyReportScreen({
       title="Is the bus drinking fuel"
       subtitle={`${from} – ${to}`}
       onBack={onBack}
+      controls={paramsForm}
       chart={
-        <div className="flex flex-col gap-3">
-          {paramsForm}
-          {hasAnyReading ? (
-            <TrendLineChart data={toChartData(reportState.data.points)} />
-          ) : (
-            <NotAvailable reason="no complete fill-to-fill pair in this window" />
-          )}
-        </div>
+        hasAnyReading ? (
+          <TrendLineChart data={toChartData(reportState.data.points)} />
+        ) : (
+          <NotAvailable reason="no complete fill-to-fill pair in this window" />
+        )
       }
       table={
-        <div className="flex flex-col gap-3">
-          {paramsForm}
-          {reportState.data.points.length === 0 ? (
-            <p className="text-body text-ink-secondary">No fuel fills recorded in this window.</p>
-          ) : (
-            <ReportTable
-              columns={COLUMNS}
-              rows={reportState.data.points}
-              rowKey={(row) => row.spentOn}
-            />
-          )}
-        </div>
+        reportState.data.points.length === 0 ? (
+          <p className="text-body text-ink-secondary">No fuel fills recorded in this window.</p>
+        ) : (
+          <ReportTable
+            columns={COLUMNS}
+            rows={toFillRows(reportState.data.points)}
+            rowKey={(row) => row.id}
+            sortable
+            defaultSort={{ key: "date", direction: "ascending" }}
+          />
+        )
       }
+      arrangement="stacked"
     />
   );
 }

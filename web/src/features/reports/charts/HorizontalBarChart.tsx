@@ -16,6 +16,18 @@ export interface HorizontalBarChartProps {
   data: HorizontalBarDatum[];
   /** Row height in px — Recharts needs an explicit chart height; `ResponsiveContainer` only measures width. */
   barSize?: number;
+  /**
+   * Keeps clear exactly the width the figures beside the bars need, at either
+   * end, and holds each on one line. Off, the right margin is fixed and the
+   * left has none, so a long figure wraps and a loss prints over the names.
+   */
+  fitLabels?: boolean;
+}
+
+/** 13px figures run to about 7.5px a character; the rest is the gap from the bar. */
+function roomFor(data: HorizontalBarDatum[]): number {
+  const longest = Math.max(0, ...data.map((entry) => entry.formattedValue.length));
+  return longest === 0 ? 0 : longest * 7.5 + 12;
 }
 
 /**
@@ -26,13 +38,38 @@ export interface HorizontalBarChartProps {
  * always in the direct-label case). Used by UC-70 (per-vehicle profit) and
  * UC-71 (trips ranked by profit) — both single-series, ranked, named lists.
  */
-export function HorizontalBarChart({ data, barSize = 32 }: HorizontalBarChartProps) {
+export function HorizontalBarChart({
+  data,
+  barSize = 32,
+  fitLabels = false,
+}: HorizontalBarChartProps) {
+  const bars = fitLabels
+    ? data.map((entry) => ({
+        ...entry,
+        formattedValue: entry.formattedValue.replaceAll(" ", "\u00a0"),
+      }))
+    : data;
   const height = Math.max(data.length * (barSize + 16), 80);
 
   return (
     <ResponsiveContainer width="100%" height={height}>
-      <BarChart data={data} layout="vertical" margin={{ top: 4, right: 64, bottom: 4, left: 4 }}>
-        <XAxis type="number" hide />
+      <BarChart
+        data={bars}
+        layout="vertical"
+        margin={{ top: 4, right: fitLabels ? 4 : 64, bottom: 4, left: 4 }}
+      >
+        <XAxis
+          type="number"
+          hide
+          padding={
+            fitLabels
+              ? {
+                  left: roomFor(data.filter((entry) => entry.value < 0)),
+                  right: roomFor(data.filter((entry) => entry.value >= 0)),
+                }
+              : { left: 0, right: 0 }
+          }
+        />
         <YAxis
           type="category"
           dataKey="label"

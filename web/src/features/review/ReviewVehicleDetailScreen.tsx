@@ -1,7 +1,8 @@
-import { parse } from "@fleetsettle/shared";
+import { format, parse } from "@fleetsettle/shared";
 import type { AccountingPeriodListRow, VehicleMonthResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Card } from "../../design/primitives/Card.js";
 import { Screen } from "../../design/primitives/Screen.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
@@ -11,6 +12,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { LateFacts } from "./LateFacts.js";
 import { ReportTable, type ReportTableColumn } from "../reports/ReportTable.js";
 
 export interface ReviewVehicleDetailScreenProps {
@@ -36,6 +38,14 @@ const SHARE_COLUMNS: ReportTableColumn<
     render: (row) => <Money value={parse(row.profitShareMinor)} />,
   },
 ];
+
+/** Three tiles side by side only where three amounts fit: "Rs 180,000" does on a 360px phone (stacked at 320px), anything longer needs a wide screen. */
+function tileColumns(vehicle: VehicleMonthResponse["vehicles"][number]): string {
+  const long = [vehicle.earnedMinor, vehicle.costsMinor, vehicle.profitMinor].some(
+    (amount) => `Rs ${format(parse(amount))}`.length > 10,
+  );
+  return long ? "grid-cols-1 @min-[68rem]:grid-cols-3" : "grid-cols-1 @min-[20rem]:grid-cols-3";
+}
 
 /**
  * B4-REPORTS-DESIGN.md §5.5: "one vehicle × all periods" — the `Vehicles`
@@ -77,57 +87,66 @@ export function ReviewVehicleDetailScreen({
   const vehicle = reportState.kind === "ready" ? reportState.data.vehicles[0] : undefined;
 
   return (
-    <Screen title={vehicle?.registration ?? "Vehicle"} onBack={onBack}>
-      <div className="flex flex-col gap-3">
-        <button
-          type="button"
-          onClick={() => setPickerOpen(true)}
-          className="min-h-tap self-start rounded-sm border border-transparent bg-surface-sunken px-3 text-body text-ink-primary"
-        >
-          {reportState.kind === "ready" ? reportState.data.period.periodStart : "…"} –{" "}
-          {reportState.kind === "ready" ? reportState.data.period.periodEnd : "…"} ▾
-        </button>
+    <Screen title={vehicle?.registration ?? "Vehicle"} onBack={onBack} contentWidth="wide">
+      <div className="@container">
+        <div className="flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={() => setPickerOpen(true)}
+            className="min-h-tap self-start rounded-sm border border-transparent bg-surface-sunken px-3 text-body text-ink-primary"
+          >
+            {reportState.kind === "ready" ? reportState.data.period.periodStart : "…"} –{" "}
+            {reportState.kind === "ready" ? reportState.data.period.periodEnd : "…"} ▾
+          </button>
 
-        {reportState.kind === "error" ? (
-          <QueryStateFailure
-            error={reportState.error}
-            retry={reportState.retry}
-            of="this vehicle's figures"
-          />
-        ) : vehicle === undefined ? (
-          <p className="text-body text-ink-muted">
-            {reportState.kind !== "ready"
-              ? "Loading…"
-              : "No figures for this vehicle in this period."}
-          </p>
-        ) : (
-          <>
-            {/* §7.11/TwoBalances: earned (income, brand) and spent (a cost,
+          {reportState.kind === "error" ? (
+            <QueryStateFailure
+              error={reportState.error}
+              retry={reportState.retry}
+              of="this vehicle's figures"
+            />
+          ) : vehicle === undefined ? (
+            <p className="text-body text-ink-muted">
+              {reportState.kind !== "ready"
+                ? "Loading…"
+                : "No figures for this vehicle in this period."}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-3 @min-[54rem]:grid @min-[54rem]:grid-cols-2 @min-[54rem]:items-start @min-[54rem]:gap-4">
+              <div className="flex min-w-0 flex-col gap-3">
+                {/* §7.11/TwoBalances: earned (income, brand) and spent (a cost,
                 direction-payable) each get the same 3px leading-border
                 marker VehiclePerformanceCard uses; profit is a derived net,
                 left unmarked the same way TwoBalances' own net line is. */}
-            <div className="grid grid-cols-3 gap-2">
-              <StatTile
-                label="Earned"
-                value={<Money value={parse(vehicle.earnedMinor)} />}
-                className="border-l-[3px] border-l-brand"
-              />
-              <StatTile
-                label="Spent"
-                value={<Money value={parse(vehicle.costsMinor)} />}
-                className="border-l-[3px] border-l-direction-payable"
-              />
-              <StatTile label="Profit" value={<Money value={parse(vehicle.profitMinor)} />} />
+                <div className={cn("grid gap-2", tileColumns(vehicle))}>
+                  <StatTile
+                    label="Earned"
+                    value={<Money value={parse(vehicle.earnedMinor)} />}
+                    className="border-l-[3px] border-l-brand"
+                  />
+                  <StatTile
+                    label="Spent"
+                    value={<Money value={parse(vehicle.costsMinor)} />}
+                    className="border-l-[3px] border-l-direction-payable"
+                  />
+                  <StatTile label="Profit" value={<Money value={parse(vehicle.profitMinor)} />} />
+                </div>
+                {vehicle.lateFacts !== undefined && vehicle.lateFacts.length > 0 ? (
+                  <Card>
+                    <LateFacts facts={vehicle.lateFacts} className="border-t-0 pt-0" />
+                  </Card>
+                ) : null}
+              </div>
+              {vehicle.ownerShares.length > 0 ? (
+                <ReportTable
+                  columns={SHARE_COLUMNS}
+                  rows={vehicle.ownerShares}
+                  rowKey={(row) => row.userId}
+                />
+              ) : null}
             </div>
-            {vehicle.ownerShares.length > 0 ? (
-              <ReportTable
-                columns={SHARE_COLUMNS}
-                rows={vehicle.ownerShares}
-                rowKey={(row) => row.userId}
-              />
-            ) : null}
-          </>
-        )}
+          )}
+        </div>
       </div>
 
       <Sheet open={pickerOpen} onOpenChange={setPickerOpen} title="Choose a month">

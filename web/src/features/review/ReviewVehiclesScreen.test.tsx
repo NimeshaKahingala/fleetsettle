@@ -67,3 +67,29 @@ test("GAP-101: a failed vehicle-month read (periods themselves fine) shows its o
     await screen.findByText("Something went wrong loading this month's vehicles."),
   ).toBeInTheDocument();
 });
+
+test("F-8.1: a late entry inside the month's totals keeps its 'Belongs to' label", async () => {
+  const get = vi.fn().mockImplementation((path: string) => {
+    if (path === "/api/accounting-period") return Promise.resolve(periods);
+    return Promise.resolve({
+      ...report,
+      vehicles: report.vehicles.map((v) => ({
+        ...v,
+        lateFacts: [
+          {
+            id: "f1",
+            label: "Repairs",
+            amountMinor: "450000",
+            sign: "cost",
+            belongsToPeriodStart: "2026-06-01",
+          },
+        ],
+      })),
+    });
+  });
+  renderWithProviders(<ReviewVehiclesScreen onSelectVehicle={() => {}} />, { get }, undefined, me);
+
+  expect(await screen.findByText("Belongs to June 2026")).toBeInTheDocument();
+  expect(screen.getByText("Rs 4,500")).toBeInTheDocument();
+  expect(screen.getByText("The figures above already allow for these")).toBeInTheDocument();
+});

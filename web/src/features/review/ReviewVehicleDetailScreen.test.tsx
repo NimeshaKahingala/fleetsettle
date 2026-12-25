@@ -73,3 +73,34 @@ test("a genuinely empty result (read succeeded, no figures) still shows the hone
     await screen.findByText("No figures for this vehicle in this period."),
   ).toBeInTheDocument();
 });
+
+test.each([
+  ["with a late entry, says the figures allow for it", true],
+  ["with none, says nothing about late entries", false],
+])("F-8.1: %s", async (_name, late) => {
+  const lateFacts = [
+    {
+      id: "f1",
+      label: "Mileage excess",
+      amountMinor: "40000",
+      sign: "earned" as const,
+      belongsToPeriodStart: "2026-06-01",
+    },
+  ];
+  const get = vi.fn().mockImplementation((path: string) => {
+    if (path === "/api/accounting-period") return Promise.resolve(periods);
+    return Promise.resolve({
+      ...report,
+      vehicles: report.vehicles.map((v) => ({ ...v, lateFacts: late ? lateFacts : [] })),
+    });
+  });
+  renderWithProviders(
+    <ReviewVehicleDetailScreen vehicleId="v1" periodId="p-jul" onBack={() => {}} />,
+    { get },
+  );
+
+  expect(await screen.findByText("NB-1234")).toBeInTheDocument();
+  const shown = late ? 1 : 0;
+  expect(screen.queryAllByText("The figures above already allow for these")).toHaveLength(shown);
+  expect(screen.queryAllByText("Belongs to June 2026")).toHaveLength(shown);
+});
