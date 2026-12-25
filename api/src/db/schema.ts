@@ -833,7 +833,7 @@ export const incidentRecovery = pgTable("incident_recovery", {
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
 });
 
-/** W-50/INV-28/UC-97, migration 0002's writer. Read-only from the app's side — every row is written by `write_audit_log()`, never by a query in this codebase. `id` is `bigserial`, the one place this schema uses it rather than a uuid, since an audit row never appears in a URL (DM §12). */
+/** W-50/INV-28/UC-97. Read-only from the app's side — every row is written by a trigger, never by a query in this codebase: `write_audit_log()` (migration 0002), or `write_business_settings_audit()` (migration 0042) for `business_settings`, which has no `id`. `id` is `bigserial`, the one place this schema uses it rather than a uuid, since an audit row never appears in a URL (DM §12). */
 export const auditLog = pgTable("audit_log", {
   id: bigserial("id", { mode: "bigint" }).primaryKey(),
   businessId: uuid("business_id").notNull(),
