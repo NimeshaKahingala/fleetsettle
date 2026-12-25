@@ -4,8 +4,9 @@ import { ME_OPERATE, SESSION_OPERATE, mockJson } from "./support/mocks.js";
 /**
  * GAP-244: a shell that redirects away from another shell's screen must not
  * mount that screen first — mounting is what sends its requests (W-49). The
- * server refuses them; the client must not ask. Only a real browser shows
- * this: under jsdom the redirect settles before the old screen can mount.
+ * server refuses them; the client must not ask. The redirects are only
+ * provable in a real browser: under jsdom they settle before the old screen
+ * can mount.
  */
 
 const SIZES = [
@@ -42,12 +43,12 @@ function sessionFor(role: string) {
   };
 }
 
-/** Every API path asked for from here on. Nothing but the session is answered with data. */
-async function recordApi(page: Page, session: object): Promise<Set<string>> {
-  const asked = new Set<string>();
+/** How often each API path is asked for from here on. Nothing but the session is answered with data. */
+async function recordApi(page: Page, session: object): Promise<Map<string, number>> {
+  const asked = new Map<string, number>();
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
-    if (pathname.startsWith("/api/")) asked.add(pathname);
+    if (pathname.startsWith("/api/")) asked.set(pathname, (asked.get(pathname) ?? 0) + 1);
   });
   await mockJson(page, "**/api/**", 404, { error: { code: "NOT_FOUND", message: "Not found" } });
   await mockJson(page, "**/api/session", 200, session);
@@ -57,6 +58,15 @@ async function recordApi(page: Page, session: object): Promise<Set<string>> {
 async function settle(page: Page, path: string) {
   await expect(page).toHaveURL(new RegExp(`${path}$`));
   await page.waitForLoadState("networkidle");
+}
+
+/** Counted, not just listed: a refused screen may ask for something its landing page also does. */
+async function expectOnlyWhatHomeAsks(page: Page, asked: Map<string, number>, home: string) {
+  const before = [...asked];
+  asked.clear();
+  await page.goto(home);
+  await settle(page, home);
+  expect(before.filter(([path, times]) => times > (asked.get(path) ?? 0))).toEqual([]);
 }
 
 for (const size of SIZES) {
@@ -69,14 +79,38 @@ for (const size of SIZES) {
           await mockJson(page, "**/api/me", 200, { ...ME_OPERATE, role });
           await page.goto(path);
           await settle(page, home);
-          const viaRedirect = [...asked];
-
-          asked.clear();
-          await page.goto(home);
-          await settle(page, home);
-          expect(viaRedirect.filter((request) => !asked.has(request))).toEqual([]);
+          await expectOnlyWhatHomeAsks(page, asked, home);
         });
       }
+    });
+  }
+}
+
+/** The router ignores case and a trailing slash, so the shells must too. */
+const ODD_SPELLINGS = [
+  ...["manager", "owner_manager"].flatMap((role) =>
+    ["/Me", "/ME", "/me/", "/Admin/users"].map((path) => ({
+      role,
+      path,
+      home: "/",
+      heading: "Home",
+    })),
+  ),
+  ...["/me/", "/ME"].map((path) => ({ role: "driver", path, home: "/me", heading: "Mine" })),
+  { role: "owner", path: "/Vehicles/", home: "/review", heading: "This month" },
+];
+
+for (const size of SIZES) {
+  for (const { role, path, home, heading } of ODD_SPELLINGS) {
+    test(`${role} at ${size.width.toString()}px on ${path} gets ${home}, not a blank page`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      const asked = await recordApi(page, sessionFor(role));
+      await page.goto(path);
+      await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      await expectOnlyWhatHomeAsks(page, asked, home);
     });
   }
 }
@@ -98,13 +132,13 @@ test("leaving the admin panel does not mount its screen once more inside Operate
   const asked = await recordApi(page, { ...sessionFor("owner_manager"), isPlatformAdmin: true });
   await page.goto("/admin/users");
   await settle(page, "/admin/users");
-  expect([...asked]).toContain("/api/admin/users");
+  expect([...asked.keys()]).toContain("/api/admin/users");
 
   asked.clear();
   await page.getByRole("button", { name: "Leave admin panel" }).click();
   await settle(page, "/");
   await expect(page.getByRole("navigation", { name: "Operate" })).toBeVisible();
-  expect([...asked].filter((request) => request.startsWith("/api/admin"))).toEqual([]);
+  expect([...asked.keys()].filter((request) => request.startsWith("/api/admin"))).toEqual([]);
 });
 
 for (const path of ["/people", "/people/drivers/d2", "/vehicles"]) {
@@ -126,7 +160,7 @@ for (const path of ["/people", "/people/drivers/d2", "/vehicles"]) {
     await page.getByRole("button", { name: "Open the admin panel" }).click();
     await settle(page, "/admin");
     await expect(page.getByRole("heading", { name: "Admin panel" })).toBeVisible();
-    expect([...asked]).toEqual(["/api/session"]);
+    expect([...asked.keys()]).toEqual(["/api/session"]);
     expect(problems).toEqual([]);
   });
 }
