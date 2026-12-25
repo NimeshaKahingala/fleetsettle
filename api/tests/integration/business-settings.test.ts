@@ -241,12 +241,19 @@ describe("business settings (F-1.13, GAP-240)", () => {
       const { businessId, token } = await setUp(ctx);
       const vehicleId = await ctx.createVehicle(businessId);
       const customerId = await ctx.createCustomer(businessId);
+      const periodId = await ctx.createOpenPeriod(businessId);
 
       const holdDeposit = async () => {
         const leaseId = await ctx.createLease(businessId, vehicleId, customerId, {
           status: "closed",
         });
         const depositId = await ctx.createDeposit(businessId, { customerId, leaseId });
+        // GAP-232: a deposit with nothing in it can no longer be held (the
+        // `held <= 0` guard in settleLeaseDeposit's hold branch), so seed the
+        // `taken` movement a real handover would have written.
+        await ctx.createDepositMovement(businessId, periodId, depositId, {
+          amountMinor: 50_000n,
+        });
         const res = await post(`/api/lease/${leaseId}/settle-deposit`, token, {
           action: "hold",
           occurredOn: "2026-01-21",
