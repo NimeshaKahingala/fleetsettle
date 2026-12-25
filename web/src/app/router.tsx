@@ -856,6 +856,18 @@ function AdminAuditLogRoute() {
 }
 
 /**
+ * The address as every shell decision reads it: which shell to show, whether
+ * to redirect, which tab is lit. The router matches `/Me` and `/me/` to the
+ * `/me` route, so a comparison that did not would refuse a screen without
+ * redirecting away from it, and leave the content blank.
+ */
+function useShellPathname(): string {
+  return useRouterState({
+    select: ({ location }) => location.pathname.toLowerCase().replace(/\/+$/, "") || "/",
+  });
+}
+
+/**
  * Maps a pathname onto the operate shell's tab bar (§3.1's five fixed
  * tabs). `＋` (quick-add) is deliberately absent from this map — it is a
  * sheet trigger, never a route (§3.1: "no route change").
@@ -1033,7 +1045,7 @@ function useOutletBelongsTo(isShellPath: (path: string) => boolean): boolean {
 
 function ReviewLayout() {
   const navigate = useNavigate();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useShellPathname();
   const inReview = isReviewPath(pathname);
   const outletIsReview = useOutletBelongsTo(isReviewPath);
   const selected = useSelectedBusiness();
@@ -1070,7 +1082,7 @@ function ReviewLayout() {
 /** B0b: `driver`'s shell — one screen, no tab bar (§7.9), reached at `/me` alone. Same redirect reasoning as `ReviewLayout`. */
 function MineLayout() {
   const navigate = useNavigate();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useShellPathname();
   const inMine = isMinePath(pathname);
   const outletIsMine = useOutletBelongsTo(isMinePath);
   const selected = useSelectedBusiness();
@@ -1140,7 +1152,7 @@ function AdminLayout() {
  */
 function OperateLayout({ today }: { today: BusinessDate }) {
   const navigate = useNavigate();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useShellPathname();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const selected = useSelectedBusiness();
   const switcher = useBusinessSwitcherToggle();
@@ -1216,7 +1228,7 @@ function RootLayout({ today }: { today: BusinessDate }) {
   // `FirstRunGate`'s own admin-pathname gate (and `OperateLayout`'s tab
   // bar, via its own independent subscription) derived from the URL rather
   // than tracked state that could drift from it.
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useShellPathname();
 
   return (
     <FirstRunGate
