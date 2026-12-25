@@ -7,6 +7,7 @@ import {
   businessMember,
   businessSettings,
 } from "../../src/db/schema.js";
+import { findAuditLogForRecord } from "../../src/queries/audit-log.js";
 import { signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -88,6 +89,11 @@ describe("POST /api/business (P2, F-0.1/UC-08)", () => {
       sendWindowStart: "08:00:00",
       sendWindowEnd: "20:00:00",
     });
+    // GAP-242: recorded with no actor — this route runs before a user id is
+    // resolved (middleware/db.ts), the same as business_member's own entry.
+    const settingsTrail = await findAuditLogForRecord(db, body.id, "business_settings", body.id);
+    expect(settingsTrail).toHaveLength(1);
+    expect(settingsTrail[0]).toMatchObject({ action: "insert", changedBy: null, beforeJson: null });
 
     const periodRows = await db
       .select()

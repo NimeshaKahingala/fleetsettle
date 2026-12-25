@@ -10,6 +10,7 @@ import {
   businessSettings,
   platformAdmin,
 } from "../../src/db/schema.js";
+import { findAuditLogForRecord } from "../../src/queries/audit-log.js";
 import { mintPlatformAdmin, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -165,6 +166,16 @@ describe("/api/admin/* (Phase 2)", () => {
       .where(eq(businessMember.businessId, businessId as string));
     expect(memberRows).toHaveLength(1);
     expect(memberRows[0]).toMatchObject({ userId, role: "owner_manager" });
+
+    // GAP-242: the settings row this path writes is audited, to the approving admin.
+    const settingsTrail = await findAuditLogForRecord(
+      db,
+      businessId as string,
+      "business_settings",
+      businessId as string,
+    );
+    expect(settingsTrail).toHaveLength(1);
+    expect(settingsTrail[0]).toMatchObject({ action: "insert", changedBy: admin.userId });
 
     ctx.track(async () => {
       // createBusinessForUser's own writes (setup.ts), reversed in FK order:
