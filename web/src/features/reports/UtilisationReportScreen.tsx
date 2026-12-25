@@ -1,8 +1,6 @@
-import { parse, type BusinessDate } from "@fleetsettle/shared";
-import type { UtilisationResponse, VehicleResponse } from "@fleetsettle/shared/schemas";
+import { parse } from "@fleetsettle/shared";
+import type { UtilisationResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
-import { DateField } from "../../components/DateField.js";
-import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
 import { Money } from "../../components/Money.js";
 import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
@@ -10,13 +8,9 @@ import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { ReportScreen } from "./ReportScreen.js";
+import { VehicleReportControls, type VehicleReportParams } from "./VehicleReportControls.js";
 
-export interface UtilisationReportScreenProps {
-  vehicleId?: string;
-  from: BusinessDate;
-  to: BusinessDate;
-  today: BusinessDate;
-  onParamsChange: (params: { vehicleId: string; from: BusinessDate; to: BusinessDate }) => void;
+export interface UtilisationReportScreenProps extends VehicleReportParams {
   onBack: () => void;
 }
 
@@ -44,11 +38,6 @@ export function UtilisationReportScreen({
 }: UtilisationReportScreenProps) {
   const api = useApi();
 
-  const vehiclesQuery = useQuery({
-    queryKey: ["vehicle"],
-    queryFn: () => api.get<VehicleResponse[]>("/api/vehicle"),
-  });
-
   const reportQuery = useQuery({
     queryKey: ["reports", "utilisation", vehicleId, from, to],
     queryFn: () => {
@@ -59,54 +48,26 @@ export function UtilisationReportScreen({
     },
     enabled: vehicleId !== undefined,
   });
-  const vehiclesState = useQueryState(vehiclesQuery);
   const reportState = useQueryState(reportQuery);
 
-  const vehicleOptions: EntityOption[] = (vehiclesQuery.data ?? []).map((v) => ({
-    id: v.id,
-    label: v.registration,
-  }));
-  const selectedVehicle = vehicleOptions.find((v) => v.id === vehicleId) ?? null;
-
   const paramsForm = (
-    <div className="flex flex-col gap-3">
-      {vehiclesState.kind === "error" ? (
-        <QueryStateFailure
-          error={vehiclesState.error}
-          retry={vehiclesState.retry}
-          of="the vehicle list"
-        />
-      ) : null}
-      <EntityPicker
-        label="Vehicle"
-        options={vehicleOptions}
-        value={selectedVehicle}
-        onChange={(option) => onParamsChange({ vehicleId: option.id, from, to })}
-      />
-      <div className="flex gap-3">
-        <DateField
-          label="From"
-          value={from}
-          today={today}
-          onChange={(date) => {
-            if (vehicleId !== undefined) onParamsChange({ vehicleId, from: date, to });
-          }}
-        />
-        <DateField
-          label="To"
-          value={to}
-          today={today}
-          onChange={(date) => {
-            if (vehicleId !== undefined) onParamsChange({ vehicleId, from, to: date });
-          }}
-        />
-      </div>
-    </div>
+    <VehicleReportControls
+      {...(vehicleId !== undefined ? { vehicleId } : {})}
+      from={from}
+      to={to}
+      today={today}
+      onParamsChange={onParamsChange}
+    />
   );
 
   if (vehicleId === undefined) {
     return (
-      <ReportScreen title="How hard is each vehicle working" onBack={onBack} table={paramsForm} />
+      <ReportScreen
+        title="How hard is each vehicle working"
+        onBack={onBack}
+        controls={paramsForm}
+        table={null}
+      />
     );
   }
 
@@ -116,15 +77,15 @@ export function UtilisationReportScreen({
         title="How hard is each vehicle working"
         subtitle={`${from} – ${to}`}
         onBack={onBack}
+        controls={paramsForm}
         table={
-          <div className="flex flex-col gap-3">
-            {paramsForm}
+          <>
             <QueryStateFailure
               error={reportState.error}
               retry={reportState.retry}
               of="this vehicle's utilisation"
             />
-          </div>
+          </>
         }
       />
     );
@@ -136,11 +97,11 @@ export function UtilisationReportScreen({
         title="How hard is each vehicle working"
         subtitle={`${from} – ${to}`}
         onBack={onBack}
+        controls={paramsForm}
         table={
-          <div className="flex flex-col gap-3">
-            {paramsForm}
+          <>
             <p className="text-body text-ink-muted">Loading…</p>
-          </div>
+          </>
         }
       />
     );
@@ -153,9 +114,9 @@ export function UtilisationReportScreen({
       title="How hard is each vehicle working"
       subtitle={`${from} – ${to}`}
       onBack={onBack}
+      controls={paramsForm}
       table={
-        <div className="flex flex-col gap-4">
-          {paramsForm}
+        <div className="flex flex-col gap-4 pt-1">
           <StatTile
             label="Revenue per available day"
             size="hero"

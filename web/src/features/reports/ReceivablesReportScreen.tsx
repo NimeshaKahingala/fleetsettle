@@ -5,26 +5,16 @@ import { QueryStateFailure } from "../../components/QueryState.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { formatShortDate } from "../../lib/formatShortDate.js";
 import { useQueryState } from "../../lib/useQueryState.js";
-import { PartyName } from "./PartyName.js";
+import { PARTY_COLUMNS } from "./partyColumns.js";
 import { ReportScreen } from "./ReportScreen.js";
 import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
-import { PARTY_TYPE_LABEL } from "../../lib/partyTypeLabel.js";
 
 export interface ReceivablesReportScreenProps {
   onBack: () => void;
 }
 
 const COLUMNS: ReportTableColumn<ReceivablesResponse[number]>[] = [
-  {
-    key: "party",
-    header: "Who",
-    render: (row) => <PartyName value={row.partyName} type={row.partyType} />,
-  },
-  {
-    key: "type",
-    header: "Type",
-    render: (row) => PARTY_TYPE_LABEL[row.partyType],
-  },
+  ...PARTY_COLUMNS,
   {
     key: "outstanding",
     header: "Outstanding",
@@ -36,6 +26,7 @@ const COLUMNS: ReportTableColumn<ReceivablesResponse[number]>[] = [
     header: "Oldest due",
     align: "end",
     render: (row) => formatShortDate(row.oldestDueOn),
+    sort: (row) => ({ kind: "date", value: row.oldestDueOn }),
   },
 ];
 
@@ -67,7 +58,13 @@ export function ReceivablesReportScreen({ onBack }: ReceivablesReportScreenProps
         ) : state.data.length === 0 ? (
           <p className="text-body text-ink-secondary">No one owes us anything.</p>
         ) : (
-          <ReportTable columns={COLUMNS} rows={state.data} rowKey={(row) => row.partyId} />
+          <ReportTable
+            columns={COLUMNS}
+            rows={state.data}
+            rowKey={(row) => row.partyId}
+            sortable
+            defaultSort={{ key: "outstanding", direction: "descending" }}
+          />
         )
       }
     />

@@ -74,7 +74,12 @@ function CashStackedBar({ data }: { data: CashPositionResponse }) {
 }
 
 const PARTNER_COLUMNS: ReportTableColumn<CashPositionResponse["partners"][number]>[] = [
-  { key: "name", header: "Partner", render: (row) => row.displayName ?? "Unnamed partner" },
+  {
+    key: "name",
+    header: "Partner",
+    render: (row) => row.displayName ?? "Unnamed partner",
+    sort: (row) => ({ kind: "text", value: row.displayName }),
+  },
   {
     key: "held",
     header: "Held",
@@ -84,7 +89,12 @@ const PARTNER_COLUMNS: ReportTableColumn<CashPositionResponse["partners"][number
 ];
 
 const BANKED_COLUMNS: ReportTableColumn<CashPositionResponse["banked"][number]>[] = [
-  { key: "destination", header: "Account", render: (row) => row.destination },
+  {
+    key: "destination",
+    header: "Account",
+    render: (row) => row.destination,
+    sort: (row) => ({ kind: "text", value: row.destination }),
+  },
   {
     key: "held",
     header: "Held",
@@ -95,7 +105,12 @@ const BANKED_COLUMNS: ReportTableColumn<CashPositionResponse["banked"][number]>[
 
 const DRIVER_ADVANCE_COLUMNS: ReportTableColumn<CashPositionResponse["driverAdvances"][number]>[] =
   [
-    { key: "driver", header: "Driver", render: (row) => row.driverName ?? "Unnamed driver" },
+    {
+      key: "driver",
+      header: "Driver",
+      render: (row) => row.driverName ?? "Unnamed driver",
+      sort: (row) => ({ kind: "text", value: row.driverName }),
+    },
     {
       key: "outstanding",
       header: "Outstanding",
@@ -148,52 +163,64 @@ export function CashPositionReportScreen({ onBack }: CashPositionReportScreenPro
   const data = state.data;
   const deposits = parse(data.depositsHeldMinor);
 
+  // In both views on a phone, where only one shows at a time; once, with the
+  // table, where both do.
+  const breakdowns = (
+    <>
+      <div className="flex flex-col gap-1">
+        <p className="text-caption text-ink-muted">In each account</p>
+        {data.banked.length > 0 ? (
+          <ReportTable
+            columns={BANKED_COLUMNS}
+            rows={data.banked}
+            rowKey={(row) => row.destination}
+            sortable
+          />
+        ) : (
+          <p className="text-body-sm text-ink-secondary">Nothing banked yet.</p>
+        )}
+      </div>
+      <div className="flex flex-col gap-1">
+        <p className="text-caption text-ink-muted">With drivers, as advances</p>
+        {data.driverAdvances.length > 0 ? (
+          <ReportTable
+            columns={DRIVER_ADVANCE_COLUMNS}
+            rows={data.driverAdvances}
+            rowKey={(row) => row.driverId}
+            sortable
+          />
+        ) : (
+          <p className="text-body-sm text-ink-secondary">No advances outstanding.</p>
+        )}
+      </div>
+    </>
+  );
+
   return (
     <ReportScreen
       title="Where is our cash"
       onBack={onBack}
-      chart={
-        <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-2 gap-2">
-            {data.partners.map((p) => (
-              <StatTile
-                key={p.userId}
-                label={p.displayName ?? "Unnamed partner"}
-                value={<Money value={parse(p.heldMinor)} />}
-              />
-            ))}
-          </div>
+      summary={
+        <div className="grid grid-cols-2 gap-2">
+          {data.partners.map((p) => (
+            <StatTile
+              key={p.userId}
+              label={p.displayName ?? "Unnamed partner"}
+              value={<Money value={parse(p.heldMinor)} />}
+            />
+          ))}
+        </div>
+      }
+      chart={(wide) => (
+        <div className="flex flex-col gap-4 pt-1">
           <CashStackedBar data={data} />
           <p className="text-caption text-ink-muted">
             Rs {format(deposits)} held as deposits — a liability, not partner cash.
           </p>
-          <div className="flex flex-col gap-1">
-            <p className="text-caption text-ink-muted">In each account</p>
-            {data.banked.length > 0 ? (
-              <ReportTable
-                columns={BANKED_COLUMNS}
-                rows={data.banked}
-                rowKey={(row) => row.destination}
-              />
-            ) : (
-              <p className="text-body-sm text-ink-secondary">Nothing banked yet.</p>
-            )}
-          </div>
-          <div className="flex flex-col gap-1">
-            <p className="text-caption text-ink-muted">With drivers, as advances</p>
-            {data.driverAdvances.length > 0 ? (
-              <ReportTable
-                columns={DRIVER_ADVANCE_COLUMNS}
-                rows={data.driverAdvances}
-                rowKey={(row) => row.driverId}
-              />
-            ) : (
-              <p className="text-body-sm text-ink-secondary">No advances outstanding.</p>
-            )}
-          </div>
+          {wide ? null : breakdowns}
         </div>
-      }
-      table={
+      )}
+      table={(wide) => (
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
             <p className="text-caption text-ink-muted">Held per partner</p>
@@ -201,37 +228,18 @@ export function CashPositionReportScreen({ onBack }: CashPositionReportScreenPro
               columns={PARTNER_COLUMNS}
               rows={data.partners}
               rowKey={(row) => row.userId}
+              sortable
             />
-            <p className="text-body-sm text-ink-secondary">
-              Held as deposits: <Money value={deposits} />
-            </p>
-          </div>
-          <div className="flex flex-col gap-1">
-            <p className="text-caption text-ink-muted">In each account</p>
-            {data.banked.length > 0 ? (
-              <ReportTable
-                columns={BANKED_COLUMNS}
-                rows={data.banked}
-                rowKey={(row) => row.destination}
-              />
-            ) : (
-              <p className="text-body-sm text-ink-secondary">Nothing banked yet.</p>
+            {/* The chart beside it already says this, and why it is kept apart. */}
+            {wide ? null : (
+              <p className="text-body-sm text-ink-secondary">
+                Held as deposits: <Money value={deposits} />
+              </p>
             )}
           </div>
-          <div className="flex flex-col gap-1">
-            <p className="text-caption text-ink-muted">With drivers, as advances</p>
-            {data.driverAdvances.length > 0 ? (
-              <ReportTable
-                columns={DRIVER_ADVANCE_COLUMNS}
-                rows={data.driverAdvances}
-                rowKey={(row) => row.driverId}
-              />
-            ) : (
-              <p className="text-body-sm text-ink-secondary">No advances outstanding.</p>
-            )}
-          </div>
+          {breakdowns}
         </div>
-      }
+      )}
     />
   );
 }
