@@ -6,6 +6,7 @@ export * from "./attachment.js";
 export * from "./audit-log.js";
 export * from "./business.js";
 export * from "./business-member.js";
+export * from "./business-settings.js";
 export * from "./common.js";
 export * from "./customer.js";
 export * from "./day-record.js";

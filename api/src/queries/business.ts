@@ -109,6 +109,42 @@ export async function findBusinessSettings(
   return rows[0];
 }
 
+/** F-1.13/W-75: the four working figures, the only `business_settings` columns an owner can change after F-0.1. Same shape `findBusinessSettings` above reads. */
+export interface BusinessSettingsRow {
+  autoWaiveThresholdMinor: bigint;
+  paperworkWarnDays: number;
+  depositHoldDays: number;
+  holdExpiryDays: number;
+}
+
+export type BusinessSettingsPatch = Partial<BusinessSettingsRow>;
+
+/**
+ * F-1.13: writes only the columns in `patch` — an absent key is left
+ * exactly as it was, never reset to a default. `undefined` when the
+ * business has no settings row (F-0.1 always writes one, so in production
+ * that means the business does not exist in this tenancy at all). The
+ * caller guarantees `patch` names at least one column — Drizzle refuses an
+ * empty `.set()`, and "Nothing to change" is the handler's answer anyway.
+ */
+export async function updateBusinessSettings(
+  db: Db,
+  businessId: string,
+  patch: BusinessSettingsPatch,
+): Promise<BusinessSettingsRow | undefined> {
+  const rows = await db
+    .update(businessSettings)
+    .set(patch)
+    .where(eq(businessSettings.businessId, businessId))
+    .returning({
+      autoWaiveThresholdMinor: businessSettings.autoWaiveThresholdMinor,
+      paperworkWarnDays: businessSettings.paperworkWarnDays,
+      depositHoldDays: businessSettings.depositHoldDays,
+      holdExpiryDays: businessSettings.holdExpiryDays,
+    });
+  return rows[0];
+}
+
 export interface NewAccountingPeriod {
   id: string;
   businessId: string;

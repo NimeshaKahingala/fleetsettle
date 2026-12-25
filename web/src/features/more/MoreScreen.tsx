@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Handshake,
   Route,
+  Settings,
   ShieldCheck,
   Users,
   Wallet,
@@ -143,6 +144,21 @@ export function MoreScreen() {
             <Card className="flex items-center gap-3">
               <Route className="size-5 text-ink-secondary" aria-hidden />
               <span className="flex-1 text-body text-ink-primary">Mileage packages</span>
+              <ChevronRight className="size-4 text-ink-muted" aria-hidden />
+            </Card>
+          </button>
+        </Can>
+
+        {/* UI M-42/F-1.13: owners only — absent, never disabled, for a manager (M-22). */}
+        <Can cap="manageBusinessSettings">
+          <button
+            type="button"
+            onClick={() => void navigate({ to: "/settings" })}
+            className="w-full text-left"
+          >
+            <Card className="flex items-center gap-3">
+              <Settings className="size-5 text-ink-secondary" aria-hidden />
+              <span className="flex-1 text-body text-ink-primary">Settings</span>
               <ChevronRight className="size-4 text-ink-muted" aria-hidden />
             </Card>
           </button>

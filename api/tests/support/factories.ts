@@ -221,6 +221,14 @@ export class TestContext {
     });
   }
 
+  /** GAP-240/F-1.13: the settings row F-0.1 always writes, at the schema's own column defaults — for tests that change settings through the real endpoint rather than seeding one figure directly like the three helpers above. */
+  async createBusinessSettings(businessId: string): Promise<void> {
+    await this.#db.insert(businessSettings).values({ businessId });
+    this.track(async () => {
+      await this.#db.delete(businessSettings).where(eq(businessSettings.businessId, businessId));
+    });
+  }
+
   async createOpenPeriod(businessId: string, overrides: OpenPeriodOverrides = {}): Promise<string> {
     const id = newId();
     await this.#db.insert(accountingPeriod).values({

@@ -694,7 +694,7 @@ export interface ReleasedDeposit {
  * itself while one is in flight). A duplicate is undone by voiding it: since
  * GAP-231 the void endpoint takes a customer's deposit too, and the customer
  * screen lists its deposits with a Void on each live handover, top-up,
- * refund and retain — the movements a screen can enter again (UI M-40).
+ * refund and retain — the movements a screen can enter again (UI M-44).
  */
 export async function releaseHeldDeposit(
   writer: Writer,

@@ -14,9 +14,11 @@ import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
 import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
 import { MoneyField } from "../../components/MoneyField.js";
-import { NotAvailable } from "../../components/NotAvailable.js";
+import { PhotoCapture } from "../../components/PhotoCapture.js";
 import { AlertStrip } from "../../components/AlertStrip.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
+import { usePhotoUpload } from "../../lib/attachmentUploader.js";
+import { CONDITION_PHOTO_SLOTS } from "../leases/conditionPhotoSlots.js";
 import { Field } from "../../design/primitives/Field.js";
 import { Input } from "../../design/primitives/Input.js";
 import { Label } from "../../design/primitives/Label.js";
@@ -86,6 +88,10 @@ export function StartLeaseScreen({
   const api = useApi();
   const queryClient = useQueryClient();
   const [step, setStep] = useState(0);
+  // W-30: the handover condition set. Captured locally and held until the
+  // lease exists, then flushed against its id in the mutation's own
+  // onSuccess — "the record saves first and the photos follow it" (UI §6.3).
+  const handoverPhotos = usePhotoUpload("condition_handover", "lease");
 
   const vehicleQuery = useQuery({
     queryKey: ["vehicle", vehicleId],
@@ -191,6 +197,9 @@ export function StartLeaseScreen({
     },
     onSuccess: (lease) => {
       void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId] });
+      // The lease now exists — hand every captured handover photo to the
+      // background uploader keyed to its id (F-2.1 step 6, W-30).
+      handoverPhotos.flush(lease.id);
       onCreated(lease.id);
     },
   });
@@ -487,7 +496,17 @@ export function StartLeaseScreen({
 
         {step === 5 ? (
           <div className="flex flex-col gap-4">
-            <NotAvailable reason="condition photos aren't supported yet" />
+            <p className="text-body-sm text-ink-secondary">
+              Optional photos of the vehicle as it leaves — exterior faces, interior, existing
+              marks. The pair with the return set is what gives it value (W-30), so take the same
+              views you will take back.
+            </p>
+            <PhotoCapture
+              slots={CONDITION_PHOTO_SLOTS}
+              onCapture={handoverPhotos.onCapture}
+              uploadStatus={handoverPhotos.uploadStatus}
+              onRetryUpload={handoverPhotos.onRetryUpload}
+            />
           </div>
         ) : null}
 

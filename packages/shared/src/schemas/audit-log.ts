@@ -5,6 +5,8 @@ import { z } from "zod";
  * carrying `posted_period_id`", DM §13's array) rather than a hand-written
  * second list — the same lesson that array's own comment already carries:
  * two hand-maintained lists of the same thing are two chances to drift.
+ * The three entity tables at the end are the deliberate exception (GAP-239):
+ * migration 0041 attaches the same trigger to them by hand.
  */
 export const auditedTableNameSchema = z.enum([
   "obligation",
@@ -25,6 +27,12 @@ export const auditedTableNameSchema = z.enum([
   "payment_correction",
   "incident_recovery",
   "insurance_claim",
+  // GAP-239, migration 0041: attached by hand, not by 0002's catalogue loop —
+  // none of the three is a money table. Their edits are F-8.5's "non-money
+  // fields … captured in the audit trail", readable from the record itself.
+  "driver",
+  "customer",
+  "vehicle",
 ]);
 
 export const auditLogEntrySchema = z.object({

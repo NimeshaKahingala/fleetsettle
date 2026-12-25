@@ -42,6 +42,7 @@ Source: `api/src/auth/policy.ts`, one function (`can(role, capability)`) checked
 | View own driver record (`viewOwnData`) | ✗ | ✗ | ✗ | ✓ |
 | Messaging kill switch (`messagingKillSwitch`) | ✓ | ✓ | ✓ | ✗ |
 | Full messaging config (`messagingConfig`) | ✓ | ✓ | ✗ | ✗ |
+| Change the business settings — waiver limit, deposit hold, paperwork warning, trip hold days (`manageBusinessSettings`, F-1.13, added 24 Dec 2026) | ✓ | ✓ | ✗ | ✗ |
 | See another driver's data | ✓ | ✓ | ✓ | **✗ — hard boundary, not a capability flag** (enforced by `driver_id` scoping, W-49) |
 
 Note that in this matrix **"Owner" and "Owner-manager" are identical** — the spec table in FL §2.3 distinguishes them only by *behaviour* (a passive owner rarely enters data), not by what they're *permitted* to do. There is no capability an owner-manager has that a plain owner lacks, or vice versa.
@@ -79,7 +80,7 @@ Tracked as:
 
 ## 5. What each role cannot do — worth stating explicitly
 
-- **Manager** cannot: write off or waive above threshold, reverse a receipt, close a period, touch ownership/capital/payouts, see owner-only reports, or change messaging config beyond the kill switch. Can do everything day-to-day operational (cards, trips, expenses, collections, lease/trip lifecycle) on vehicles shared with him, and can view the same reports an owner sees (§3 caveat aside).
+- **Manager** cannot: write off or waive above threshold, reverse a receipt, close a period, touch ownership/capital/payouts, see owner-only reports, change messaging config beyond the kill switch, or change the business settings (F-1.13 — the waiver limit is the line his own waivers escalate at). Can do everything day-to-day operational (cards, trips, expenses, collections, lease/trip lifecycle) on vehicles shared with him, and can view the same reports an owner sees (§3 caveat aside).
 - **Driver** cannot write *anything* (W-3) — no save/edit control exists for this role by design, not merely by omission — and cannot see any record outside his own, including through a report, export, or shared link (W-49, the one hard security boundary in this list; everything else above is a business preference).
 - **Owner (passive)** has every capability a manager lacks, identically to an owner-manager — the "passive" label describes expected behaviour (rarely enters data), not a narrower grant.
 

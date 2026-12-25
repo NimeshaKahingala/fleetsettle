@@ -40,6 +40,29 @@ export const createCustomerRequestSchema = z
   });
 export type CreateCustomerRequest = z.infer<typeof createCustomerRequestSchema>;
 
+/**
+ * GAP-239/F-1.12. Edit a customer after creation — every key optional, only
+ * what changed is sent; `null` clears a nullable column. `customerType` is
+ * not editable (a person does not become an organisation; that is a second
+ * customer). Which fields apply to which type, and DM §5's two CHECKs (a
+ * person keeps an NIC or a mobile, an organisation keeps a registration
+ * number), depend on the stored row, so the server checks them against the
+ * merged result and answers 400 in words — never a raw constraint failure.
+ */
+export const updateCustomerRequestSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    mobile: z.string().trim().min(1).max(30).nullable(),
+    address: z.string().trim().min(1).max(500).nullable(),
+    nic: z.string().trim().min(1).max(30).nullable(),
+    registrationNo: z.string().trim().min(1).max(50),
+    contactPerson: z.string().trim().min(1).max(200).nullable(),
+  })
+  .partial()
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: "Nothing to change" });
+export type UpdateCustomerRequest = z.infer<typeof updateCustomerRequestSchema>;
+
 export const customerResponseSchema = z.object({
   id: z.string().uuid(),
   customerType: z.enum(["person", "organisation"]),

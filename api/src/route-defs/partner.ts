@@ -282,7 +282,10 @@ export const voidPartnerPayoutRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot void a partner payout" },
     404: { description: "No such payout in this business" },
-    409: { description: "Already voided, or PERIOD_CLOSED (GAP-35)" },
+    409: {
+      description:
+        "Already voided, PERIOD_CLOSED (GAP-35), or VOID_BLOCKED — the payout is a vehicle loan payment made in an owner's name, voided only through that loan payment (GAP-238)",
+    },
   },
 });
 

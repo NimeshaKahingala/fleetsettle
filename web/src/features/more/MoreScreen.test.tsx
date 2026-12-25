@@ -34,6 +34,7 @@ describe("MoreScreen", () => {
     expect(screen.getByText("Vehicle sharing")).toBeInTheDocument();
     expect(screen.getByText("Mileage packages")).toBeInTheDocument();
     expect(screen.getByText("Members")).toBeInTheDocument();
+    expect(screen.getByText("Settings")).toBeInTheDocument();
     expect(screen.getByText("My share")).toBeInTheDocument();
     expect(screen.getByText("Sign out")).toBeInTheDocument();
   });
@@ -48,6 +49,7 @@ describe("MoreScreen", () => {
     expect(screen.queryByText("Vehicle sharing")).not.toBeInTheDocument();
     expect(screen.getByText("Mileage packages")).toBeInTheDocument();
     expect(screen.queryByText("Members")).not.toBeInTheDocument();
+    expect(screen.queryByText("Settings")).not.toBeInTheDocument();
     expect(screen.queryByText("My share")).not.toBeInTheDocument();
     expect(screen.getByText("Sign out")).toBeInTheDocument();
   });

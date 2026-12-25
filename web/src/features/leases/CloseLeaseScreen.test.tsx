@@ -13,6 +13,14 @@ import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { CloseLeaseScreen } from "./CloseLeaseScreen.js";
 
+// PhotoCapture's own boundary mock (PhotoCapture.test.tsx) — createImageBitmap/
+// OffscreenCanvas/Worker don't exist under jsdom.
+vi.mock("../../lib/photo-pipeline.js", () => ({
+  encodeWithWorkerTimeout: vi.fn((_file: File) =>
+    Promise.resolve({ blob: new Blob(["fake"], { type: "image/jpeg" }), flagged: false }),
+  ),
+}));
+
 const today = asBusinessDate("2026-07-15");
 
 const lease: LeaseResponse = {
@@ -80,6 +88,9 @@ function baseGet(overrides: Record<string, unknown> = {}) {
     if (path === "/api/lease/l1/closure-summary") return Promise.resolve(emptySummary);
     if (path === "/api/lease/l1/deposit")
       return Promise.resolve(null satisfies LeaseDepositResponse | null);
+    // GAP-241: the Condition step and the deposit step both read the lease's
+    // condition photos; default to none unless a test overrides the path.
+    if (path.startsWith("/api/attachment")) return Promise.resolve([]);
     return Promise.reject(new Error(`unexpected GET ${path}`));
   });
   return get;
@@ -129,7 +140,10 @@ test("the happy path: no deposit, no closing reading, straight through to close-
 
   await user.click(screen.getByRole("button", { name: "Next" }));
   expect(await screen.findByText("Step 3 of 5 · Condition")).toBeInTheDocument();
-  expect(screen.getByText(/return condition photos/)).toBeInTheDocument();
+  // GAP-241/W-30: the handover set (none here) and the return-capture grid.
+  expect(screen.getByText("At handover")).toBeInTheDocument();
+  expect(screen.getByText("At return")).toBeInTheDocument();
+  expect(screen.getByText(/nothing to compare against/)).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Next" }));
   expect(await screen.findByText("Step 4 of 5 · Deposit")).toBeInTheDocument();
@@ -144,6 +158,43 @@ test("the happy path: no deposit, no closing reading, straight through to close-
   expect(onClosed).toHaveBeenCalledWith("v1");
 });
 
+test("W-30: a return photo captured at the Condition step uploads against the lease on leaving it", async () => {
+  const user = userEvent.setup();
+  const get = baseGet();
+  const post = vi.fn().mockImplementation((path: string) => {
+    if (path === "/api/lease/l1/close") return Promise.resolve({ finalPeriod });
+    return Promise.reject(new Error(`unexpected POST ${path}`));
+  });
+  const postBinary = vi.fn().mockResolvedValue({ id: "att-r" });
+  renderWithProviders(
+    <CloseLeaseScreen leaseId="l1" today={today} onBack={() => {}} onClosed={() => {}} />,
+    { get, post, postBinary },
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+  await user.click(await screen.findByRole("button", { name: "Next" }));
+  expect(await screen.findByText("Step 3 of 5 · Condition")).toBeInTheDocument();
+
+  await user.upload(
+    screen.getByLabelText("Front file input"),
+    new File(["fake"], "front.jpg", { type: "image/jpeg" }),
+  );
+  await vi.waitFor(() =>
+    expect(screen.getByRole("button", { name: "Retake front photo" })).toBeInTheDocument(),
+  );
+  // Held until the manager leaves the step — nothing uploads mid-capture.
+  expect(postBinary).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("button", { name: "Next" }));
+
+  await vi.waitFor(() => expect(postBinary).toHaveBeenCalled());
+  const [path, , contentType] = postBinary.mock.calls[0] as [string, Blob, string];
+  expect(path).toContain("kind=condition_return");
+  expect(path).toContain("subjectType=lease");
+  expect(path).toContain("subjectId=l1");
+  expect(contentType).toBe("image/jpeg");
+});
+
 test("GAP-101: a failed deposit read offers Try again, never a silent 'no deposit' that skips a real settlement", async () => {
   const user = userEvent.setup();
   const get = vi.fn().mockImplementation((path: string) => {
@@ -153,6 +204,7 @@ test("GAP-101: a failed deposit read offers Try again, never a silent 'no deposi
     if (path === "/api/lease/l1") return Promise.resolve(lease);
     if (path === "/api/customer/c1") return Promise.resolve(customer);
     if (path === "/api/lease/l1/closure-summary") return Promise.resolve(emptySummary);
+    if (path.startsWith("/api/attachment")) return Promise.resolve([]);
     return Promise.reject(new Error(`unexpected GET ${path}`));
   });
   const post = vi.fn().mockImplementation((path: string) => {

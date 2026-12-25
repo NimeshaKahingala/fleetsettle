@@ -9,6 +9,13 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import {
+  chooseAction,
+  editOneField,
+  expectActionsAbsent,
+  linkedDriverMe,
+  withHistory,
+} from "../../test/entityActions.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { CustomerDetailScreen } from "./CustomerDetailScreen.js";
 
@@ -817,7 +824,7 @@ function heldDeposit(
   };
 }
 
-function renderCustomer(
+function renderCustomerDeposits(
   deposits: ListCustomerDepositsResponse,
   post = vi.fn(),
   who: CustomerResponse = customer,
@@ -832,7 +839,7 @@ function renderCustomer(
 }
 
 test("GAP-231 review (F3): each deposit card names its vehicle, its lease dates and when a hold is due back", async () => {
-  renderCustomer([...customerDeposits, heldDeposit("active")]);
+  renderCustomerDeposits([...customerDeposits, heldDeposit("active")]);
 
   expect(await screen.findByText("Deposits · 3")).toBeInTheDocument();
   expect(screen.getByText("WP CAB-1234 · lease 12 Jul 2026 to 11 Aug 2026")).toBeInTheDocument();
@@ -851,7 +858,7 @@ test("GAP-231 review (F3): each deposit card names its vehicle, its lease dates 
 });
 
 test("GAP-231 review (B1): a deposit back to held on a closed-out lease is settled from here, through closure's own settle step", async () => {
-  const { post, user } = renderCustomer([heldDeposit("closed")]);
+  const { post, user } = renderCustomerDeposits([heldDeposit("closed")]);
   post.mockResolvedValue({
     depositId: "dep3",
     status: "released",
@@ -879,7 +886,7 @@ test("GAP-231 review (B1): a deposit back to held on a closed-out lease is settl
 });
 
 test("GAP-231 review: a deposit on hold with money in it is released from here too, through the release endpoint", async () => {
-  const { post, user } = renderCustomer(customerDeposits);
+  const { post, user } = renderCustomerDeposits(customerDeposits);
   post.mockResolvedValue({ depositId: "dep2", status: "released", heldMinor: "0" });
 
   await user.click(
@@ -900,7 +907,7 @@ test("GAP-231 review: a deposit on hold with money in it is released from here t
 });
 
 test("GAP-231 review (B1b): a deposit on a running lease is never settled from here — closure owns that — but can be topped up", async () => {
-  const { post, user } = renderCustomer([heldDeposit("active")]);
+  const { post, user } = renderCustomerDeposits([heldDeposit("active")]);
   post.mockResolvedValue({});
 
   expect(await screen.findByText("Held deposit")).toBeInTheDocument();
@@ -930,7 +937,7 @@ test("GAP-231 review (B1b): a deposit on a running lease is never settled from h
 test("GAP-231 review: a finished deposit offers no settle and no top-up", async () => {
   const [, paidBack] = customerDeposits;
   if (paidBack === undefined) throw new Error("fixture");
-  renderCustomer([paidBack]);
+  renderCustomerDeposits([paidBack]);
 
   expect(await screen.findByText("Past deposit")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Settle deposit/ })).not.toBeInTheDocument();
@@ -941,7 +948,7 @@ test("GAP-231 review: no Void for a movement this screen cannot enter again (app
   const [onHold] = customerDeposits;
   if (onHold === undefined) throw new Error("fixture");
   const live = { belongsToPeriodStart: null, reason: null, voidedAt: null, voidedReason: null };
-  renderCustomer([
+  renderCustomerDeposits([
     heldDeposit("closed", [
       {
         ...live,
@@ -971,7 +978,7 @@ test("GAP-231 review: no Void for a movement this screen cannot enter again (app
 });
 
 test("GAP-231 review (F1): an archived customer's deposits are shown, but nothing on them can be voided, settled or topped up", async () => {
-  renderCustomer([...customerDeposits, heldDeposit("active")], vi.fn(), {
+  renderCustomerDeposits([...customerDeposits, heldDeposit("active")], vi.fn(), {
     ...customer,
     archivedAt: "2026-09-01T00:00:00.000Z",
   });
@@ -981,3 +988,62 @@ test("GAP-231 review (F1): an archived customer's deposits are shown, but nothin
   expect(screen.queryByRole("button", { name: /^Settle deposit/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Top up deposit/ })).not.toBeInTheDocument();
 });
+
+/** GAP-239/F-1.12: "Edit details" in Customer actions for a STAFF role — prefilled, PATCHes only the change. */
+test("GAP-239: a manager edits an organisation's details from Customer actions", async () => {
+  const user = userEvent.setup();
+  const patch = vi.fn().mockResolvedValue({ ...customer, registrationNo: "PV-124" });
+  renderCustomer({ get: baseGet(), patch }, manager);
+
+  expect(await screen.findByText("Active")).toBeInTheDocument();
+  await editOneField(user, "Customer actions", {
+    label: "Registration number",
+    from: "PV-123",
+    to: "PV-124",
+    save: "Save customer details",
+  });
+
+  await vi.waitFor(() =>
+    expect(patch).toHaveBeenCalledWith("/api/customer/c1", { registrationNo: "PV-124" }),
+  );
+});
+
+test("GAP-239: Edit details and Change history are not offered to a role without the capability", async () => {
+  const user = userEvent.setup();
+  renderCustomer({ get: baseGet() }, linkedDriverMe);
+
+  expect(await screen.findByText("Active")).toBeInTheDocument();
+  await expectActionsAbsent(user, "Customer actions", "Archive customer", [
+    "Edit details",
+    "Change history",
+  ]);
+});
+
+test("GAP-239: Change history, via Customer actions, shows who changed what from what to what", async () => {
+  const user = userEvent.setup();
+  const get = withHistory(
+    baseGet(),
+    "/api/audit-log/customer/c1",
+    { registration_no: "PV-123" },
+    { registration_no: "PV-124" },
+  );
+  renderCustomer({ get }, manager);
+
+  expect(await screen.findByText("Active")).toBeInTheDocument();
+  await chooseAction(user, "Customer actions", "Change history");
+  expect(
+    await screen.findByText("Registration number changed from “PV-123” to “PV-124”"),
+  ).toBeInTheDocument();
+});
+
+function renderCustomer(
+  api: Parameters<typeof renderWithProviders>[1],
+  me: Parameters<typeof renderWithProviders>[3],
+) {
+  return renderWithProviders(
+    <CustomerDetailScreen customerId="c1" onBack={vi.fn()} />,
+    api,
+    undefined,
+    me,
+  );
+}
