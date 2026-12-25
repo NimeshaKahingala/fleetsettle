@@ -20,6 +20,7 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { AppShell, type OperateTabKey, type ReviewTabKey } from "../design/primitives/AppShell.js";
+import { ListDetail } from "../design/primitives/ListDetail.js";
 import { AdminHomeScreen } from "../features/admin/AdminHomeScreen.js";
 import { AdminManagementScreen } from "../features/admin/AdminManagementScreen.js";
 import { BusinessesListScreen } from "../features/admin/BusinessesListScreen.js";
@@ -46,7 +47,7 @@ import { OpeningBalanceScreen } from "../features/opening-balance/OpeningBalance
 import { CustomerDetailScreen } from "../features/people/CustomerDetailScreen.js";
 import { DriverDetailScreen } from "../features/people/DriverDetailScreen.js";
 import { DriverStatementScreen } from "../features/people/DriverStatementScreen.js";
-import { PeopleListScreen } from "../features/people/PeopleListScreen.js";
+import { PeopleListScreen, type SelectedPerson } from "../features/people/PeopleListScreen.js";
 import { CloseMonthScreen } from "../features/period/CloseMonthScreen.js";
 import { QuickAddSheet } from "../features/quick-add/QuickAddSheet.js";
 import { AgeingReportScreen } from "../features/reports/AgeingReportScreen.js";
@@ -324,25 +325,58 @@ function IncidentDetailRoute({ today }: { today: BusinessDate }) {
   );
 }
 
-function PeopleListRoute() {
+/**
+ * M-46: the layout route over the list and both detail routes, so the list
+ * stays mounted while the detail beside it changes. `/people` itself renders
+ * nothing — with nobody selected, `ListDetail` shows the list and, from `lg`,
+ * an empty pane. The statement is not under it: it prints, and its Back goes
+ * to the driver rather than the list.
+ *
+ * Only Operate has a People tab. The other shells redirect a crafted
+ * `/people/…` link, but the router can render the old match once more while
+ * they do, which was enough to send the list's requests.
+ */
+function PeopleLayout() {
   const navigate = useNavigate();
+  const { role } = useMe();
+  const { driverId, customerId } = useParams({ strict: false });
+  let selected: SelectedPerson | null = null;
+  let detailLabel = "Details";
+  if (driverId !== undefined) {
+    selected = { kind: "driver", id: driverId };
+    detailLabel = "Driver details";
+  } else if (customerId !== undefined) {
+    selected = { kind: "customer", id: customerId };
+    detailLabel = "Customer details";
+  }
+  if (role === "owner" || role === "driver") return null;
   return (
-    <PeopleListScreen
-      onSelectDriver={(driver: DriverResponse) => {
-        void navigate({ to: "/people/drivers/$driverId", params: { driverId: driver.id } });
-      }}
-      onSelectCustomer={(customer: CustomerResponse) => {
-        void navigate({
-          to: "/people/customers/$customerId",
-          params: { customerId: customer.id },
-        });
-      }}
+    <ListDetail
+      listLabel="People"
+      list={
+        <PeopleListScreen
+          selected={selected}
+          onSelectDriver={(driver: DriverResponse) => {
+            void navigate({ to: "/people/drivers/$driverId", params: { driverId: driver.id } });
+          }}
+          onSelectCustomer={(customer: CustomerResponse) => {
+            void navigate({
+              to: "/people/customers/$customerId",
+              params: { customerId: customer.id },
+            });
+          }}
+        />
+      }
+      selectedKey={selected === null ? null : `${selected.kind}:${selected.id}`}
+      detail={<Outlet />}
+      detailLabel={detailLabel}
+      emptyMessage="Choose a driver or a customer to see their details here."
     />
   );
 }
 
 function DriverDetailRoute() {
-  const { driverId } = useParams({ from: "/people/drivers/$driverId" });
+  const { driverId } = useParams({ from: "/people-panes/people/drivers/$driverId" });
   const navigate = useNavigate();
   return (
     <DriverDetailScreen
@@ -368,7 +402,7 @@ function DriverStatementRoute({ today }: { today: BusinessDate }) {
 }
 
 function CustomerDetailRoute() {
-  const { customerId } = useParams({ from: "/people/customers/$customerId" });
+  const { customerId } = useParams({ from: "/people-panes/people/customers/$customerId" });
   const navigate = useNavigate();
   return (
     <CustomerDetailScreen customerId={customerId} onBack={() => void navigate({ to: "/people" })} />
@@ -1255,14 +1289,20 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     component: () => <CloseLeaseRoute today={today} />,
   });
 
-  const peopleRoute = createRoute({
+  const peoplePanesRoute = createRoute({
     getParentRoute: () => rootRoute,
+    id: "people-panes",
+    component: PeopleLayout,
+  });
+
+  const peopleRoute = createRoute({
+    getParentRoute: () => peoplePanesRoute,
     path: "/people",
-    component: PeopleListRoute,
+    component: () => null,
   });
 
   const driverDetailRoute = createRoute({
-    getParentRoute: () => rootRoute,
+    getParentRoute: () => peoplePanesRoute,
     path: "/people/drivers/$driverId",
     component: DriverDetailRoute,
   });
@@ -1274,7 +1314,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   });
 
   const customerDetailRoute = createRoute({
-    getParentRoute: () => rootRoute,
+    getParentRoute: () => peoplePanesRoute,
     path: "/people/customers/$customerId",
     component: CustomerDetailRoute,
   });
@@ -1592,10 +1632,8 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     incidentDetailRoute,
     leaseDetailRoute,
     closeLeaseRoute,
-    peopleRoute,
-    driverDetailRoute,
+    peoplePanesRoute.addChildren([peopleRoute, driverDetailRoute, customerDetailRoute]),
     driverStatementRoute,
-    customerDetailRoute,
     moreRoute,
     openingBalanceRoute,
     closeMonthRoute,

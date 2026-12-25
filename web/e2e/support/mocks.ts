@@ -16,7 +16,12 @@ export const SESSION_OPERATE = {
   hadMembership: true,
 };
 
-export async function mockJson(page: Page, urlPattern: string, status: number, body: unknown) {
+export async function mockJson(
+  page: Page,
+  urlPattern: string | RegExp,
+  status: number,
+  body: unknown,
+) {
   await page.route(urlPattern, async (route) => {
     await route.fulfill({
       status,
