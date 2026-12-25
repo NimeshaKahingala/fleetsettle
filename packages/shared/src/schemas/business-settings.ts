@@ -8,8 +8,8 @@ import { moneyWireSchema } from "./common.js";
  * F-10.2's and stay out of this shape on purpose.
  *
  * The ranges live here, not in a `CHECK` (DM §3 records that the day
- * columns carry none, and D-23 the migration that could add one) — this
- * schema is the only writer, so it is the bound.
+ * columns carry none, and D-23 why migration 0042 declined to add one) —
+ * this schema guards the only writer, so it is the bound.
  */
 export const BUSINESS_SETTING_DAYS_MIN = 1;
 export const BUSINESS_SETTING_DAYS_MAX = 365;

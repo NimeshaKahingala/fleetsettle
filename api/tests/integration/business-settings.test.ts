@@ -9,6 +9,7 @@ import {
   trip,
   vehicleDocument,
 } from "../../src/db/schema.js";
+import { findAuditLogForRecord } from "../../src/queries/audit-log.js";
 import { mintLinkedDriver, mintUser, signAccessToken, type Role } from "../support/auth.js";
 import { bearer, get, post, request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -64,7 +65,7 @@ describe("business settings (F-1.13, GAP-240)", () => {
     await ctx.createBusinessSettings(businessId);
     const member = await mintUser(db, ctx, businessId, role);
     const token = await signAccessToken(member.asgardeoSub);
-    return { businessId, token };
+    return { businessId, token, userId: member.userId };
   }
 
   describe("GET and PATCH /api/business-settings", () => {
@@ -229,6 +230,75 @@ describe("business settings (F-1.13, GAP-240)", () => {
       expect((await get(PATH, token)).status).toBe(403);
       expect((await patch(token, { depositHoldDays: 1 })).status).toBe(403);
       expect(await readRow(businessId)).toEqual(DEFAULTS);
+
+      await ctx.cleanup();
+    });
+  });
+
+  /** F-8.6 / DM D-23 (GAP-242, migration 0042): `record_id` is the business itself — this table has no `id`. */
+  describe("every change is on the audit trail (F-8.6, GAP-242)", () => {
+    const trail = (businessId: string, recordId = businessId) =>
+      findAuditLogForRecord(db, businessId, "business_settings", recordId);
+    const updates = async (businessId: string) =>
+      (await trail(businessId)).filter((e) => e.action === "update");
+
+    it.each([
+      [
+        "the waiver limit",
+        { autoWaiveThresholdMinor: "500000" },
+        "auto_waive_threshold_minor",
+        0,
+        500000,
+      ],
+      ["deposit hold days", { depositHoldDays: 10 }, "deposit_hold_days", 30, 10],
+      ["paperwork warning days", { paperworkWarnDays: 14 }, "paperwork_warn_days", 30, 14],
+      ["trip hold days", { holdExpiryDays: 3 }, "hold_expiry_days", 7, 3],
+    ])("changing %s records who, from what and to what", async (_label, body, column, from, to) => {
+      const ctx = new TestContext(db);
+      const { businessId, token, userId } = await setUp(ctx);
+
+      expect((await patch(token, body)).status).toBe(200);
+
+      const entries = await updates(businessId);
+      expect(entries).toHaveLength(1);
+      const before = entries[0]?.beforeJson as Record<string, unknown>;
+      expect(entries[0]?.changedBy).toBe(userId);
+      expect(before).toMatchObject({ business_id: businessId, [column]: from });
+      // The whole row is snapshotted, and only the named figure moved.
+      expect(entries[0]?.afterJson).toEqual({ ...before, [column]: to });
+
+      await ctx.cleanup();
+    });
+
+    it("a refused change and an unchanged value leave no entry", async () => {
+      const ctx = new TestContext(db);
+      const { businessId, token } = await setUp(ctx);
+
+      expect((await patch(token, { depositHoldDays: 0 })).status).toBe(400);
+      expect((await patch(token, { depositHoldDays: 30 })).status).toBe(200); // already 30
+      // Only the row's own creation, so this cannot pass because nothing is audited at all.
+      expect((await trail(businessId)).map((e) => e.action)).toEqual(["insert"]);
+
+      await ctx.cleanup();
+    });
+
+    it("another business's change is filed under that business alone, and this one cannot read it", async () => {
+      const ctx = new TestContext(db);
+      const mine = await setUp(ctx);
+      const theirs = await setUp(ctx);
+
+      expect((await patch(theirs.token, { depositHoldDays: 5 })).status).toBe(200);
+
+      expect(await updates(mine.businessId)).toEqual([]);
+      const theirUpdates = await updates(theirs.businessId);
+      expect(theirUpdates).toHaveLength(1);
+      expect(theirUpdates[0]?.changedBy).toBe(theirs.userId);
+      expect(await trail(mine.businessId, theirs.businessId)).toEqual([]);
+
+      // The audit-log route does not serve this table to anyone yet: it is open
+      // to managers, and these figures are the owners' (FL §2.3).
+      const res = await get(`/api/audit-log/business_settings/${theirs.businessId}`, mine.token);
+      expect(res.status).toBe(400);
 
       await ctx.cleanup();
     });
