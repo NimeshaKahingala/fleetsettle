@@ -9,10 +9,9 @@ import {
 /**
  * FL F-1.13 / UC W-75 (GAP-240). One `UPDATE`, but inside a real
  * transaction anyway: `withActor` (db/client.ts) only sets
- * `fleetsettle.actor_id` when a transaction opens, and DM D-23's audit
- * trigger — not yet written — will read exactly that for `changed_by`.
- * Doing it now means the migration lands with attribution already right,
- * rather than needing this call site found again.
+ * `fleetsettle.actor_id` when a transaction opens, and
+ * `business_settings_audit` (migration 0042, DM D-23) reads exactly that
+ * for `changed_by`. Outside one, the change would be recorded as nobody's.
  *
  * Nothing here touches an existing record: every reader of these four
  * columns writes the setting's effect onto its own row at the moment that
