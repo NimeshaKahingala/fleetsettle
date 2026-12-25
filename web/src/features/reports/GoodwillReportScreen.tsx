@@ -1,12 +1,12 @@
 import { parse, type BusinessDate } from "@fleetsettle/shared";
 import type { AdjustmentType, GoodwillResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
-import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { ReportDateRangeFields } from "./ReportDateRangeFields.js";
 import { ReportScreen } from "./ReportScreen.js";
 import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
 
@@ -29,7 +29,12 @@ const ADJUSTMENT_TYPE_LABEL: Record<AdjustmentType, string> = {
 };
 
 const COLUMNS: ReportTableColumn<GoodwillResponse["byType"][number]>[] = [
-  { key: "type", header: "Type", render: (row) => ADJUSTMENT_TYPE_LABEL[row.adjustmentType] },
+  {
+    key: "type",
+    header: "Type",
+    render: (row) => ADJUSTMENT_TYPE_LABEL[row.adjustmentType],
+    sort: (row) => ({ kind: "text", value: ADJUSTMENT_TYPE_LABEL[row.adjustmentType] }),
+  },
   {
     key: "total",
     header: "Total",
@@ -61,20 +66,7 @@ export function GoodwillReportScreen({
   const state = useQueryState(query);
 
   const paramsForm = (
-    <div className="flex gap-3">
-      <DateField
-        label="From"
-        value={from}
-        today={today}
-        onChange={(date) => onParamsChange({ from: date, to })}
-      />
-      <DateField
-        label="To"
-        value={to}
-        today={today}
-        onChange={(date) => onParamsChange({ from, to: date })}
-      />
-    </div>
+    <ReportDateRangeFields from={from} to={to} today={today} onParamsChange={onParamsChange} />
   );
 
   return (
@@ -82,9 +74,9 @@ export function GoodwillReportScreen({
       title="Goodwill given"
       subtitle={`${from} – ${to}`}
       onBack={onBack}
+      controls={paramsForm}
       table={
-        <div className="flex flex-col gap-4">
-          {paramsForm}
+        <div className="flex flex-col gap-4 pt-1">
           {state.kind === "error" ? (
             <QueryStateFailure error={state.error} retry={state.retry} of="goodwill given" />
           ) : state.kind !== "ready" ? (
@@ -103,6 +95,7 @@ export function GoodwillReportScreen({
                   columns={COLUMNS}
                   rows={state.data.byType}
                   rowKey={(row) => row.adjustmentType}
+                  sortable
                 />
               )}
             </>

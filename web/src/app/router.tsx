@@ -11,6 +11,7 @@ import {
   createRoute,
   createRouter,
   Outlet,
+  rootRouteId,
   useNavigate,
   useParams,
   useRouter,
@@ -20,6 +21,7 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { AppShell, type OperateTabKey, type ReviewTabKey } from "../design/primitives/AppShell.js";
+import { ListDetail } from "../design/primitives/ListDetail.js";
 import { AdminHomeScreen } from "../features/admin/AdminHomeScreen.js";
 import { AdminManagementScreen } from "../features/admin/AdminManagementScreen.js";
 import { BusinessesListScreen } from "../features/admin/BusinessesListScreen.js";
@@ -46,7 +48,7 @@ import { OpeningBalanceScreen } from "../features/opening-balance/OpeningBalance
 import { CustomerDetailScreen } from "../features/people/CustomerDetailScreen.js";
 import { DriverDetailScreen } from "../features/people/DriverDetailScreen.js";
 import { DriverStatementScreen } from "../features/people/DriverStatementScreen.js";
-import { PeopleListScreen } from "../features/people/PeopleListScreen.js";
+import { PeopleListScreen, type SelectedPerson } from "../features/people/PeopleListScreen.js";
 import { CloseMonthScreen } from "../features/period/CloseMonthScreen.js";
 import { QuickAddSheet } from "../features/quick-add/QuickAddSheet.js";
 import { AgeingReportScreen } from "../features/reports/AgeingReportScreen.js";
@@ -140,20 +142,37 @@ function DepositReleasesRoute() {
  * inference with no build step and nothing generated in the diff.
  */
 
-function VehiclesListRoute({ today }: { today: BusinessDate }) {
+/**
+ * M-46: the layout route over the vehicle list and the vehicle itself, as
+ * `PeopleLayout` is for people. A vehicle's calendar and its three start
+ * flows are not under it: their Back goes to the vehicle, not the list, and
+ * a month grid or a form is work for the whole width.
+ */
+function VehiclesLayout({ today }: { today: BusinessDate }) {
   const navigate = useNavigate();
+  const { vehicleId = null } = useParams({ strict: false });
   return (
-    <VehicleListScreen
-      today={today}
-      onSelectVehicle={(vehicle: VehicleResponse) => {
-        void navigate({ to: "/vehicles/$vehicleId", params: { vehicleId: vehicle.id } });
-      }}
+    <ListDetail
+      listLabel="Vehicles"
+      list={
+        <VehicleListScreen
+          today={today}
+          selectedId={vehicleId}
+          onSelectVehicle={(vehicle: VehicleResponse) => {
+            void navigate({ to: "/vehicles/$vehicleId", params: { vehicleId: vehicle.id } });
+          }}
+        />
+      }
+      selectedKey={vehicleId}
+      detail={<Outlet />}
+      detailLabel="Vehicle details"
+      emptyMessage="Choose a vehicle to see its details here."
     />
   );
 }
 
 function VehicleDetailRoute() {
-  const { vehicleId } = useParams({ from: "/vehicles/$vehicleId" });
+  const { vehicleId } = useParams({ from: "/vehicle-panes/vehicles/$vehicleId" });
   const navigate = useNavigate();
   return (
     <VehicleOverviewScreen
@@ -324,25 +343,52 @@ function IncidentDetailRoute({ today }: { today: BusinessDate }) {
   );
 }
 
-function PeopleListRoute() {
+/**
+ * M-46: the layout route over the list and both detail routes, so the list
+ * stays mounted while the detail beside it changes. `/people` itself renders
+ * nothing — with nobody selected, `ListDetail` shows the list and, from `lg`,
+ * an empty pane. The statement is not under it: it prints, and its Back goes
+ * to the driver rather than the list.
+ */
+function PeopleLayout() {
   const navigate = useNavigate();
+  const { driverId, customerId } = useParams({ strict: false });
+  let selected: SelectedPerson | null = null;
+  let detailLabel = "Details";
+  if (driverId !== undefined) {
+    selected = { kind: "driver", id: driverId };
+    detailLabel = "Driver details";
+  } else if (customerId !== undefined) {
+    selected = { kind: "customer", id: customerId };
+    detailLabel = "Customer details";
+  }
   return (
-    <PeopleListScreen
-      onSelectDriver={(driver: DriverResponse) => {
-        void navigate({ to: "/people/drivers/$driverId", params: { driverId: driver.id } });
-      }}
-      onSelectCustomer={(customer: CustomerResponse) => {
-        void navigate({
-          to: "/people/customers/$customerId",
-          params: { customerId: customer.id },
-        });
-      }}
+    <ListDetail
+      listLabel="People"
+      list={
+        <PeopleListScreen
+          selected={selected}
+          onSelectDriver={(driver: DriverResponse) => {
+            void navigate({ to: "/people/drivers/$driverId", params: { driverId: driver.id } });
+          }}
+          onSelectCustomer={(customer: CustomerResponse) => {
+            void navigate({
+              to: "/people/customers/$customerId",
+              params: { customerId: customer.id },
+            });
+          }}
+        />
+      }
+      selectedKey={selected === null ? null : `${selected.kind}:${selected.id}`}
+      detail={<Outlet />}
+      detailLabel={detailLabel}
+      emptyMessage="Choose a driver or a customer to see their details here."
     />
   );
 }
 
 function DriverDetailRoute() {
-  const { driverId } = useParams({ from: "/people/drivers/$driverId" });
+  const { driverId } = useParams({ from: "/people-panes/people/drivers/$driverId" });
   const navigate = useNavigate();
   return (
     <DriverDetailScreen
@@ -368,7 +414,7 @@ function DriverStatementRoute({ today }: { today: BusinessDate }) {
 }
 
 function CustomerDetailRoute() {
-  const { customerId } = useParams({ from: "/people/customers/$customerId" });
+  const { customerId } = useParams({ from: "/people-panes/people/customers/$customerId" });
   const navigate = useNavigate();
   return (
     <CustomerDetailScreen customerId={customerId} onBack={() => void navigate({ to: "/people" })} />
@@ -810,6 +856,18 @@ function AdminAuditLogRoute() {
 }
 
 /**
+ * The address as every shell decision reads it: which shell to show, whether
+ * to redirect, which tab is lit. The router matches `/Me` and `/me/` to the
+ * `/me` route, so a comparison that did not would refuse a screen without
+ * redirecting away from it, and leave the content blank.
+ */
+function useShellPathname(): string {
+  return useRouterState({
+    select: ({ location }) => location.pathname.toLowerCase().replace(/\/+$/, "") || "/",
+  });
+}
+
+/**
  * Maps a pathname onto the operate shell's tab bar (§3.1's five fixed
  * tabs). `＋` (quick-add) is deliberately absent from this map — it is a
  * sheet trigger, never a route (§3.1: "no route change").
@@ -960,10 +1018,36 @@ function isReviewTopLevelPathname(pathname: string): boolean {
   );
 }
 
+const isReviewPath = (path: string) => path.startsWith("/review") || path.startsWith("/reports");
+const isMinePath = (path: string) => path === "/me";
+const isAdminPath = (path: string) => path.startsWith("/admin");
+const isOperatePath = (path: string) => !isBlockedOperatePathname(path);
+
+/**
+ * Whether the route `<Outlet />` would draw right now is one of this shell's.
+ *
+ * `state.location` cannot answer that. It moves as soon as a redirect starts,
+ * while `<Outlet />` goes on drawing the committed match until the new one has
+ * loaded — so a shell that checked only the location mounted the refused
+ * screen once, and that screen sent its requests (W-49: a linked driver's
+ * client must not even ask for another driver's data).
+ *
+ * The root on its own is let through: it has no screen, only "Not found".
+ */
+function useOutletBelongsTo(isShellPath: (path: string) => boolean): boolean {
+  return useRouterState({
+    select: ({ matches }) => {
+      const leaf = matches.at(-1);
+      return leaf !== undefined && (leaf.routeId === rootRouteId || isShellPath(leaf.fullPath));
+    },
+  });
+}
+
 function ReviewLayout() {
   const navigate = useNavigate();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const inReview = pathname.startsWith("/review") || pathname.startsWith("/reports");
+  const pathname = useShellPathname();
+  const inReview = isReviewPath(pathname);
+  const outletIsReview = useOutletBelongsTo(isReviewPath);
   const selected = useSelectedBusiness();
   const switcher = useBusinessSwitcherToggle();
 
@@ -982,7 +1066,7 @@ function ReviewLayout() {
       onSwitchBusiness={switcher.openSwitcher}
       topLevel={isReviewTopLevelPathname(pathname)}
     >
-      {inReview ? <Outlet /> : null}
+      {inReview && outletIsReview ? <Outlet /> : null}
       <BusinessSwitcherSheet
         open={switcher.open}
         onOpenChange={switcher.onOpenChange}
@@ -998,8 +1082,9 @@ function ReviewLayout() {
 /** B0b: `driver`'s shell — one screen, no tab bar (§7.9), reached at `/me` alone. Same redirect reasoning as `ReviewLayout`. */
 function MineLayout() {
   const navigate = useNavigate();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const inMine = pathname === "/me";
+  const pathname = useShellPathname();
+  const inMine = isMinePath(pathname);
+  const outletIsMine = useOutletBelongsTo(isMinePath);
   const selected = useSelectedBusiness();
   const switcher = useBusinessSwitcherToggle();
 
@@ -1017,7 +1102,7 @@ function MineLayout() {
       onSwitchBusiness={switcher.openSwitcher}
       topLevel
     >
-      {inMine ? <Outlet /> : null}
+      {inMine && outletIsMine ? <Outlet /> : null}
       <BusinessSwitcherSheet
         open={switcher.open}
         onOpenChange={switcher.onOpenChange}
@@ -1037,16 +1122,18 @@ function MineLayout() {
  * once a role resolves, regardless of pathname, so an out-of-shell URL needs
  * steering back in. This shell only ever mounts because `FirstRunGate`
  * already gated it on the pathname being under `/admin` (see `RootLayout`
- * below), so there is nothing to redirect from.
+ * below), so there is nothing to redirect from. The route it was opened from
+ * can still be the committed one for a moment, though, hence the check.
  */
 function AdminLayout() {
   const navigate = useNavigate();
+  const outletIsAdmin = useOutletBelongsTo(isAdminPath);
   return (
     <AppShell
       shell="admin"
       onExit={{ label: "Leave admin panel", onClick: () => void navigate({ to: "/" }) }}
     >
-      <Outlet />
+      {outletIsAdmin ? <Outlet /> : null}
     </AppShell>
   );
 }
@@ -1065,11 +1152,12 @@ function AdminLayout() {
  */
 function OperateLayout({ today }: { today: BusinessDate }) {
   const navigate = useNavigate();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useShellPathname();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const selected = useSelectedBusiness();
   const switcher = useBusinessSwitcherToggle();
   const blockedShellPathname = isBlockedOperatePathname(pathname);
+  const outletIsOperate = useOutletBelongsTo(isOperatePath);
   // M-36 (21 Aug 2026): the exact 4 pathnames for Operate's own tab roots —
   // deliberately excludes `/review`, `/reports` and every other pathname
   // `tabForPathname` also maps to "more" (`/cash`, `/members`, …), since
@@ -1107,7 +1195,7 @@ function OperateLayout({ today }: { today: BusinessDate }) {
       onSwitchBusiness={switcher.openSwitcher}
       topLevel={isOperateTopLevel}
     >
-      {blockedShellPathname ? null : <Outlet />}
+      {!blockedShellPathname && outletIsOperate ? <Outlet /> : null}
       <QuickAddSheet
         open={quickAddOpen}
         onOpenChange={setQuickAddOpen}
@@ -1140,7 +1228,7 @@ function RootLayout({ today }: { today: BusinessDate }) {
   // `FirstRunGate`'s own admin-pathname gate (and `OperateLayout`'s tab
   // bar, via its own independent subscription) derived from the URL rather
   // than tracked state that could drift from it.
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useShellPathname();
 
   return (
     <FirstRunGate
@@ -1183,14 +1271,20 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     component: HomeRoute,
   });
 
-  const vehiclesRoute = createRoute({
+  const vehiclePanesRoute = createRoute({
     getParentRoute: () => rootRoute,
+    id: "vehicle-panes",
+    component: () => <VehiclesLayout today={today} />,
+  });
+
+  const vehiclesRoute = createRoute({
+    getParentRoute: () => vehiclePanesRoute,
     path: "/vehicles",
-    component: () => <VehiclesListRoute today={today} />,
+    component: () => null,
   });
 
   const vehicleDetailRoute = createRoute({
-    getParentRoute: () => rootRoute,
+    getParentRoute: () => vehiclePanesRoute,
     path: "/vehicles/$vehicleId",
     component: VehicleDetailRoute,
   });
@@ -1255,14 +1349,20 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     component: () => <CloseLeaseRoute today={today} />,
   });
 
-  const peopleRoute = createRoute({
+  const peoplePanesRoute = createRoute({
     getParentRoute: () => rootRoute,
+    id: "people-panes",
+    component: PeopleLayout,
+  });
+
+  const peopleRoute = createRoute({
+    getParentRoute: () => peoplePanesRoute,
     path: "/people",
-    component: PeopleListRoute,
+    component: () => null,
   });
 
   const driverDetailRoute = createRoute({
-    getParentRoute: () => rootRoute,
+    getParentRoute: () => peoplePanesRoute,
     path: "/people/drivers/$driverId",
     component: DriverDetailRoute,
   });
@@ -1274,7 +1374,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   });
 
   const customerDetailRoute = createRoute({
-    getParentRoute: () => rootRoute,
+    getParentRoute: () => peoplePanesRoute,
     path: "/people/customers/$customerId",
     component: CustomerDetailRoute,
   });
@@ -1582,8 +1682,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
 
   const routeTree = rootRoute.addChildren([
     homeRoute,
-    vehiclesRoute,
-    vehicleDetailRoute,
+    vehiclePanesRoute.addChildren([vehiclesRoute, vehicleDetailRoute]),
     vehicleCalendarRoute,
     startLeaseRoute,
     startDailyLeaseRoute,
@@ -1592,10 +1691,8 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     incidentDetailRoute,
     leaseDetailRoute,
     closeLeaseRoute,
-    peopleRoute,
-    driverDetailRoute,
+    peoplePanesRoute.addChildren([peopleRoute, driverDetailRoute, customerDetailRoute]),
     driverStatementRoute,
-    customerDetailRoute,
     moreRoute,
     openingBalanceRoute,
     closeMonthRoute,
