@@ -102,11 +102,14 @@ test("nothing at all: the message is centred across both columns", async ({ page
   expect(x + width / 2).toBeCloseTo(88 + (DESKTOP.width - 88) / 2, 0);
 });
 
+const RENT = "**/api/reports/receivables";
+const rentRow: HomeWork = { rent: QUIET_DAY.rent ?? [] };
+
 /** Each read in turn is the last to land, or the one a refetch empties. */
 const READS = [
   { path: "**/api/home/paperwork-warnings", rows: FULL_DAY.alerts },
   { path: "**/api/day-record", rows: FULL_DAY.earlier },
-  { path: "**/api/reports/receivables", rows: FULL_DAY.rent },
+  { path: RENT, rows: FULL_DAY.rent },
   { path: "**/api/home/deposit-releases", rows: FULL_DAY.deposits },
   { path: "**/api/trip", rows: FULL_DAY.trips },
 ];
@@ -121,14 +124,15 @@ for (const { path, rows } of READS) {
       release = resolve;
     });
     let body: unknown[] = rows ?? [];
-    // Only today's cards and the read under test, so its arrival is the whole difference.
-    await openHomeWith(page, { today: FULL_DAY.today ?? [] }, async () => {
+    // Few enough rows that the read under test is what makes the day a full one.
+    await openHomeWith(page, { today: FULL_DAY.today ?? [], ...rentRow }, async () => {
       await page.route(path, async (route) => {
         await held;
         await route.fulfill({ json: body });
       });
     });
     await expect(page.getByText("Expected from Kamal Fernando")).toBeVisible();
+    await expect(waiting(page)).toHaveCount(path === RENT ? 0 : 1);
     const buttons = ["Paid in full", "Didn't run"].map((name) =>
       page.getByRole("button", { name }).first(),
     );
