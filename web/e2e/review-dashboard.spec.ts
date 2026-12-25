@@ -9,9 +9,14 @@ const LAPTOP = { width: 1024, height: 768 };
 const DESKTOP = { width: 1280, height: 800 };
 const REGISTRATIONS = ["NB-1234", "KL-4521", "KP-8890"];
 
-async function open(page: Page, path: string, size: { width: number; height: number }) {
+async function open(
+  page: Page,
+  path: string,
+  size: { width: number; height: number },
+  figures?: "usual" | "extreme",
+) {
   await page.setViewportSize(size);
-  await mockReviewEndpoints(page);
+  await mockReviewEndpoints(page, figures);
   await page.goto(path);
 }
 
@@ -149,3 +154,93 @@ for (const path of ["/review/vehicles", "/review/vehicles/v1?periodId=p-dec"]) {
     }
   });
 }
+
+/**
+ * Every printed figure that reaches its card's edge, or runs into other
+ * text. A clipped amount reads as a different, plausible one (§8.2), and
+ * neither fault has to make the page scroll.
+ */
+async function brokenFigures(page: Page): Promise<string[]> {
+  return page.locator("header + div").evaluate((region) => {
+    const lines: { text: string; rect: DOMRect; node: Node }[] = [];
+    const walker = document.createTreeWalker(region, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if (node.parentElement?.closest(".sr-only") !== null) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const rect of range.getClientRects()) {
+        if (rect.width > 0) lines.push({ text: node.textContent ?? "", rect, node });
+      }
+    }
+    const faults: string[] = [];
+    if (region.scrollWidth > region.clientWidth) faults.push("the screen scrolls sideways");
+    for (const { text, rect, node } of lines.filter((line) => /\d/.test(line.text))) {
+      const card = node.parentElement?.closest(".shadow-card") ?? region;
+      const edge = card.getBoundingClientRect();
+      // Clear of the border, not merely inside the padding: the vehicle's three
+      // tiles have always let "180,000" run a few px into theirs at 360px.
+      const inset = 4;
+      if (rect.right > edge.right - inset + 0.5 || rect.left < edge.left + inset - 0.5) {
+        faults.push(`"${text}" leaves its card`);
+      }
+      for (const other of lines) {
+        // "Rs " and its figure are two text nodes of one amount.
+        if (other.node.parentElement === node.parentElement) continue;
+        const across =
+          (rect.right < other.rect.right ? rect.right : other.rect.right) -
+          (rect.left > other.rect.left ? rect.left : other.rect.left);
+        const down =
+          (rect.bottom < other.rect.bottom ? rect.bottom : other.rect.bottom) -
+          (rect.top > other.rect.top ? rect.top : other.rect.top);
+        if (across > 0.5 && down > 4) faults.push(`"${text}" runs into "${other.text}"`);
+      }
+    }
+    return faults;
+  });
+}
+
+const WIDTHS = [320, 360, 896, 1024, 1280, 1440, 1920];
+
+for (const [path, ready] of [
+  ["/review", "What I'm owed"],
+  ["/review/money", "Holding (business cash in hand)"],
+  ["/review/vehicles", "KP-8890"],
+  ["/review/vehicles/v1?periodId=p-dec", "Belongs to November 2026"],
+] as const) {
+  for (const figures of ["usual", "extreme"] as const) {
+    test(`§8.2: ${path} never clips or overlaps an amount, ${figures} figures`, async ({
+      page,
+    }) => {
+      await open(page, path, PHONE, figures);
+      await expect(page.getByText(ready)).toBeVisible();
+      if (path === "/review") await compareButton(page).click();
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 800 });
+        expect(await brokenFigures(page), `at ${width.toString()}px`).toEqual([]);
+      }
+    });
+  }
+}
+
+test("a scrollbar that takes up room still leaves three vehicles across at 1280px and two at 1024px", async ({
+  page,
+}) => {
+  await openMonth(page, DESKTOP);
+  // Playwright hides scrollbars. A classic one takes 15px from the content box; so does this.
+  await page.addStyleTag({ content: "header + div { padding-right: calc(1rem + 15px); }" });
+  const perRow = async () => {
+    const tops = await Promise.all(
+      REGISTRATIONS.map(async (r) => (await box(page.getByRole("button", { name: r }))).y),
+    );
+    return tops.filter((y) => y === tops[0]).length;
+  };
+  for (const [width, expected] of [
+    [1280, 3],
+    [1440, 3],
+    [1920, 3],
+    [1024, 2],
+  ] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await perRow(), `at ${width.toString()}px`).toBe(expected);
+  }
+});

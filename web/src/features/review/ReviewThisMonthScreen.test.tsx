@@ -228,12 +228,18 @@ const twoPeriods: AccountingPeriodListRow[] = [
 function renderTwoMonths({
   julyReport = currentReport,
   june = () => Promise.resolve(juneReport),
+  july = "open",
 }: {
   julyReport?: VehicleMonthResponse;
+  july?: "open" | "closed";
   june?: () => Promise<VehicleMonthResponse>;
 } = {}) {
   const get = vi.fn().mockImplementation((path: string) => {
-    if (path === "/api/accounting-period") return Promise.resolve(twoPeriods);
+    if (path === "/api/accounting-period") {
+      return Promise.resolve(
+        twoPeriods.map((p) => (p.id === "p-jul" ? { ...p, status: july } : p)),
+      );
+    }
     if (path === "/api/reports/vehicle-month?periodId=p-jul") return Promise.resolve(julyReport);
     if (path === "/api/reports/vehicle-month?periodId=p-jun") return june();
     if (path === "/api/reports/overheads?periodId=p-jul") return Promise.resolve(overheads);
@@ -307,10 +313,10 @@ test("F-8.1: late entries keep their 'Belongs to' label, in both months", async 
   expect(await screen.findByText("Belongs to June 2026")).toBeInTheDocument();
   expect(screen.getByText("Spent · Repairs")).toBeInTheDocument();
   expect(await screen.findByText("Belongs to May 2026")).toBeInTheDocument();
-  expect(screen.getByText("Counted in June 2026")).toBeInTheDocument();
+  expect(screen.getByText("Recorded in June 2026")).toBeInTheDocument();
 });
 
-test("W-56: a vehicle last month did not report has no bar, no zero and no change, and the total refuses to compare", async () => {
+test("a manager newly given a vehicle (reached by typed address; an owner's two months always list the same vehicles): it has no bar, no zero and no change, and the total refuses to compare", async () => {
   const [vehicle] = currentReport.vehicles;
   if (vehicle === undefined) throw new Error("fixture has a vehicle");
   renderTwoMonths({
@@ -332,7 +338,7 @@ test("W-56: a vehicle last month did not report has no bar, no zero and no chang
   expect(
     within(fleet).getAllByLabelText("Not available: different vehicles that month"),
   ).toHaveLength(4);
-  expect(screen.queryByText("vs last month")).not.toBeInTheDocument();
+  expect(screen.queryByText(/^vs /)).not.toBeInTheDocument();
 });
 
 test("M-49: last month failing to load says so, and invents neither a figure nor a 'not available'", async () => {
@@ -343,5 +349,91 @@ test("M-49: last month failing to load says so, and invents neither a figure nor
   const vehicle = screen.getByRole("group", { name: "NB-1234, month by month" });
   expect(within(vehicle).getAllByTestId("amount-bar")).toHaveLength(4);
   expect(within(vehicle).queryByLabelText(/Not available/)).not.toBeInTheDocument();
-  expect(screen.queryByText("vs last month")).not.toBeInTheDocument();
+  expect(screen.queryByText(/^vs /)).not.toBeInTheDocument();
+});
+
+/** The headline tile: its label, amount and change as one string. */
+async function headline() {
+  const label = await screen.findByText(/^My share this month/);
+  await screen.findByRole("button", { name: "Compare with June 2026" });
+  return label.parentElement;
+}
+
+function withShare(report: VehicleMonthResponse, share: string | null): VehicleMonthResponse {
+  return {
+    ...report,
+    vehicles: report.vehicles.map((v) => ({
+      ...v,
+      ownerShares: [
+        {
+          userId: share === null ? "u2" : "u1",
+          displayName: null,
+          shareBp: 10000,
+          profitShareMinor: share ?? "13400000",
+        },
+      ],
+    })),
+  };
+}
+
+test("M-49: while the month is open the headline says so, compares with a whole month in words, and takes no colour", async () => {
+  renderTwoMonths({
+    julyReport: withShare(currentReport, "1400000"),
+    june: () => Promise.resolve(withShare(juneReport, "5650000")),
+  });
+  const change = await screen.findByText("vs all of June 2026");
+  expect(await headline()).toHaveTextContent(
+    "My share this month so farRs 14,00075%vs all of June 2026",
+  );
+  expect(change.parentElement?.querySelector(".lucide-arrow-down")).toBeInTheDocument();
+  expect(change.parentElement).toHaveClass("text-ink-secondary");
+  expect(change.parentElement).not.toHaveClass("text-serious-ink");
+});
+
+test.each([
+  ["up", "11000000", "10000000", "10%", "text-good-ink"],
+  ["down", "9000000", "10000000", "10%", "text-serious-ink"],
+])(
+  "a finished month's headline goes %s with its percentage and colour",
+  async (direction, now, before, percent, colour) => {
+    renderTwoMonths({
+      july: "closed",
+      julyReport: withShare(currentReport, now),
+      june: () => Promise.resolve(withShare(juneReport, before)),
+    });
+    const change = (await screen.findByText("vs last month")).parentElement;
+    expect(change).toHaveTextContent(`${percent}vs last month`);
+    expect(change?.querySelector(`.lucide-arrow-${direction}`)).toBeInTheDocument();
+    expect(change).toHaveClass(colour);
+    expect(screen.queryByText(/so far$/)).not.toBeInTheDocument();
+  },
+);
+
+test("equal shares: the headline and the panel both say no change, and neither draws an arrow", async () => {
+  renderTwoMonths({ june: () => Promise.resolve(withShare(juneReport, "13400000")) });
+  expect(await screen.findByText("No change vs all of June 2026")).toBeInTheDocument();
+  const tile = await headline();
+  expect(tile).not.toHaveTextContent("%");
+  expect(tile?.querySelector("svg")).not.toBeInTheDocument();
+});
+
+test("no share held this month: the headline says so, like the panel, and never Rs 0 or a 100% fall", async () => {
+  renderTwoMonths({
+    julyReport: withShare(currentReport, null),
+    june: () => Promise.resolve(withShare(juneReport, "50000")),
+  });
+  const tile = await headline();
+  await screen.findAllByText("Rs 500");
+  expect(tile).toHaveTextContent("no share held");
+  expect(tile).not.toHaveTextContent(/Rs|%/);
+});
+
+test("§8.2: a fleet loss carries the word on the phone's own card", async () => {
+  const [vehicle] = currentReport.vehicles;
+  if (vehicle === undefined) throw new Error("fixture has a vehicle");
+  renderTwoMonths({
+    julyReport: { ...currentReport, vehicles: [{ ...vehicle, profitMinor: "-650000" }] },
+  });
+  const card = (await screen.findByText("All vehicles")).parentElement;
+  expect(card).toHaveTextContent("Profitloss Rs −6,500");
 });

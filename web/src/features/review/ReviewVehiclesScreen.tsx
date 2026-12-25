@@ -85,7 +85,7 @@ export function ReviewVehiclesScreen({ onSelectVehicle, onBack }: ReviewVehicles
   return (
     <Screen {...screenProps}>
       <div className="@container">
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-2 @min-[54rem]:grid-cols-2 @min-[54rem]:items-start @min-[54rem]:gap-4 @min-[70rem]:grid-cols-3">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-2 @min-[54rem]:grid-cols-2 @min-[54rem]:items-start @min-[54rem]:gap-4 @min-[68rem]:grid-cols-3">
           {reportState.data.vehicles.map((v) => {
             const mine = v.ownerShares.find((s) => s.userId === me.userId);
             return (

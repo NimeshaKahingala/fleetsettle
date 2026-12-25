@@ -51,8 +51,15 @@ function sum(vehicles: VehicleMonthRow[], pick: (v: VehicleMonthRow) => string):
   return vehicles.reduce((total, v) => add(total, parse(pick(v))), ZERO);
 }
 
-/** A total over a different set of vehicles is not the same total a month apart. */
-export function sameVehicles(a: VehicleMonthRow[], b: VehicleMonthRow[]): boolean {
+/**
+ * A total over a different set of vehicles is not the same total a month
+ * apart. For an owner both months always list every vehicle of the business,
+ * so this never fires, not even for a vehicle bought since: the API reports
+ * that one as zeros. It fires for a manager whose set of shared vehicles
+ * changed (the API lists the ones shared in each month), who has no link to
+ * this screen but can type its address.
+ */
+function sameVehicles(a: VehicleMonthRow[], b: VehicleMonthRow[]): boolean {
   const ids = new Set(a.map((v) => v.vehicleId));
   return a.length === b.length && b.every((v) => ids.has(v.vehicleId));
 }

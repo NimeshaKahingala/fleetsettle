@@ -1,4 +1,4 @@
-import { format } from "@fleetsettle/shared";
+import { format, type Minor } from "@fleetsettle/shared";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Money } from "../../components/Money.js";
 import { NotAvailable } from "../../components/NotAvailable.js";
@@ -12,6 +12,16 @@ import {
   type Figure,
   type Measure,
 } from "./compareMonths.js";
+
+/** §8.2: a negative amount carries a word as well as its sign. */
+export function AmountWithWord({ value, cents }: { value: Minor; cents?: boolean }) {
+  return (
+    <>
+      {value < 0n ? <span className="text-caption text-ink-secondary">loss </span> : null}
+      <Money value={value} {...(cents !== undefined ? { cents } : {})} />
+    </>
+  );
+}
 
 export interface ComparedMonths {
   /** `period_start` of each month. */
@@ -69,14 +79,14 @@ function FigureLine({
               className="min-w-0 flex-1"
             />
           ) : null}
+          {/* The reserved width may shrink, never the amount: short of room it
+              wraps between words, and every line gives up the same amount of
+              track, so the bars stay on one scale. */}
           <span
-            className="ml-auto shrink-0 text-right whitespace-nowrap"
-            style={{ minWidth: axis.amountWidth }}
+            className="ml-auto text-right"
+            style={bars ? { width: axis.amountWidth } : undefined}
           >
-            {figure.value < 0n ? (
-              <span className="text-caption text-ink-secondary">loss </span>
-            ) : null}
-            <Money value={figure.value} cents={axis.cents} />
+            <AmountWithWord value={figure.value} cents={axis.cents} />
           </span>
         </>
       )}

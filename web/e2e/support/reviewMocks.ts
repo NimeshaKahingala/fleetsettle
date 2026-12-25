@@ -58,7 +58,34 @@ const REPORTS = {
   },
 };
 
-export async function mockReviewEndpoints(page: Page) {
+/**
+ * The figures that break a layout: a fleet loss, cents on everything, and
+ * more than Rs 1,000,000, together. Shares are printed too, so half of each.
+ */
+const EXTREME_REPORTS = {
+  "p-dec": {
+    period: DECEMBER,
+    vehicles: [
+      vehicle("v1", "NB-1234", ["132906750", "265813550", "-132906800"], "-66453400", [
+        { ...LATE_REPAIR, amountMinor: "132906750" },
+      ]),
+      vehicle("v2", "KL-4521", ["25000050", "150000000", "-124999950"], "-62499975"),
+      vehicle("v3", "KP-8890", ["100000", "0", "100000"], "50000"),
+    ],
+  },
+  "p-nov": {
+    period: NOVEMBER,
+    vehicles: [
+      vehicle("v1", "NB-1234", ["245000025", "112000075", "132999950"], "66499975"),
+      vehicle("v2", "KL-4521", ["0", "125000050", "-125000050"], "-62500025"),
+      vehicle("v3", "KP-8890", ["7000000", "1240000", "5760000"], null),
+    ],
+  },
+};
+
+export async function mockReviewEndpoints(page: Page, figures: "usual" | "extreme" = "usual") {
+  const extreme = figures === "extreme";
+  const reports = extreme ? EXTREME_REPORTS : REPORTS;
   await Promise.all([
     mockJson(page, "**/api/me", 200, { userId: "u1", businessId: "b1", role: "owner" }),
     mockJson(page, "**/api/session", 200, {
@@ -74,14 +101,16 @@ export async function mockReviewEndpoints(page: Page) {
     ]),
     page.route("**/api/reports/vehicle-month?**", async (route) => {
       const params = new URL(route.request().url()).searchParams;
-      const report = REPORTS[params.get("periodId") as keyof typeof REPORTS];
+      const report = reports[params.get("periodId") as keyof typeof REPORTS];
       const vehicleId = params.get("vehicleId");
       const vehicles = report.vehicles.filter(
         (v) => vehicleId === null || v.vehicleId === vehicleId,
       );
       await route.fulfill({ json: { ...report, vehicles } });
     }),
-    mockJson(page, "**/api/reports/overheads?periodId=p-dec", 200, { totalMinor: "940000" }),
+    mockJson(page, "**/api/reports/overheads?periodId=p-dec", 200, {
+      totalMinor: extreme ? "132906750" : "940000",
+    }),
     mockJson(page, "**/api/reports/overheads?periodId=p-nov", 200, { totalMinor: "0" }),
     mockJson(page, "**/api/home/paperwork-warnings", 200, [
       {
@@ -97,11 +126,14 @@ export async function mockReviewEndpoints(page: Page) {
       userId: "u1",
       displayName: "Nimal",
       period: DECEMBER,
-      putIn: { contributionsMinor: "150000000", outOfPocketMinor: "2475050" },
+      putIn: {
+        contributionsMinor: extreme ? "1232906750" : "150000000",
+        outOfPocketMinor: "2475050",
+      },
       takenOut: { payoutsMinor: "96000000", settlementsMinor: "4000000" },
       earned: { profitShareMinor: "9465000", managementFeeMinor: "0" },
-      holdingMinor: "3850000",
-      balanceMinor: "124000000",
+      holdingMinor: extreme ? "-132906750" : "3850000",
+      balanceMinor: extreme ? "-132906750" : "124000000",
     }),
   ]);
 }

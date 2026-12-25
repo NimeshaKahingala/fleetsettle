@@ -1,4 +1,4 @@
-import { parse } from "@fleetsettle/shared";
+import { format, parse } from "@fleetsettle/shared";
 import type { AccountingPeriodListRow, VehicleMonthResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -38,6 +38,14 @@ const SHARE_COLUMNS: ReportTableColumn<
     render: (row) => <Money value={parse(row.profitShareMinor)} />,
   },
 ];
+
+/** Three tiles side by side only where three amounts fit: "Rs 180,000" does on a 360px phone (stacked at 320px), anything longer needs a wide screen. */
+function tileColumns(vehicle: VehicleMonthResponse["vehicles"][number]): string {
+  const long = [vehicle.earnedMinor, vehicle.costsMinor, vehicle.profitMinor].some(
+    (amount) => `Rs ${format(parse(amount))}`.length > 10,
+  );
+  return long ? "grid-cols-1 @min-[68rem]:grid-cols-3" : "grid-cols-1 @min-[20rem]:grid-cols-3";
+}
 
 /**
  * B4-REPORTS-DESIGN.md §5.5: "one vehicle × all periods" — the `Vehicles`
@@ -110,7 +118,7 @@ export function ReviewVehicleDetailScreen({
                 direction-payable) each get the same 3px leading-border
                 marker VehiclePerformanceCard uses; profit is a derived net,
                 left unmarked the same way TwoBalances' own net line is. */}
-                <div className="grid grid-cols-3 gap-2">
+                <div className={cn("grid gap-2", tileColumns(vehicle))}>
                   <StatTile
                     label="Earned"
                     value={<Money value={parse(vehicle.earnedMinor)} />}
@@ -125,9 +133,6 @@ export function ReviewVehicleDetailScreen({
                 </div>
                 {vehicle.lateFacts !== undefined && vehicle.lateFacts.length > 0 ? (
                   <Card>
-                    <p className="pb-2 text-caption text-ink-muted">
-                      Already counted in the figures above
-                    </p>
                     <LateFacts facts={vehicle.lateFacts} className="border-t-0 pt-0" />
                   </Card>
                 ) : null}

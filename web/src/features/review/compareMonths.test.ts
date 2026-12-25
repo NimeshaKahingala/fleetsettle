@@ -108,7 +108,7 @@ function row(vehicleId: string, profit: string, owners = ["u1"]): VehicleMonthRo
 }
 
 describe("compareVehicles", () => {
-  test("a vehicle only last month reported keeps its entry, this month not available", () => {
+  test("defensive: a vehicle only last month reported (a manager whose vehicles changed) keeps its entry, this month not available", () => {
     const result = compareVehicles([row("v1", "100")], { vehicles: [row("v2", "50")] }, "u1");
     expect(result.map((c) => c.vehicleId)).toEqual(["v1", "v2"]);
     expect(result[1]?.measures[0]).toMatchObject({
@@ -135,7 +135,7 @@ describe("compareVehicles", () => {
   });
 });
 
-test("compareTotals adds up each month, and refuses when the vehicles differ", () => {
+test("compareTotals adds up each month, and, defensively, refuses when the vehicles differ", () => {
   const current = [row("v1", "100"), row("v2", "50")];
   expect(
     compareTotals(current, { vehicles: [row("v2", "10"), row("v1", "20")] }, "u1")[2],

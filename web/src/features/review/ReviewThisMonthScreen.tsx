@@ -12,7 +12,6 @@ import { Money } from "../../components/Money.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Screen } from "../../design/primitives/Screen.js";
-import { StatTile } from "../../design/primitives/StatTile.js";
 import { cn } from "../../lib/cn.js";
 import { formatPeriodLabel } from "../../lib/formatPeriodLabel.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
@@ -21,13 +20,11 @@ import { useMe } from "../../lib/useMe.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
 import { LateFacts } from "./LateFacts.js";
-import { ComparisonKey, MonthComparison } from "./MonthComparison.js";
+import { HeadlineShare } from "./HeadlineShare.js";
+import { AmountWithWord, ComparisonKey, MonthComparison } from "./MonthComparison.js";
 import {
-  changeBetween,
   compareTotals,
   compareVehicles,
-  computeMyShare,
-  sameVehicles,
   axisForMeasures,
   type Measure,
   type PreviousMonth,
@@ -144,9 +141,8 @@ export function ReviewThisMonthScreen({
 
   // GAP-101: `periodsQuery` failing is checked first — without it `current`
   // never resolves, so `currentReportQuery` stays `idle` forever, not
-  // `pending`. `previousReportQuery` failing is not blocking here: a missing
-  // delta already reads as "nothing to compare against" (§5.4's own rule),
-  // the same honest omission a genuinely first period gets.
+  // `pending`. `previousReportQuery` failing is not blocking here: this
+  // month still renders, and the comparison says last month did not load.
   if (periodsState.kind === "error") {
     return (
       <Screen {...screenProps}>
@@ -179,7 +175,6 @@ export function ReviewThisMonthScreen({
 
   const currentReport = currentReportState.data;
   const vehicles = currentReport.vehicles;
-  const myShare = computeMyShare(vehicles, me.userId);
 
   const previousMonth: PreviousMonth =
     previous === undefined
@@ -187,20 +182,14 @@ export function ReviewThisMonthScreen({
       : previousReportState.kind === "ready"
         ? previousReportState.data
         : undefined;
-  // §5.4, decided 7 Aug 2026: the headline's own change is omitted entirely
-  // (not 0%, not NotAvailable) with nothing to compare against — no earlier
-  // month, or an earlier share of exactly zero.
-  const headlineChange =
-    previousReportState.kind === "ready" &&
-    sameVehicles(vehicles, previousReportState.data.vehicles)
-      ? changeBetween(myShare, computeMyShare(previousReportState.data.vehicles, me.userId))
-      : undefined;
 
   const months = {
     current: currentReport.period.periodStart,
     previous: previous?.periodStart,
   };
   const totals = compareTotals(vehicles, previousMonth, me.userId);
+  const share = totals.find((m) => m.key === "share");
+  const stillOpen = current?.status === "open";
   const comparisons = compareVehicles(vehicles, previousMonth, me.userId);
   const axis = axisForMeasures(comparisons.flatMap((c) => c.measures));
   const vehicleById = new Map(vehicles.map((v) => [v.vehicleId, v]));
@@ -228,21 +217,15 @@ export function ReviewThisMonthScreen({
       <div className="@container">
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-4 @min-[54rem]:grid @min-[54rem]:grid-cols-3">
-            <StatTile
-              label="My share this month"
-              value={<Money value={myShare} />}
-              size="hero"
-              {...(headlineChange !== undefined && headlineChange.percent !== null
-                ? {
-                    delta: {
-                      value: headlineChange.percent,
-                      direction: headlineChange.direction === "down" ? "down" : "up",
-                      sentiment: headlineChange.direction === "down" ? "serious" : "good",
-                      label: "vs last month",
-                    },
-                  }
-                : {})}
-            />
+            {share !== undefined ? (
+              <HeadlineShare
+                share={share}
+                stillOpen={stillOpen}
+                previousMonth={
+                  previous !== undefined ? formatPeriodLabel(previous.periodStart) : ""
+                }
+              />
+            ) : null}
 
             {previous !== undefined ? (
               <button
@@ -261,9 +244,16 @@ export function ReviewThisMonthScreen({
               <h2 className="text-label font-medium text-ink-secondary">All vehicles</h2>
               <div className={cn("flex flex-col gap-2", summary)}>
                 {totals.slice(0, 3).map((m) => (
-                  <div key={m.key} className="flex justify-between text-body-sm text-ink-secondary">
+                  <div
+                    key={m.key}
+                    className="flex justify-between gap-2 text-body-sm text-ink-secondary"
+                  >
                     <span>{m.label}</span>
-                    {"value" in m.current ? <Money value={m.current.value} /> : null}
+                    {"value" in m.current ? (
+                      <span className="text-right">
+                        <AmountWithWord value={m.current.value} />
+                      </span>
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -272,7 +262,7 @@ export function ReviewThisMonthScreen({
                   subject="All vehicles"
                   measures={totals}
                   months={months}
-                  className="@min-[54rem]:grid-cols-2 @min-[70rem]:grid-cols-4"
+                  className="@min-[54rem]:grid-cols-2"
                 />
               </div>
             </Card>
@@ -280,7 +270,7 @@ export function ReviewThisMonthScreen({
 
           <ComparisonKey
             months={months}
-            stillOpen={current?.status === "open"}
+            stillOpen={stillOpen}
             className={comparing ? "flex" : "hidden @min-[54rem]:flex"}
           />
           {previousReportState.kind === "error" ? (
@@ -303,7 +293,7 @@ export function ReviewThisMonthScreen({
             />
           ) : null}
 
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-2 @min-[54rem]:grid-cols-2 @min-[54rem]:gap-4 @min-[70rem]:grid-cols-3">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-2 @min-[54rem]:grid-cols-2 @min-[54rem]:gap-4 @min-[68rem]:grid-cols-3">
             {comparisons.map((c) => {
               const vehicle = vehicleById.get(c.vehicleId);
               const warning = vehicleWarnings.get(c.vehicleId);
@@ -318,7 +308,7 @@ export function ReviewThisMonthScreen({
                   {c.previousLateFacts.length > 0 && months.previous !== undefined ? (
                     <div className="mt-3 flex flex-col gap-2">
                       <p className="text-caption text-ink-muted">
-                        Counted in {formatPeriodLabel(months.previous)}
+                        Recorded in {formatPeriodLabel(months.previous)}
                       </p>
                       <LateFacts facts={c.previousLateFacts} />
                     </div>

@@ -7,8 +7,11 @@ import { formatPeriodLabel } from "../../lib/formatPeriodLabel.js";
 
 /**
  * F-8.1/GAP-188: the entries inside a month's totals that belong to an
- * earlier one. Already counted in the figures above them, so this only names
- * them. Spans throughout, because the vehicle card that holds it is a button.
+ * earlier one. Named, and deliberately not captioned "already counted above":
+ * the API lists a late receivable at its full amount while the totals count it
+ * less any waiver, so an automatically waived mileage charge is listed here
+ * and adds nothing to "Earned". Spans throughout, because the vehicle card
+ * that holds it is a button.
  */
 export function LateFacts({
   facts,
