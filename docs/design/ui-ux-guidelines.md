@@ -1,6 +1,8 @@
 # UI/UX Guidelines
 
-**Status:** v1.14 — **M-46: a list and its detail sit side by side from `lg`, on People first (GAP-244, 25 Dec 2026).** §4.1 gave the two-pane list to `md` in one row and to `lg` in the next, and §14 gave it to `lg`; it is `lg`, and §4.1's `md` row now says one column. M-46 records why, what each pane owns, and what happens when a window crosses the breakpoint. Below `lg` nothing changes.
+**Status:** v1.18 — **Vehicles is the second two-pane list (M-46; GAP-248, 25 Dec 2026).** §14 says which vehicle routes keep the full width, and how a chosen vehicle's row differs from a chosen person's. No new decision. Below `lg` nothing changes.
+
+**v1.14** — **M-46: a list and its detail sit side by side from `lg`, on People first (GAP-244, 25 Dec 2026).** §4.1 gave the two-pane list to `md` in one row and to `lg` in the next, and §14 gave it to `lg`; it is `lg`, and §4.1's `md` row now says one column. M-46 records why, what each pane owns, and what happens when a window crosses the breakpoint. Below `lg` nothing changes.
 
 **v1.13** — **M-45: the wide-screen shell, finished to what §3.1 and §14 already asked for (GAP-243, 25 Dec 2026).** The `lg` rail and the content measure had shipped with GAP-124a; four things had not. `＋` was still in the middle of the rail rather than at its top; the rail came last in keyboard order though it is drawn first; a toast opened as a third column beside the screen; and every sheet ran the full width of the window. M-45 records the numbers §4.1 left open. Below `md` the layout is unchanged; the one difference there is that a tab bar button now shows the app's focus ring when reached by keyboard.
 
@@ -477,7 +479,7 @@ The set below is complete for phase 1. Anything not here is a composition of the
 |---|---|
 | `AppShell` | Safe areas, tab bar, offline banner, toast host. Owns the single scroll region. **Added 18 Aug 2026:** the business name in the app bar, with a switcher affordance only when more than one membership exists (M-33). **Added 21 Aug 2026:** on a screen `Screen` renders with no `onBack`, that name merges with `Screen`'s own title into one bar instead of two (M-36). **Added 25 Dec 2026:** from `lg` the tab bar is a left rail, drawn from the same list, and the toast host sits inside the content column (M-45) |
 | `Screen` | App bar + scroll region + optional primary-action row. **M-39 (28 Aug 2026):** the action row is a flex sibling below the scroll region, never `position: sticky` inside it — see §4.2. **Added 21 Aug 2026:** `HomeScreen` uses its one `action` slot for the needs-attention bell (M-36a) — every other screen's use of that slot is unaffected. **Added 25 Dec 2026:** in a `ListDetail` pane it is the same frame at the pane's width, without Back in the detail (M-46) |
-| `ListDetail` | **Added 25 Dec 2026** (M-46). A list `Screen` and a detail `Screen` side by side from `lg`; only the active one below it. Given the selected record's key, it starts each record's detail afresh, shows the empty message when there is none, and keeps focus and typed input when the window crosses `lg`. People uses it |
+| `ListDetail` | **Added 25 Dec 2026** (M-46). A list `Screen` and a detail `Screen` side by side from `lg`; only the active one below it. Given the selected record's key, it starts each record's detail afresh, shows the empty message when there is none, and keeps focus and typed input when the window crosses `lg`. People and Vehicles use it |
 | `Sheet` | Bottom sheet. Drag-to-dismiss **plus** a visible close button (M-23). Focus trapped, `aria-modal`, restores focus, answers the hardware back button/gesture on mobile via a `CloseWatcher`. Full width below `md`; centred and at most 672px wide from there up (M-45) |
 | `ActionSheet` | List of actions in a sheet, at most 420px wide from `md` (M-45). The quick-add target. **Added 22 Aug 2026, Tactile Ops Phase 6** (§5I, in-flight status as `EntityAvatar` above): each action's icon sits in a circular wash-tint chip keyed on `tone`/`destructive`, replacing the old left accent border — the chip (and the label word) already carry the direction, so the border was a second copy of one fact. Optional `caption?` under the label, used only by `QuickAddSheet.tsx`'s 5 fixed actions |
 | `Dialog` | Centre modal. **Only** for INV-1, INV-17 and M-10 confirms. Three per app |
@@ -1394,7 +1396,7 @@ Measured on a mid-range Android over 4G — a Moto G-class device, not a flagshi
 Desktop is the same application at `lg` and `xl`. Three changes, no more:
 
 1. **The tab bar becomes a persistent left rail** with the same destinations in the same order (M-45).
-2. **List screens become two-pane** — list left, detail right — which is why routes are already `/people/drivers/:id` rather than nested state (M-46; People first, Vehicles to follow).
+2. **List screens become two-pane** — list left, detail right — which is why routes are already `/people/drivers/:id` rather than nested state (M-46; People and Vehicles).
 3. **Reports gain their full form**: the mobile card view becomes a real table with sortable columns, more series per chart, small multiples across vehicles, and side-by-side month comparison.
 
 The 14 August 2026 QA pass makes the failure case concrete: a 1280px Home viewport still rendered the bottom tab bar and 1200px-wide mobile rows. That is not an acceptable desktop interpretation of this section. Until the analytical dashboard exists, `lg` still must at minimum render the left rail, constrain single-column content to a readable measure, and use a supporting-pane layout where a screen naturally has primary and secondary work.
@@ -1402,7 +1404,7 @@ The 14 August 2026 QA pass makes the failure case concrete: a 1280px Home viewpo
 | Screen shape | `lg` treatment |
 |---|---|
 | Home / cockpit | Left rail. Primary pane for alerts and today's work; secondary pane for rent due, trips and deposits. If content is sparse, constrain the stack rather than stretching rows. |
-| List + detail | Two panes, list left and selected/detail route right. The URL remains the source of truth; resizing back to mobile shows the active pane only. A route that prints, or whose Back does not lead to the list, keeps the full width (M-46). |
+| List + detail | Two panes, list left and selected/detail route right. The URL remains the source of truth; resizing back to mobile shows the active pane only. A route that prints, or whose Back does not lead to the list, keeps the full width (M-46). For a vehicle that is its calendar and the three start flows (rental, daily lease, trip): each goes back to the vehicle. A chosen vehicle carries its edge marker on the right, because its left edge already says the arrangement; in the pane the arrangement sits under the registration, which would otherwise be cut short of its number at 336px. |
 | Forms and sheets | Forms stay one column with a readable max width. Quick Add opens the same action list in a 420px centred sheet, per §3.1; every other sheet is centred at the form measure (M-45). |
 | Reports | Tables and charts may sit side by side, but every figure remains present on mobile in the narrower form. |
 

@@ -5,7 +5,7 @@ import type {
   SessionResponse,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createRootRoute,
   createRoute,
@@ -77,6 +77,7 @@ import { StartLeaseScreen } from "../features/vehicles/StartLeaseScreen.js";
 import { VehicleCalendarScreen } from "../features/vehicles/VehicleCalendarScreen.js";
 import { VehicleListScreen } from "../features/vehicles/VehicleListScreen.js";
 import { VehicleOverviewScreen } from "../features/vehicles/VehicleOverviewScreen.js";
+import { resolveSelectedMembership } from "../lib/selectedMembership.js";
 import { useMe } from "../lib/useMe.js";
 import { useSelectedBusiness } from "../lib/useSelectedBusiness.js";
 import { useApi } from "../lib/ApiContext.js";
@@ -141,20 +142,47 @@ function DepositReleasesRoute() {
  * inference with no build step and nothing generated in the diff.
  */
 
-function VehiclesListRoute({ today }: { today: BusinessDate }) {
+/**
+ * M-46: the layout route over the vehicle list and the vehicle itself, as
+ * `PeopleLayout` is for people. A vehicle's calendar and its three start
+ * flows are not under it: their Back goes to the vehicle, not the list, and
+ * a month grid or a form is work for the whole width.
+ *
+ * Only Operate's roles are given anything to render, for the reason
+ * `PeopleLayout` gives: a crafted link can be drawn once more while another
+ * shell is redirecting it, which is enough to send its requests. The role is
+ * read as `<Can>` reads it, not through `useMe()`, which throws when nobody
+ * has a role: this can also be drawn with no business (a platform admin
+ * opening the panel from here) or an emptied cache (signing out).
+ */
+function VehiclesLayout({ today }: { today: BusinessDate }) {
   const navigate = useNavigate();
+  const session = useQueryClient().getQueryData<SessionResponse>(["session"]);
+  const role = session !== undefined ? resolveSelectedMembership(session)?.role : undefined;
+  const { vehicleId = null } = useParams({ strict: false });
+  if (role !== "owner_manager" && role !== "manager") return null;
   return (
-    <VehicleListScreen
-      today={today}
-      onSelectVehicle={(vehicle: VehicleResponse) => {
-        void navigate({ to: "/vehicles/$vehicleId", params: { vehicleId: vehicle.id } });
-      }}
+    <ListDetail
+      listLabel="Vehicles"
+      list={
+        <VehicleListScreen
+          today={today}
+          selectedId={vehicleId}
+          onSelectVehicle={(vehicle: VehicleResponse) => {
+            void navigate({ to: "/vehicles/$vehicleId", params: { vehicleId: vehicle.id } });
+          }}
+        />
+      }
+      selectedKey={vehicleId}
+      detail={<Outlet />}
+      detailLabel="Vehicle details"
+      emptyMessage="Choose a vehicle to see its details here."
     />
   );
 }
 
 function VehicleDetailRoute() {
-  const { vehicleId } = useParams({ from: "/vehicles/$vehicleId" });
+  const { vehicleId } = useParams({ from: "/vehicle-panes/vehicles/$vehicleId" });
   const navigate = useNavigate();
   return (
     <VehicleOverviewScreen
@@ -1217,14 +1245,20 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     component: HomeRoute,
   });
 
-  const vehiclesRoute = createRoute({
+  const vehiclePanesRoute = createRoute({
     getParentRoute: () => rootRoute,
+    id: "vehicle-panes",
+    component: () => <VehiclesLayout today={today} />,
+  });
+
+  const vehiclesRoute = createRoute({
+    getParentRoute: () => vehiclePanesRoute,
     path: "/vehicles",
-    component: () => <VehiclesListRoute today={today} />,
+    component: () => null,
   });
 
   const vehicleDetailRoute = createRoute({
-    getParentRoute: () => rootRoute,
+    getParentRoute: () => vehiclePanesRoute,
     path: "/vehicles/$vehicleId",
     component: VehicleDetailRoute,
   });
@@ -1622,8 +1656,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
 
   const routeTree = rootRoute.addChildren([
     homeRoute,
-    vehiclesRoute,
-    vehicleDetailRoute,
+    vehiclePanesRoute.addChildren([vehiclesRoute, vehicleDetailRoute]),
     vehicleCalendarRoute,
     startLeaseRoute,
     startDailyLeaseRoute,

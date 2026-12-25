@@ -2,33 +2,62 @@ import type { BusinessDate } from "@fleetsettle/shared";
 import type { VehicleResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Badge } from "../../design/primitives/Badge.js";
 import { Card } from "../../design/primitives/Card.js";
 import { EntityAvatar } from "../../design/primitives/EntityAvatar.js";
+import { usePane } from "../../design/primitives/ListDetail.js";
 import { Screen } from "../../design/primitives/Screen.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { ARRANGEMENT_BADGE_VARIANT, ARRANGEMENT_LABEL } from "../../lib/arrangementLabel.js";
+import { cn } from "../../lib/cn.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CreateVehicleForm } from "./CreateVehicleForm.js";
 
 export interface VehicleListScreenProps {
   today: BusinessDate;
+  /** The vehicle the URL names; `null` or absent when it names none. */
+  selectedId?: string | null;
   onSelectVehicle: (vehicle: VehicleResponse) => void;
 }
 
 /** F-1.1's list — the Vehicles tab (§3.1): list → vehicle → overview. */
-export function VehicleListScreen({ today, onSelectVehicle }: VehicleListScreenProps) {
+export function VehicleListScreen({
+  today,
+  selectedId = null,
+  onSelectVehicle,
+}: VehicleListScreenProps) {
   const api = useApi();
+  // The pane is narrower than a phone's row, and beside the arrangement every
+  // registration was cut short of its number: there the two share the second line.
+  const inPane = usePane() === "list";
   const [addOpen, setAddOpen] = useState(false);
+
+  // Beside a detail this screen outlives a route change (Back in the browser),
+  // which used to close its sheet by unmounting it.
+  useEffect(() => {
+    setAddOpen(false);
+  }, [selectedId]);
+
   const vehiclesQuery = useQuery({
     queryKey: ["vehicles"],
     queryFn: () => api.get<VehicleResponse[]>("/api/vehicle"),
   });
   const state = useQueryState(vehiclesQuery);
   const vehicles = vehiclesQuery.data;
+
+  // Opened from a link, or chosen while the window was narrow, the vehicle may
+  // be further down than the pane shows. Not until the rows exist and the pane
+  // is on screen: before either there is nothing to scroll.
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  const listed = vehicles !== undefined;
+  useEffect(() => {
+    if (inPane && listed && selectedId !== null) {
+      selectedRow.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [inPane, listed, selectedId]);
 
   return (
     <Screen
@@ -41,40 +70,76 @@ export function VehicleListScreen({ today, onSelectVehicle }: VehicleListScreenP
         <p className="text-body-sm text-ink-muted">Loading…</p>
       ) : vehicles !== undefined && vehicles.length > 0 ? (
         <ul className="flex flex-col gap-2">
-          {vehicles.map((vehicle) => (
-            <li key={vehicle.id}>
-              <button
-                type="button"
-                onClick={() => onSelectVehicle(vehicle)}
-                className="w-full text-left"
+          {vehicles.map((vehicle) => {
+            const selected = vehicle.id === selectedId;
+            const arrangement =
+              vehicle.arrangement !== undefined ? (
+                <Badge variant={ARRANGEMENT_BADGE_VARIANT[vehicle.arrangement]}>
+                  {ARRANGEMENT_LABEL[vehicle.arrangement] ?? vehicle.arrangement}
+                </Badge>
+              ) : null;
+            const type = (
+              // `ink-muted` is under 4.5:1 on the wash.
+              <p
+                className={cn(
+                  "truncate text-body-sm",
+                  selected ? "text-ink-secondary" : "text-ink-muted",
+                )}
               >
-                <Card
-                  accent={
-                    vehicle.arrangement !== undefined
-                      ? ARRANGEMENT_BADGE_VARIANT[vehicle.arrangement]
-                      : undefined
-                  }
-                  className="flex items-center justify-between gap-4"
+                {vehicle.vehicleType}
+              </p>
+            );
+            return (
+              <li key={vehicle.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectVehicle(vehicle)}
+                  aria-current={selected ? "true" : undefined}
+                  ref={selected ? selectedRow : undefined}
+                  className="w-full text-left"
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <EntityAvatar kind="vehicle" vehicleType={vehicle.vehicleType} />
-                    <div className="min-w-0">
-                      <p className="truncate text-title text-ink-primary">{vehicle.registration}</p>
-                      <p className="truncate text-body-sm text-ink-muted">{vehicle.vehicleType}</p>
+                  <Card
+                    accent={
+                      vehicle.arrangement !== undefined
+                        ? ARRANGEMENT_BADGE_VARIANT[vehicle.arrangement]
+                        : undefined
+                    }
+                    className={cn(
+                      "flex items-center justify-between gap-4",
+                      // The edge marker, not the wash, carries it without colour (M-46). On the
+                      // right, because the left edge already says the arrangement.
+                      selected &&
+                        "relative bg-brand-wash after:absolute after:inset-y-2 after:right-0 after:w-1 after:rounded-full after:bg-brand-ink",
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <EntityAvatar kind="vehicle" vehicleType={vehicle.vehicleType} />
+                      <div className="min-w-0">
+                        <p className="truncate text-title text-ink-primary">
+                          {vehicle.registration}
+                        </p>
+                        {inPane ? (
+                          <div className="flex items-center gap-2">
+                            {type}
+                            {arrangement}
+                          </div>
+                        ) : (
+                          type
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {vehicle.arrangement !== undefined ? (
-                      <Badge variant={ARRANGEMENT_BADGE_VARIANT[vehicle.arrangement]}>
-                        {ARRANGEMENT_LABEL[vehicle.arrangement] ?? vehicle.arrangement}
-                      </Badge>
-                    ) : null}
-                    <ChevronRight className="size-4 text-ink-muted" aria-hidden />
-                  </div>
-                </Card>
-              </button>
-            </li>
-          ))}
+                    <div className="flex items-center gap-2">
+                      {inPane ? null : arrangement}
+                      <ChevronRight
+                        className={cn("size-4", selected ? "text-ink-secondary" : "text-ink-muted")}
+                        aria-hidden
+                      />
+                    </div>
+                  </Card>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p className="text-body text-ink-secondary">No vehicles yet.</p>
