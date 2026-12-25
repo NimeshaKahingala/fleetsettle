@@ -28,7 +28,12 @@ export function toChartData(rows: RankedTripsResponse): HorizontalBarDatum[] {
 }
 
 const COLUMNS: ReportTableColumn<RankedTripsResponse[number]>[] = [
-  { key: "registration", header: "Vehicle", render: (row) => row.registration },
+  {
+    key: "registration",
+    header: "Vehicle",
+    render: (row) => row.registration,
+    sort: (row) => ({ kind: "text", value: row.registration }),
+  },
   {
     key: "agreed",
     header: "Agreed",
@@ -64,6 +69,7 @@ const COLUMNS: ReportTableColumn<RankedTripsResponse[number]>[] = [
         // eslint-disable-next-line no-restricted-syntax -- a ranking ratio (profit per km), not money
         row.profitPerKm.toFixed(2)
       ),
+    sort: (row) => ({ kind: "number", value: row.profitPerKm }),
   },
 ];
 
@@ -122,7 +128,16 @@ export function TripRankingReportScreen({ onBack }: TripRankingReportScreenProps
       title="Which trips made money"
       onBack={onBack}
       chart={<HorizontalBarChart data={toChartData(state.data)} />}
-      table={<ReportTable columns={COLUMNS} rows={state.data} rowKey={(row) => row.id} />}
+      table={
+        <ReportTable
+          columns={COLUMNS}
+          rows={state.data}
+          rowKey={(row) => row.id}
+          sortable
+          defaultSort={{ key: "profit", direction: "descending" }}
+        />
+      }
+      arrangement="stacked"
     />
   );
 }

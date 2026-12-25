@@ -18,7 +18,7 @@ import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { HorizontalBarChart, type HorizontalBarDatum } from "./charts/HorizontalBarChart.js";
 import { ReportScreen } from "./ReportScreen.js";
-import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
+import { ReportTable, type ReportTableColumn, type ReportTableDetailLine } from "./ReportTable.js";
 
 export interface VehicleMonthReportScreenProps {
   periodId?: string;
@@ -79,6 +79,13 @@ const SHARE_COLUMNS: ReportTableColumn<
   },
 ];
 
+type VehicleReportRow = VehicleMonthResponse["vehicles"][number];
+
+/** GAP-162's own test: gated on earned/costs, never on a profit that can net to zero. */
+function hasNoActivity(vehicle: VehicleReportRow): boolean {
+  return parse(vehicle.earnedMinor) === 0n && parse(vehicle.costsMinor) === 0n;
+}
+
 /** Exported for `VehicleYearReportScreen` (GAP-18) — the row shape is structurally identical between `vehicle-month` and `vehicle-year`, so this renders both rather than being re-typed and re-copied. */
 export function VehicleRow({ vehicle }: { vehicle: VehicleMonthResponse["vehicles"][number] }) {
   const [open, setOpen] = useState(false);
@@ -104,7 +111,7 @@ export function VehicleRow({ vehicle }: { vehicle: VehicleMonthResponse["vehicle
           real activity and nets to a 0 profit, which is not the same fact as no activity at all.
           Copilot review (PR #103): this VehicleRow is shared with VehicleYearReportScreen's own
           arbitrary date range, so the copy stays period-neutral rather than naming "this month". */}
-      {parse(vehicle.earnedMinor) === 0n && parse(vehicle.costsMinor) === 0n ? (
+      {hasNoActivity(vehicle) ? (
         <p className="text-caption text-ink-muted">No activity yet</p>
       ) : null}
       {open ? (
@@ -157,6 +164,78 @@ export function VehicleRow({ vehicle }: { vehicle: VehicleMonthResponse["vehicle
         </div>
       ) : null}
     </Card>
+  );
+}
+
+const VEHICLE_COLUMNS: ReportTableColumn<VehicleReportRow>[] = [
+  {
+    key: "vehicle",
+    header: "Vehicle",
+    render: (row) => row.registration,
+    sort: (row) => ({ kind: "text", value: row.registration }),
+  },
+  { key: "earned", header: "Earned", align: "end", money: (row) => parse(row.earnedMinor) },
+  { key: "spent", header: "Spent", align: "end", money: (row) => parse(row.costsMinor) },
+  { key: "profit", header: "Profit", align: "end", money: (row) => parse(row.profitMinor) },
+];
+
+/**
+ * What a card keeps behind its chevron, always open on a wide screen: there
+ * is room, and a late fact behind a control is one a reader sorting by
+ * profit would not know to look for.
+ */
+function toDetailLines(vehicle: VehicleReportRow): ReportTableDetailLine[] {
+  return [
+    ...vehicle.ownerShares.map((share) => ({
+      key: share.userId,
+      label: `${share.displayName ?? "Unnamed owner"} · ${(share.shareBp / 100).toString()}% profit share`,
+      amounts: { profit: parse(share.profitShareMinor) },
+    })),
+    ...(vehicle.lateFacts ?? []).map((fact) => ({
+      key: fact.id,
+      label: (
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {fact.label}
+          <Badge variant="neutral">Belongs to {formatPeriodLabel(fact.belongsToPeriodStart)}</Badge>
+        </span>
+      ),
+      amounts: { [fact.sign === "earned" ? "earned" : "spent"]: parse(fact.amountMinor) },
+    })),
+    ...(hasNoActivity(vehicle) ? [{ key: "no-activity", label: "No activity yet" }] : []),
+  ];
+}
+
+/** The table view of UC-70 and UC-73: a card per vehicle on a phone, one table with its totals on a wide screen. */
+export function VehicleReportTable({ vehicles }: { vehicles: VehicleReportRow[] }) {
+  return (
+    <ReportTable
+      columns={VEHICLE_COLUMNS}
+      rows={vehicles}
+      rowKey={(row) => row.vehicleId}
+      card={(row) => <VehicleRow vehicle={row} />}
+      detail={toDetailLines}
+      totalLabel="All vehicles"
+      sortable
+    />
+  );
+}
+
+/** §7.11/TwoBalances: same direction markers as VehicleRow's own Earned/Spent; profit is a derived net, left unmarked. */
+export function VehicleKpiTiles({ totals }: { totals: KpiTotals }) {
+  return (
+    <div className="grid grid-cols-3 gap-2">
+      <StatTile
+        label="Earned"
+        value={<Money value={totals.earnedMinor} />}
+        className="border-l-[3px] border-l-brand"
+      />
+      <StatTile
+        label="Spent"
+        value={<Money value={totals.costsMinor} />}
+        className="border-l-[3px] border-l-direction-payable"
+      />
+      <StatTile label="Profit" value={<Money value={totals.profitMinor} />} />
+    </div>
   );
 }
 
@@ -292,10 +371,11 @@ export function VehicleMonthReportScreen({
   return (
     <>
       <ReportScreen
+        arrangement="roomy"
         title="How was this month"
         subtitle={`${formatShortDate(report.period.periodStart)} – ${formatShortDate(report.period.periodEnd)}`}
         onBack={onBack}
-        chart={
+        summary={
           <div className="flex flex-col gap-3">
             <button
               type="button"
@@ -305,31 +385,13 @@ export function VehicleMonthReportScreen({
               {formatShortDate(report.period.periodStart)} –{" "}
               {formatShortDate(report.period.periodEnd)} ▾
             </button>
-            {/* §7.11/TwoBalances: same direction markers as VehicleRow's own
-                Earned/Spent below; profit is a derived net, left unmarked. */}
-            <div className="grid grid-cols-3 gap-2">
-              <StatTile
-                label="Earned"
-                value={<Money value={totals.earnedMinor} />}
-                className="border-l-[3px] border-l-brand"
-              />
-              <StatTile
-                label="Spent"
-                value={<Money value={totals.costsMinor} />}
-                className="border-l-[3px] border-l-direction-payable"
-              />
-              <StatTile label="Profit" value={<Money value={totals.profitMinor} />} />
-            </div>
-            <HorizontalBarChart data={toChartData(report.vehicles)} />
+            <VehicleKpiTiles totals={totals} />
           </div>
         }
-        table={
-          <div className="flex flex-col gap-2">
-            {report.vehicles.map((v) => (
-              <VehicleRow key={v.vehicleId} vehicle={v} />
-            ))}
-          </div>
-        }
+        chart={(wide) => (
+          <HorizontalBarChart data={toChartData(report.vehicles)} fitLabels={wide} />
+        )}
+        table={<VehicleReportTable vehicles={report.vehicles} />}
       />
       <PeriodPickerSheet
         periods={periods}

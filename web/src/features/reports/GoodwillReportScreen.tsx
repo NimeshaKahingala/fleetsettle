@@ -29,7 +29,12 @@ const ADJUSTMENT_TYPE_LABEL: Record<AdjustmentType, string> = {
 };
 
 const COLUMNS: ReportTableColumn<GoodwillResponse["byType"][number]>[] = [
-  { key: "type", header: "Type", render: (row) => ADJUSTMENT_TYPE_LABEL[row.adjustmentType] },
+  {
+    key: "type",
+    header: "Type",
+    render: (row) => ADJUSTMENT_TYPE_LABEL[row.adjustmentType],
+    sort: (row) => ({ kind: "text", value: ADJUSTMENT_TYPE_LABEL[row.adjustmentType] }),
+  },
   {
     key: "total",
     header: "Total",
@@ -82,9 +87,9 @@ export function GoodwillReportScreen({
       title="Goodwill given"
       subtitle={`${from} – ${to}`}
       onBack={onBack}
+      controls={paramsForm}
       table={
-        <div className="flex flex-col gap-4">
-          {paramsForm}
+        <div className="flex flex-col gap-4 pt-1">
           {state.kind === "error" ? (
             <QueryStateFailure error={state.error} retry={state.retry} of="goodwill given" />
           ) : state.kind !== "ready" ? (
@@ -103,6 +108,7 @@ export function GoodwillReportScreen({
                   columns={COLUMNS}
                   rows={state.data.byType}
                   rowKey={(row) => row.adjustmentType}
+                  sortable
                 />
               )}
             </>

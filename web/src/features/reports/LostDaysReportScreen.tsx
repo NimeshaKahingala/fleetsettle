@@ -127,12 +127,18 @@ export function toReasonChartData(rows: LostDaysResponse["byReason"]): ColumnDat
 }
 
 const COLUMNS: ReportTableColumn<DriverLostDaysTotal>[] = [
-  { key: "driver", header: "Driver", render: (row) => row.driverName ?? "Unnamed driver" },
+  {
+    key: "driver",
+    header: "Driver",
+    render: (row) => row.driverName ?? "Unnamed driver",
+    sort: (row) => ({ kind: "text", value: row.driverName }),
+  },
   {
     key: "lost",
     header: "Lost / eligible",
     align: "end",
     render: (row) => `${row.lost.toString()} / ${row.leaseEligible.toString()}`,
+    sort: (row) => ({ kind: "number", value: row.lost }),
   },
   {
     key: "value",
@@ -193,11 +199,11 @@ export function LostDaysReportScreen({
       <ReportScreen
         title="Lost days"
         onBack={onBack}
+        controls={paramsForm}
         table={
-          <div className="flex flex-col gap-3">
-            {paramsForm}
+          <>
             <QueryStateFailure error={state.error} retry={state.retry} of="lost days" />
-          </div>
+          </>
         }
       />
     );
@@ -208,11 +214,11 @@ export function LostDaysReportScreen({
       <ReportScreen
         title="Lost days"
         onBack={onBack}
+        controls={paramsForm}
         table={
-          <div className="flex flex-col gap-3">
-            {paramsForm}
+          <>
             <p className="text-body text-ink-muted">Loading…</p>
-          </div>
+          </>
         }
       />
     );
@@ -226,11 +232,11 @@ export function LostDaysReportScreen({
         title="Lost days"
         subtitle={`${from} – ${to}`}
         onBack={onBack}
+        controls={paramsForm}
         table={
-          <div className="flex flex-col gap-3">
-            {paramsForm}
+          <>
             <p className="text-body text-ink-secondary">No daily-lease days in this window.</p>
-          </div>
+          </>
         }
       />
     );
@@ -241,9 +247,9 @@ export function LostDaysReportScreen({
       title="Lost days"
       subtitle={`${from} – ${to}`}
       onBack={onBack}
+      controls={paramsForm}
       chart={
-        <div className="flex flex-col gap-4">
-          {paramsForm}
+        <div className="flex flex-col gap-4 pt-1">
           <ColumnChart data={toMonthChartData(state.data.byMonth)} />
           <div className="flex flex-col gap-1">
             <p className="text-caption text-ink-muted">By weekday</p>
@@ -264,10 +270,7 @@ export function LostDaysReportScreen({
         </div>
       }
       table={
-        <div className="flex flex-col gap-3">
-          {paramsForm}
-          <ReportTable columns={COLUMNS} rows={totals} rowKey={(row) => row.driverId} />
-        </div>
+        <ReportTable columns={COLUMNS} rows={totals} rowKey={(row) => row.driverId} sortable />
       }
     />
   );

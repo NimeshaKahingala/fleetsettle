@@ -1,5 +1,5 @@
 import { parse, type BusinessDate } from "@fleetsettle/shared";
-import type { AgeingResponse } from "@fleetsettle/shared/schemas";
+import { ageingBucketSchema, type AgeingResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
 import { DateField } from "../../components/DateField.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
@@ -24,14 +24,22 @@ const COLUMNS: ReportTableColumn<AgeingResponse[number]>[] = [
     key: "party",
     header: "Who",
     render: (row) => <PartyName value={row.partyName} type={row.partyType} />,
+    sort: (row) => ({ kind: "text", value: row.partyName }),
   },
-  { key: "type", header: "Type", render: (row) => PARTY_TYPE_LABEL[row.partyType] },
+  {
+    key: "type",
+    header: "Type",
+    render: (row) => PARTY_TYPE_LABEL[row.partyType],
+    sort: (row) => ({ kind: "text", value: PARTY_TYPE_LABEL[row.partyType] }),
+  },
   {
     key: "bucket",
     header: "Age",
     render: (row) => (
       <Badge variant={AGEING_BUCKET_VARIANT[row.bucket]}>{AGEING_BUCKET_LABEL[row.bucket]}</Badge>
     ),
+    // By how late, not by the label: "61–90 days" is older than "Over 90 days" to an alphabet.
+    sort: (row) => ({ kind: "number", value: ageingBucketSchema.options.indexOf(row.bucket) }),
   },
   {
     key: "outstanding",
@@ -69,9 +77,9 @@ export function AgeingReportScreen({
     <ReportScreen
       title="Who is overdue, and by how long"
       onBack={onBack}
+      controls={paramsForm}
       table={
-        <div className="flex flex-col gap-3">
-          {paramsForm}
+        <>
           {state.kind === "error" ? (
             <QueryStateFailure error={state.error} retry={state.retry} of="ageing" />
           ) : state.kind !== "ready" ? (
@@ -82,10 +90,12 @@ export function AgeingReportScreen({
             <ReportTable
               columns={COLUMNS}
               rows={state.data}
-              rowKey={(row) => `${row.partyType}-${row.partyId}`}
+              // A party has one row per age, so the party alone names several rows.
+              rowKey={(row) => `${row.partyType}-${row.partyId}-${row.bucket}`}
+              sortable
             />
           )}
-        </div>
+        </>
       }
     />
   );

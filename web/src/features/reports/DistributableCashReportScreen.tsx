@@ -6,6 +6,7 @@ import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { cn } from "../../lib/cn.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { ReportScreen } from "./ReportScreen.js";
 
@@ -38,7 +39,7 @@ export function DistributableCashReportScreen({ onBack }: DistributableCashRepor
     <ReportScreen
       title="What can we safely take out"
       onBack={onBack}
-      table={
+      table={(wide) =>
         state.kind === "error" ? (
           <QueryStateFailure
             error={state.error}
@@ -48,7 +49,7 @@ export function DistributableCashReportScreen({ onBack }: DistributableCashRepor
         ) : state.kind !== "ready" ? (
           <p className="text-body text-ink-muted">Loading what we can safely take out…</p>
         ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className={cn("grid gap-2", wide ? "grid-cols-3" : "sm:grid-cols-2")}>
             <StatTile
               label="Cash on hand and in bank"
               value={<Money value={parse(state.data.cashOnHandMinor)} />}
@@ -77,7 +78,7 @@ export function DistributableCashReportScreen({ onBack }: DistributableCashRepor
                 )
               }
               size="hero"
-              className="sm:col-span-2"
+              className={wide ? "col-span-3" : "sm:col-span-2"}
             />
           </div>
         )

@@ -20,7 +20,9 @@ import { Card } from "../../design/primitives/Card.js";
 import { Screen } from "../../design/primitives/Screen.js";
 import { Section } from "../../design/primitives/Section.js";
 import { can } from "../../lib/capabilities.js";
+import { cn } from "../../lib/cn.js";
 import { resolveSelectedMembership } from "../../lib/selectedMembership.js";
+import { REPORT_WIDE_PX, useContainerAtLeast } from "./useContainerAtLeast.js";
 
 export type ReportKey =
   | "vehicle-month"
@@ -103,6 +105,7 @@ const GROUPS: {
  * care which, since `<Can>`/`can()` decide visibility from the role alone.
  */
 export function ReportsCatalogueScreen({ onSelect, onBack }: ReportsCatalogueScreenProps) {
+  const [measureRef, wide] = useContainerAtLeast(REPORT_WIDE_PX);
   const queryClient = useQueryClient();
   const session = queryClient.getQueryData<SessionResponse>(["session"]);
   // Phase 3: the selected membership's role, not businesses[0] unconditionally
@@ -111,36 +114,47 @@ export function ReportsCatalogueScreen({ onSelect, onBack }: ReportsCatalogueScr
   const canSeeOwnerOnly = role !== undefined && can(role, "viewOwnerOnlyReports");
 
   return (
-    <Screen title="Reports" {...(onBack !== undefined ? { onBack } : {})}>
+    <Screen title="Reports" contentWidth="wide" {...(onBack !== undefined ? { onBack } : {})}>
       <Can cap="viewReports">
-        <div className="flex flex-col gap-5">
+        <div ref={measureRef} className="flex flex-col gap-5">
           {GROUPS.map((group) => {
             const cards = group.cards.filter((card) => canSeeOwnerOnly || card.ownerOnly !== true);
             if (cards.length === 0) return null;
+            const rows = cards.map((card) => {
+              const Icon = card.icon;
+              return (
+                <button
+                  key={card.key}
+                  type="button"
+                  onClick={() => onSelect(card.key)}
+                  className="w-full text-left"
+                >
+                  <Card className={cn("flex items-center justify-between gap-3", wide && "h-full")}>
+                    <span className="flex min-w-0 items-center gap-3">
+                      <Icon className="size-5 shrink-0 text-ink-secondary" aria-hidden />
+                      <span className="min-w-0 text-body text-ink-primary">{card.label}</span>
+                    </span>
+                    <ChevronRight className="size-4 shrink-0 text-ink-muted" aria-hidden />
+                  </Card>
+                </button>
+              );
+            });
             return (
               <Section
                 key={group.title}
                 title={group.title}
                 count={cards.length}
-                items={cards.map((card) => {
-                  const Icon = card.icon;
-                  return (
-                    <button
-                      key={card.key}
-                      type="button"
-                      onClick={() => onSelect(card.key)}
-                      className="w-full text-left"
-                    >
-                      <Card className="flex items-center justify-between gap-3">
-                        <span className="flex min-w-0 items-center gap-3">
-                          <Icon className="size-5 shrink-0 text-ink-secondary" aria-hidden />
-                          <span className="min-w-0 text-body text-ink-primary">{card.label}</span>
-                        </span>
-                        <ChevronRight className="size-4 shrink-0 text-ink-muted" aria-hidden />
-                      </Card>
-                    </button>
-                  );
-                })}
+                // One item, the grid: `Section` lists its items in a column and
+                // folds them past three, and here there is room for them all.
+                items={
+                  wide
+                    ? [
+                        <div key="grid" className="grid grid-cols-3 gap-3">
+                          {rows}
+                        </div>,
+                      ]
+                    : rows
+                }
               />
             );
           })}

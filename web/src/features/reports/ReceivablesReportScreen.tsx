@@ -19,11 +19,13 @@ const COLUMNS: ReportTableColumn<ReceivablesResponse[number]>[] = [
     key: "party",
     header: "Who",
     render: (row) => <PartyName value={row.partyName} type={row.partyType} />,
+    sort: (row) => ({ kind: "text", value: row.partyName }),
   },
   {
     key: "type",
     header: "Type",
     render: (row) => PARTY_TYPE_LABEL[row.partyType],
+    sort: (row) => ({ kind: "text", value: PARTY_TYPE_LABEL[row.partyType] }),
   },
   {
     key: "outstanding",
@@ -36,6 +38,7 @@ const COLUMNS: ReportTableColumn<ReceivablesResponse[number]>[] = [
     header: "Oldest due",
     align: "end",
     render: (row) => formatShortDate(row.oldestDueOn),
+    sort: (row) => ({ kind: "date", value: row.oldestDueOn }),
   },
 ];
 
@@ -67,7 +70,13 @@ export function ReceivablesReportScreen({ onBack }: ReceivablesReportScreenProps
         ) : state.data.length === 0 ? (
           <p className="text-body text-ink-secondary">No one owes us anything.</p>
         ) : (
-          <ReportTable columns={COLUMNS} rows={state.data} rowKey={(row) => row.partyId} />
+          <ReportTable
+            columns={COLUMNS}
+            rows={state.data}
+            rowKey={(row) => row.partyId}
+            sortable
+            defaultSort={{ key: "outstanding", direction: "descending" }}
+          />
         )
       }
     />

@@ -106,7 +106,12 @@ export function UtilisationReportScreen({
 
   if (vehicleId === undefined) {
     return (
-      <ReportScreen title="How hard is each vehicle working" onBack={onBack} table={paramsForm} />
+      <ReportScreen
+        title="How hard is each vehicle working"
+        onBack={onBack}
+        controls={paramsForm}
+        table={null}
+      />
     );
   }
 
@@ -116,15 +121,15 @@ export function UtilisationReportScreen({
         title="How hard is each vehicle working"
         subtitle={`${from} – ${to}`}
         onBack={onBack}
+        controls={paramsForm}
         table={
-          <div className="flex flex-col gap-3">
-            {paramsForm}
+          <>
             <QueryStateFailure
               error={reportState.error}
               retry={reportState.retry}
               of="this vehicle's utilisation"
             />
-          </div>
+          </>
         }
       />
     );
@@ -136,11 +141,11 @@ export function UtilisationReportScreen({
         title="How hard is each vehicle working"
         subtitle={`${from} – ${to}`}
         onBack={onBack}
+        controls={paramsForm}
         table={
-          <div className="flex flex-col gap-3">
-            {paramsForm}
+          <>
             <p className="text-body text-ink-muted">Loading…</p>
-          </div>
+          </>
         }
       />
     );
@@ -153,9 +158,9 @@ export function UtilisationReportScreen({
       title="How hard is each vehicle working"
       subtitle={`${from} – ${to}`}
       onBack={onBack}
+      controls={paramsForm}
       table={
-        <div className="flex flex-col gap-4">
-          {paramsForm}
+        <div className="flex flex-col gap-4 pt-1">
           <StatTile
             label="Revenue per available day"
             size="hero"
