@@ -992,6 +992,7 @@ function isReviewTopLevelPathname(pathname: string): boolean {
 const isReviewPath = (path: string) => path.startsWith("/review") || path.startsWith("/reports");
 const isMinePath = (path: string) => path === "/me";
 const isAdminPath = (path: string) => path.startsWith("/admin");
+const isOperatePath = (path: string) => !isBlockedOperatePathname(path);
 
 /**
  * Whether the route `<Outlet />` would draw right now is one of this shell's.
@@ -1127,6 +1128,7 @@ function OperateLayout({ today }: { today: BusinessDate }) {
   const selected = useSelectedBusiness();
   const switcher = useBusinessSwitcherToggle();
   const blockedShellPathname = isBlockedOperatePathname(pathname);
+  const outletIsOperate = useOutletBelongsTo(isOperatePath);
   // M-36 (21 Aug 2026): the exact 4 pathnames for Operate's own tab roots —
   // deliberately excludes `/review`, `/reports` and every other pathname
   // `tabForPathname` also maps to "more" (`/cash`, `/members`, …), since
@@ -1164,7 +1166,7 @@ function OperateLayout({ today }: { today: BusinessDate }) {
       onSwitchBusiness={switcher.openSwitcher}
       topLevel={isOperateTopLevel}
     >
-      {blockedShellPathname ? null : <Outlet />}
+      {!blockedShellPathname && outletIsOperate ? <Outlet /> : null}
       <QuickAddSheet
         open={quickAddOpen}
         onOpenChange={setQuickAddOpen}

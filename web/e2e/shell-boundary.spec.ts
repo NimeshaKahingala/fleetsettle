@@ -13,11 +13,7 @@ const SIZES = [
   { width: 1280, height: 800 },
 ];
 
-const SHELLS = [
-  { role: "driver", home: "/me" },
-  { role: "owner", home: "/review" },
-];
-
+/** Paths another shell owns, one per kind of screen that reads something. */
 const STAFF_PATHS = [
   "/",
   "/people",
@@ -28,6 +24,23 @@ const STAFF_PATHS = [
   "/vehicles/v1",
   "/cash",
 ];
+
+/** `/review` and `/reports` are not here: Operate shows both, by design (UI §3.1). */
+const NOT_OPERATE_PATHS = ["/me", "/admin", "/admin/users", "/admin/audit-log"];
+
+const SHELLS = [
+  { role: "driver", home: "/me", refused: STAFF_PATHS },
+  { role: "owner", home: "/review", refused: STAFF_PATHS },
+  { role: "manager", home: "/", refused: NOT_OPERATE_PATHS },
+  { role: "owner_manager", home: "/", refused: NOT_OPERATE_PATHS },
+];
+
+function sessionFor(role: string) {
+  return {
+    ...SESSION_OPERATE,
+    businesses: SESSION_OPERATE.businesses.map((business) => ({ ...business, role })),
+  };
+}
 
 /** Every API path asked for from here on. Nothing but the session is answered with data. */
 async function recordApi(page: Page, session: object): Promise<Set<string>> {
@@ -47,17 +60,12 @@ async function settle(page: Page, path: string) {
 }
 
 for (const size of SIZES) {
-  for (const { role, home } of SHELLS) {
+  for (const { role, home, refused } of SHELLS) {
     test.describe(`${role} at ${size.width.toString()}px`, () => {
-      const session = {
-        ...SESSION_OPERATE,
-        businesses: SESSION_OPERATE.businesses.map((business) => ({ ...business, role })),
-      };
-
-      for (const path of STAFF_PATHS) {
+      for (const path of refused) {
         test(`${path} asks for nothing that ${home} itself does not`, async ({ page }) => {
           await page.setViewportSize(size);
-          const asked = await recordApi(page, session);
+          const asked = await recordApi(page, sessionFor(role));
           await mockJson(page, "**/api/me", 200, { ...ME_OPERATE, role });
           await page.goto(path);
           await settle(page, home);
@@ -73,13 +81,30 @@ for (const size of SIZES) {
   }
 }
 
-test("an owner still sees Not found, not a blank page, on an unknown report", async ({ page }) => {
-  await recordApi(page, {
-    ...SESSION_OPERATE,
-    businesses: SESSION_OPERATE.businesses.map((business) => ({ ...business, role: "owner" })),
+for (const { role, path } of [
+  { role: "owner", path: "/reports/no-such-report" },
+  { role: "manager", path: "/no-such-screen" },
+]) {
+  test(`${role} still sees Not found, not a blank page, at ${path}`, async ({ page }) => {
+    await recordApi(page, sessionFor(role));
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   });
-  await page.goto("/reports/no-such-report");
-  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+}
+
+test("leaving the admin panel does not mount its screen once more inside Operate", async ({
+  page,
+}) => {
+  const asked = await recordApi(page, { ...sessionFor("owner_manager"), isPlatformAdmin: true });
+  await page.goto("/admin/users");
+  await settle(page, "/admin/users");
+  expect([...asked]).toContain("/api/admin/users");
+
+  asked.clear();
+  await page.getByRole("button", { name: "Leave admin panel" }).click();
+  await settle(page, "/");
+  await expect(page.getByRole("navigation", { name: "Operate" })).toBeVisible();
+  expect([...asked].filter((request) => request.startsWith("/api/admin"))).toEqual([]);
 });
 
 for (const path of ["/people", "/people/drivers/d2", "/vehicles"]) {
