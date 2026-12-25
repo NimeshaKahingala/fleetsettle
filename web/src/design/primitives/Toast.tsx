@@ -131,7 +131,7 @@ export function ToastViewport() {
         context.toasts.length > 0 ? "pb-3 max-md:landscape:pb-2" : "p-0",
       )}
     >
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 md:mx-auto md:w-full md:max-w-2xl">
         {context.toasts.map((toast) => (
           <ToastItem key={toast.id} toast={toast} dismissToast={context.dismissToast} />
         ))}

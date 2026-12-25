@@ -5,6 +5,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ApiClient } from "../lib/api.js";
+import { mockMatchMedia } from "../test/mockMatchMedia.js";
 import { App } from "./App.js";
 import { createAppRouteTree } from "./router.js";
 
@@ -29,12 +30,8 @@ const SESSION_OPERATE = {
  * rather than `renderWithRouter`'s memory history — stays as the regression
  * shape: a sheet closing and a route changing in the same jsdom document.
  */
-function mockCoarsePointer(matches: boolean): void {
-  window.matchMedia = vi.fn().mockReturnValue({ matches }) as typeof window.matchMedia;
-}
-
 beforeEach(() => {
-  mockCoarsePointer(true);
+  mockMatchMedia("(pointer: coarse)");
   window.history.replaceState(null, "", "/vehicles");
 });
 

@@ -54,7 +54,7 @@ const CHIP_TONE_CLASS = {
  */
 export function ActionSheet({ open, onOpenChange, title, actions }: ActionSheetProps) {
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title={title}>
+    <Sheet open={open} onOpenChange={onOpenChange} title={title} className="md:max-w-[420px]">
       <ul className="flex flex-col gap-1 pb-2">
         {actions.map(({ key, label, icon: Icon, onSelect, tone, variant, groupStart, caption }) => {
           const chipTone =
