@@ -244,3 +244,76 @@ test("a scrollbar that takes up room still leaves three vehicles across at 1280p
     expect(await perRow(), `at ${width.toString()}px`).toBe(expected);
   }
 });
+
+/** Each drawn bar in a vehicle's panel, in reading order: Dec, Nov for each measure in turn. */
+const bars = (page: Page, registration: string) =>
+  panel(page, registration).getByTestId("amount-bar").locator("span:first-child:not(:last-child)");
+
+test("equal amounts draw equal bars however small, filled or outlined, and a small loss stays left of zero", async ({
+  page,
+}) => {
+  const small = (id: string, registration: string, earned: string, profit: string) => ({
+    vehicleId: id,
+    registration,
+    earnedMinor: earned,
+    costsMinor: "0",
+    profitMinor: profit,
+    ownerShares: [],
+    lateFacts: [],
+  });
+  await page.setViewportSize(DESKTOP);
+  await mockReviewEndpoints(page);
+  await page.route("**/api/reports/vehicle-month?**", (route) =>
+    route.fulfill({
+      json: {
+        period: { id: "p", periodStart: "2026-12-01", periodEnd: "2026-12-31" },
+        vehicles: [
+          small("v1", "NB-1234", "900000000", "900000000"),
+          small("v2", "KL-4521", "7000000", "-100"),
+        ],
+      },
+    }),
+  );
+  await page.goto("/review");
+  await expect(panel(page, "KL-4521").getByText("No change").first()).toBeVisible();
+
+  const small70k = bars(page, "KL-4521");
+  await expect(small70k).toHaveCount(4);
+  const [december, november, loss] = [
+    await box(small70k.nth(0)),
+    await box(small70k.nth(1)),
+    await box(small70k.nth(2)),
+  ];
+  expect(december.width).toBe(november.width);
+  expect(december.x).toBe(november.x);
+  expect(loss.x + loss.width).toBeCloseTo(december.x, 0);
+});
+
+test("a track too narrow to compare on draws no bars and promises no scale; the amounts stay", async ({
+  page,
+}) => {
+  await open(page, "/review", { width: 320, height: 640 }, "extreme");
+  await compareButton(page).click();
+  const bus = panel(page, "NB-1234");
+  await expect(bus.getByText("Rs 1,329,067.50")).toBeVisible();
+  await expect(page.getByTestId("amount-bar")).toHaveCount(0);
+  await expect(page.getByText("All vehicle bars share one scale")).toHaveCount(0);
+  await expect(page.getByText(/December 2026, still open/)).toBeVisible();
+
+  await page.setViewportSize(DESKTOP);
+  await expect(bus.getByTestId("amount-bar")).toHaveCount(8);
+  await expect(page.getByText("All vehicle bars share one scale")).toBeVisible();
+});
+
+test("a long headline is full size where its card has room and steps down where it has not", async ({
+  page,
+}) => {
+  await open(page, "/review", DESKTOP, "extreme");
+  const amount = page
+    .getByText(/^My share this month so far$/)
+    .locator("xpath=..")
+    .getByText(/^Rs/);
+  await expect(amount).toHaveCSS("font-size", "36px");
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(amount).toHaveCSS("font-size", "22px");
+});

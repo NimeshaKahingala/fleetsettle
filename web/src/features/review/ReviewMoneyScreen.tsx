@@ -10,7 +10,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useMe } from "../../lib/useMe.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { AmountBar } from "./AmountBar.js";
-import { HeroMoney } from "./HeroMoney.js";
+import { HeroMoney, HeroTile } from "./HeroMoney.js";
 import { axisOver, type Axis } from "./compareMonths.js";
 
 /** `axis` draws the amount as a bar between label and figure from `lg` (M-49); the figure is the same element at every width. */
@@ -97,10 +97,9 @@ export function ReviewMoneyScreen({ onBack }: { onBack?: () => void }) {
     <Screen {...screenProps}>
       <div className="@container">
         <div className="flex flex-col gap-4 @min-[54rem]:grid @min-[54rem]:grid-cols-3">
-          <StatTile
+          <HeroTile
             label="What I'm owed"
             value={<HeroMoney value={parse(data.balanceMinor)} />}
-            size="hero"
             className="@min-[54rem]:col-start-1 @min-[54rem]:row-start-1"
           />
 

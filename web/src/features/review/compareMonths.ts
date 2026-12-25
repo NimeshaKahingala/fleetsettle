@@ -244,7 +244,6 @@ export function barGeometry(value: bigint, { low, high }: Scale) {
   const end = at(value);
   return {
     zero: css(zero),
-    start: css(value < 0n ? end : zero),
     length: css(value < 0n ? zero - end : end - zero),
   };
 }

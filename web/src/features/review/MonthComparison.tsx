@@ -53,12 +53,16 @@ function FigureLine({
   look,
   axis,
   bars,
+  drawBars,
+  trackRef,
 }: {
   figure: Figure;
   month: string | undefined;
   look: "filled" | "outlined";
   axis: Axis;
   bars: boolean;
+  drawBars: boolean;
+  trackRef: React.Ref<HTMLSpanElement> | undefined;
 }) {
   const label = month !== undefined ? formatPeriodLabel(month) : "Last month";
   return (
@@ -76,6 +80,8 @@ function FigureLine({
               value={figure.value}
               scale={axis.scale}
               look={look}
+              drawn={drawBars}
+              {...(trackRef !== undefined ? { trackRef } : {})}
               className="min-w-0 flex-1"
             />
           ) : null}
@@ -101,6 +107,9 @@ export interface MonthComparisonProps {
   months: ComparedMonths;
   /** Shared by every sibling panel. Omitted, the panel prints its figures without bars. */
   axis?: Axis;
+  /** From `useTrackFits`: false leaves the amounts to speak for themselves. */
+  drawBars?: boolean;
+  trackRef?: React.Ref<HTMLSpanElement>;
   className?: string;
 }
 
@@ -114,6 +123,8 @@ export function MonthComparison({
   measures,
   months,
   axis,
+  drawBars = true,
+  trackRef,
   className,
 }: MonthComparisonProps) {
   const shared = axis ?? axisForMeasures(measures);
@@ -135,6 +146,8 @@ export function MonthComparison({
             look="filled"
             axis={shared}
             bars={axis !== undefined}
+            drawBars={drawBars}
+            trackRef={trackRef}
           />
           {measure.previous !== undefined ? (
             <FigureLine
@@ -143,6 +156,8 @@ export function MonthComparison({
               look="outlined"
               axis={shared}
               bars={axis !== undefined}
+              drawBars={drawBars}
+              trackRef={trackRef}
             />
           ) : null}
         </div>
@@ -167,27 +182,30 @@ function Swatch({ look }: { look: "filled" | "outlined" }) {
 export function ComparisonKey({
   months,
   stillOpen,
+  bars,
   className,
 }: {
   months: ComparedMonths;
   stillOpen: boolean;
+  /** False when none are drawn: the key then names the months and promises no scale. */
+  bars: boolean;
   className?: string;
 }) {
   const current = formatPeriodLabel(months.current);
   return (
     <div className={cn("flex-wrap gap-x-4 gap-y-1 text-caption text-ink-secondary", className)}>
       <span className="flex items-center gap-1.5">
-        <Swatch look="filled" /> {current}
+        {bars ? <Swatch look="filled" /> : null} {current}
         {stillOpen ? ", still open: only what has been recorded so far" : ""}
       </span>
       {months.previous !== undefined ? (
         <span className="flex items-center gap-1.5">
-          <Swatch look="outlined" /> {formatPeriodLabel(months.previous)}
+          {bars ? <Swatch look="outlined" /> : null} {formatPeriodLabel(months.previous)}
         </span>
       ) : (
         <span>No earlier month to compare with</span>
       )}
-      <span>All vehicle bars share one scale</span>
+      {bars ? <span>All vehicle bars share one scale</span> : null}
     </div>
   );
 }

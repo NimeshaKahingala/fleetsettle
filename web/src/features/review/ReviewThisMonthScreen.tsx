@@ -29,6 +29,7 @@ import {
   type Measure,
   type PreviousMonth,
 } from "./compareMonths.js";
+import { useTrackFits } from "./useTrackFits.js";
 import { VehiclePerformanceCard } from "./VehiclePerformanceCard.js";
 
 export interface ReviewThisMonthScreenProps {
@@ -67,6 +68,7 @@ export function ReviewThisMonthScreen({
 }: ReviewThisMonthScreenProps) {
   const api = useApi();
   const me = useMe();
+  const { fits: barsFit, trackRef } = useTrackFits();
   const [comparing, setComparing] = useState(false);
 
   const periodsQuery = useQuery({
@@ -271,6 +273,7 @@ export function ReviewThisMonthScreen({
           <ComparisonKey
             months={months}
             stillOpen={stillOpen}
+            bars={barsFit}
             className={comparing ? "flex" : "hidden @min-[54rem]:flex"}
           />
           {previousReportState.kind === "error" ? (
@@ -294,7 +297,7 @@ export function ReviewThisMonthScreen({
           ) : null}
 
           <div className="grid grid-cols-[minmax(0,1fr)] gap-2 @min-[54rem]:grid-cols-2 @min-[54rem]:gap-4 @min-[68rem]:grid-cols-3">
-            {comparisons.map((c) => {
+            {comparisons.map((c, index) => {
               const vehicle = vehicleById.get(c.vehicleId);
               const warning = vehicleWarnings.get(c.vehicleId);
               const comparison = (
@@ -304,6 +307,8 @@ export function ReviewThisMonthScreen({
                     measures={c.measures}
                     months={months}
                     axis={axis}
+                    drawBars={barsFit}
+                    {...(index === 0 ? { trackRef } : {})}
                   />
                   {c.previousLateFacts.length > 0 && months.previous !== undefined ? (
                     <div className="mt-3 flex flex-col gap-2">

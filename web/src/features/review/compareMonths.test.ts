@@ -165,15 +165,14 @@ describe("bars", () => {
     expect(axisOver([]).amountWidth).toBe("0ch");
   });
 
-  test("a loss runs left from the zero line, a profit right", () => {
+  test("lengths are measured from the zero line, in either direction", () => {
     const scale = { low: -100n, high: 300n };
     expect(barGeometry(300n, scale)).toEqual({
       zero: "calc(2500% / 100)",
-      start: "calc(2500% / 100)",
       length: "calc(7500% / 100)",
     });
-    expect(barGeometry(-100n, scale)).toMatchObject({
-      start: "calc(0% / 100)",
+    expect(barGeometry(-100n, scale)).toEqual({
+      zero: "calc(2500% / 100)",
       length: "calc(2500% / 100)",
     });
   });

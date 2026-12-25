@@ -1,6 +1,6 @@
 import { NotAvailable } from "../../components/NotAvailable.js";
 import { StatTile, type StatTileDelta } from "../../design/primitives/StatTile.js";
-import { HeroMoney } from "./HeroMoney.js";
+import { HeroMoney, HeroTile } from "./HeroMoney.js";
 import { changeBetween, type Measure } from "./compareMonths.js";
 
 export interface HeadlineShareProps {
@@ -49,9 +49,8 @@ export function HeadlineShare({ share, stillOpen, previousMonth }: HeadlineShare
   }
 
   return (
-    <StatTile
+    <HeroTile
       label={label}
-      size="hero"
       value={
         <>
           <HeroMoney value={current.value} />
