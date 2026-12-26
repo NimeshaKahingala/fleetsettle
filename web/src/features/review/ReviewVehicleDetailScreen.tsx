@@ -93,8 +93,8 @@ export function ReviewVehicleDetailScreen({
     enabled: currentPeriodId !== undefined,
   });
   // GAP-251: a month before the vehicle's first entry does not list it. The
-  // open month always does, so that is where its name comes from, on a reload
-  // or a shared link too. Read only when it is needed.
+  // open month does, unless that entry is still to come, so that is where its
+  // name comes from, on a reload or a shared link too. Read only when needed.
   // allow: only the title uses it; on a failure the title stays "Vehicle" and the month still says its own state
   const nameQuery = useQuery({
     ...reportOptions(openPeriodId),

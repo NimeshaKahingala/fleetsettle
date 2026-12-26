@@ -93,6 +93,8 @@
    VERIFY: The report shows its figures. On Review, last month reads "not in the fleet yet" beside it and every change reads "can't compare"; no percentage appears.
 6. ACTION: Void that cost and reload.
    VERIFY: The vehicle reads "no entries yet" again.
+7. ACTION: Book a trip for that vehicle dated next month and reload.
+   VERIFY: The open month no longer lists the vehicle: its first entry is next month.
 
 **Assertions (post-test):**
 - [ ] Matches requirements in F-9.2 matrix (UC-70 row)

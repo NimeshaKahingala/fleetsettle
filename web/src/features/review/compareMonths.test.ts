@@ -172,7 +172,7 @@ test("GAP-251: a vehicle with no entries yet adds nothing to a total and is not 
   const unused = { ...row("v9", "0"), noEntriesYet: true };
   const noOne = { vehicles: [] };
   expect(compareTotals([row("v1", "100", ["u2"]), unused], noOne, "u1")).toMatchObject([
-    { current: { value: 100n }, previous: { missing: "no entries yet" } },
+    { current: { value: 100n }, previous: { missing: "no vehicles" } },
     { current: { value: 0n } },
     { current: { value: 100n } },
     // The one vehicle this reader holds a share of is the one with no entries.

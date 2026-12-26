@@ -2,7 +2,7 @@ import { newId } from "@fleetsettle/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { accountingPeriod } from "../../src/db/schema.js";
+import { accountingPeriod, ownershipShare } from "../../src/db/schema.js";
 import { mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -32,6 +32,9 @@ const bearer = (token: string) => ({ headers: { Authorization: `Bearer ${token}`
  * hand-rolled `UNION ALL` whose own risk (a raw-SQL join replacing a typed
  * query builder one) would cost more correctness than four subrequests are
  * worth, 13 short of the real ceiling.
+ *
+ * **GAP-251, 26 Dec 2026:** measured at 38 with an owner on every vehicle, 37
+ * with none.
  */
 describe("GAP-145: subrequest ceiling on the report/summary endpoints", () => {
   const db = writer(TEST_DATABASE_URL);
@@ -45,8 +48,11 @@ describe("GAP-145: subrequest ceiling on the report/summary endpoints", () => {
 
     // Six vehicles, matching the live business the QA pass actually found
     // this on (docs/qa/findings/2026-08-19.md's F-8/GAP-145 repro).
+    const vehicleIds: string[] = [];
     for (let i = 0; i < 6; i++) {
-      await ctx.createVehicle(businessId, { registration: `SR-${String(1000 + i)}` });
+      vehicleIds.push(
+        await ctx.createVehicle(businessId, { registration: `SR-${String(1000 + i)}` }),
+      );
     }
 
     // Six closed periods behind the open one — sumAllTimeEarnedForUser is
@@ -69,10 +75,21 @@ describe("GAP-145: subrequest ceiling on the report/summary endpoints", () => {
     }
     await ctx.createOpenPeriod(businessId, { periodStart: "2026-07-01", periodEnd: "2026-07-31" });
 
-    // The exact live shape: an owner-manager with no ownership_share and no
-    // management_fee_agreement on any vehicle — an ordinary state, not a
-    // contrived edge case (F-8's own finding).
+    // An owner of the vehicles, so the owners' names are read too (GAP-251's
+    // review): with no ownership_share anywhere, which is what this measured
+    // before, that query never runs and the count is one short.
     const owner = await mintUser(db, ctx, businessId, "owner_manager");
+    for (const vehicleId of vehicleIds) {
+      const id = newId();
+      await db.insert(ownershipShare).values({
+        id,
+        vehicleId,
+        userId: owner.userId,
+        shareBp: 10_000,
+        effectiveFrom: "2026-01-01",
+      });
+      ctx.trackCreatedOwnershipShares([id]);
+    }
     const token = await signAccessToken(owner.asgardeoSub);
 
     const { result: res, count } = await countFetches(async () =>

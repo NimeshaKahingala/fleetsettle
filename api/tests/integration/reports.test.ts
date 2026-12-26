@@ -852,6 +852,45 @@ describe("reports (P11)", () => {
     const ZERO = { earnedMinor: "0", costsMinor: "0", profitMinor: "0", noEntriesYet: false };
     const NOTHING = { ...ZERO, noEntriesYet: true };
 
+    const tracked = async (
+      ctx: TestContext,
+      table:
+        | typeof capitalContribution
+        | typeof incident
+        | typeof loanPayment
+        | typeof obligation
+        | typeof odometerReading
+        | typeof trip
+        | typeof vehicleLoan
+        | typeof vehicleUnavailability,
+      id: string,
+      inserted: Promise<unknown>,
+    ) => {
+      await inserted;
+      ctx.track(async () => {
+        // eslint-disable-next-line no-restricted-syntax -- allow: test fixture teardown for a row inserted directly, not a money-write path
+        await db.delete(table).where(eq(table.id, id));
+      });
+    };
+    const loan = async (ctx: TestContext, vehicleId: string, startedOn: string) => {
+      const id = newId();
+      await tracked(
+        ctx,
+        vehicleLoan,
+        id,
+        db.insert(vehicleLoan).values({
+          id,
+          vehicleId,
+          lender: "People's Leasing",
+          principalMinor: 100_000n,
+          totalRepayableMinor: 120_000n,
+          termMonths: 12,
+          startedOn,
+        }),
+      );
+      return id;
+    };
+
     /** May and June closed, July open — how a third month looks once two have been settled. */
     async function threeMonths() {
       const ctx = new TestContext(db);
@@ -939,43 +978,6 @@ describe("reports (P11)", () => {
       const driverId = await ctx.createDriver(businessId);
       const late = { postedPeriodId: july, belongsToPeriodId: june };
       const on = "2026-06-15";
-      const tracked = async (
-        table:
-          | typeof capitalContribution
-          | typeof incident
-          | typeof loanPayment
-          | typeof obligation
-          | typeof odometerReading
-          | typeof trip
-          | typeof vehicleLoan
-          | typeof vehicleUnavailability,
-        id: string,
-        inserted: Promise<unknown>,
-      ) => {
-        await inserted;
-        ctx.track(async () => {
-          // eslint-disable-next-line no-restricted-syntax -- allow: test fixture teardown for a row inserted directly, not a money-write path
-          await db.delete(table).where(eq(table.id, id));
-        });
-      };
-      const loan = async (vehicleId: string, startedOn: string) => {
-        const id = newId();
-        await tracked(
-          vehicleLoan,
-          id,
-          db.insert(vehicleLoan).values({
-            id,
-            vehicleId,
-            lender: "People's Leasing",
-            principalMinor: 100_000n,
-            totalRepayableMinor: 120_000n,
-            termMonths: 12,
-            startedOn,
-          }),
-        );
-        return id;
-      };
-
       const entries: Record<string, (vehicleId: string, id: string) => Promise<unknown>> = {
         "a charge": (vehicleId) =>
           ctx.createObligation(businessId, july, {
@@ -984,6 +986,16 @@ describe("reports (P11)", () => {
             vehicleId,
             kind: "rent",
             dueOn: on,
+            belongsToPeriodId: june,
+          }),
+        // Counted in June though it falls due in July.
+        "a charge due after its month": (vehicleId) =>
+          ctx.createObligation(businessId, july, {
+            partyType: "customer",
+            customerId,
+            vehicleId,
+            kind: "rent",
+            dueOn: "2026-07-05",
             belongsToPeriodId: june,
           }),
         // Waived on the spot: Rs 0 to the month, and still a charge that was made.
@@ -1002,6 +1014,7 @@ describe("reports (P11)", () => {
         // vehicle was there at the start of them, and nothing about 2024.
         "an opening balance": (vehicleId, id) =>
           tracked(
+            ctx,
             obligation,
             id,
             db.insert(obligation).values({
@@ -1035,6 +1048,7 @@ describe("reports (P11)", () => {
         },
         "a booked trip": (vehicleId, id) =>
           tracked(
+            ctx,
             trip,
             id,
             db.insert(trip).values({
@@ -1052,6 +1066,7 @@ describe("reports (P11)", () => {
           ctx.createDailyLease(businessId, vehicleId, driverId, { effectiveFrom: on }),
         "an incident": (vehicleId, id) =>
           tracked(
+            ctx,
             incident,
             id,
             db.insert(incident).values({ id, businessId, vehicleId, occurredOn: on }),
@@ -1072,6 +1087,7 @@ describe("reports (P11)", () => {
         },
         "money an owner put in": (vehicleId, id) =>
           tracked(
+            ctx,
             capitalContribution,
             id,
             db.insert(capitalContribution).values({
@@ -1084,10 +1100,11 @@ describe("reports (P11)", () => {
               ...late,
             }),
           ),
-        "a loan": (vehicleId) => loan(vehicleId, on),
+        "a loan": (vehicleId) => loan(ctx, vehicleId, on),
         "a loan payment dated before its loan": async (vehicleId, id) => {
-          const loanId = await loan(vehicleId, "2026-07-20");
+          const loanId = await loan(ctx, vehicleId, "2026-07-20");
           await tracked(
+            ctx,
             loanPayment,
             id,
             db
@@ -1097,6 +1114,7 @@ describe("reports (P11)", () => {
         },
         "an odometer reading": (vehicleId, id) =>
           tracked(
+            ctx,
             odometerReading,
             id,
             db.insert(odometerReading).values({
@@ -1110,6 +1128,7 @@ describe("reports (P11)", () => {
           ),
         "time off the road": (vehicleId, id) =>
           tracked(
+            ctx,
             vehicleUnavailability,
             id,
             db.insert(vehicleUnavailability).values({
@@ -1137,10 +1156,11 @@ describe("reports (P11)", () => {
       expect([...(await month(july)).values()].filter((row) => row.noEntriesYet)).toEqual([]);
     });
 
-    it("does not count a voided entry, a hold, a cancelled trip, a draft lease, a later booking or who owns it", async () => {
+    it("does not count a voided entry, a hold, a cancelled trip, a draft lease or who owns it", async () => {
       const { ctx, businessId, june, july, owner, month, spend } = await threeMonths();
       const customerId = await ctx.createCustomer(businessId);
       const voidedAt = "2026-07-20T00:00:00Z";
+      const late = { postedPeriodId: july, belongsToPeriodId: june };
       const addTrip = async (vehicleId: string, status: string, day: string) => {
         const id = newId();
         await db
@@ -1165,7 +1185,58 @@ describe("reports (P11)", () => {
           }),
         hold: (v) => addTrip(v, "hold", "2026-06-10"),
         cancelled: (v) => addTrip(v, "cancelled", "2026-06-10"),
-        "booked for August": (v) => addTrip(v, "booked", "2026-08-03"),
+        "voided write-off": async (v) => {
+          const id = newId();
+          await db.insert(writeOff).values({
+            id,
+            businessId,
+            vehicleId: v,
+            partyType: "customer",
+            partyCustomerId: customerId,
+            amountMinor: 700n,
+            reason: "unreachable",
+            writtenOffOn: "2026-06-10",
+            voidedAt,
+            ...late,
+          });
+          ctx.trackCreatedWriteOff(id);
+        },
+        "voided time off the road": (v) => {
+          const id = newId();
+          return tracked(
+            ctx,
+            vehicleUnavailability,
+            id,
+            db.insert(vehicleUnavailability).values({
+              id,
+              businessId,
+              vehicleId: v,
+              reason: "service",
+              unavailableFrom: "2026-06-10",
+              voidedAt,
+              voidedReason: "entered by mistake",
+              voidedBy: owner.userId,
+            }),
+          );
+        },
+        "voided money an owner put in": (v) => {
+          const id = newId();
+          return tracked(
+            ctx,
+            capitalContribution,
+            id,
+            db.insert(capitalContribution).values({
+              id,
+              businessId,
+              vehicleId: v,
+              userId: owner.userId,
+              amountMinor: 1_000n,
+              contributedOn: "2026-06-10",
+              voidedAt,
+              ...late,
+            }),
+          );
+        },
         "draft lease": (v) =>
           ctx.createLease(businessId, v, customerId, { startDate: "2026-06-10", status: "draft" }),
         "ownership, arrangement and paperwork": async (v) => {
@@ -1189,6 +1260,58 @@ describe("reports (P11)", () => {
       const open = [...(await month(july)).values()];
       expect(open).toHaveLength(Object.keys(notEntries).length);
       for (const row of open) expect(row).toMatchObject(NOTHING);
+    });
+
+    it("leaves a vehicle whose first entry is later out of the open month too, never as having none", async () => {
+      const { ctx, businessId, june, july, month, year, spend } = await threeMonths();
+      const booked = await ctx.createVehicle(businessId, { registration: "AUG-1" });
+      const tripId = newId();
+      await tracked(
+        ctx,
+        trip,
+        tripId,
+        db.insert(trip).values({
+          id: tripId,
+          businessId,
+          vehicleId: booked,
+          status: "booked",
+          startDate: "2026-08-03",
+          endDate: "2026-08-03",
+        }),
+      );
+      // A voided payment does not bring its loan's own date forward.
+      const borrowed = await ctx.createVehicle(businessId, { registration: "AUG-2" });
+      const loanId = await loan(ctx, borrowed, "2026-08-03");
+      const paymentId = newId();
+      await tracked(
+        ctx,
+        loanPayment,
+        paymentId,
+        db.insert(loanPayment).values({
+          id: paymentId,
+          businessId,
+          loanId,
+          amountMinor: 600n,
+          paidOn: "2026-06-10",
+          postedPeriodId: july,
+          belongsToPeriodId: june,
+          voidedAt: "2026-07-20T00:00:00Z",
+        }),
+      );
+      const late = await ctx.createVehicle(businessId, { registration: "JUL-20" });
+      await spend(late, "2026-07-20");
+
+      expect(await month(june)).toEqual(new Map());
+      const open = await month(july);
+      expect([...open.keys()]).toEqual([late]);
+      expect(open.get(late)).toMatchObject({ costsMinor: "4000", noEntriesYet: false });
+
+      // The year's window ends today by default, before entries dated later this month.
+      expect(await year("2026-01-01", "2026-07-09")).toEqual(new Map());
+      expect((await year("2026-01-01", "2026-07-20")).get(late)).toMatchObject({
+        costsMinor: "4000",
+        noEntriesYet: false,
+      });
     });
 
     it("moves no total and no partner's share: every vehicle left out had added nothing", async () => {
