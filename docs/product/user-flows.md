@@ -1,6 +1,8 @@
 # Key User Flows
 
-**Status:** v1.1.38 — **F-9.2: a vehicle is on the month and the year from its first recorded entry, 26 Dec 2026 (GAP-251, owner's decision).** Both reports listed every vehicle for every period, so one added in July read Rs 0 for May, as if it had been there and earned nothing (W-56). It is now left out of a period that ends before its first entry. A vehicle with no entries at all is listed for the open month as not available, "no entries yet", and nowhere before it. Rs 0 now always means the vehicle was in the fleet and that is what it came to. `data-model.md` §15 says what counts as an entry. **Declined: asking for the date it joined** — one more field, wrong whenever it is left empty. **Declined: the date the vehicle was typed in** — that is not when it was bought. No total and no partner's share moves; no golden-fixture figure moves.
+**Status:** v1.1.39 — **F-9.3: each report as a spreadsheet and as a printed page, 26 Dec 2026 (GAP-260, owner's decision).** F-9.3 covered the transactions file alone. It now covers the reports too, with what must be true of a file or a page: the table's rows and figures in the report's own order, a missing figure in words, and no way round the report's own access rule. A PDF made by the server stays deferred. No figure moves; no golden-fixture figure moves.
+
+**v1.1.38** — **F-9.2: a vehicle is on the month and the year from its first recorded entry, 26 Dec 2026 (GAP-251, owner's decision).** Both reports listed every vehicle for every period, so one added in July read Rs 0 for May, as if it had been there and earned nothing (W-56). It is now left out of a period that ends before its first entry. A vehicle with no entries at all is listed for the open month as not available, "no entries yet", and nowhere before it. Rs 0 now always means the vehicle was in the fleet and that is what it came to. `data-model.md` §15 says what counts as an entry. **Declined: asking for the date it joined** — one more field, wrong whenever it is left empty. **Declined: the date the vehicle was typed in** — that is not when it was bought. No total and no partner's share moves; no golden-fixture figure moves.
 
 **v1.1.37** — **F-9.2's late lines must add up, 25 Dec 2026 (GAP-250).** The list covers every source UC-70's totals read, customer contributions and write-offs included, and a waived charge shows as two lines, the charge and the waiver as a minus, as F-2.4 already asked of the month. An insurer settlement is not listed: it is counted in the month it was received and has no late flag, so one recorded after that month closed changes the closed month's figure (GAP-259). No total moves; no golden-fixture figure moves.
 
@@ -1151,11 +1153,18 @@ Two partners share this ledger and one of them does all the entry. An edit histo
 · Below-the-line costs never enter profit but are always reachable (INV-5).
 
 #### F-9.3 Export
-*Actor:* Owner · *Source:* UC-99, W-49 · *Phase:* **1 (CSV)** · **2 (PDF — split out 17 Aug 2026, see below)** (moved from 2 in v1.1.6, mirroring `use-cases.md` v1.2.5)
-A year of transactions to CSV, a statement to PDF, for an accountant or a tax filing.
-**Accept** · Exports respect §2.3 permissions · a driver can export only his own statement.
+*Actor:* Owner; for a report, whoever may read it · *Source:* UC-99, W-49 · *Phase:* **1 (CSV, and print from the browser)** · **2 (PDF made by the server — split out 17 Aug 2026, see below)** (moved from 2 in v1.1.6, mirroring `use-cases.md` v1.2.5)
+A year of transactions to CSV, any report to CSV or to paper, for an accountant or a tax filing.
+**Accept**
+· Exports respect §2.3 permissions · a driver can export only his own statement
+· **A report's file and page are made from the figures already on screen** (GAP-260), so a read that was refused, failed or has not finished gives neither
+· The file holds the rows and figures of the report's table, in the report's own order whatever sort is showing. Each money column adds up to the total the report shows
+· A figure that is not available is written in words, never as 0 (W-56)
+· A name or note that would run as a formula in a spreadsheet does not
+· A month that is still open says so on the page and in the file
+· The page names the business, the report, the dates its figures are for, and when they were read and printed on the business's own clock, and holds every row. The form of both: UI M-51
 
-> **CSV ships; PDF stays deferred, re-recorded 12 Sept 2026 on its stronger reason.** ⚑ 17 Aug 2026. The two halves are work of different kinds. **CSV is an ordinary data dump** and is built as specified, W-49 checks included. **PDF's original technical premise no longer settles the question by itself**: `TS §7` (not §8 as this note previously mis-cited — §8 is the environment-bindings table) argued from the Worker's own runtime limits, and now also records an option that renders off-Worker instead. **The deferral survives on the reason that was always the stronger one**: *"neither is needed to satisfy what UC-99 is actually for, which is getting the numbers out."* CSV does that today, and a statement prints from the screen that already shows it — nobody has asked for a document. Deferred until one is genuinely required, not until the runtime allows it; tracked as GAP-136.
+> **CSV ships; PDF stays deferred, re-recorded 12 Sept 2026 on its stronger reason.** ⚑ 17 Aug 2026. The two halves are work of different kinds. **CSV is an ordinary data dump** and is built as specified, W-49 checks included. **PDF's original technical premise no longer settles the question by itself**: `TS §7` (not §8 as this note previously mis-cited — §8 is the environment-bindings table) argued from the Worker's own runtime limits, and now also records an option that renders off-Worker instead. **The deferral survives on the reason that was always the stronger one**: *"neither is needed to satisfy what UC-99 is actually for, which is getting the numbers out."* CSV does that today, and a statement prints from the screen that already shows it — nobody has asked for a document. Deferred until one is genuinely required, not until the runtime allows it; tracked as GAP-136. **Since 26 Dec 2026 the browser prints or saves any report as a PDF (GAP-260)**; what stays deferred is a document made by the server, and `use-cases.md` UC-99 says when to reopen it.
 
 ---
 

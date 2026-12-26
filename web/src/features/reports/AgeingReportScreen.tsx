@@ -8,8 +8,10 @@ import { useApi } from "../../lib/ApiContext.js";
 import { AGEING_BUCKET_LABEL, AGEING_BUCKET_VARIANT } from "../../lib/ageingBucket.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { PARTY_COLUMNS } from "./partyColumns.js";
+import { toFileTable } from "./reportCsv.js";
+import { datesAsOf } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
-import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
+import { ReportTable, type ReportFileColumn } from "./ReportTable.js";
 
 export interface AgeingReportScreenProps {
   asOfDate: BusinessDate;
@@ -18,11 +20,12 @@ export interface AgeingReportScreenProps {
   onBack: () => void;
 }
 
-const COLUMNS: ReportTableColumn<AgeingResponse[number]>[] = [
+const COLUMNS: ReportFileColumn<AgeingResponse[number]>[] = [
   ...PARTY_COLUMNS,
   {
     key: "bucket",
     header: "Age",
+    text: (row) => AGEING_BUCKET_LABEL[row.bucket],
     render: (row) => (
       <Badge variant={AGEING_BUCKET_VARIANT[row.bucket]}>{AGEING_BUCKET_LABEL[row.bucket]}</Badge>
     ),
@@ -36,6 +39,11 @@ const COLUMNS: ReportTableColumn<AgeingResponse[number]>[] = [
     money: (row) => parse(row.outstandingMinor),
   },
 ];
+
+/** A party has one row per age, so the party alone names several rows. */
+function rowKey(row: AgeingResponse[number]): string {
+  return [row.partyType, row.partyId, row.bucket].join("-");
+}
 
 /**
  * UC-78 / `GET /api/reports/ageing` — the UC-74 list bucketed **from the
@@ -56,6 +64,7 @@ export function AgeingReportScreen({
     queryFn: () => api.get<AgeingResponse>(`/api/reports/ageing?asOfDate=${asOfDate}`),
   });
   const state = useQueryState(query);
+  const rows = state.kind === "ready" ? state.data : [];
 
   const paramsForm = (
     <DateField label="As of" value={asOfDate} today={today} onChange={onParamsChange} />
@@ -75,15 +84,19 @@ export function AgeingReportScreen({
           ) : state.data.length === 0 ? (
             <p className="text-body text-ink-secondary">No one is overdue.</p>
           ) : (
-            <ReportTable
-              columns={COLUMNS}
-              rows={state.data}
-              // A party has one row per age, so the party alone names several rows.
-              rowKey={(row) => `${row.partyType}-${row.partyId}-${row.bucket}`}
-              sortable
-            />
+            <ReportTable columns={COLUMNS} rows={state.data} rowKey={rowKey} sortable />
           )}
         </>
+      }
+      output={
+        rows.length === 0
+          ? undefined
+          : {
+              dates: datesAsOf(asOfDate),
+              readAt: query.dataUpdatedAt,
+              file: () => toFileTable({ columns: COLUMNS, rows }),
+              paper: <ReportTable columns={COLUMNS} rows={rows} rowKey={rowKey} paper />,
+            }
       }
     />
   );

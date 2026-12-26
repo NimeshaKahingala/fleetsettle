@@ -7,8 +7,11 @@ import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { ReportDateRangeFields } from "./ReportDateRangeFields.js";
+import { toFileTable } from "./reportCsv.js";
+import { datesBetween } from "./reportOutput.js";
+import { PaperFigure } from "./ReportPaper.js";
 import { ReportScreen } from "./ReportScreen.js";
-import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
+import { ReportTable, type ReportFileColumn } from "./ReportTable.js";
 
 export interface GoodwillReportScreenProps {
   from: BusinessDate;
@@ -28,11 +31,11 @@ const ADJUSTMENT_TYPE_LABEL: Record<AdjustmentType, string> = {
   auto_waiver: "Auto-waived",
 };
 
-const COLUMNS: ReportTableColumn<GoodwillResponse["byType"][number]>[] = [
+const COLUMNS: ReportFileColumn<GoodwillResponse["byType"][number]>[] = [
   {
     key: "type",
     header: "Type",
-    render: (row) => ADJUSTMENT_TYPE_LABEL[row.adjustmentType],
+    text: (row) => ADJUSTMENT_TYPE_LABEL[row.adjustmentType],
     sort: (row) => ({ kind: "text", value: ADJUSTMENT_TYPE_LABEL[row.adjustmentType] }),
   },
   {
@@ -64,6 +67,7 @@ export function GoodwillReportScreen({
     queryFn: () => api.get<GoodwillResponse>(`/api/reports/goodwill?from=${from}&to=${to}`),
   });
   const state = useQueryState(query);
+  const given = state.kind === "ready" && state.data.byType.length > 0 ? state.data : null;
 
   const paramsForm = (
     <ReportDateRangeFields from={from} to={to} today={today} onParamsChange={onParamsChange} />
@@ -101,6 +105,29 @@ export function GoodwillReportScreen({
             </>
           )}
         </div>
+      }
+      output={
+        given === null
+          ? undefined
+          : {
+              dates: datesBetween(from, to),
+              readAt: query.dataUpdatedAt,
+              file: () => toFileTable({ columns: COLUMNS, rows: given.byType }),
+              paper: (
+                <>
+                  <ReportTable
+                    columns={COLUMNS}
+                    rows={given.byType}
+                    rowKey={(row) => row.adjustmentType}
+                    paper
+                  />
+                  <PaperFigure
+                    label="Total given"
+                    value={<Money value={parse(given.totalMinor)} />}
+                  />
+                </>
+              ),
+            }
       }
     />
   );

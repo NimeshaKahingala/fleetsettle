@@ -6,3 +6,14 @@ export const PARTY_TYPE_LABEL: Record<ReportPartyType, string> = {
   driver: "Driver",
   partner: "Partner",
 };
+
+/**
+ * B4/§6: every party name a report returns is nullable. Falls back to the
+ * party **type**, not a bare dash, which would say nothing. The row still
+ * renders either way — a debt with no name on file is still money owed, and
+ * dropping it because a join found no name would be worse than showing
+ * "Unnamed customer".
+ */
+export function partyDisplayName(name: string | null, type: ReportPartyType): string {
+  return name ?? `Unnamed ${PARTY_TYPE_LABEL[type].toLowerCase()}`;
+}

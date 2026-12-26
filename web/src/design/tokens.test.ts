@@ -35,10 +35,26 @@ describe("tokens.css dark-mode parity", () => {
     const mediaQueryBlock = declarations(
       /:root:where\(:not\(\[data-theme="light"\]\)\)\s*\{([\s\S]*?)\}\s*\}/,
     );
-    const dataThemeBlock = declarations(/:root\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/);
+    const dataThemeBlock = declarations(/:root\[data-theme="dark"\]\s*\{([\s\S]*?)\n {2}\}/);
 
     expect(mediaQueryBlock.length).toBeGreaterThan(0);
     expect(mediaQueryBlock).toEqual(dataThemeBlock);
+  });
+});
+
+// GAP-260: "Who is overdue" printed its ages in the dark theme's colours, at
+// 1.8:1 on white, because print had a list of light values to switch back to
+// and the status colours were not on it. There is no list now: the dark
+// theme is for the screen alone, so every colour it ever changes is covered.
+describe("tokens.css on paper", () => {
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+
+  test("every dark rule is for the screen, so paper keeps the light values", () => {
+    const osDark = bare.match(/@media[^{]*prefers-color-scheme: dark[^{]*/g) ?? [];
+    expect(osDark).toHaveLength(2);
+    for (const query of osDark) expect(query).toMatch(/^@media screen and /);
+    expect(bare.match(/\[data-theme="dark"\]/g)).toHaveLength(2);
+    expect(bare.match(/@media screen \{\s*(:root|html)\[data-theme="dark"\]/g)).toHaveLength(2);
   });
 });
 

@@ -18,8 +18,15 @@ import { formatShortDate } from "../../lib/formatShortDate.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { HorizontalBarChart, type HorizontalBarDatum } from "./charts/HorizontalBarChart.js";
+import { toFileTable, type FileTable } from "./reportCsv.js";
+import { datesOfMonth } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
-import { ReportTable, type ReportTableColumn, type ReportTableDetailLine } from "./ReportTable.js";
+import {
+  ReportTable,
+  type ReportFileColumn,
+  type ReportTableColumn,
+  type ReportTableDetailLine,
+} from "./ReportTable.js";
 
 export interface VehicleMonthReportScreenProps {
   periodId?: string;
@@ -207,7 +214,7 @@ function amountColumn(
   key: string,
   header: string,
   amount: (row: VehicleReportRow) => Minor,
-): ReportTableColumn<VehicleReportRow> {
+): ReportFileColumn<VehicleReportRow> {
   return {
     key,
     header,
@@ -218,11 +225,12 @@ function amountColumn(
   };
 }
 
-const VEHICLE_COLUMNS: ReportTableColumn<VehicleReportRow>[] = [
+/** Shared with the year, on screen, on paper and in the file. */
+export const VEHICLE_COLUMNS: ReportFileColumn<VehicleReportRow>[] = [
   {
     key: "vehicle",
     header: "Vehicle",
-    render: (row) => row.registration,
+    text: (row) => row.registration,
     sort: (row) => ({ kind: "text", value: row.registration }),
   },
   amountColumn("earned", "Earned", (row) => parse(row.earnedMinor)),
@@ -235,18 +243,22 @@ const VEHICLE_COLUMNS: ReportTableColumn<VehicleReportRow>[] = [
  * is room, and a late fact behind a control is one a reader sorting by
  * profit would not know to look for.
  */
-function toDetailLines(vehicle: VehicleReportRow): ReportTableDetailLine[] {
+export function toDetailLines(vehicle: VehicleReportRow): ReportTableDetailLine[] {
   if (vehicle.noEntriesYet) return [];
   const lateFacts = vehicle.lateFacts ?? [];
   return [
     ...vehicle.ownerShares.map((share) => ({
       key: share.userId,
-      label: `${share.displayName ?? "Unnamed owner"} · ${(share.shareBp / 100).toString()}% profit share`,
+      text: `${share.displayName ?? "Unnamed owner"} · ${(share.shareBp / 100).toString()}% profit share`,
       amounts: { profit: parse(share.profitShareMinor) },
     })),
-    ...(lateFacts.length > 0 ? [{ key: "late-note", label: LATE_FACTS_NOTE }] : []),
+    ...(lateFacts.length > 0
+      ? [{ key: "late-note", text: LATE_FACTS_NOTE, heading: true as const }]
+      : []),
     ...lateFacts.map((fact) => ({
       key: `${fact.id}-${fact.line}`,
+      text: fact.label,
+      belongsTo: fact.belongsToPeriodStart,
       label: (
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {fact.label}
@@ -255,13 +267,15 @@ function toDetailLines(vehicle: VehicleReportRow): ReportTableDetailLine[] {
       ),
       amounts: { [fact.sign === "earned" ? "earned" : "spent"]: parse(fact.amountMinor) },
     })),
-    ...(cameToNothing(vehicle) ? [{ key: "nothing", label: NOTHING_EARNED_OR_SPENT }] : []),
+    ...(cameToNothing(vehicle) ? [{ key: "nothing", text: NOTHING_EARNED_OR_SPENT }] : []),
   ];
 }
 
+export const NO_VEHICLES_LISTED = "No vehicles to show for these dates";
+
 /** GAP-251: a month before any vehicle's first entry lists none. True for a manager with no vehicle shared that month too. */
 function NoVehicles() {
-  return <p className="text-body text-ink-muted">No vehicles to show for these dates</p>;
+  return <p className="text-body text-ink-muted">{NO_VEHICLES_LISTED}</p>;
 }
 
 /** The chart view of UC-70 and UC-73. On a phone it is the only view showing, so it also names the vehicles that have no bar. */
@@ -288,8 +302,14 @@ export function VehicleReportChart({
   );
 }
 
-/** The table view of UC-70 and UC-73: a card per vehicle on a phone, one table with its totals on a wide screen. */
-export function VehicleReportTable({ vehicles }: { vehicles: VehicleReportRow[] }) {
+/** The table view of UC-70 and UC-73: a card per vehicle on a phone, one table with its totals on a wide screen and on paper. */
+export function VehicleReportTable({
+  vehicles,
+  paper = false,
+}: {
+  vehicles: VehicleReportRow[];
+  paper?: boolean;
+}) {
   if (vehicles.length === 0) return <NoVehicles />;
   return (
     <ReportTable
@@ -300,6 +320,7 @@ export function VehicleReportTable({ vehicles }: { vehicles: VehicleReportRow[] 
       detail={toDetailLines}
       totalLabel="All vehicles"
       sortable
+      paper={paper}
     />
   );
 }
@@ -334,6 +355,15 @@ export function VehicleKpiTiles({ vehicles }: { vehicles: VehicleReportRow[] }) 
       <StatTile label="Profit" value={figure(totals.profitMinor)} />
     </div>
   );
+}
+
+/**
+ * The month, and whether it is still open, on every row: a column of words
+ * is in no sum, and still says it once the file is renamed, sorted or added
+ * to another month's.
+ */
+function withMonth({ headers, rows }: FileTable, month: string): FileTable {
+  return { headers: [...headers, "Month"], rows: rows.map((row) => [...row, month]) };
 }
 
 function PeriodPickerSheet({
@@ -463,6 +493,8 @@ export function VehicleMonthReportScreen({
 
   const report = reportState.data;
   const periods = periodsState.data;
+  const { periodStart, periodEnd } = report.period;
+  const isOpen = periods.some((p) => p.id === report.period.id && p.status === "open");
 
   return (
     <>
@@ -486,6 +518,26 @@ export function VehicleMonthReportScreen({
         }
         chart={(wide) => <VehicleReportChart vehicles={report.vehicles} wide={wide} />}
         table={<VehicleReportTable vehicles={report.vehicles} />}
+        output={
+          report.vehicles.length === 0
+            ? undefined
+            : {
+                dates: datesOfMonth(periodStart, periodEnd, isOpen),
+                readAt: reportQuery.dataUpdatedAt,
+                file: () =>
+                  withMonth(
+                    toFileTable({
+                      columns: VEHICLE_COLUMNS,
+                      rows: report.vehicles,
+                      detail: toDetailLines,
+                      detailColumns: ["earned", "spent", "profit"],
+                      detailMonths: true,
+                    }),
+                    `${periodStart} to ${periodEnd}${isOpen ? " (open)" : ""}`,
+                  ),
+                paper: <VehicleReportTable vehicles={report.vehicles} paper />,
+              }
+        }
       />
       <PeriodPickerSheet
         periods={periods}
