@@ -1,7 +1,11 @@
 import { asBusinessDate } from "@fleetsettle/shared";
-import type { AccountingPeriodListRow, VehicleMonthRow } from "@fleetsettle/shared/schemas";
+import type {
+  AccountingPeriodListRow,
+  LateFactLine,
+  VehicleMonthRow,
+} from "@fleetsettle/shared/schemas";
 import { expect, test } from "vitest";
-import { buildTrend, calendarMonths, reachesBefore, spanOf, type MonthRead } from "./trend.js";
+import { buildTrend, calendarMonths, lateFromBefore, spanOf, type MonthRead } from "./trend.js";
 
 function period(month: string, status: "open" | "closed" = "closed"): AccountingPeriodListRow {
   return {
@@ -85,25 +89,36 @@ test("a month with entries for no vehicle has no total, not Rs 0", () => {
   }
 });
 
-test("only an entry from before the span makes the months and the year differ", () => {
-  const late = (belongsToPeriodStart: string) => [
-    vehicle("bus", "0", "100", {
-      lateFacts: [
-        {
-          id: "l",
-          line: "entry",
-          label: "Repairs",
-          amountMinor: "100",
-          sign: "cost",
-          belongsToPeriodStart,
-        },
-      ],
-    }),
-  ];
-  const trend = (from: string) => buildTrend([period("2026-12")], [read("2026-12", late(from))]);
-  expect(reachesBefore(trend("2026-05-01"), "2026-07-01")).toBe(true);
-  expect(reachesBefore(trend("2026-07-01"), "2026-07-01")).toBe(false);
-  expect(trend("2026-07-01").months[0]?.figures?.late).toBe(true);
+test("only late entries from before the span that come to something move the months", () => {
+  const line = (amountMinor: string, over: Partial<LateFactLine> = {}): LateFactLine => ({
+    id: "l",
+    line: "entry",
+    label: "Mileage excess",
+    amountMinor,
+    sign: "earned",
+    belongsToPeriodStart: "2026-05-01",
+    ...over,
+  });
+  const moved = (...byVehicle: LateFactLine[][]) =>
+    lateFromBefore(
+      buildTrend(
+        [period("2026-12")],
+        [
+          read(
+            "2026-12",
+            byVehicle.map((lateFacts, i) => vehicle(`v${i.toString()}`, "0", "0", { lateFacts })),
+          ),
+        ],
+      ),
+      "2026-07-01",
+    );
+  expect(moved([line("34000")])).toBe(true);
+  expect(moved([line("34000", { belongsToPeriodStart: "2026-07-01" })])).toBe(false);
+  // Waived in full: listed twice, and it moved nothing.
+  expect(moved([line("34000"), line("-34000", { line: "waiver" })])).toBe(false);
+  // Equal amounts that do move something: earned and spent, and two vehicles.
+  expect(moved([line("34000"), line("34000", { sign: "cost" })])).toBe(true);
+  expect(moved([line("34000")], [line("-34000")])).toBe(true);
 });
 
 test("calendar months run across a year's end, and a mid-month span names both ends", () => {

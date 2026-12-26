@@ -9,7 +9,7 @@ import type {
   VehicleMonthResponse,
   VehicleYearResponse,
 } from "@fleetsettle/shared/schemas";
-import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useApi } from "../../../lib/ApiContext.js";
 import { cn } from "../../../lib/cn.js";
 import { formatShortDate } from "../../../lib/formatShortDate.js";
@@ -21,7 +21,7 @@ import { TrendPanel } from "./TrendPanel.js";
 import { VehicleProfitPanel } from "./VehicleProfitPanel.js";
 import {
   buildTrend,
-  reachesBefore,
+  lateFromBefore,
   spanOf,
   SPAN_CHOICES,
   type MonthRead,
@@ -45,7 +45,13 @@ export interface OwnerDashboardProps {
   onOpenReport: (link: ReportLink) => void;
 }
 
-/** A closed month does not move, so coming back to the window need not ask for all of them again. */
+/**
+ * How long a closed month is shown without being asked for again, so that
+ * coming back to the window does not re-read all twelve. A closed month can
+ * still change (GAP-259), so coming back sooner than this can show one as it was
+ * before a change made on another device; later, it is read again. A change
+ * made in this app does not wait: see `OverTime`.
+ */
 const CLOSED_MONTH_FRESH_MS = 5 * 60 * 1000;
 
 function toMonthRead(result: UseQueryResult<VehicleMonthResponse>): MonthRead {
@@ -74,6 +80,7 @@ export function OwnerDashboard({
       {span !== undefined ? (
         <OverTime
           span={span}
+          today={today}
           months={months}
           onMonthsChange={onMonthsChange}
           onOpenReport={onOpenReport}
@@ -86,12 +93,28 @@ export function OwnerDashboard({
 
 function OverTime({
   span,
+  today,
   months,
   onMonthsChange,
   onOpenReport,
-}: { span: Span } & Pick<OwnerDashboardProps, "months" | "onMonthsChange" | "onOpenReport">) {
+}: { span: Span } & Pick<
+  OwnerDashboardProps,
+  "today" | "months" | "onMonthsChange" | "onOpenReport"
+>) {
   const api = useApi();
+  const mutations = useQueryClient().getMutationCache();
   const { from, to } = span;
+
+  // Any write since a month was read makes it old, whether or not that write's
+  // own sheet clears the reports. A finished one is remembered for five minutes.
+  const freshFor = (query: { state: { dataUpdatedAt: number } }) =>
+    mutations
+      .getAll()
+      .some(
+        ({ state }) => state.status === "pending" || state.submittedAt >= query.state.dataUpdatedAt,
+      )
+      ? 0
+      : CLOSED_MONTH_FRESH_MS;
 
   const monthQueries = useQueries({
     queries: span.months.map((period) => ({
@@ -99,7 +122,7 @@ function OverTime({
       queryKey: ["reports", "vehicle-month", period.id],
       queryFn: () =>
         api.get<VehicleMonthResponse>(`/api/reports/vehicle-month?periodId=${period.id}`),
-      ...(period.status === "closed" ? { staleTime: CLOSED_MONTH_FRESH_MS } : {}),
+      ...(period.status === "closed" ? { staleTime: freshFor } : {}),
     })),
   });
   const yearState = useQueryState(
@@ -117,7 +140,8 @@ function OverTime({
   );
 
   const trend = buildTrend(span.months, monthQueries.map(toMonthRead));
-  const openMonth = span.months.find((p) => p.status === "open")?.periodStart;
+  const open = span.months.find((p) => p.status === "open");
+  const openMonth = open?.periodStart;
 
   return (
     <section aria-label="Over time" className="flex flex-col gap-4">
@@ -167,7 +191,8 @@ function OverTime({
         <VehicleProfitPanel
           state={yearState}
           openMonth={openMonth}
-          monthsReachBefore={reachesBefore(trend, from)}
+          endedOn={open !== undefined && open.periodEnd < today ? open.periodEnd : undefined}
+          lateFromBefore={lateFromBefore(trend, from)}
           onOpen={() => onOpenReport({ report: "vehicle-year", from, to })}
         />
         <LostDaysPanel

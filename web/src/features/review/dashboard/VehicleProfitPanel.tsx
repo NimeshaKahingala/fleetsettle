@@ -4,6 +4,7 @@ import { Money } from "../../../components/Money.js";
 import { NotAvailable } from "../../../components/NotAvailable.js";
 import { Provisional } from "../../../components/Provisional.js";
 import { formatPeriodLabel } from "../../../lib/formatPeriodLabel.js";
+import { formatShortDate } from "../../../lib/formatShortDate.js";
 import type { QueryState } from "../../../lib/useQueryState.js";
 import { NO_ENTRIES_YET, toKpiTotals } from "../../reports/VehicleMonthReportScreen.js";
 import { AmountBar } from "../AmountBar.js";
@@ -15,24 +16,19 @@ export interface VehicleProfitPanelProps {
   state: QueryState<VehicleYearResponse>;
   /** `period_start` of the month still open inside the span, if one is. */
   openMonth: string | undefined;
-  /** The months hold an entry from before the span, which this report counts by its own date instead. */
-  monthsReachBefore: boolean;
+  /** That month's last day, once it has passed: what is dated later is still recorded in it. */
+  endedOn: string | undefined;
+  /** Late entries from before the span move the months' figures, and this report leaves them out. */
+  lateFromBefore: boolean;
   onOpen: () => void;
 }
 
 /** M-52: which vehicle made it. "How was the year" over the dashboard's span, most profit first. */
-export function VehicleProfitPanel({
-  state,
-  openMonth,
-  monthsReachBefore,
-  onOpen,
-}: VehicleProfitPanelProps) {
+export function VehicleProfitPanel({ state, onOpen, ...notes }: VehicleProfitPanelProps) {
   return (
     <Panel title="Profit by vehicle" report={{ name: "How was the year", open: onOpen }}>
       <PanelBody state={state} of="how the year went">
-        {(report) => (
-          <Figures report={report} openMonth={openMonth} monthsReachBefore={monthsReachBefore} />
-        )}
+        {(report) => <Figures report={report} {...notes} />}
       </PanelBody>
     </Panel>
   );
@@ -41,12 +37,9 @@ export function VehicleProfitPanel({
 function Figures({
   report,
   openMonth,
-  monthsReachBefore,
-}: {
-  report: VehicleYearResponse;
-  openMonth: string | undefined;
-  monthsReachBefore: boolean;
-}) {
+  endedOn,
+  lateFromBefore,
+}: { report: VehicleYearResponse } & Omit<VehicleProfitPanelProps, "state" | "onOpen">) {
   const recorded = report.vehicles
     .filter((v) => !v.noEntriesYet)
     .map((v) => ({ ...v, profit: parse(v.profitMinor) }))
@@ -100,10 +93,21 @@ function Figures({
           Includes {formatPeriodLabel(openMonth)}, still open.
         </p>
       ) : null}
-      {monthsReachBefore ? (
+      {/* Always said, and never that they do differ: some causes cannot be seen from here. */}
+      <p className="text-caption text-ink-secondary">
+        This counts each entry on its own date. Profit by month counts it in the month that was open
+        when it was recorded, so the two can add up to different amounts.
+      </p>
+      {openMonth !== undefined && endedOn !== undefined ? (
         <p className="text-caption text-ink-secondary">
-          The months also hold late entries from before {formatPeriodLabel(report.from)}, which this
-          report leaves out, so they add up to a different amount.
+          {formatPeriodLabel(openMonth)} has ended but is still open. Entries dated after{" "}
+          {formatShortDate(endedOn)} are counted in that month above, and not here.
+        </p>
+      ) : null}
+      {lateFromBefore ? (
+        <p className="text-caption text-ink-secondary">
+          The months above also hold late entries from before {formatPeriodLabel(report.from)},
+          which are not counted here.
         </p>
       ) : null}
     </>

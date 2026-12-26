@@ -1,4 +1,12 @@
-import { addCalendarMonths, monthStart, parse, type BusinessDate } from "@fleetsettle/shared";
+import {
+  add,
+  addCalendarMonths,
+  monthStart,
+  parse,
+  ZERO,
+  type BusinessDate,
+  type Minor,
+} from "@fleetsettle/shared";
 import type { AccountingPeriodListRow, VehicleMonthResponse } from "@fleetsettle/shared/schemas";
 import { NO_ENTRIES_YET, toKpiTotals } from "../../reports/VehicleMonthReportScreen.js";
 import { NOT_IN_FLEET, type Figure } from "../compareMonths.js";
@@ -112,19 +120,24 @@ export function buildTrend(periods: AccountingPeriodListRow[], reads: MonthRead[
 }
 
 /**
- * Whether the months hold an entry that belongs to a month before the span.
- * The months count an entry where it was recorded; "How was the year" counts
- * it by its own date, so with one of these the two come to different amounts
- * and the reader has to be told.
+ * Whether late entries from before the span move the months' figures. "How was
+ * the year" counts an entry by its own date and so leaves these out. Added up
+ * by vehicle and by side, because a charge waived in full is two lines that
+ * come to nothing and moves neither panel.
  */
-export function reachesBefore(trend: Trend, from: string): boolean {
-  return trend.months.some(
-    ({ read }) =>
-      read.kind === "ready" &&
-      read.report.vehicles.some((v) =>
-        (v.lateFacts ?? []).some((fact) => fact.belongsToPeriodStart < from),
-      ),
-  );
+export function lateFromBefore(trend: Trend, from: string): boolean {
+  const moved = new Map<string, Minor>();
+  for (const { read } of trend.months) {
+    if (read.kind !== "ready") continue;
+    for (const v of read.report.vehicles) {
+      for (const fact of v.lateFacts ?? []) {
+        if (fact.belongsToPeriodStart >= from) continue;
+        const key = `${v.vehicleId} ${fact.sign}`;
+        moved.set(key, add(moved.get(key) ?? ZERO, parse(fact.amountMinor)));
+      }
+    }
+  }
+  return [...moved.values()].some((amount) => amount !== 0n);
 }
 
 /** Every calendar month a span touches, as the lost-days report names them ("2026-07"). */

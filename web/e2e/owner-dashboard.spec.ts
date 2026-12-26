@@ -246,6 +246,123 @@ for (const { panel, report, address, figures } of LINKS) {
   });
 }
 
+for (const width of [1024, 1280, 1440]) {
+  test(`at ${width.toString()}px the months' buttons are full size and 8px apart`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await mockFor(page);
+    await page.goto("/review?months=12");
+    await expectLoaded(page);
+    const buttons = months(page).getByRole("button");
+    await expect(buttons).toHaveCount(12);
+    const boxes = await buttons.evaluateAll((all) =>
+      all.map((b) => {
+        const { top, bottom, width: across, height } = b.getBoundingClientRect();
+        return { top, bottom, across, height };
+      }),
+    );
+    boxes.forEach((box, i) => {
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.across).toBeGreaterThanOrEqual(44);
+      const above = boxes[i - 1];
+      if (above !== undefined) expect(box.top - above.bottom).toBeGreaterThanOrEqual(8);
+    });
+  });
+}
+
+/** December's own answer, changed for the bus alone. The year's stays as it is. */
+async function mockDecember(
+  page: Page,
+  change: { moreEarned: bigint; late: { amountMinor: string; line: "entry" | "waiver" }[] },
+) {
+  await page.route("**/api/reports/vehicle-month?periodId=p-2026-12", (route) => {
+    const report = monthReport("p-2026-12");
+    const more = (minor: string) => (BigInt(minor) + change.moreEarned).toString();
+    return route.fulfill({
+      json: {
+        ...report,
+        vehicles: report.vehicles.map((v) =>
+          v.vehicleId === "v1"
+            ? {
+                ...v,
+                earnedMinor: more(v.earnedMinor),
+                profitMinor: more(v.profitMinor),
+                lateFacts: change.late.map((line) => ({
+                  ...line,
+                  id: "late-1",
+                  label: "Mileage excess",
+                  sign: "earned",
+                  belongsToPeriodStart: "2026-05-01",
+                })),
+              }
+            : v,
+        ),
+      },
+    });
+  });
+}
+const CAN_DIFFER = /so the two can add up to different amounts/;
+
+test("on 5 January with December still open, the year says where January's entries are", async ({
+  page,
+}) => {
+  // Half past midnight in Colombo is still the 4th in UTC: the business's day is the one that counts.
+  await page.clock.setFixedTime(new Date("2027-01-04T19:00:00Z"));
+  await page.setViewportSize(DESKTOP);
+  await mockFor(page);
+  await mockDecember(page, { moreEarned: 2000000n, late: [] });
+  await page.goto("/review");
+  await expect(months(page).filter({ hasText: "December 2026" })).toContainText("Rs 219,800");
+  const year = region(page, "Profit by vehicle");
+  await expect(year).toContainText("Rs 788,900");
+  await expect(year).toContainText(CAN_DIFFER);
+  await expect(year).toContainText(
+    "December 2026 has ended but is still open. Entries dated after 31 Dec 2026 are counted in that month above, and not here.",
+  );
+});
+
+test("the last day of an open month is not after it, in the business's own time", async ({
+  page,
+}) => {
+  // 23:00 on 31 December in Colombo.
+  await page.clock.setFixedTime(new Date("2026-12-31T17:30:00Z"));
+  await page.setViewportSize(DESKTOP);
+  await mockFor(page);
+  await page.goto("/review");
+  await expectLoaded(page);
+  const year = region(page, "Profit by vehicle");
+  await expect(year).toContainText(CAN_DIFFER);
+  await expect(year).not.toContainText("has ended");
+});
+
+test("a late charge waived in full is not given as a reason the two differ", async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await mockFor(page);
+  // October's own late repair would be a true reason; this is about December's pair alone.
+  await page.route("**/api/reports/vehicle-month?periodId=p-2026-10", (route) => {
+    const report = monthReport("p-2026-10");
+    return route.fulfill({
+      json: { ...report, vehicles: report.vehicles.map((v) => ({ ...v, lateFacts: [] })) },
+    });
+  });
+  await mockDecember(page, {
+    moreEarned: 0n,
+    late: [
+      { amountMinor: "34000", line: "entry" },
+      { amountMinor: "-34000", line: "waiver" },
+    ],
+  });
+  await page.goto("/review");
+  await expectLoaded(page);
+  await expect(months(page).filter({ hasText: "December 2026" })).toContainText("has late entries");
+  await expect(months(page).filter({ hasText: "October 2026" })).toContainText("Rs 174,000");
+  const year = region(page, "Profit by vehicle");
+  await expect(year).toContainText(CAN_DIFFER);
+  await expect(year).not.toContainText("late entries from before");
+  await expect(year).not.toContainText("add up to a different");
+});
+
 test("a month in the table opens that month's own report", async ({ page }) => {
   await page.setViewportSize(DESKTOP);
   await mockFor(page);

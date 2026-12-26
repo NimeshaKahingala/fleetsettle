@@ -47,7 +47,11 @@ function Figures({
 }: Omit<LostDaysPanelProps, "state" | "onOpen"> & { report: LostDaysResponse }) {
   const drivers = toDriverTotals(report.byWeekday).sort((a, b) => b.lost - a.lost);
   if (drivers.length === 0) {
-    return <p className="text-body-sm text-ink-secondary">No daily-lease days in these months.</p>;
+    return (
+      <p className="text-body-sm text-ink-secondary">
+        No daily-lease days recorded as run or lost in these months.
+      </p>
+    );
   }
   const lost = drivers.reduce((sum, d) => sum + d.lost, 0);
   const eligible = drivers.reduce((sum, d) => sum + d.leaseEligible, 0);
@@ -82,12 +86,15 @@ function Figures({
       <ul className="sr-only">
         {months.map((m) => (
           <li key={m.key}>
-            {m.name}: {m.count === undefined ? "no daily-lease days" : `${days(m.count)} lost`}
+            {m.name}:{" "}
+            {m.count === undefined
+              ? "no daily-lease day recorded as run or lost"
+              : `${days(m.count)} lost`}
           </li>
         ))}
       </ul>
       <p className="text-caption text-ink-secondary">
-        A dash is a month with no daily-lease days.
+        A dash is a month with no daily-lease day recorded as run or lost.
         {openMonth !== undefined ? ` ${formatPeriodLabel(openMonth)} is still open.` : ""}
       </p>
       <table className="w-full border-collapse text-body-sm">

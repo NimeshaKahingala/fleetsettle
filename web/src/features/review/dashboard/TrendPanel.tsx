@@ -221,7 +221,8 @@ function MonthRow({
   );
   return (
     <tr className="border-b border-line-hairline last:border-b-0">
-      <th scope="row" className="pr-3 text-left font-normal whitespace-nowrap">
+      {/* The padding is the 8px between one month's button and the next. */}
+      <th scope="row" className="py-1 pr-3 text-left font-normal whitespace-nowrap">
         <button
           type="button"
           onClick={onOpen}
