@@ -260,19 +260,22 @@ test("late lines of every kind add up to the figures above them, whole at every 
   for (const width of [320, 360, 1024, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    // Polled: the form is chosen by a measurement taken after the resize.
+    // The form is chosen by a measurement taken after the resize: wait for it, or the old one is what gets checked.
+    const wideForm = page.getByRole("row", { name: /All vehicles/ });
+    await expect(wideForm).toHaveCount(width >= 1024 ? 1 : 0);
     const broken = () =>
       page.locator(".shadow-card span.tabular-nums").evaluateAll((all) =>
         all.flatMap((el) => {
           const card = el.closest(".shadow-card")?.getBoundingClientRect();
-          const lines = el.getClientRects();
-          const right = lines[0]?.right ?? 0;
-          return lines.length === 1 && card !== undefined && right <= card.right
-            ? []
-            : [el.textContent];
+          // "Rs" and its number can be two rects on one line: count the lines, not the rects.
+          const rects = [...el.getClientRects()];
+          // eslint-disable-next-line no-restricted-syntax -- screen pixels, not money
+          const lines = new Set(rects.map((rect) => Math.round(rect.top))).size;
+          const inside = rects.every((rect) => card !== undefined && rect.right <= card.right);
+          return lines === 1 && inside ? [] : [el.textContent];
         }),
       );
-    await expect.poll(broken, `at ${width.toString()}px`).toEqual([]);
+    expect(await broken(), `at ${width.toString()}px`).toEqual([]);
   }
   const waiver = page.getByRole("row", { name: /Waiver · Rent/ });
   await expect(waiver.getByRole("cell").nth(1)).toHaveText("Rs −1,000,000.00");

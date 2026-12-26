@@ -874,18 +874,20 @@ export interface LateFactRow {
  * GAP-188/GAP-250/DM §15: every row the two sums above read that carries a
  * `belongs_to_period_id`, unsummed. **The invariant: a vehicle's lines, added
  * up per `sign`, are exactly the late part of its earned and cost totals** —
- * so a source added to either sum is added here too (`reports.test.ts` walks
- * the same kind lists and fails if one is missed).
+ * so a kind or a source added to either sum is added here too.
+ * `reports.test.ts` walks the same two kind lists and fails on a missed kind;
+ * a new source (another table) needs its own late row in that fixture.
  *
  * A waived charge is two lines, the full charge and the waiver against it
  * (F-2.4: "the 340 charged and the 340 waived"). The waiver is read from
  * `obligation.waived_minor`, not from `adjustment`, because that is what the
- * sum subtracts, and in the charge's own period: a waiver is late here when
- * its charge is, whatever date it was given on.
+ * sum subtracts, today in the charge's own period: a waiver is listed here
+ * when its charge is, whatever date it was given on. One given after that
+ * period closed changes the closed month's figure (GAP-259).
  *
- * The insurer settlement is the one source with nothing to list.
- * `insurance_claim` has no `belongs_to_period_id`: a settlement is counted in
- * the month covering `received_on`, so it is never posted to another one.
+ * The insurer settlement is not listed. It is counted by `received_period_id`
+ * and `insurance_claim` has no late flag; one recorded after its month closed
+ * changes that closed month's figure instead of posting here (GAP-259).
  *
  * `belongsToPeriodId` is guaranteed non-null by the predicate, so the join to
  * `accountingPeriod` is inner: a dangling FK would be a real data-integrity
