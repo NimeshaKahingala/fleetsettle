@@ -6,7 +6,11 @@ import { Provisional } from "../../../components/Provisional.js";
 import { formatPeriodLabel } from "../../../lib/formatPeriodLabel.js";
 import { formatShortDate } from "../../../lib/formatShortDate.js";
 import type { QueryState } from "../../../lib/useQueryState.js";
-import { NO_ENTRIES_YET, toKpiTotals } from "../../reports/VehicleMonthReportScreen.js";
+import {
+  NO_ENTRIES_YET,
+  NO_VEHICLES,
+  toKpiTotals,
+} from "../../reports/VehicleMonthReportScreen.js";
 import { AmountBar } from "../AmountBar.js";
 import { AmountWithWord } from "../MonthComparison.js";
 import { axisOver } from "../compareMonths.js";
@@ -53,7 +57,10 @@ function Figures({
     <>
       <Lead label="All vehicles">
         {recorded.length === 0 ? (
-          <NotAvailable reason={NO_ENTRIES_YET} className="font-normal" />
+          <NotAvailable
+            reason={report.vehicles.length === 0 ? NO_VEHICLES : NO_ENTRIES_YET}
+            className="font-normal"
+          />
         ) : openMonth !== undefined ? (
           <Provisional className="items-baseline gap-1">{total}</Provisional>
         ) : (
@@ -93,15 +100,18 @@ function Figures({
           Includes {formatPeriodLabel(openMonth)}, still open.
         </p>
       ) : null}
-      {/* Always said, and never that they do differ: some causes cannot be seen from here. */}
+      {/* Always said, and never that they do differ: some causes cannot be seen from here. Money
+          from an insurer goes by the day it came in both, whichever month was open. */}
       <p className="text-caption text-ink-secondary">
-        This counts each entry on its own date. Profit by month counts it in the month that was open
-        when it was recorded, so the two can add up to different amounts.
+        This counts each entry on its own date. Apart from money from an insurer, Profit by month
+        counts each entry in the month that was open when it was recorded, so the two can add up to
+        different amounts.
       </p>
       {openMonth !== undefined && endedOn !== undefined ? (
         <p className="text-caption text-ink-secondary">
           {formatPeriodLabel(openMonth)} has ended but is still open. Entries dated after{" "}
-          {formatShortDate(endedOn)} are counted in that month above, and not here.
+          {formatShortDate(endedOn)}, apart from money from an insurer, are counted in that month
+          above, and not here.
         </p>
       ) : null}
       {lateFromBefore ? (

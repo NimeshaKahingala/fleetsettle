@@ -8,7 +8,11 @@ import {
   type Minor,
 } from "@fleetsettle/shared";
 import type { AccountingPeriodListRow, VehicleMonthResponse } from "@fleetsettle/shared/schemas";
-import { NO_ENTRIES_YET, toKpiTotals } from "../../reports/VehicleMonthReportScreen.js";
+import {
+  NO_ENTRIES_YET,
+  NO_VEHICLES,
+  toKpiTotals,
+} from "../../reports/VehicleMonthReportScreen.js";
 import { NOT_IN_FLEET, type Figure } from "../compareMonths.js";
 
 /** M-52: the spans the dashboard offers. The address carries the choice. */
@@ -90,7 +94,7 @@ export function buildTrend(periods: AccountingPeriodListRow[], reads: MonthRead[
     const known = vehicles.some((v) => !v.noEntriesYet);
     const totals = toKpiTotals(vehicles);
     const fleet = (value: Extract<Figure, { value: unknown }>["value"]): Figure =>
-      known ? { value } : { missing: NO_ENTRIES_YET };
+      known ? { value } : { missing: vehicles.length === 0 ? NO_VEHICLES : NO_ENTRIES_YET };
     return {
       period,
       read,

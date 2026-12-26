@@ -9,7 +9,7 @@ import type {
   VehicleMonthResponse,
   VehicleYearResponse,
 } from "@fleetsettle/shared/schemas";
-import { useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useApi } from "../../../lib/ApiContext.js";
 import { cn } from "../../../lib/cn.js";
 import { formatShortDate } from "../../../lib/formatShortDate.js";
@@ -48,9 +48,10 @@ export interface OwnerDashboardProps {
 /**
  * How long a closed month is shown without being asked for again, so that
  * coming back to the window does not re-read all twelve. A closed month can
- * still change (GAP-259), so coming back sooner than this can show one as it was
- * before a change made on another device; later, it is read again. A change
- * made in this app does not wait: see `OverTime`.
+ * still change (GAP-259). A write that succeeds in this window makes them all
+ * out of date at once (`lib/queryClient.ts`). One made anywhere else, on another
+ * device or in another tab, is seen the first time the person comes back to
+ * this screen or window more than this long after the month was last read.
  */
 const CLOSED_MONTH_FRESH_MS = 5 * 60 * 1000;
 
@@ -102,19 +103,7 @@ function OverTime({
   "today" | "months" | "onMonthsChange" | "onOpenReport"
 >) {
   const api = useApi();
-  const mutations = useQueryClient().getMutationCache();
   const { from, to } = span;
-
-  // Any write since a month was read makes it old, whether or not that write's
-  // own sheet clears the reports. A finished one is remembered for five minutes.
-  const freshFor = (query: { state: { dataUpdatedAt: number } }) =>
-    mutations
-      .getAll()
-      .some(
-        ({ state }) => state.status === "pending" || state.submittedAt >= query.state.dataUpdatedAt,
-      )
-      ? 0
-      : CLOSED_MONTH_FRESH_MS;
 
   const monthQueries = useQueries({
     queries: span.months.map((period) => ({
@@ -122,7 +111,7 @@ function OverTime({
       queryKey: ["reports", "vehicle-month", period.id],
       queryFn: () =>
         api.get<VehicleMonthResponse>(`/api/reports/vehicle-month?periodId=${period.id}`),
-      ...(period.status === "closed" ? { staleTime: freshFor } : {}),
+      ...(period.status === "closed" ? { staleTime: CLOSED_MONTH_FRESH_MS } : {}),
     })),
   });
   const yearState = useQueryState(

@@ -318,7 +318,7 @@ test("on 5 January with December still open, the year says where January's entri
   await expect(year).toContainText("Rs 788,900");
   await expect(year).toContainText(CAN_DIFFER);
   await expect(year).toContainText(
-    "December 2026 has ended but is still open. Entries dated after 31 Dec 2026 are counted in that month above, and not here.",
+    "December 2026 has ended but is still open. Entries dated after 31 Dec 2026, apart from money from an insurer, are counted in that month above, and not here.",
   );
 });
 
@@ -361,6 +361,129 @@ test("a late charge waived in full is not given as a reason the two differ", asy
   await expect(year).toContainText(CAN_DIFFER);
   await expect(year).not.toContainText("late entries from before");
   await expect(year).not.toContainText("add up to a different");
+});
+
+/** August and December answer with other figures once `written()` is true, as a server would after a write. */
+async function mockWrittenMonths(page: Page, written: () => boolean) {
+  await page.route(/vehicle-month\?periodId=p-2026-(08|12)$/, (route) => {
+    const report = monthReport(new URL(route.request().url()).searchParams.get("periodId") ?? "");
+    const vehicles = report.vehicles.map((v) =>
+      written() && v.vehicleId === "v1"
+        ? { ...v, earnedMinor: "77700", costsMinor: "0", profitMinor: "77700" }
+        : v,
+    );
+    return route.fulfill({ json: { ...report, vehicles } });
+  });
+}
+const monthRow = (page: Page, name: string) => months(page).filter({ hasText: name });
+const monthsIn = (asked: string[]) => asked.filter((path) => path.includes("vehicle-month")).sort();
+/** As the browser tells the page when the person comes back to it. */
+const comeBack = (page: Page) =>
+  page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+
+test("an expense recorded over the dashboard has every month read again, once", async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  const asked = await mockFor(page, "owner_manager");
+  let written = false;
+  await mockWrittenMonths(page, () => written);
+  await mockJson(page, "**/api/vehicle", 200, []);
+  await page.route("**/api/expense", (route) => {
+    written = true;
+    return route.fulfill({ status: 201, json: { id: "e1" } });
+  });
+  await page.goto("/review");
+  await expectLoaded(page);
+  await expect(monthRow(page, "August 2026")).toContainText("Rs 170,000");
+
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: /^Expense/ }).click();
+  await page.getByRole("button", { name: "Enter amount" }).click();
+  await page.getByRole("button", { name: "5", exact: true }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).last().click();
+  await page.getByRole("button", { name: "Choose category" }).click();
+  await page.getByRole("button", { name: "Servicing" }).click();
+  asked.length = 0;
+  await page.getByRole("button", { name: "Record expense" }).click();
+
+  await expect(monthRow(page, "August 2026")).toContainText("Rs 777");
+  await expect(monthRow(page, "December 2026")).toContainText("Rs 777");
+  await expect.poll(() => monthsIn(asked)).toEqual([...monthAsks(6)].sort());
+
+  // The write has been allowed for: coming back asks for no more than it did before there was one.
+  await expect.poll(() => asked.filter((path) => path.includes("cash-position"))).toHaveLength(1);
+  asked.length = 0;
+  await comeBack(page);
+  await expect.poll(() => asked.some((path) => path.includes("cash-position"))).toBe(true);
+  await expect.poll(() => monthsIn(asked)).toEqual([...monthAsks(2)].sort());
+});
+
+test("a write still being saved when the dashboard opens is in its figures once it is saved", async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await mockFor(page, "owner_manager");
+  let written = false;
+  await mockWrittenMonths(page, () => written);
+  await mockJson(page, "**/api/lease/l1", 200, {
+    id: "l1",
+    vehicleId: "v1",
+    customerId: "c1",
+    status: "active",
+    startDate: "2026-01-12",
+    endDate: null,
+    billingDay: 12,
+    rentAmountMinor: "7000000",
+    mileageDailyLimitKm: 100,
+    mileageExcessRateMinor: "5000",
+    reminderDaysBefore: 3,
+  });
+  await mockJson(page, "**/api/lease/l1/obligation", 200, [
+    {
+      id: "o1",
+      kind: "rent",
+      dueOn: "2026-08-12",
+      effectiveDueOn: "2026-08-12",
+      amountMinor: "7000000",
+      settledMinor: "0",
+      waivedMinor: "0",
+      writtenOffMinor: "0",
+      status: "pending",
+    },
+  ]);
+  let save: () => void = () => undefined;
+  const saving = new Promise<void>((resolve) => {
+    save = resolve;
+  });
+  await page.route("**/api/adjustment", async (route) => {
+    await saving;
+    written = true;
+    await route.fulfill({ status: 201, json: { id: "a1" } });
+  });
+  const go = (to: string) =>
+    page.evaluate((path) => {
+      history.pushState({}, "", path);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, to);
+
+  await page.goto("/review");
+  await expectLoaded(page);
+  await go("/leases/l1");
+  await page.getByText("Rent", { exact: true }).last().click();
+  await page.getByRole("button", { name: "Adjust or waive" }).click();
+  await page.getByRole("button", { name: "Enter amount" }).click();
+  await page.getByRole("button", { name: "5", exact: true }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).last().click();
+  const sent = page.waitForRequest("**/api/adjustment");
+  await page.getByRole("button", { name: "Save adjustment" }).click();
+  await sent;
+  await go("/review");
+  await expectLoaded(page);
+  await expect(monthRow(page, "August 2026")).toContainText("Rs 170,000");
+
+  save();
+  await expect(monthRow(page, "August 2026")).toContainText("Rs 777");
 });
 
 test("a month in the table opens that month's own report", async ({ page }) => {

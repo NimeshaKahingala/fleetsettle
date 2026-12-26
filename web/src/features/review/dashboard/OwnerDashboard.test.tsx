@@ -158,6 +158,18 @@ test("what can be taken out is not available, never Rs 0, when a loan has no ins
   );
 });
 
+test("with no vehicle listed the totals say no vehicles, in the report's words", async () => {
+  open({
+    "vehicle-month": (path: string) =>
+      Promise.resolve({ ...monthReport(path.split("periodId=")[1] ?? ""), vehicles: [] }),
+    "vehicle-year": { from: FROM, to: TO, vehicles: [], overheadsMinor: "0" },
+  });
+  const reason = "Not available: no vehicles";
+  expect(within(await month("July 2026")).getAllByLabelText(reason)).toHaveLength(3);
+  expect(await within(panel("Profit by vehicle")).findByLabelText(reason)).toBeInTheDocument();
+  expect(screen.queryByText("no entries yet")).not.toBeInTheDocument();
+});
+
 test("with no entries for any vehicle the year has no total", async () => {
   open({
     "vehicle-year": {
@@ -227,10 +239,11 @@ describe("the months", () => {
 });
 
 describe("why the months and the year can come to different amounts", () => {
-  const BASES = /counts each entry on its own date.* so the two can add up to different amounts/;
+  const BASES =
+    /counts each entry on its own date\. Apart from money from an insurer, Profit by month.* so the two can add up to different amounts/;
   const BEFORE = /late entries from before July 2026 ?, which are not counted here/;
   const ENDED =
-    /December 2026 has ended but is still open\. Entries dated after 31 Dec 2026 are counted in that month above, and not here/;
+    /December 2026 has ended but is still open\. Entries dated after 31 Dec 2026 ?, apart from money from an insurer, are counted in that month above, and not here/;
   const notes = async (
     late: LateFactLine[],
     on: string,
@@ -466,19 +479,6 @@ describe("coming back to the window", () => {
     await waitFor(() => expect(monthsAsked(get)).toHaveLength(1));
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(monthsAsked(get)).toEqual(["/api/reports/vehicle-month?periodId=p-2026-12"]);
-  });
-
-  test("asks for every month again once anything has been written here", async () => {
-    const { get, queryClient } = open();
-    await month("December 2026");
-    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
-    await queryClient
-      .getMutationCache()
-      .build(queryClient, { mutationFn: () => Promise.resolve("saved") })
-      .execute(undefined);
-    get.mockClear();
-    comeBack();
-    await waitFor(() => expect(monthsAsked(get)).toHaveLength(6));
   });
 });
 

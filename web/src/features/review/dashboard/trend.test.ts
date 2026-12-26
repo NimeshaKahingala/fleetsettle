@@ -81,11 +81,14 @@ test("not read, not in the fleet, no entries, and a real zero are four different
   ]);
 });
 
-test("a month with entries for no vehicle has no total, not Rs 0", () => {
+test("a month with no figure at all has no total, and says which of the two reasons it is", () => {
   const nothing = vehicle("bus", "0", "0", { noEntriesYet: true });
-  for (const vehicles of [[], [nothing]]) {
-    const trend = buildTrend([period("2026-12", "open")], [read("2026-12", vehicles)]);
-    expect(trend.months[0]?.figures?.earned).toEqual({ missing: "no entries yet" });
+  for (const [vehicles, missing] of [
+    [[], "no vehicles"],
+    [[nothing], "no entries yet"],
+  ] as const) {
+    const trend = buildTrend([period("2026-12", "open")], [read("2026-12", [...vehicles])]);
+    expect(trend.months[0]?.figures?.earned).toEqual({ missing });
   }
 });
 
