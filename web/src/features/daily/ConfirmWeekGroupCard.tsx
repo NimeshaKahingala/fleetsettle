@@ -1,12 +1,14 @@
 import { add, parse, ZERO } from "@fleetsettle/shared";
 import type { ConfirmDaysBulkResponse, UnconfirmedDayRecordRow } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 import { Money } from "../../components/Money.js";
 import { SyncChip } from "../../components/SyncChip.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Card } from "../../design/primitives/Card.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useKeptMutation } from "../../lib/useKeptMutation.js";
+import { writeErrorMessage } from "../../lib/writeErrorMessage.js";
 
 export interface ConfirmWeekGroupCardProps {
   dailyLeaseId: string;
@@ -14,8 +16,12 @@ export interface ConfirmWeekGroupCardProps {
   driverLabel: string;
   /** Oldest first — the same order `listUnconfirmedDayRecordsForBusiness` already returns. */
   days: UnconfirmedDayRecordRow[];
-  /** M-50: Home keeps this card's place, at this height in CSS px, from the tap on. */
-  onSending?: (height: number) => void;
+  /**
+   * M-50: Home keeps this card's place, at this height in CSS px, from the tap
+   * on. What this returns stays with the write, for a Home that is opened
+   * again before the answer.
+   */
+  onSending?: (height: number) => unknown;
   onFailed?: () => void;
   onRecorded?: (recorded: ConfirmDaysBulkResponse) => Promise<void>;
 }
@@ -50,15 +56,14 @@ export function ConfirmWeekGroupCard({
   const api = useApi();
   const queryClient = useQueryClient();
   const cardRef = useRef<HTMLDivElement | null>(null);
-  const [tappedHeight, setTappedHeight] = useState(0);
 
-  const mutation = useMutation({
-    mutationFn: () =>
+  const mutation = useKeptMutation({
+    mutationKey: ["confirm-days", dailyLeaseId],
+    mutationFn: (_all: undefined) =>
       api.post<ConfirmDaysBulkResponse>(`/api/day-record/${dailyLeaseId}/confirm-week`, {}),
     onMutate: () => {
       const height = cardRef.current?.getBoundingClientRect().height ?? 0;
-      setTappedHeight(height);
-      onSending?.(height);
+      return { height, held: onSending?.(height) };
     },
     onError: () => {
       onFailed?.();
@@ -76,7 +81,7 @@ export function ConfirmWeekGroupCard({
     <Card
       ref={cardRef}
       className="flex flex-col gap-3"
-      {...(mutation.isPending ? { style: { minHeight: tappedHeight } } : {})}
+      {...(mutation.isPending ? { style: { minHeight: mutation.context?.height } } : {})}
     >
       <div className="flex items-center justify-between gap-4">
         <div>
@@ -91,19 +96,19 @@ export function ConfirmWeekGroupCard({
         </div>
         <Money value={totalExpected} className="text-title" />
       </div>
-      {mutation.isPending ? (
+      {mutation.isPending || mutation.isSuccess ? (
         // M-12: sent, or queued while offline, and not recorded until the server answers.
         <div className="flex min-h-tap items-center">
-          <SyncChip synced={false} />
+          <SyncChip synced={mutation.isSuccess} />
         </div>
       ) : (
-        <Button size="default" onClick={() => mutation.mutate()}>
+        <Button size="default" onClick={() => mutation.mutate(undefined)}>
           Confirm all {days.length} at expected amount
         </Button>
       )}
-      {mutation.isError ? (
+      {mutation.error !== null ? (
         <p role="alert" className="text-body-sm text-critical-ink">
-          {mutation.error.message}
+          {writeErrorMessage(mutation.error)}
         </p>
       ) : null}
     </Card>

@@ -1,5 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { TWO_CONFIRM_ALLS, TWO_EARLIER_DAYS, openRecordableHome } from "./support/homeWorkload.js";
+import {
+  TWO_CONFIRM_ALLS,
+  TWO_EARLIER_DAYS,
+  everyOtherDay,
+  openRecordableHome,
+} from "./support/homeWorkload.js";
 import { ME_OPERATE, SESSION_OPERATE, mockJson } from "./support/mocks.js";
 
 /**
@@ -218,6 +223,17 @@ for (const { width, height } of [
         expect(under).not.toMatch(WRITES);
       };
 
+      // The card's height on every frame from the tap on, not only once settled.
+      await tapped.evaluate((el) => {
+        const tappedCard = el.closest(".rounded-md.border")?.parentElement;
+        const heights = new Set<number>();
+        (window as unknown as { heights: Set<number> }).heights = heights;
+        const sample = () => {
+          if (tappedCard) heights.add(tappedCard.getBoundingClientRect().height);
+          requestAnimationFrame(sample);
+        };
+        sample();
+      });
       await page.mouse.click(point.x, point.y);
       await expect(page.getByText("Not yet saved")).toHaveCount(0);
       await expect(page.getByRole("button", { name: WRITES })).toHaveCount(others.length);
@@ -228,6 +244,10 @@ for (const { width, height } of [
       await (await list).finished();
       await expect(page.getByText(says, { exact: true })).toBeVisible();
       await unmoved();
+      const heights = await page.evaluate(
+        () => (window as unknown as { heights: Set<number> }).heights.size,
+      );
+      expect(heights).toBe(1);
     });
   }
 }
@@ -241,4 +261,73 @@ test("a recorded card is gone once the person has left Home and come back", asyn
   await page.getByRole("button", { name: "Home" }).click();
   await expect(page.getByText("Earlier days · 2", { exact: true })).toBeVisible();
   await expect(page.getByText("2 days recorded")).toHaveCount(0);
+});
+
+for (const { what, work, button, nth, says } of CLICKS) {
+  test(`${what}: Home left and opened again before the answer, and nothing moves when it lands`, async ({
+    page,
+  }) => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await openRecordableHome(page, work, () => held);
+    const tapped = page.getByRole("button", { name: button }).nth(nth);
+    const card = await tapped.evaluate(
+      (el) => el.closest(".rounded-md.border")?.querySelector("p")?.textContent ?? "",
+    );
+    await tapped.click();
+    await expect(page.getByText("Not yet saved")).toBeVisible();
+    await page.getByRole("button", { name: "Vehicles" }).click();
+    await expect(page.getByRole("heading", { name: "Vehicles", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Home" }).click();
+
+    await expect(page.getByText("Not yet saved")).toHaveCount(1);
+    await expect(page.getByText("Expected from Kamal Fernando").first()).toBeVisible();
+    const before = await writeButtons(page);
+    expect(before.length).toBeGreaterThan(0);
+    expect(before.filter((spot) => spot.name.endsWith(card))).toEqual([]);
+
+    answer();
+    await expect(page.getByText("Not yet saved")).toHaveCount(0);
+    await expect(page.getByText(says, { exact: true })).toBeVisible();
+    expect(await writeButtons(page)).toEqual(before);
+  });
+}
+
+for (const width of [320, 360]) {
+  for (const days of [3, 4, 9, 15]) {
+    test(`"Confirm all" of ${days.toString()} alternate days at ${width.toString()}px: the recorded card is no taller`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 640 });
+      await openRecordableHome(page, everyOtherDay(days));
+      await expect(page.getByText("Confirm all 2 at expected amount")).toBeVisible();
+      const [, ...others] = await writeButtons(page);
+      await page
+        .getByRole("button", { name: /^Confirm all/ })
+        .first()
+        .click();
+      await expect(page.getByText(`${days.toString()} days recorded`)).toBeVisible();
+      expect(await writeButtons(page)).toEqual(others);
+    });
+  }
+}
+
+test("the first click after midnight, on a Home left open, moves no other money button", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-12-25T18:20:00Z") });
+  await openRecordableHome(page, TWO_EARLIER_DAYS);
+  await expect(page.getByText("Expected from Kamal Fernando")).toHaveCount(2);
+  // 23:50 in Colombo when it opened; a quarter past midnight now.
+  await page.clock.setFixedTime(new Date("2026-12-25T18:45:00Z"));
+  const tapped = page.getByRole("button", { name: "Paid in full" }).nth(2);
+  await tapped.scrollIntoViewIfNeeded();
+  const last = async () => (await writeButtons(page)).at(-1)?.y;
+  const before = await last();
+  await tapped.click();
+  await expect(page.getByText("Earlier days · 1", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Paid in full" })).toHaveCount(3);
+  expect(await last()).toBe(before);
 });

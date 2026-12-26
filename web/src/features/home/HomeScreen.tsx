@@ -44,7 +44,7 @@ import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
 import { ConfirmDayCard } from "../daily/ConfirmDayCard.js";
 import { ConfirmWeekGroupCard } from "../daily/ConfirmWeekGroupCard.js";
 import { RecordedDaysCard } from "../daily/RecordedDaysCard.js";
-import type { EarlierCard } from "./earlierDays.js";
+import { settledCount, type EarlierCard } from "./earlierDays.js";
 import { homeLayoutClass, paneHasContent, waitingWorkBeside } from "./homeLayout.js";
 import { UNCONFIRMED_DAYS_KEY, useEarlierDays, type EarlierDays } from "./useEarlierDays.js";
 
@@ -175,9 +175,7 @@ function EarlierDaysCard({ card, earlier }: { card: EarlierCard; earlier: Earlie
           dateLabel={formatHomeDate(first.businessDate)}
           today={asBusinessDate(first.businessDate)}
           elevated={false}
-          onSending={() => {
-            earlier.onSending(card);
-          }}
+          onSending={(height) => earlier.onSending(card, height)}
           onFailed={() => {
             earlier.onFailed(card);
           }}
@@ -190,9 +188,7 @@ function EarlierDaysCard({ card, earlier }: { card: EarlierCard; earlier: Earlie
           {...labels}
           dailyLeaseId={first.dailyLeaseId}
           days={card.days}
-          onSending={(height) => {
-            earlier.onSending(card, height);
-          }}
+          onSending={(height) => earlier.onSending(card, height)}
           onFailed={() => {
             earlier.onFailed(card);
           }}
@@ -216,6 +212,9 @@ function EarlierDaysCard({ card, earlier }: { card: EarlierCard; earlier: Earlie
  */
 function TodayCards({ leases, today }: { leases: ActiveDailyLeaseRow[]; today: BusinessDate }) {
   const [expanded, setExpanded] = useState(false);
+  // Past midnight each card is replaced by the new day's, which has to be read
+  // first. Blank cards meanwhile, or "Earlier days" would jump up under a tap.
+  const [openedOn] = useState(today);
 
   const cards = leases.map((lease, index) => (
     <ConfirmDayCard
@@ -228,6 +227,7 @@ function TodayCards({ leases, today }: { leases: ActiveDailyLeaseRow[]; today: B
       dateLabel={formatHomeDate(today)}
       today={today}
       elevated={index === 0}
+      keepsPlace={today !== openedOn}
     />
   ));
 
@@ -644,6 +644,7 @@ export function HomeScreen({
                   <Section
                     title="Earlier days"
                     count={unconfirmedDays.length}
+                    maxVisible={3 + settledCount(earlier.cards)}
                     items={earlier.cards.map((card) => (
                       <EarlierDaysCard key={card.key} card={card} earlier={earlier} />
                     ))}

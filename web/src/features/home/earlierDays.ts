@@ -29,7 +29,7 @@ export interface HeldCard {
 }
 
 export type EarlierCard =
-  | { kind: "day"; key: string; days: [UnconfirmedDayRecordRow] }
+  | { kind: "day"; key: string; days: [UnconfirmedDayRecordRow]; recorded: boolean }
   | { kind: "group"; key: string; days: UnconfirmedDayRecordRow[] }
   | {
       kind: "recorded-group";
@@ -54,10 +54,10 @@ function waitingCards(rows: UnconfirmedDayRecordRow[]): EarlierCard[] {
   return [...byLease].map(([leaseId, days]) => toCard(leaseId, days));
 }
 
-function toCard(leaseId: string, days: UnconfirmedDayRecordRow[]): EarlierCard {
+function toCard(leaseId: string, days: UnconfirmedDayRecordRow[], recorded = false): EarlierCard {
   const [only] = days;
   return only !== undefined && days.length === 1
-    ? { kind: "day", key: only.id, days: [only] }
+    ? { kind: "day", key: only.id, days: [only], recorded }
     : { kind: "group", key: leaseId, days };
 }
 
@@ -74,7 +74,7 @@ function heldCard(held: HeldCard): EarlierCard {
       height: held.height,
     };
   }
-  return toCard(held.key, held.days);
+  return toCard(held.key, held.days, held.status === "recorded");
 }
 
 /**
@@ -114,6 +114,11 @@ export function earlierCards(
   return cards.sort((a, b) => placeOf(a) - placeOf(b));
 }
 
+/** Cards with nothing left to do on them. "Earlier days" shows this many more, so they use up no room for work. */
+export const settledCount = (cards: EarlierCard[]): number =>
+  cards.filter((card) => card.kind === "recorded-group" || (card.kind === "day" && card.recorded))
+    .length;
+
 /** Every day a held card speaks for: the ones it showed, and any more the server recorded with them. */
 const spokenFor = (held: HeldCard): { dailyLeaseId: string; businessDate: string }[] => [
   ...held.days,
@@ -124,12 +129,14 @@ const spokenFor = (held: HeldCard): { dailyLeaseId: string; businessDate: string
 export function daysWaitingAgain(
   held: HeldCard[],
   rows: UnconfirmedDayRecordRow[],
-): { dailyLeaseId: string; businessDate: string }[] {
-  const waiting = new Set(rows.map(dayKey));
-  return held
-    .filter((h) => h.status === "recorded")
-    .flatMap(spokenFor)
-    .filter((day) => waiting.has(dayKey(day)));
+): UnconfirmedDayRecordRow[] {
+  const recorded = new Set(
+    held
+      .filter((h) => h.status === "recorded")
+      .flatMap(spokenFor)
+      .map(dayKey),
+  );
+  return rows.filter((row) => recorded.has(dayKey(row)));
 }
 
 /** Lets go of whatever the server lists as waiting. Returns the same array when there is nothing to let go. */

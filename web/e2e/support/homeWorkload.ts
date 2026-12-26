@@ -104,6 +104,15 @@ export const TWO_CONFIRM_ALLS: HomeWork = {
   ],
 };
 
+/** One driver with a day waiting every other day, then a second driver with two. */
+export const everyOtherDay = (days: number): HomeWork => ({
+  earlier: [
+    ...Array.from({ length: days }, (_, i) => earlierDay(1, 2 * (days - i) + 1, "Driver 1")),
+    earlierDay(2, 2, "Kamal Fernando"),
+    earlierDay(2, 1, "Kamal Fernando"),
+  ],
+});
+
 export const ONE_ALERT: HomeWork = { alerts: [alert(1, "insurance", 5)] };
 /** One thing on each side. */
 export const QUIET_DAY: HomeWork = {
@@ -155,7 +164,12 @@ export async function openHomeWith(
  * A Worker that remembers: a recorded day leaves the waiting list and its own
  * read answers with the record, so a refetch says what production's would.
  */
-export async function openRecordableHome(page: Page, work: HomeWork): Promise<void> {
+export async function openRecordableHome(
+  page: Page,
+  work: HomeWork,
+  /** Resolves when the Worker may take a write: a slow connection. */
+  mayWrite: () => Promise<void> = () => Promise.resolve(),
+): Promise<void> {
   let waiting = work.earlier ?? [];
   const recorded = new Map<string, unknown>();
   const record = (dailyLeaseId: string, businessDate: string) => {
@@ -183,6 +197,7 @@ export async function openRecordableHome(page: Page, work: HomeWork): Promise<vo
     await page.route("**/api/day-record/*/*", async (route) => {
       const [lease = "", last = ""] = new URL(route.request().url()).pathname.split("/").slice(-2);
       if (last === "confirm-week") {
+        await mayWrite();
         const confirmed = waiting
           .filter((row) => row.dailyLeaseId === lease)
           .map((row) => record(lease, row.businessDate));
@@ -198,6 +213,7 @@ export async function openRecordableHome(page: Page, work: HomeWork): Promise<vo
         dailyLeaseId: string;
         businessDate: string;
       };
+      await mayWrite();
       await route.fulfill({ json: record(dailyLeaseId, businessDate) });
     });
   });

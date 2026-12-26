@@ -6,7 +6,7 @@ import type {
 } from "@fleetsettle/shared/schemas";
 import type { BusinessDate, Minor } from "@fleetsettle/shared";
 import { parse, toWire } from "@fleetsettle/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import type { z } from "zod";
 import { DayCard } from "../../components/DayCard.js";
@@ -19,7 +19,9 @@ import { ApiError } from "../../lib/api.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { dayStateLabel } from "../../lib/dayStateLabel.js";
 import { LOST_REASON_OPTIONS } from "../../lib/lostReasonLabel.js";
+import { useKeptMutation } from "../../lib/useKeptMutation.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { writeErrorMessage } from "../../lib/writeErrorMessage.js";
 import { SomethingElseSheet } from "./SomethingElseSheet.js";
 
 export interface ConfirmDayCardProps {
@@ -34,11 +36,14 @@ export interface ConfirmDayCardProps {
   /**
    * M-50: Home keeps an earlier day's card in place once it is tapped, since
    * the server's list drops the day as soon as it is recorded. Today's card
-   * is not on that list, so it passes none of these.
+   * is not on that list, so it passes none of these. What `onSending` returns
+   * stays with the write, for a Home that is opened again before the answer.
    */
-  onSending?: () => void;
+  onSending?: (height: number) => unknown;
   onFailed?: () => void;
   onRecorded?: () => Promise<void>;
+  /** Draw a blank card while this day is being read, where another day's card has just been. */
+  keepsPlace?: boolean;
 }
 
 /** The wire shape `confirmDayRequestSchema` actually validates on arrival — money and dates as strings, the schema's `z.input` side rather than its `z.output` (domain types) side. */
@@ -63,16 +68,13 @@ export function ConfirmDayCard({
   onSending,
   onFailed,
   onRecorded,
+  keepsPlace = false,
 }: ConfirmDayCardProps) {
   const api = useApi();
   const queryClient = useQueryClient();
   const [somethingElseOpen, setSomethingElseOpen] = useState(false);
   const [reasonOpen, setReasonOpen] = useState(false);
   const cardRef = useRef<HTMLDivElement | null>(null);
-  // M-50: how tall the card was when it was tapped. Its settled form is
-  // shorter by itself, and closing up would bring the next card's "Paid in
-  // full" under the finger. Null when the day was already recorded on arrival.
-  const [tappedHeight, setTappedHeight] = useState<number | null>(null);
 
   const dayQueryKey = ["day-record", dailyLeaseId, today];
 
@@ -93,12 +95,13 @@ export function ConfirmDayCard({
     queryFn: () => api.get<DailyLeaseResponse>(`/api/daily-lease/${dailyLeaseId}`),
   });
 
-  const confirmMutation = useMutation({
+  const confirmMutation = useKeptMutation({
+    mutationKey: ["confirm-day", dailyLeaseId, today],
     mutationFn: (body: ConfirmDayWireRequest) =>
       api.post<DayRecordResponse>("/api/day-record/confirm", body),
     onMutate: () => {
-      setTappedHeight(cardRef.current?.getBoundingClientRect().height ?? null);
-      onSending?.();
+      const height = cardRef.current?.getBoundingClientRect().height ?? 0;
+      return { height, held: onSending?.(height) };
     },
     onError: () => {
       onFailed?.();
@@ -110,6 +113,11 @@ export function ConfirmDayCard({
       await onRecorded?.();
     },
   });
+
+  // M-50: how tall the card was when it was tapped. Its settled form is
+  // shorter by itself, and closing up would bring the next card's "Paid in
+  // full" under the finger. Undefined when the day was recorded before this visit.
+  const tappedHeight = confirmMutation.context?.height;
 
   // GAP-101: this is the flow UI §7.1 optimises for — a failed read must
   // not silently `return null` the same way pending does, or a day that
@@ -140,7 +148,9 @@ export function ConfirmDayCard({
     );
   }
 
-  if (dayQuery.data === undefined || leaseQuery.data === undefined) return null;
+  if (dayQuery.data === undefined || leaseQuery.data === undefined) {
+    return keepsPlace ? <Card elevated={elevated} className="min-h-64" aria-busy /> : null;
+  }
 
   // P13's generate-day-cards pre-inserts a day_record in `open` state for
   // every scheduled day up to 90 days out — a placeholder, not a confirmed
@@ -175,7 +185,7 @@ export function ConfirmDayCard({
       <Card
         elevated={elevated}
         className="flex flex-col gap-2"
-        {...(tappedHeight !== null ? { style: { minHeight: tappedHeight } } : {})}
+        {...(tappedHeight !== undefined ? { style: { minHeight: tappedHeight } } : {})}
       >
         <div className="flex items-center justify-between">
           <p className="text-body-sm text-ink-muted">
@@ -183,18 +193,19 @@ export function ConfirmDayCard({
           </p>
           <SyncChip synced={!confirmMutation.isPending} />
         </div>
-        {tappedHeight !== null ? (
-          <p className="text-body text-ink-secondary">{driverLabel}</p>
-        ) : null}
+        <p className="text-body text-ink-secondary">{driverLabel}</p>
         <p className="text-body text-ink-secondary">{dayStateLabel(settled.state)}</p>
-        <div>
-          <p className="text-label font-medium text-ink-muted">Earned</p>
-          <Money value={parse(settled.earnedMinor)} className="text-hero font-semibold" />
-        </div>
-        {tappedHeight !== null && settled.receivedMinor !== settled.earnedMinor ? (
-          <p className="text-body-sm text-ink-secondary">
-            Received <Money value={parse(settled.receivedMinor)} />
-          </p>
+        {/* A day excused for a trip earned nothing here to state: "Rs 0" would read as a day's takings. */}
+        {settled.state !== "paused_for_trip" ? (
+          <>
+            <div>
+              <p className="text-label font-medium text-ink-muted">Earned</p>
+              <Money value={parse(settled.earnedMinor)} className="text-hero font-semibold" />
+            </div>
+            <p className="text-body-sm text-ink-secondary">
+              Received <Money value={parse(settled.receivedMinor)} />
+            </p>
+          </>
         ) : null}
       </Card>
     );
@@ -208,7 +219,9 @@ export function ConfirmDayCard({
         expectedFromLabel={`Expected from ${driverLabel}`}
         amountMinor={expectedMinor}
         elevated={elevated}
-        errorMessage={confirmMutation.isError ? confirmMutation.error.message : undefined}
+        errorMessage={
+          confirmMutation.error !== null ? writeErrorMessage(confirmMutation.error) : undefined
+        }
         cardRef={cardRef}
         onPaidInFull={() => {
           confirmMutation.mutate({ dailyLeaseId, businessDate: today, action: "paid_in_full" });

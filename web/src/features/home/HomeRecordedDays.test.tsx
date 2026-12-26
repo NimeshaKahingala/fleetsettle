@@ -85,15 +85,22 @@ function server(rows: UnconfirmedDayRecordRow[], leases: ActiveDailyLeaseRow[] =
 }
 
 function openHome({ get, post }: ReturnType<typeof server>) {
-  return renderWithProviders(
-    <HomeScreen
-      onSelectVehicle={vi.fn()}
-      onSelectTrip={vi.fn()}
-      onSelectParty={vi.fn()}
-      onOpenDepositReleases={vi.fn()}
-    />,
-    { get, post },
-  );
+  return renderWithProviders(home(), { get, post });
+}
+
+const home = () => (
+  <HomeScreen
+    onSelectVehicle={vi.fn()}
+    onSelectTrip={vi.fn()}
+    onSelectParty={vi.fn()}
+    onOpenDepositReleases={vi.fn()}
+  />
+);
+
+/** Another screen, then Home again, with the same query client: what the router does. */
+function leaveAndReturn(rerender: ReturnType<typeof openHome>["rerender"]) {
+  rerender(<p>Vehicles</p>);
+  rerender(home());
 }
 
 /** What each card under "Earlier days" says, in order. */
@@ -119,7 +126,7 @@ test("one day of two drivers: the recorded card stays first after a refetch, wit
   expect(await screen.findByText("Earlier days · 1")).toBeInTheDocument();
   await refetch(queryClient);
   expect(cards()).toHaveLength(2);
-  expect(cards()[0]).toMatch(/^CAB-A.*Driver AConfirmedEarnedRs 5,000$/);
+  expect(cards()[0]).toMatch(/^CAB-A.*Driver AConfirmedEarnedRs 5,000Received Rs 5,000$/);
   expect(cards()[1]).toContain("Expected from Driver B");
   expect(screen.getAllByRole("button", { name: "Paid in full" })).toHaveLength(1);
 });
@@ -136,7 +143,7 @@ test('"Confirm all" of two drivers: the recorded card says who, which days and h
   expect(await screen.findByText("Earlier days · 2")).toBeInTheDocument();
   await refetch(queryClient);
   expect(cards()[0]).toMatch(
-    /^CAB-A · Driver A2 days recordedRs 10,000Paid in full · \d+ \w+, \d+ \w+$/,
+    /^CAB-A · Driver A2 days recordedReceived Rs 10,000Paid in full · \d+ \w+, \d+ \w+$/,
   );
   expect(cards()[1]).toContain("Confirm all 2");
   expect(screen.getAllByRole("button", { name: /^Confirm all/ })).toHaveLength(1);
@@ -169,6 +176,25 @@ test.each([
   expect(await screen.findByRole("button", { name: button })).toBeInTheDocument();
   expect(screen.getByText(`Earlier days · ${days.length.toString()}`)).toBeInTheDocument();
   expect(cards()).toHaveLength(1);
+});
+
+test("a day waiting again whose own read cannot be made is not left showing as recorded", async () => {
+  const user = userEvent.setup();
+  const worker = server([waiting("A", 1)]);
+  const { queryClient } = openHome(worker);
+  await user.click(await screen.findByRole("button", { name: "Paid in full" }));
+  await screen.findByText("Earlier days · 0");
+
+  worker.state.waiting = [waiting("A", 1)];
+  const answer = worker.get.getMockImplementation();
+  worker.get.mockImplementation((path: string) =>
+    path.startsWith("/api/day-record/")
+      ? Promise.reject(new ApiError(500, "INTERNAL_ERROR", "boom", "req-1"))
+      : (answer?.(path) as Promise<unknown>),
+  );
+  await refetch(queryClient);
+  expect(await screen.findByText("Something went wrong loading CAB-A's day.")).toBeInTheDocument();
+  expect(screen.queryByText("Confirmed")).not.toBeInTheDocument();
 });
 
 test.each([
@@ -284,6 +310,171 @@ test("nobody else's write is claimed: a lease with nothing left waiting says so"
 
   expect(await screen.findByText("No longer waiting")).toBeInTheDocument();
   expect(screen.queryByText(/days recorded/)).not.toBeInTheDocument();
+  // A trip or a change of driver takes a day off the list too, so nothing here may say "recorded".
+  expect(
+    screen.getByText("To see what is recorded, open the driver in People."),
+  ).toBeInTheDocument();
+});
+
+test("the recorded card is the server's answer, not the request: fewer days, other amounts", async () => {
+  const user = userEvent.setup();
+  const worker = server([waiting("A", 3), waiting("A", 2), waiting("A", 1)]);
+  worker.post.mockImplementationOnce(() => {
+    worker.state.waiting = [];
+    return Promise.resolve({
+      confirmed: [
+        { ...recordOf("A", addDays(today, -3)), earnedMinor: "450050", receivedMinor: "450050" },
+        { ...recordOf("A", addDays(today, -2)), earnedMinor: "300000", receivedMinor: "300000" },
+      ],
+      totalReceivedMinor: "750050",
+    });
+  });
+  openHome(worker);
+  await user.click(await screen.findByRole("button", { name: /^Confirm all 3/ }));
+
+  expect(await screen.findByText("2 days recorded")).toBeInTheDocument();
+  expect(cards()[0]).toContain("Received Rs 7,500.50");
+  expect(cards()[0]).not.toContain("15,000");
+});
+
+test("a day the server had paused for a trip is not counted as recorded", async () => {
+  const user = userEvent.setup();
+  const worker = server([waiting("A", 2), waiting("A", 1)]);
+  worker.post.mockImplementationOnce(() => {
+    worker.state.waiting = [];
+    return Promise.resolve({
+      confirmed: [
+        recordOf("A", addDays(today, -2)),
+        {
+          ...recordOf("A", addDays(today, -1)),
+          state: "paused_for_trip",
+          earnedMinor: "0",
+          receivedMinor: "0",
+        },
+      ],
+      totalReceivedMinor: "500000",
+    });
+  });
+  openHome(worker);
+  await user.click(await screen.findByRole("button", { name: /^Confirm all 2/ }));
+
+  expect(await screen.findByText("1 day recorded")).toBeInTheDocument();
+  expect(screen.getByText("Paid in full: 1 · Excused for trip: 1")).toBeInTheDocument();
+});
+
+const LEAVE = [
+  { what: "a single day", days: [waiting("A", 2)], button: "Paid in full" },
+  { what: '"Confirm all"', days: [waiting("A", 4), waiting("A", 3)], button: /^Confirm all 2/ },
+];
+
+test.each(LEAVE)(
+  "$what, left and returned to before the answer: still sending, then settles in its place",
+  async ({ days, button }) => {
+    const user = userEvent.setup();
+    const worker = server([...days, waiting("B", 1)]);
+    const answerNow = worker.post.getMockImplementation();
+    let answer: () => void = () => {};
+    worker.post.mockImplementationOnce(
+      (path: string, body: unknown) =>
+        new Promise((resolve) => {
+          answer = () => {
+            resolve(answerNow?.(path, body));
+          };
+        }),
+    );
+    const { rerender, queryClient } = openHome(worker);
+    await screen.findByText("Expected from Driver B");
+    await user.click(screen.getAllByRole("button", { name: button })[0] as HTMLElement);
+    await screen.findByText("Not yet saved");
+
+    leaveAndReturn(rerender);
+    await screen.findByText("Expected from Driver B");
+    expect(screen.getByText("Not yet saved")).toBeInTheDocument();
+    // Driver B's three buttons and no others.
+    expect(screen.getAllByRole("button", { name: /^Paid in full|^Confirm all/ })).toHaveLength(1);
+    expect(screen.getByText(`Earlier days · ${(days.length + 1).toString()}`)).toBeInTheDocument();
+
+    act(() => {
+      answer();
+    });
+    expect(await screen.findByText("Earlier days · 1")).toBeInTheDocument();
+    await refetch(queryClient);
+    expect(cards()).toHaveLength(2);
+    expect(cards()[0]).toMatch(/^CAB-A.*Received Rs/);
+    expect(screen.queryByText("Not yet saved")).not.toBeInTheDocument();
+    expect(worker.post).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(LEAVE)(
+  "$what, left and returned to, then refused: actionable again, and says why",
+  async ({ days, button }) => {
+    const user = userEvent.setup();
+    const worker = server(days);
+    let refuse: (error: Error) => void = () => {};
+    worker.post.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = reject;
+        }),
+    );
+    const { rerender } = openHome(worker);
+    await user.click(await screen.findByRole("button", { name: button }));
+    await screen.findByText("Not yet saved");
+    leaveAndReturn(rerender);
+    await screen.findByText("Not yet saved");
+
+    act(() => {
+      refuse(new ApiError(409, "PERIOD_CLOSED", "That month is already closed.", "req-1"));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("That month is already closed.");
+    await user.click(screen.getByRole("button", { name: button }));
+    expect(await screen.findByText("Earlier days · 0")).toBeInTheDocument();
+    expect(cards()).toHaveLength(1);
+  },
+);
+
+test("recorded cards take up none of the three places for work still to do", async () => {
+  const user = userEvent.setup();
+  openHome(server(["A", "B", "C", "D", "E"].map((lease, i) => waiting(lease, 5 - i))));
+  for (const left of [4, 3, 2]) {
+    await user.click((await screen.findAllByRole("button", { name: "Paid in full" }))[0] as never);
+    await screen.findByText(`Earlier days · ${left.toString()}`);
+  }
+  expect(cards()).toHaveLength(5);
+  expect(await screen.findAllByRole("button", { name: "Paid in full" })).toHaveLength(2);
+  expect(cards().map((card) => card.slice(0, 5))).toEqual([
+    "CAB-A",
+    "CAB-B",
+    "CAB-C",
+    "CAB-D",
+    "CAB-E",
+  ]);
+});
+
+test("the first tap after midnight, on a Home left open since before it, keeps its card", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T18:00:00Z") });
+  try {
+    const user = userEvent.setup();
+    openHome(
+      server([
+        { ...waiting("A", 1), businessDate: "2026-12-23" },
+        { ...waiting("B", 1), businessDate: "2026-12-24" },
+        { ...waiting("C", 1), businessDate: "2026-12-24" },
+      ]),
+    );
+    await screen.findByText("Expected from Driver C");
+    await user.click(screen.getAllByRole("button", { name: "Paid in full" })[0] as HTMLElement);
+    await screen.findByText("Earlier days · 2");
+
+    // Past midnight in Colombo. Nothing has drawn Home again yet: the tap does.
+    vi.setSystemTime(new Date("2026-12-25T18:45:00Z"));
+    await user.click(screen.getAllByRole("button", { name: "Paid in full" })[0] as HTMLElement);
+    await screen.findByText("Earlier days · 1");
+    expect(cards().map((card) => card.slice(0, 5))).toEqual(["CAB-A", "CAB-B", "CAB-C"]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a new business date ends it", async () => {

@@ -105,7 +105,8 @@ test("already confirmed on load: shows the settled summary, not the three button
   renderWithProviders(<ConfirmDayCard {...props()} />, { get });
 
   expect(await screen.findByText("Confirmed")).toBeInTheDocument();
-  expect(screen.getByText("Rs 5,000")).toBeInTheDocument();
+  // Earned, and received.
+  expect(screen.getAllByText("Rs 5,000")).toHaveLength(2);
   expect(screen.queryByRole("button", { name: "Paid in full" })).not.toBeInTheDocument();
 });
 
@@ -241,4 +242,52 @@ test("M-50: paid short says what was received as well as what was earned", async
   expect(screen.getByText("Sunil")).toBeInTheDocument();
   expect(screen.getByText("Rs 5,000")).toBeInTheDocument();
   expect(screen.getByText("Rs 3,000")).toBeInTheDocument();
+});
+
+test("M-50: a part-paid day recorded before this visit still says what was received", async () => {
+  const get = vi
+    .fn()
+    .mockImplementation((path: string) =>
+      Promise.resolve(
+        path === `/api/daily-lease/${dailyLeaseId}`
+          ? lease
+          : { ...paidInFull, state: "ran_paid_short", receivedMinor: "300000" },
+      ),
+    );
+  renderWithProviders(<ConfirmDayCard {...props()} />, { get });
+  expect(await screen.findByText("Confirmed — paid short")).toBeInTheDocument();
+  expect(screen.getByText("Rs 5,000")).toBeInTheDocument();
+  expect(screen.getByText("Rs 3,000")).toBeInTheDocument();
+});
+
+test("a day excused for a trip is not called confirmed and states no earned figure", async () => {
+  const get = vi.fn().mockImplementation((path: string) =>
+    Promise.resolve(
+      path === `/api/daily-lease/${dailyLeaseId}`
+        ? lease
+        : {
+            ...paidInFull,
+            state: "paused_for_trip",
+            earnedMinor: "0",
+            receivedMinor: "0",
+          },
+    ),
+  );
+  renderWithProviders(<ConfirmDayCard {...props()} />, { get });
+  expect(await screen.findByText("Excused for trip")).toBeInTheDocument();
+  expect(screen.queryByText(/Confirmed|Earned|Rs 0/)).not.toBeInTheDocument();
+});
+
+test("no answer from the server: the app's own sentence, never the browser's", async () => {
+  const user = userEvent.setup();
+  const get = vi.fn().mockImplementation((path: string) => {
+    if (path === `/api/daily-lease/${dailyLeaseId}`) return Promise.resolve(lease);
+    return Promise.reject(new ApiError(404, "NOT_FOUND", "not found", "req-1"));
+  });
+  const post = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+  renderWithProviders(<ConfirmDayCard {...props()} />, { get, post });
+  await user.click(await screen.findByRole("button", { name: "Paid in full" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Couldn't reach the server. Check your connection.",
+  );
 });
