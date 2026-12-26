@@ -78,6 +78,7 @@ test("F-8.1: a late entry inside the month's totals keeps its 'Belongs to' label
         lateFacts: [
           {
             id: "f1",
+            line: "entry",
             label: "Repairs",
             amountMinor: "450000",
             sign: "cost",

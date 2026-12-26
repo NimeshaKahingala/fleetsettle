@@ -101,6 +101,7 @@ export const getVehicleMonthReportHandler: RouteHandler<
         })),
         lateFacts: v.lateFacts.map((f) => ({
           id: f.id,
+          line: f.line,
           label: f.label,
           amountMinor: toWire(f.amountMinor as Minor),
           sign: f.sign,

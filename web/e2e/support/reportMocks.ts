@@ -38,6 +38,7 @@ const VEHICLES: VehicleMonthResponse["vehicles"] = [
     lateFacts: [
       {
         id: "late-1",
+        line: "entry",
         label: "Brake repair",
         amountMinor: "850000",
         sign: "cost",

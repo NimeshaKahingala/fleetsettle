@@ -29,9 +29,16 @@ export type VehicleMonthOwnerShare = z.infer<typeof vehicleMonthOwnerShareSchema
  * export's `TransactionRow`, which carries the field for every row and
  * leaves it `null` on the ordinary ones) — this array exists only to hold
  * the late ones.
+ *
+ * GAP-250: the lines of one vehicle, added up per `sign`, are exactly the
+ * late part of its `earnedMinor` and `costsMinor`. `amountMinor` is therefore
+ * signed: a waived charge is two lines, the charge in full (`"entry"`) and
+ * the amount waived as a negative (`"waiver"`). Both carry the charge's `id`,
+ * so a list is keyed on `id` and `line` together.
  */
 export const lateFactLineSchema = z.object({
   id: uuidSchema,
+  line: z.enum(["entry", "waiver"]),
   label: z.string(),
   amountMinor: z.string(),
   sign: z.enum(["earned", "cost"]),
