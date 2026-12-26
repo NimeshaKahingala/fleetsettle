@@ -432,6 +432,28 @@ test("GAP-251: a vehicle with no entries yet, a real zero and a month before any
   await expect(print(page)).toHaveCount(0);
 });
 
+test("a year with overheads and no vehicle says there are no vehicles, on screen, in the file and on paper", async ({
+  page,
+}) => {
+  await page.route("**/api/reports/vehicle-year?**", (route) =>
+    route.fulfill({
+      json: { from: "2026-01-01", to: "2026-11-30", vehicles: [], overheadsMinor: "7250000" },
+    }),
+  );
+  await open(page, REPORT_PATHS["vehicle-year"]);
+  await expect(page.getByLabel("Not available: no vehicles")).toHaveCount(3);
+  const { bytes } = await saved(page);
+  expect(bytes.toString("utf8").trimEnd().split("\r\n").slice(1)).toEqual([
+    ",No vehicles to show for these dates,no vehicles,no vehicles,no vehicles,,",
+    ",Overheads,,,,,72500.00",
+  ]);
+  await page.emulateMedia({ media: "print" });
+  const paper = page.locator(".print-area");
+  await expect(paper.getByText("No vehicles to show for these dates")).toBeVisible();
+  await expect(paper.getByText("Rs 72,500")).toBeVisible();
+  await expect(paper.getByText(/no entries yet|Rs 0/)).toHaveCount(0);
+});
+
 /** Each vehicle, with its lines, is taller than half a page: whole vehicles need a page each, and split ones would fit on fewer. */
 test("a long report breaks between vehicles, never inside one", async ({ page }) => {
   const line = (id: string, n: number) => ({

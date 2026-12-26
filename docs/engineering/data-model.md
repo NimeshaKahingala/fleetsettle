@@ -2466,9 +2466,10 @@ One query for the fleet, never one per vehicle. **What the report does with it**
 | The vehicle | UC-70 and UC-73 |
 |---|---|
 | First entry on or before `until` | Listed with its figures. In a later month with nothing in it, Rs 0 is a fact |
-| First entry after `until`, or none | Left out. If the report covers the open month it is listed instead with `noEntriesYet`, and no figure is shown |
+| First entry after `until` | Left out, the open month included: a vehicle booked for August is not on July |
+| No entry at all | Listed with `noEntriesYet` if the report covers the open month, and no figure is shown; otherwise left out |
 
-"No entries yet" belongs to the open month alone: that is where someone who has just added the vehicle looks for it, and in an earlier month it would say something about a time nobody recorded. A booking for next month is not an entry until that month. **A vehicle with any money in the period is never left out, whatever its dates say**, so every total and every partner's share is the same with this rule as without it.
+"No entries yet" belongs to the open month alone: that is where someone who has just added the vehicle looks for it, and in an earlier month it would say something about a time nobody recorded. The year's window ends today unless a date is chosen, so a vehicle whose first entry is dated later this month is on the month and not yet on the year. **A vehicle with any money in the period is never left out, whatever its dates say**, so every total and every partner's share is the same with this rule as without it.
 
 **What counts, and why.** A table that gains a `vehicle_id` is added to this list in the same change.
 
@@ -2478,7 +2479,7 @@ One query for the fleet, never one per vehicle. **What the report does with it**
 | … an opening balance | yes | as above, so the period the books began in | It shows the vehicle was there at the start. The old due date says nothing about months before the business kept its books here |
 | `expense`, whoever bears it | yes | `spent_on` | Fuel the driver bore still went into this vehicle |
 | `trip` booked, in progress or closed | yes | `start_date` | The vehicle was promised or out |
-| `trip` on hold or cancelled | no | — | An enquiry does not occupy the vehicle (ST-5), and a cancelled trip did not happen. Money kept from either is its own row |
+| `trip` on hold or cancelled | no | — | An enquiry does not occupy the vehicle (ST-5), and a cancelled trip did not happen. An advance kept from one is an `advance_settlement`, which names no vehicle |
 | `lease`, not a draft; `daily_lease` | yes | `start_date`; `effective_from` | Someone recorded that it was out on hire from that day |
 | `day_record`, `billing_period`, `mileage_assessment`, `lease_day_exception`, `lease_extension`, `vehicle_day_allocation` | through the lease or trip | — | None exists without one. Counting day cards on their own would let a night the job failed decide when a vehicle joined |
 | `incident` | yes | `occurred_on` | It happened to this vehicle |
@@ -2491,7 +2492,7 @@ One query for the fleet, never one per vehicle. **What the report does with it**
 | `opening_balance_entry` | through its obligation | — | A draft is not an entry yet; committing it writes the obligation |
 | `ownership_share`, `management_fee_agreement`, `vehicle_arrangement`, `vehicle_document` | no | — | They say how the vehicle is set up, not that anything happened. `vehicle_arrangement` is written with the vehicle, so with it no vehicle could ever have no entries. A management fee, once charged, is an obligation |
 
-**A voided row is not an entry** (W-50: it stays visible, and says the thing did not happen), so a vehicle whose only entry was voided has no entries yet. **An entry recorded late counts from the month it is about**, so a closed month can gain a vehicle at Rs 0; its figures do not move, because the money posts to the open month (W-35).
+**A voided row is not an entry** (W-50: it stays visible, and says the thing did not happen), so a vehicle whose only entry was voided has no entries yet. **An entry recorded late counts from the month it is about**, so a closed month can gain a vehicle at Rs 0, and lose it again if that entry is voided; its figures do not move, because the money posts to the open month (W-35). F-8.1 states the exception.
 
 **UC-98 pre-close checklist — unconfirmed days**
 

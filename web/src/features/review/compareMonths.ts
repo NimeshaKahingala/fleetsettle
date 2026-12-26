@@ -66,6 +66,8 @@ function sameVehicles(a: VehicleMonthRow[], b: VehicleMonthRow[]): boolean {
 
 const NO_SHARE = "no share held";
 const NO_ENTRIES = "no entries yet";
+/** No vehicle listed at all: none had joined, or none was shared with this manager. */
+const NO_VEHICLES = "no vehicles";
 /** The owner's rule for a month before a vehicle's first entry (GAP-251). */
 const NOT_IN_FLEET = "not in the fleet yet";
 /** For a manager the vehicle may only not have been shared that month. */
@@ -84,7 +86,7 @@ function allMissing(missing: string): FourFigures {
 
 function figuresFor(vehicles: VehicleMonthRow[], userId: string): FourFigures {
   const recorded = vehicles.filter((v) => !v.noEntriesYet);
-  if (recorded.length === 0) return allMissing(NO_ENTRIES);
+  if (recorded.length === 0) return allMissing(vehicles.length === 0 ? NO_VEHICLES : NO_ENTRIES);
   const holdsShare = (list: VehicleMonthRow[]) =>
     list.some((v) => v.ownerShares.some((s) => s.userId === userId));
   return {

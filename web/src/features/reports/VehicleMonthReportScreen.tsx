@@ -59,6 +59,8 @@ export function toKpiTotals(vehicles: VehicleMonthResponse["vehicles"]): KpiTota
 
 /** GAP-251: why a vehicle with nothing recorded has no figures. The server says which one it is; a screen never infers it from zeros. */
 export const NO_ENTRIES_YET = "no entries yet";
+/** For a total when no vehicle is listed at all: none had joined, or none was shared with this manager. */
+export const NO_VEHICLES = "no vehicles";
 
 /** A bar of no length says "Rs 0", so a vehicle with no entries yet has none (`VehicleReportChart` names it instead). */
 export function toChartData(vehicles: VehicleMonthResponse["vehicles"]): HorizontalBarDatum[] {
@@ -269,9 +271,11 @@ export function toDetailLines(vehicle: VehicleReportRow): ReportTableDetailLine[
   ];
 }
 
+export const NO_VEHICLES_LISTED = "No vehicles to show for these dates";
+
 /** GAP-251: a month before any vehicle's first entry lists none. True for a manager with no vehicle shared that month too. */
 function NoVehicles() {
-  return <p className="text-body text-ink-muted">No vehicles to show for these dates</p>;
+  return <p className="text-body text-ink-muted">{NO_VEHICLES_LISTED}</p>;
 }
 
 /** The chart view of UC-70 and UC-73. On a phone it is the only view showing, so it also names the vehicles that have no bar. */
@@ -331,7 +335,10 @@ export function VehicleKpiTiles({ vehicles }: { vehicles: VehicleReportRow[] }) 
     known ? (
       <Money value={value} />
     ) : (
-      <NotAvailable reason={NO_ENTRIES_YET} className="font-normal" />
+      <NotAvailable
+        reason={vehicles.length === 0 ? NO_VEHICLES : NO_ENTRIES_YET}
+        className="font-normal"
+      />
     );
   return (
     <div className="grid grid-cols-3 gap-2">

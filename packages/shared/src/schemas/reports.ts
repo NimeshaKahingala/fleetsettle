@@ -47,9 +47,11 @@ export const lateFactLineSchema = z.object({
 export type LateFactLine = z.infer<typeof lateFactLineSchema>;
 
 /**
- * GAP-251: true when nothing has been recorded for the vehicle yet. The three
- * amounts beside it are then "0" only so that a page loaded before this field
- * existed keeps working; a reader shows "not available", never Rs 0 (W-56).
+ * GAP-251: true when nothing at all has been recorded for the vehicle, for any
+ * date. A vehicle whose first entry is after the period or window is not
+ * flagged: it is not in the list. The three amounts beside a true are "0" only
+ * so that a page loaded before this field existed keeps working; a reader
+ * shows "not available", never Rs 0 (W-56).
  */
 const noEntriesYetSchema = z.boolean();
 

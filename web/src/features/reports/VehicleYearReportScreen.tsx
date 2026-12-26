@@ -12,6 +12,8 @@ import { datesBetween } from "./reportOutput.js";
 import { PaperFigure } from "./ReportPaper.js";
 import { ReportScreen } from "./ReportScreen.js";
 import {
+  NO_VEHICLES,
+  NO_VEHICLES_LISTED,
   VEHICLE_COLUMNS,
   VehicleKpiTiles,
   VehicleReportChart,
@@ -36,10 +38,12 @@ function toYearFile(report: VehicleYearResponse): FileTable {
     detailColumns: ["profit"],
   });
   const [, , ...figures] = headers;
+  // Overheads with no vehicle beside them: said in the screen's own words, or the empty columns read as nothing earned.
+  const none = ["", NO_VEHICLES_LISTED, NO_VEHICLES, NO_VEHICLES, NO_VEHICLES, "", ""];
   return {
     headers: [...headers, "Overheads (Rs)"],
     rows: [
-      ...rows.map((row) => [...row, ""]),
+      ...(rows.length === 0 ? [none] : rows.map((row) => [...row, ""])),
       [
         "",
         "Overheads",
