@@ -296,6 +296,7 @@ test("archiving the open vehicle keeps it chosen in the list, and its details sa
   const { list, detail } = await open(page, "/vehicles/v2", DESKTOP);
   const row = list.getByRole("button", { name: /CAB-1002/ });
   await expect(row).toBeVisible();
+  await expect(row).not.toContainText("Archived");
   // `GET /api/vehicle` has no lifecycle filter: an archived vehicle is still in it.
   const archived = { ...vehicle(2), lifecycle: "archived" };
   await mockJson(page, "**/api/vehicle/v2/archive", 200, archived);
@@ -307,7 +308,46 @@ test("archiving the open vehicle keeps it chosen in the list, and its details sa
   // Two rows, not twelve: the list has been read again since.
   await expect(list.locator("li")).toHaveCount(2);
   await expect(row).toHaveAttribute("aria-current", "true");
+  await expect(row.getByText("Archived", { exact: true })).toBeVisible();
 });
+
+for (const size of [{ width: 320, height: 640 }, PHONE, LAPTOP, DESKTOP]) {
+  test(`at ${size.width.toString()}px an archived or disposed vehicle says so, with its registration in full`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await mockVehicles(page);
+    // Each state with each arrangement: "Trips / charter" is the widest badge.
+    const fleet = Array.from({ length: 6 }, (_, i) => ({
+      ...vehicle(i + 1),
+      lifecycle: i < 3 ? "archived" : "disposed",
+    }));
+    await mockJson(page, "**/api/vehicle", 200, [...fleet, vehicle(7)]);
+    await page.goto("/vehicles");
+
+    const rows = page.locator("li button");
+    await expect(rows).toHaveCount(7);
+    await expect(rows.nth(6)).not.toContainText(/Active|Archived|Disposed/);
+    await expect(
+      page.getByRole("button", { name: "WP CAB-1003 Van Trips / charter Archived", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "WP CAB-1006 Van Trips / charter Disposed", exact: true }),
+    ).toBeVisible();
+
+    for (let i = 0; i < 6; i++) {
+      const row = rows.nth(i);
+      const plate = row.getByText(/^WP CAB-/);
+      expect(await plate.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const card = await row.boundingBox();
+      const badge = await row.getByText(i < 3 ? "Archived" : "Disposed").boundingBox();
+      if (card === null || badge === null) throw new Error("not drawn");
+      expect(badge.x + badge.width).toBeLessThanOrEqual(card.x + card.width);
+      expect(badge.y + badge.height).toBeLessThanOrEqual(card.y + card.height);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
+  });
+}
 
 for (const path of FULL_WIDTH_ROUTES) {
   test(`/${path} keeps the whole width, and its Back returns to the vehicle beside the list`, async ({

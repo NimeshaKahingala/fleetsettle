@@ -53,6 +53,34 @@ test("the arrangement label renders as a coloured Badge, not plain text (UI-LF-0
   expect(badge.className).toContain("bg-good/15");
 });
 
+test.each([
+  { lifecycle: "archived", word: "Archived" },
+  { lifecycle: "disposed", word: "Disposed" },
+] as const)(
+  "GAP-258: a vehicle that is $lifecycle says so on its row, beside its arrangement, in its place in the list",
+  async ({ lifecycle, word }) => {
+    const [first, second] = vehicles as [VehicleResponse, VehicleResponse];
+    const get = vi.fn().mockResolvedValue([{ ...first, lifecycle }, second]);
+    renderWithProviders(<VehicleListScreen today={today} onSelectVehicle={vi.fn()} />, { get });
+
+    // jsdom has no layout, so it joins neighbouring badges; e2e reads the spaced name.
+    const row = await screen.findByRole("button", {
+      name: new RegExp(`^CAB-1234 Bus Daily lease ?${word}$`),
+    });
+    expect(within(row).getByText(word)).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")[0]).toContainElement(row);
+    expect(screen.getAllByText(word)).toHaveLength(1);
+  },
+);
+
+test("GAP-258: an active vehicle's row carries no state word", async () => {
+  const get = vi.fn().mockResolvedValue(vehicles);
+  renderWithProviders(<VehicleListScreen today={today} onSelectVehicle={vi.fn()} />, { get });
+
+  expect(await screen.findByRole("button", { name: "CAB-1234 Bus Daily lease" })).toBeVisible();
+  expect(screen.queryByText(/^(Active|Archived|Disposed)$/)).not.toBeInTheDocument();
+});
+
 test("tapping a row reports that vehicle, not a route change", async () => {
   const user = userEvent.setup();
   const get = vi.fn().mockResolvedValue(vehicles);

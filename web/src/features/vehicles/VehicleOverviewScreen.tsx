@@ -40,7 +40,7 @@ import { ExpenseCostSection } from "../costs/ExpenseCostSection.js";
 import { RecordExpenseSheet } from "../costs/RecordExpenseSheet.js";
 import { ReportIncidentSheet } from "../incidents/ReportIncidentSheet.js";
 import { ActionSheet, type ActionSheetAction } from "../../design/primitives/ActionSheet.js";
-import { Badge, type BadgeProps } from "../../design/primitives/Badge.js";
+import { Badge } from "../../design/primitives/Badge.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Card } from "../../design/primitives/Card.js";
 import { DialogConfirmFooter } from "../../design/primitives/Dialog.js";
@@ -58,6 +58,7 @@ import {
 } from "../../lib/incidentStatusLabel.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { VEHICLE_DOC_TYPE_LABEL } from "../../lib/vehicleDocumentLabel.js";
+import { VEHICLE_LIFECYCLE_LABEL, VEHICLE_LIFECYCLE_VARIANT } from "../../lib/vehicleLifecycle.js";
 import { ChangeVehicleArrangementSheet } from "./ChangeVehicleArrangementSheet.js";
 import { ChangeDailyLeaseDriverSheet } from "./ChangeDailyLeaseDriverSheet.js";
 import { ChangeDailyLeaseRateSheet } from "./ChangeDailyLeaseRateSheet.js";
@@ -94,18 +95,6 @@ function formatShortDate(date: string): string {
     timeZone: "UTC",
   }).format(new Date(`${date}T00:00:00Z`));
 }
-
-const VEHICLE_LIFECYCLE_LABEL: Record<VehicleResponse["lifecycle"], string> = {
-  active: "Active",
-  archived: "Archived",
-  disposed: "Disposed",
-};
-
-const VEHICLE_LIFECYCLE_VARIANT: Record<VehicleResponse["lifecycle"], BadgeProps["variant"]> = {
-  active: "good",
-  archived: "warning",
-  disposed: "critical",
-};
 
 /**
  * Web-P5's history tab: arrangement-A and -B periods merged into one
