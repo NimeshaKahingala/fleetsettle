@@ -261,7 +261,7 @@ test("four or more vehicles collapse to a summary row, which expands to the full
   renderWithProviders(<HomeScreen {...homeNavProps()} />, { get });
 
   expect(await screen.findByText("Expected")).toBeInTheDocument();
-  expect(screen.getByText("4 vehicles to confirm")).toBeInTheDocument();
+  expect(screen.getByText("4 vehicles today")).toBeInTheDocument();
   expect(await screen.findByText("4 vehicles running today")).toBeInTheDocument();
   expect(screen.getAllByText("Rs 20,000")).toHaveLength(2);
   expect(screen.queryByText("Expected from Driver 0")).not.toBeInTheDocument();
@@ -616,7 +616,7 @@ test.each([
   );
   // Every primary read has answered: a pending one would keep it beside by itself.
   await screen.findByRole("button", { name: new RegExp(`\\(${bell.toString()} items? need`) });
-  await screen.findByText(new RegExp(`^${buses} vehicles? to confirm$`));
+  await screen.findByText(new RegExp(`^${buses} vehicles? today$`));
   expect(grid).not.toHaveClass("lg:*:col-start-1");
 });
 

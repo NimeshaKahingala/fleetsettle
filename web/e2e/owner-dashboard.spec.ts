@@ -329,7 +329,7 @@ test("an owner-manager has the same dashboard", async ({ page }) => {
 });
 
 for (const [role, home] of [
-  ["manager", undefined],
+  ["manager", "/"],
   ["driver", "/me"],
 ] as const) {
   test(`a ${role} is never shown it and never asks for an owner's report`, async ({ page }) => {
@@ -337,7 +337,7 @@ for (const [role, home] of [
     const asked = await mockFor(page, role);
     await mockJson(page, /\/api\/driver\//, 404, { error: { code: "NOT_FOUND", message: "no" } });
     await page.goto("/review?months=12");
-    if (home !== undefined) await expect(page).toHaveURL(new RegExp(`${home}$`));
+    await expect(page).toHaveURL((url) => url.pathname === home);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.waitForLoadState("networkidle");
     await expect(page.getByRole("heading", { name: "Over time" })).toHaveCount(0);
