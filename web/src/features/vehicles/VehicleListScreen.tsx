@@ -14,6 +14,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { ARRANGEMENT_BADGE_VARIANT, ARRANGEMENT_LABEL } from "../../lib/arrangementLabel.js";
 import { cn } from "../../lib/cn.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { VEHICLE_LIFECYCLE_LABEL, VEHICLE_LIFECYCLE_VARIANT } from "../../lib/vehicleLifecycle.js";
 import { CreateVehicleForm } from "./CreateVehicleForm.js";
 
 export interface VehicleListScreenProps {
@@ -72,11 +73,14 @@ export function VehicleListScreen({
         <ul className="flex flex-col gap-2">
           {vehicles.map((vehicle) => {
             const selected = vehicle.id === selectedId;
+            const outOfUse = vehicle.lifecycle !== "active";
+            // Two badges beside the registration would cut it short on a phone too.
+            const badgesBelow = inPane || outOfUse;
             const arrangement =
               vehicle.arrangement !== undefined ? (
                 <Badge
                   variant={ARRANGEMENT_BADGE_VARIANT[vehicle.arrangement]}
-                  className={cn(inPane && "shrink-0")}
+                  className={cn(badgesBelow && "shrink-0")}
                 >
                   {ARRANGEMENT_LABEL[vehicle.arrangement] ?? vehicle.arrangement}
                 </Badge>
@@ -121,10 +125,23 @@ export function VehicleListScreen({
                         <p className="truncate text-title text-ink-primary">
                           {vehicle.registration}
                         </p>
-                        {inPane ? (
-                          <div className="flex items-center gap-2">
+                        {badgesBelow ? (
+                          <div
+                            className={cn(
+                              "flex items-center gap-2",
+                              outOfUse && "flex-wrap gap-y-1",
+                            )}
+                          >
                             {type}
                             {arrangement}
+                            {outOfUse ? (
+                              // The tint over the wash is under 4.5:1; over the surface it is not.
+                              <span className="flex shrink-0 rounded-full bg-surface">
+                                <Badge variant={VEHICLE_LIFECYCLE_VARIANT[vehicle.lifecycle]}>
+                                  {VEHICLE_LIFECYCLE_LABEL[vehicle.lifecycle]}
+                                </Badge>
+                              </span>
+                            ) : null}
                           </div>
                         ) : (
                           type
@@ -132,7 +149,7 @@ export function VehicleListScreen({
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      {inPane ? null : arrangement}
+                      {badgesBelow ? null : arrangement}
                       <ChevronRight
                         className={cn("size-4", selected ? "text-ink-secondary" : "text-ink-muted")}
                         aria-hidden
