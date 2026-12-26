@@ -240,7 +240,9 @@ for (const size of SIZES) {
     const row = await openVehicleWithExpense(page);
     await row.focus();
     await page.keyboard.press("Enter");
-    await press(page, "Void");
+    // Within the menu: the vehicle's loan payment has a Void of its own.
+    await page.getByRole("dialog").getByRole("button", { name: "Void", exact: true }).focus();
+    await page.keyboard.press("Enter");
     // Stands in for a turned phone, or rows arriving above it, while the sheet is up.
     await scrollSoThatTopIs(row, "past the bottom edge");
     await expect(row).not.toBeInViewport();
@@ -248,9 +250,25 @@ for (const size of SIZES) {
     await expect(row).toBeFocused();
     await expect(row).toBeInViewport({ ratio: 1 });
   });
+
+  test(`at ${size.width.toString()}px, an opener that has gone out of view stays there for the mouse`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    const row = await openVehicleWithExpense(page);
+    await row.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Void", exact: true }).click();
+    const sheet = page.getByRole("dialog", { name: "Void expense" });
+    await expect(sheet).toBeVisible();
+    const before = await scrollSoThatTopIs(row, "past the bottom edge");
+    await sheet.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(row).toBeFocused();
+    expect(await scrollTopAround(row)).toBe(before);
+  });
 }
 
-test("a sheet opened from the list, closed by going back to another vehicle, leaves focus in the list", async ({
+test("going back to another vehicle closes a sheet opened from the list, and leaves focus in the list", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -259,12 +277,14 @@ test("a sheet opened from the list, closed by going back to another vehicle, lea
   const list = page.getByRole("region", { name: "Vehicles", exact: true });
   await list.getByRole("button", { name: /CAB-1002/ }).click();
   await list.getByRole("button", { name: /CAB-1003/ }).click();
-  await expect(page).toHaveURL(/v3$/);
+  // The address changes before the list knows of it, and the list closes this
+  // sheet whenever the chosen vehicle changes: opened too soon, it would go.
+  await expect(list.locator("[aria-current]")).toContainText("CAB-1003");
   await press(page, "Add a vehicle");
   await expect(page.getByRole("dialog", { name: "Add a vehicle" })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/v2$/);
-  await closeTopSheet(page, "Add a vehicle", "Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(list.getByRole("heading", { name: "Vehicles", exact: true })).toBeFocused();
 });
 
@@ -296,6 +316,8 @@ async function openVehicleWithExpense(page: Page): Promise<Locator> {
   await mockJson(page, "**/api/attachment?*", 200, []);
   await page.goto("/vehicles/v1");
   await expect(page.getByText("Payments · 1")).toBeVisible();
+  // A section landing late above the row would move the scroll position itself.
+  await page.waitForLoadState("networkidle");
   // By text, not role: an open sheet hides the row from the accessibility tree.
   const row = page.locator("button", { hasText: /^Repairs/ });
   await expect(row).toBeVisible();
