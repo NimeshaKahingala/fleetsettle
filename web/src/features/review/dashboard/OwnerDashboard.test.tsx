@@ -1,4 +1,4 @@
-import { asBusinessDate } from "@fleetsettle/shared";
+import { add, asBusinessDate, format, parse, ZERO } from "@fleetsettle/shared";
 import type { AccountingPeriodListRow, MeResponse } from "@fleetsettle/shared/schemas";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -336,6 +336,26 @@ test("each month's row is what How was this month prints for it", async () => {
     expect([...shown].filter((amount) => !printed.has(amount))).toEqual([]);
     unmount();
   }
+});
+
+test("a month's earned, spent and profit each stand under their own heading", async () => {
+  open();
+  const row = await month("November 2026");
+  const headings = within(panel("Profit by month")).getAllByRole("columnheader");
+  const money = headings.map((h) => h.textContent).filter((h) => /^(Earned|Spent|Profit)$/.test(h));
+  expect(money).toEqual(["Earned", "Spent", "Profit"]);
+  const { vehicles } = monthReport("p-2026-11");
+  const total = (key: "earnedMinor" | "costsMinor" | "profitMinor") =>
+    `Rs ${format(vehicles.reduce((sum, v) => add(sum, parse(v[key])), ZERO))}`;
+  const amounts = within(row)
+    .getAllByRole("cell")
+    .map((cell) => cell.textContent)
+    .filter((text) => text.startsWith("Rs"));
+  expect(amounts.slice(0, 3)).toEqual([
+    total("earnedMinor"),
+    total("costsMinor"),
+    total("profitMinor"),
+  ]);
 });
 
 test("an amount too large for a number is printed to the last cent", async () => {
