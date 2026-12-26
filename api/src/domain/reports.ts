@@ -154,9 +154,9 @@ function buildOwnerShares(
 /**
  * GAP-251/F-9.2: which vehicles a report up to `until` lists. A vehicle whose
  * first entry is later was not in the fleet yet and is left out, so it never
- * reads as one that earned nothing (W-56). While the report reaches the open
- * month it is listed all the same, marked `noEntriesYet`, because that is
- * where someone who has just added it looks for it.
+ * reads as one that earned nothing (W-56). One with no entry at all is listed
+ * only while the report reaches the open month, marked `noEntriesYet`,
+ * because that is where someone who has just added it looks for it.
  *
  * A row that carries money is never left out, whatever its dates say: that is
  * what keeps every total and every partner's share the same with this as
@@ -170,16 +170,12 @@ function listByFirstEntry<
   until: string,
   reachesOpenMonth: boolean,
 ): (Row & { noEntriesYet: boolean })[] {
-  return rows
-    .map((row) => {
-      const first = firstEntryOn.get(row.vehicleId);
-      const entered = first !== undefined && first <= until;
-      return {
-        ...row,
-        noEntriesYet: !entered && row.earnedMinor === 0n && row.costsMinor === 0n,
-      };
-    })
-    .filter((row) => !row.noEntriesYet || reachesOpenMonth);
+  return rows.flatMap((row) => {
+    const first = firstEntryOn.get(row.vehicleId);
+    const hasMoney = row.earnedMinor !== 0n || row.costsMinor !== 0n;
+    const listed = hasMoney || (first === undefined ? reachesOpenMonth : first <= until);
+    return listed ? [{ ...row, noEntriesYet: first === undefined && !hasMoney }] : [];
+  });
 }
 
 /**
@@ -226,20 +222,55 @@ export async function getVehicleMonthReport(
     vehicles = allowedVehicleIds ? all.filter((v) => allowedVehicleIds.includes(v.id)) : all;
   }
 
+  const [rows, firstEntryOn] = await Promise.all([
+    figuresForMonth(db, businessId, { id: periodId, periodEnd: period.periodEnd }, vehicles),
+    findFirstEntryDatesBulk(
+      db,
+      businessId,
+      vehicles.map((v) => v.id),
+    ),
+  ]);
+
+  return {
+    period: { id: periodId, periodStart: period.periodStart, periodEnd: period.periodEnd },
+    vehicles: listByFirstEntry(rows, firstEntryOn, period.periodEnd, period.status === "open"),
+  };
+}
+
+/**
+ * Every vehicle's month, for a caller that only adds up money
+ * (`getPartnerSummary`). It lists vehicles the report would leave out, which
+ * carry no money by definition, and so saves the first-entry query on a path
+ * already close to the subrequest ceiling (GAP-145).
+ */
+export async function listVehicleMonthFigures(
+  db: ReadDb,
+  businessId: string,
+  period: { id: string; periodEnd: string },
+): Promise<VehicleMonthFigures[]> {
+  return figuresForMonth(db, businessId, period, await listVehiclesForBusiness(db, businessId));
+}
+
+type VehicleMonthFigures = Omit<VehicleMonthRow, "noEntriesYet">;
+
+async function figuresForMonth(
+  db: ReadDb,
+  businessId: string,
+  period: { id: string; periodEnd: string },
+  vehicles: VehicleRow[],
+): Promise<VehicleMonthFigures[]> {
   const vehicleIds = vehicles.map((v) => v.id);
-  const [earnedByVehicle, costsByVehicle, sharesByVehicle, lateFactsByVehicle, firstEntryOn] =
-    await Promise.all([
-      sumVehicleEarnedForPeriodBulk(db, vehicleIds, periodId),
-      sumVehicleCostsForPeriodBulk(db, vehicleIds, periodId),
-      findOwnershipSharesAsOfBulk(db, vehicleIds, period.periodEnd),
-      listLateFactLinesForVehiclesBulk(db, vehicleIds, periodId),
-      findFirstEntryDatesBulk(db, businessId, vehicleIds),
-    ]);
+  const [earnedByVehicle, costsByVehicle, sharesByVehicle, lateFactsByVehicle] = await Promise.all([
+    sumVehicleEarnedForPeriodBulk(db, vehicleIds, period.id),
+    sumVehicleCostsForPeriodBulk(db, vehicleIds, period.id),
+    findOwnershipSharesAsOfBulk(db, vehicleIds, period.periodEnd),
+    listLateFactLinesForVehiclesBulk(db, vehicleIds, period.id),
+  ]);
 
   const allOwnerUserIds = [...new Set([...sharesByVehicle.values()].flat().map((s) => s.userId))];
   const names = await findPartyNames(db, businessId, [], [], allOwnerUserIds);
 
-  const rows = vehicles.map((v) => {
+  return vehicles.map((v) => {
     const earnedMinor = readBulkMinor(earnedByVehicle, v.id);
     const costsMinor = readBulkMinor(costsByVehicle, v.id);
     const profitMinor = earnedMinor - costsMinor;
@@ -264,11 +295,6 @@ export async function getVehicleMonthReport(
       lateFacts,
     };
   });
-
-  return {
-    period: { id: periodId, periodStart: period.periodStart, periodEnd: period.periodEnd },
-    vehicles: listByFirstEntry(rows, firstEntryOn, period.periodEnd, period.status === "open"),
-  };
 }
 
 /** GAP-41/UC-66/W-32: this period's costs recorded with no vehicle — its own report-shaped total, not a client-side sum over a full expense list (which would be aggregation outside SQL on a money figure). */

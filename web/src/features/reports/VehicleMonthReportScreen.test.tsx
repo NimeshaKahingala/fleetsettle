@@ -266,6 +266,12 @@ describe("GAP-251 — a vehicle with no entries yet is not one that earned nothi
     expect(screen.queryByText(/Rs/)).not.toBeInTheDocument();
   });
 
+  test("with no vehicle listed, the tiles do not claim there are no entries", () => {
+    render(<VehicleKpiTiles vehicles={[]} />);
+    expect(screen.getAllByLabelText("Not available: no vehicles")).toHaveLength(3);
+    expect(screen.queryByText(/Rs|no entries/)).not.toBeInTheDocument();
+  });
+
   test("a month before any vehicle says so, in both views", () => {
     render(
       <>

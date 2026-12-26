@@ -339,7 +339,7 @@ for (const size of [PHONE, DESKTOP]) {
     await page.goto(`${REPORT_PATHS["vehicle-month"]}?periodId=p1`);
     await expect(page.getByText("No vehicles to show for these dates")).toBeVisible();
     await expect(page.getByText("NB-1234")).toHaveCount(0);
-    await expect(reason).toHaveCount(3);
+    await expect(page.getByLabel("Not available: no vehicles")).toHaveCount(3);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
     const spill = await page
       .locator(".shadow-card")
