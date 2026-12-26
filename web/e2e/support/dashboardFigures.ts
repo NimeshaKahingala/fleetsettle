@@ -19,9 +19,9 @@ const LAST_DAY = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /** Newest first, as the API lists them. */
 export const PERIODS = Array.from({ length: 14 }, (_, back) => {
-  const index = 2026 * 12 + 11 - back;
-  const ym = month(Math.floor(index / 12), (index % 12) + 1);
-  const lastDay = LAST_DAY[index % 12] ?? 30;
+  const index = (23 - back) % 12;
+  const ym = month(back < 12 ? 2026 : 2025, index + 1);
+  const lastDay = LAST_DAY[index] ?? 30;
   return {
     id: `p-${ym}`,
     periodStart: `${ym}-01`,
