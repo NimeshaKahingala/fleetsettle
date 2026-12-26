@@ -10,6 +10,7 @@ import { Badge, type BadgeProps } from "../../design/primitives/Badge.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Section } from "../../design/primitives/Section.js";
 import { LOST_REASON_LABEL } from "../../lib/lostReasonLabel.js";
+import { PAUSED_FOR_TRIP_LABEL } from "../../lib/dayStateLabel.js";
 import { DepositCard } from "./DepositCard.js";
 
 export interface DriverActivitySectionsProps {
@@ -29,7 +30,7 @@ const DAY_STATE_LABEL: Record<DriverViewResponse["days"][number]["state"], strin
   ran_paid_short: "Ran, paid short",
   ran_unpaid: "Ran, unpaid",
   did_not_run: "Did not run",
-  paused_for_trip: "Excused for trip",
+  paused_for_trip: PAUSED_FOR_TRIP_LABEL,
 };
 
 const DAY_STATE_VARIANT: Record<

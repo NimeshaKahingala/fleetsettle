@@ -16,6 +16,10 @@ export interface DayCardProps {
   onDidntRun: () => void;
   /** §3.2: when more than one vehicle has a card today, only the most-recently-used one is elevated — the rest are "ordinary cards" (§5.3: "shadow is reserved for things that genuinely float"). Defaults to `true` — the single-card case, still the common one. */
   elevated?: boolean;
+  /** Why the last tap was not saved. Below the buttons, so none of them moves when it appears. */
+  errorMessage?: string | undefined;
+  /** For the caller that must know how tall this card was when it was tapped (M-50). */
+  cardRef?: React.Ref<HTMLDivElement>;
 }
 
 /**
@@ -34,9 +38,11 @@ export function DayCard({
   onSomethingElse,
   onDidntRun,
   elevated = true,
+  errorMessage,
+  cardRef,
 }: DayCardProps) {
   return (
-    <Card elevated={elevated} className="flex flex-col gap-4">
+    <Card ref={cardRef} elevated={elevated} className="flex flex-col gap-4">
       <div>
         <p className="text-body-sm text-ink-muted">
           {vehicleLabel} · {dateLabel}
@@ -59,6 +65,12 @@ export function DayCard({
           </Button>
         </div>
       </div>
+
+      {errorMessage !== undefined ? (
+        <p role="alert" className="text-body-sm text-critical-ink">
+          {errorMessage}
+        </p>
+      ) : null}
     </Card>
   );
 }
