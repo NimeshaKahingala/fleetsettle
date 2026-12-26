@@ -322,7 +322,7 @@ export async function getVehicleYearReport(
   return { from, to, vehicles: rows, overheadsMinor };
 }
 
-/** UC-71: ranked by profit; profit-per-km is `null` (and excluded from a per-km ranking) for any trip with no closing odometer, never ranked at zero. */
+/** UC-71: ranked by profit; profit-per-km is `null` (and excluded from a per-km ranking) for any trip with no distance to divide by — an odometer reading missing, or a closing one not above the opening — never ranked at zero. */
 export interface RankedTripRow {
   id: string;
   vehicleId: string;
@@ -332,7 +332,7 @@ export interface RankedTripRow {
   driverFeeMinor: bigint;
   profitMinor: bigint;
   distanceKm: number | null;
-  profitPerKm: number | null;
+  profitPerKmMinor: bigint | null;
 }
 
 export async function getTripRankingReport(
@@ -347,24 +347,12 @@ export async function getTripRankingReport(
 
   const rows = trips.map((t) => {
     const profitMinor = t.agreedAmountMinor - t.costsMinor - t.driverFeeMinor;
-    // GAP-180/B6: the `Number(profitMinor)` below is the sanctioned
-    // display-ratio boundary, but it was unguarded — past
-    // `MAX_SAFE_INTEGER` it silently returns a rounded figure, and a
-    // confident wrong number is the one thing this report must not produce.
-    //
-    // Degraded to `null`, not thrown: `profitPerKm` is already `number |
-    // null` and already renders as "not available" when distance is
-    // unknown (W-56, and P11's own "degrade to null, never zero"), so the
-    // honest answer already has a home here. `chartAxis.ts` throws for the
-    // same overflow because a mis-scaled bar has no such state to fall back
-    // to — same hazard, different correct answer.
-    const profitOutOfSafeRange =
-      profitMinor > BigInt(Number.MAX_SAFE_INTEGER) ||
-      profitMinor < BigInt(Number.MIN_SAFE_INTEGER);
-    const profitPerKm =
-      t.distanceKm !== null && t.distanceKm > 0 && !profitOutOfSafeRange
-        ? // eslint-disable-next-line no-restricted-syntax -- a display/ranking ratio (UC-71), not a stored or allocated amount — precision here never touches the ledger, and the range guard above keeps it exact
-          Number(profitMinor) / t.distanceKm
+    // GAP-249: whole minor units per kilometre, half-up — money like every
+    // other figure here, so it stays `bigint`. A distance of zero has no
+    // answer, and that is "not available", never zero (W-56).
+    const profitPerKmMinor =
+      t.distanceKm !== null && t.distanceKm > 0
+        ? divideHalfUp(profitMinor, BigInt(t.distanceKm))
         : null;
     return {
       id: t.id,
@@ -375,7 +363,7 @@ export async function getTripRankingReport(
       driverFeeMinor: t.driverFeeMinor,
       profitMinor,
       distanceKm: t.distanceKm,
-      profitPerKm,
+      profitPerKmMinor,
     };
   });
 
