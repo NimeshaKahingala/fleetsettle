@@ -68,3 +68,16 @@ test("GAP-256: a route that throws shows the app's own message, inside the shell
   expect(screen.getByRole("navigation", { name: "Operate" })).toBeInTheDocument();
   expect(screen.queryByText(/Show Error/)).not.toBeInTheDocument();
 });
+
+test.each([
+  ["owner", "/review/vehicles/v1?periodId=../p-dec"],
+  ["owner", "/review/vehicles/v1?periodId=[1]"],
+  ["owner", "/reports/vehicle-month?periodId=5"],
+  ["owner", "/review/vehicles/..%2fv1"],
+  ["manager", "/people/drivers/..%2fd2"],
+  ["manager", "/reports/utilisation?vehicleId=v1%26from%3D2020-01-01"],
+] as const)("GAP-257: as %s, %s asks only who is signed in", async (role, address) => {
+  const { get } = openAs(role, address);
+  expect(await screen.findByText("This record isn't here any more.")).toBeInTheDocument();
+  expect(new Set(get.mock.calls.map(([path]) => path))).toEqual(new Set(["/api/session"]));
+});

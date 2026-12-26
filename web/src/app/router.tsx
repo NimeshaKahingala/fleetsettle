@@ -33,6 +33,7 @@ import { MileagePackagesScreen } from "../features/cash/MileagePackagesScreen.js
 import { PartnerDetailScreen } from "../features/cash/PartnerDetailScreen.js";
 import { PartnerSetupScreen } from "../features/cash/PartnerSetupScreen.js";
 import { BusinessSwitcherSheet } from "../features/setup/BusinessSwitcherSheet.js";
+import { hasUnusableId } from "../lib/addressIds.js";
 import { isBlockedOperatePathname } from "../lib/blockedOperatePathname.js";
 import { FirstRunGate } from "../features/setup/FirstRunGate.js";
 import { DepositReleasesScreen } from "../features/home/DepositReleasesScreen.js";
@@ -82,6 +83,7 @@ import { useMe } from "../lib/useMe.js";
 import { useSelectedBusiness } from "../lib/useSelectedBusiness.js";
 import { useApi } from "../lib/ApiContext.js";
 import { NotBuiltYetScreen } from "./NotBuiltYetScreen.js";
+import { RecordNotFoundScreen } from "./RecordNotFoundScreen.js";
 import { RouteErrorScreen } from "./RouteErrorScreen.js";
 import { useLeaveAddress } from "./useLeaveAddress.js";
 
@@ -1045,6 +1047,25 @@ function useOutletBelongsTo(isShellPath: (path: string) => boolean): boolean {
   });
 }
 
+/**
+ * GAP-257: every shell's `<Outlet />`. The router decodes an address before a
+ * screen sees it, so `/people/drivers/..%2fd2` gives the id `../d2`, and
+ * `/api/driver/../d2` is a request for something else. Checked here, once,
+ * before any screen or list pane mounts, so nothing is asked for.
+ *
+ * Reads the committed match, as `useOutletBelongsTo` does, because that is
+ * what `<Outlet />` draws.
+ */
+function ShellOutlet() {
+  const unusable = useRouterState({
+    select: ({ matches }) => {
+      const leaf = matches.at(-1);
+      return leaf !== undefined && hasUnusableId(leaf.params, leaf.search);
+    },
+  });
+  return unusable ? <RecordNotFoundScreen /> : <Outlet />;
+}
+
 function ReviewLayout() {
   const navigate = useNavigate();
   const pathname = useShellPathname();
@@ -1068,7 +1089,7 @@ function ReviewLayout() {
       onSwitchBusiness={switcher.openSwitcher}
       topLevel={isReviewTopLevelPathname(pathname)}
     >
-      {inReview && outletIsReview ? <Outlet /> : null}
+      {inReview && outletIsReview ? <ShellOutlet /> : null}
       <BusinessSwitcherSheet
         open={switcher.open}
         onOpenChange={switcher.onOpenChange}
@@ -1104,7 +1125,7 @@ function MineLayout() {
       onSwitchBusiness={switcher.openSwitcher}
       topLevel
     >
-      {inMine && outletIsMine ? <Outlet /> : null}
+      {inMine && outletIsMine ? <ShellOutlet /> : null}
       <BusinessSwitcherSheet
         open={switcher.open}
         onOpenChange={switcher.onOpenChange}
@@ -1135,7 +1156,7 @@ function AdminLayout() {
       shell="admin"
       onExit={{ label: "Leave admin panel", onClick: () => void navigate({ to: "/" }) }}
     >
-      {outletIsAdmin ? <Outlet /> : null}
+      {outletIsAdmin ? <ShellOutlet /> : null}
     </AppShell>
   );
 }
@@ -1197,7 +1218,7 @@ function OperateLayout({ today }: { today: BusinessDate }) {
       onSwitchBusiness={switcher.openSwitcher}
       topLevel={isOperateTopLevel}
     >
-      {!blockedShellPathname && outletIsOperate ? <Outlet /> : null}
+      {!blockedShellPathname && outletIsOperate ? <ShellOutlet /> : null}
       <QuickAddSheet
         open={quickAddOpen}
         onOpenChange={setQuickAddOpen}
