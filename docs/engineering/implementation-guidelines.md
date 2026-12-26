@@ -1,6 +1,8 @@
 # Implementation Guidelines
 
-**Status:** v1.10 — **§4.3 states how an idempotent insert is written inside a money transaction, and §6's `dispatch-messages` row is corrected (P14, 13 Sept 2026).** The rule — a unique violation on an idempotent path is success — is unchanged and correct. What it left unstated is that *catching* the violation only works when the insert is its own transaction: inside a larger one Postgres has already aborted everything, the money write included. And `one_message_per_trigger` is a unique *index*, so `ON CONFLICT ON CONSTRAINT` cannot name it; index inference can.
+**Status:** v1.11 — **§9.3 and §16 say the browser tests run in CI (GAP-254, 25 Dec 2026).** Until now no workflow ran any Playwright spec, so the 261 of them — including the only proof that a shell never mounts another shell's screen (W-49) — protected nobody's pull request, and five had sat red on `develop` unnoticed. `checks.yml` gains a `browser` job; §16.1 gains three rows for what only that job can see.
+
+**v1.10** — **§4.3 states how an idempotent insert is written inside a money transaction, and §6's `dispatch-messages` row is corrected (P14, 13 Sept 2026).** The rule — a unique violation on an idempotent path is success — is unchanged and correct. What it left unstated is that *catching* the violation only works when the insert is its own transaction: inside a larger one Postgres has already aborted everything, the money write included. And `one_message_per_trigger` is a unique *index*, so `ON CONFLICT ON CONSTRAINT` cannot name it; index inference can.
 
 **v1.9** — **§16.1 gains a row for the Status/Date consistency guard (GAP-135/PR #186 review, PR #187, 12 Sept 2026).** A doc-only fix left `use-cases.md`'s own `**Date:**` disagreeing with `docs/README.md`'s Status table with nothing to catch it; `check-forbidden.mjs`'s `checkDocStatusIndex` now compares every one of the seven docs' own `**Status:**`/`**Date:**` against its README row on any edit to either side. Decided 12 Sept 2026.
 
@@ -8,7 +10,7 @@
 
 **v1.7** — **§7.5/§7.6 added: the five-step multi-business header rule and the platform tier's structural boundary.** Two new `check-forbidden.mjs` rows in §16.1 — a header-read pattern distinct from the existing body/query one, and a new directory-scoped guard for `queries/platform/`. Mechanises `PLATFORM-ADMIN-AND-MULTI-BUSINESS-DESIGN-2026-08-17.md` §7.2/§7.3/§7.7 (decisions 18, 23). Decided 18 Aug 2026.
 **v1.6.1** — merges two same-day changes: §10 item 10, R2 objects served through the Worker, re-authorised per request, not a presigned URL — reversed by A7/GAP-16 (UI §6.3's M-29, renumbered from a same-day M-28 collision with GAP-101) — and §16.1 gaining a row: a `useQuery(` with no error state is now guard-script-caught (UI §6.4/M-28, GAP-101)
-**Date:** 13 September 2026
+**Date:** 25 December 2026
 **Companions:** `tech-stack.md` (the stack) · `data-model.md` (the schema) · `ui-ux-guidelines.md` (the client) · `user-flows.md` (the behaviour)
 
 **This document is downstream of `tech-stack.md`.** That document decides *what* the stack is; this one decides *how* to build on it — layering, error shape, transactions, testing, CI. Where the two disagree, `tech-stack.md` wins and this document is wrong.
@@ -447,6 +449,12 @@ One reusable `checks.yml` called by every deploy workflow, so QA and production 
 
 The gate carries `NODE_OPTIONS: --max-old-space-size=4096`. Node's default old-space heap is roughly 2 GB and `eslint .` across this workspace exceeds it — type-aware `typescript-eslint` rules hold the whole program graph in memory, so the ceiling rises with the project. It surfaces as **exit 134**, which is SIGABRT and reads like a crashed runner rather than a lint failure. 4 GB and not more: a private repository's runner has 7 GB total.
 
+**The browser tests are a second job in the same file** (`browser`, beside `gate` rather than after it), so a merge clears them exactly as its pull request did. Playwright builds the client itself with `VITE_AUTH_MODE=stub`, serves it on localhost and mocks every `/api` response, so the job needs no secret, no database and no deployed Worker — and proves nothing about the real API, which is `integration.yml`'s job. Three settings are deliberate:
+
+- **No retries.** A test that passes the second time is a race in the test or in the app, and a retry reports it as green. A flaky test is fixed or reported.
+- **Both Playwright projects run.** `mobile-360x640` is the suite (its desktop specs widen the viewport themselves); `mobile-360x640-touch` is three tests, and the only place the coarse-pointer sheet path exists at all.
+- **A mocked body says which response it is**: `satisfies IncidentDetailResponse`, from `packages/shared`. `web/e2e` is inside the `typecheck` program, so a field added to the contract then fails there. Without it the mock goes stale silently and the screen throws on `undefined` — which is what the five red tests were.
+
 ### 9.4 Deploy safety
 
 The top level of each `wrangler.jsonc` is local-only and names no deployed Worker, so a bare `wrangler deploy` cannot reach a deployed environment. Everything real lives under `env.qa` / `env.production` and requires an explicit `--env`.
@@ -590,12 +598,15 @@ Chosen by cost: the earlier a rule is caught, the cheaper it is, so each rule si
 | Level-2 field required to save | Component test | UI §4, every create form |
 | Linked driver reaches another driver's data | Integration tests | §8.3, its own test class |
 | 44px targets, axe | Component test | UI §9 |
+| A shell mounts another shell's screen, or a crafted link sends its requests (W-49) | Browser test | `shell-boundary.spec.ts`, `vehicle-panes.spec.ts` · `checks.yml`'s `browser` job |
+| Horizontal scroll at 360 or 320 px (M-1); a pane or desktop layout that breaks | Browser test | `web/e2e/` — jsdom has no layout, so no component test can see it |
+| A mocked API body that no longer matches the wire | Typecheck | `satisfies <ResponseType>` in `web/e2e/` — only where the mock carries it (§9.3) |
 | A read with no error state (UI §6.4/M-28) | Guard script | `useQuery(` in `web/src` without `useQueryState`/`QueryState` |
 | `business_id` read from a header, not just a body/query (added 18 Aug 2026, §7.5) | Guard script | `c.req.header(…)` reads for a business id, outside `middleware/auth.ts` — a structurally different pattern from the body/query rule above it, not an extension of the same regex |
 | Platform query imports money-table schema (added 18 Aug 2026, §7.6) | Guard script | `api/src/queries/platform/` importing from `db/schema.ts`'s money-table exports |
 | A doc's own `**Status:**`/`**Date:**` disagrees with its row in `docs/README.md`'s Status table (added 12 Sept 2026) | Guard script | `checkDocStatusIndex`, triggered by an edit to `docs/README.md` or any one of the seven docs it indexes |
 
-The bottom five cannot be linted — they need a running database or a rendered component. Everything above them can, and therefore is.
+The rows marked integration test, component test, browser test or SQL assertion cannot be linted — they need a running database, a rendered component or a real browser. Everything else can, and therefore is.
 
 
 **One row above is routinely under-read, and it costs a test each time.** Two lists decide whether a new money table behaves like one — `assert_period_open()`'s literal `ARRAY[…]` in migration `0001`, and `write_audit_log()`'s attachment in `0002` — and **both ran once and do not re-run**, so a table created later gets neither trigger unless its own migration writes them out. That much is true and is stated in DM §4.4.
@@ -618,7 +629,7 @@ The aim is not to make the pattern impossible. It is to make every occurrence de
 
 ### 16.3 What runs where
 
-`npm run check` is the whole gate and is what CI runs (`.github/workflows/checks.yml`, called by every deploy workflow per §9.3). The guard runs first because it is the fastest and catches the highest-consequence errors.
+`npm run check` is the whole of the `gate` job (`.github/workflows/checks.yml`, called by every deploy workflow per §9.3), plus a build. **It does not run the browser tests**: those are the `browser` job, and locally `npm run test:e2e -w @fleetsettle/web`. Set `E2E_PORT` when a second checkout may already be serving on 4173, or the run silently tests that one's build. The guard runs first because it is the fastest and catches the highest-consequence errors.
 
 A `PostToolUse` hook (`.claude/hooks/guard.mjs`) runs the guard against each file as an agent writes it and **blocks with the reason** on a violation, so a money or timezone mistake is corrected while the reasoning is still in context rather than twenty minutes later in CI. Writing a migration additionally surfaces the money-table checklist — including the `assert_period_open()` array, which has already been missed once.
 

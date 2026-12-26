@@ -1,5 +1,12 @@
 import { defineConfig } from "@playwright/test";
 
+// 4173 unless told otherwise. `E2E_PORT` exists so two checkouts can run the
+// suite at once: with one fixed port and `reuseExistingServer` on, the second
+// run silently tests the first checkout's build.
+const port = process.env["E2E_PORT"] ?? "4173";
+const origin = `http://localhost:${port}`;
+const ci = Boolean(process.env["CI"]);
+
 // M-1 / UI §4.1: every phase-1 flow completes on 360×640, one thumb, no
 // horizontal scroll, and still reflows at 320px. This is the project that
 // checks it — the golden viewport, not a device preset that happens to be
@@ -7,12 +14,18 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: true,
-  forbidOnly: Boolean(process.env["CI"]),
-  retries: process.env["CI"] ? 2 : 0,
-  reporter: "html",
+  forbidOnly: ci,
+  // No retries, in CI either. A test that passes on the second attempt is a
+  // race in the test or in the app, and a retry reports it as green.
+  retries: 0,
+  // Fewer than the runner's four CPUs allow, on purpose: deploys wait on this
+  // suite, so a steady run is worth more than a fast one.
+  ...(ci ? { workers: 2 } : {}),
+  reporter: ci ? [["list"], ["github"], ["html", { open: "never" }]] : "html",
   use: {
-    baseURL: "http://localhost:4173",
-    trace: "on-first-retry",
+    baseURL: origin,
+    // `on-first-retry` would never record anything with no retries.
+    trace: "retain-on-failure",
   },
   projects: [
     {
@@ -39,9 +52,10 @@ export default defineConfig({
     // `preview` would have no effect on the bundle being served. Without
     // it the token getter throws before any request is issued, and
     // `page.route()` has nothing to intercept (see e2e/smoke.spec.ts).
-    command: "VITE_AUTH_MODE=stub npm run build && npm run preview -- --port 4173",
-    url: "http://localhost:4173",
-    reuseExistingServer: !process.env["CI"],
-    timeout: 60_000,
+    command: `VITE_AUTH_MODE=stub npm run build && npm run preview -- --port ${port} --strictPort`,
+    url: origin,
+    reuseExistingServer: !ci,
+    // Covers the production build as well as the server start.
+    timeout: 180_000,
   },
 });
