@@ -43,7 +43,10 @@ import { useQueryState } from "../../lib/useQueryState.js";
 import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
 import { ConfirmDayCard } from "../daily/ConfirmDayCard.js";
 import { ConfirmWeekGroupCard } from "../daily/ConfirmWeekGroupCard.js";
+import { RecordedDaysCard } from "../daily/RecordedDaysCard.js";
+import type { EarlierCard } from "./earlierDays.js";
 import { homeLayoutClass, paneHasContent, waitingWorkBeside } from "./homeLayout.js";
+import { UNCONFIRMED_DAYS_KEY, useEarlierDays, type EarlierDays } from "./useEarlierDays.js";
 
 export interface HomeScreenProps {
   onSelectVehicle: (vehicleId: string) => void;
@@ -97,39 +100,6 @@ function formatDateRange(startDate: string, endDate: string): string {
   const start = formatShortDate(startDate);
   const end = formatShortDate(endDate);
   return start === end ? start : `${start}–${end}`;
-}
-
-interface UnconfirmedGroup {
-  dailyLeaseId: string;
-  vehicleRegistration: string;
-  driverName: string;
-  /** Oldest first, inherited from the source list's own ordering. */
-  days: UnconfirmedDayRecordRow[];
-}
-
-/**
- * F-4.6/GAP-2: groups the flat, business-wide oldest-first list by lease so
- * a driver with several days waiting gets one `ConfirmWeekGroupCard`
- * instead of one `ConfirmDayCard` each. A `Map`'s insertion order is a
- * lease's own first appearance in the (already oldest-first) source array,
- * so the groups themselves come out oldest-first too, with no separate sort.
- */
-function groupUnconfirmedByLease(rows: UnconfirmedDayRecordRow[]): UnconfirmedGroup[] {
-  const groups = new Map<string, UnconfirmedGroup>();
-  for (const row of rows) {
-    const existing = groups.get(row.dailyLeaseId);
-    if (existing) {
-      existing.days.push(row);
-    } else {
-      groups.set(row.dailyLeaseId, {
-        dailyLeaseId: row.dailyLeaseId,
-        vehicleRegistration: row.vehicleRegistration,
-        driverName: row.driverName,
-        days: [row],
-      });
-    }
-  }
-  return [...groups.values()];
 }
 
 function paperworkMessage(row: PaperworkWarningRow): string {
@@ -191,6 +161,49 @@ function HomeSummaryItem({
   );
 }
 
+/** One card of "Earlier days": still to do, or recorded a moment ago and held in its place (M-50). */
+function EarlierDaysCard({ card, earlier }: { card: EarlierCard; earlier: EarlierDays }) {
+  const [first] = card.days;
+  if (first === undefined) return null;
+  const labels = { vehicleLabel: first.vehicleRegistration, driverLabel: first.driverName };
+  switch (card.kind) {
+    case "day":
+      return (
+        <ConfirmDayCard
+          {...labels}
+          dailyLeaseId={first.dailyLeaseId}
+          dateLabel={formatHomeDate(first.businessDate)}
+          today={asBusinessDate(first.businessDate)}
+          elevated={false}
+          onSending={() => {
+            earlier.onSending(card);
+          }}
+          onFailed={() => {
+            earlier.onFailed(card);
+          }}
+          onRecorded={() => earlier.onRecorded(card, null)}
+        />
+      );
+    case "group":
+      return (
+        <ConfirmWeekGroupCard
+          {...labels}
+          dailyLeaseId={first.dailyLeaseId}
+          days={card.days}
+          onSending={(height) => {
+            earlier.onSending(card, height);
+          }}
+          onFailed={() => {
+            earlier.onFailed(card);
+          }}
+          onRecorded={(recorded) => earlier.onRecorded(card, recorded)}
+        />
+      );
+    case "recorded-group":
+      return <RecordedDaysCard {...labels} confirmed={card.confirmed} minHeight={card.height} />;
+  }
+}
+
 /**
  * §3.2's 1 / 2–3 / 4+ collapse. "Most-recently-used elevated" (2–3 case)
  * degrades to "first in a stable order elevated": nothing in this schema
@@ -206,7 +219,9 @@ function TodayCards({ leases, today }: { leases: ActiveDailyLeaseRow[]; today: B
 
   const cards = leases.map((lease, index) => (
     <ConfirmDayCard
-      key={lease.id}
+      // The date too: after midnight this is another day's card, and must not
+      // carry over a half-entered amount or yesterday's recorded state (M-50).
+      key={`${lease.id}-${today}`}
       dailyLeaseId={lease.id}
       vehicleLabel={lease.vehicleRegistration}
       driverLabel={lease.driverName}
@@ -345,7 +360,7 @@ export function HomeScreen({
     queryFn: () => api.get<ActiveDailyLeaseRow[]>("/api/daily-lease"),
   });
   const unconfirmedQuery = useQuery({
-    queryKey: ["day-record", "unconfirmed"],
+    queryKey: UNCONFIRMED_DAYS_KEY,
     queryFn: () => api.get<UnconfirmedDayRecordRow[]>("/api/day-record"),
   });
   const receivablesQuery = useQuery({
@@ -376,7 +391,11 @@ export function HomeScreen({
 
   const paperworkWarnings = paperworkQuery.data ?? [];
   const activeLeases = activeLeasesQuery.data ?? [];
+  // The server's list, less what was recorded from this screen: every count
+  // of days still to do reads this. What is drawn is `earlier.cards`, which
+  // also keeps the recorded ones in their place (M-50).
   const unconfirmedDays = unconfirmedQuery.data ?? [];
+  const earlier = useEarlierDays(today, unconfirmedQuery.data);
   // F-2.2's own territory is customer rent; the same receivables report also
   // carries driver arrears, which surface on the driver's own two-balance
   // screen (Web-P4), never duplicated here.
@@ -390,7 +409,7 @@ export function HomeScreen({
   const anySectionHasContent =
     paperworkWarnings.length > 0 ||
     activeLeases.length > 0 ||
-    unconfirmedDays.length > 0 ||
+    earlier.cards.length > 0 ||
     rentDue.length > 0 ||
     depositReleases.length > 0 ||
     inProgressTrips.length > 0;
@@ -413,7 +432,7 @@ export function HomeScreen({
   const waitingBeside = waitingWorkBeside([
     { state: paperworkState, count: paperworkWarnings.length },
     { state: activeLeasesState, count: activeLeases.length },
-    { state: unconfirmedState, count: unconfirmedDays.length },
+    { state: unconfirmedState, count: earlier.cards.length },
   ]);
   const hasWaitingWork = paneHasContent([
     { state: receivablesState, count: rentDue.length },
@@ -582,7 +601,7 @@ export function HomeScreen({
                       ? "Needs retry"
                       : activeLeasesState.kind !== "ready"
                         ? "Loading"
-                        : `${activeLeases.length.toString()} ${activeLeases.length === 1 ? "vehicle" : "vehicles"} to confirm`
+                        : `${activeLeases.length.toString()} ${activeLeases.length === 1 ? "vehicle" : "vehicles"} today`
                   }
                 />
               </Card>
@@ -616,7 +635,7 @@ export function HomeScreen({
                   of="earlier unconfirmed days"
                 />
               ) : null}
-              {unconfirmedDays.length > 0 ? (
+              {earlier.cards.length > 0 ? (
                 // GAP-183: the bell's "Earlier days" row scrolls here rather
                 // than navigating — this section is already the full,
                 // interactive list (each card confirms a day), so there is
@@ -625,32 +644,9 @@ export function HomeScreen({
                   <Section
                     title="Earlier days"
                     count={unconfirmedDays.length}
-                    items={groupUnconfirmedByLease(unconfirmedDays).flatMap((group) => {
-                      if (group.days.length >= 2) {
-                        return [
-                          <ConfirmWeekGroupCard
-                            key={group.dailyLeaseId}
-                            dailyLeaseId={group.dailyLeaseId}
-                            vehicleLabel={group.vehicleRegistration}
-                            driverLabel={group.driverName}
-                            days={group.days}
-                          />,
-                        ];
-                      }
-                      const [only] = group.days;
-                      if (only === undefined) return [];
-                      return [
-                        <ConfirmDayCard
-                          key={only.id}
-                          dailyLeaseId={group.dailyLeaseId}
-                          vehicleLabel={group.vehicleRegistration}
-                          driverLabel={group.driverName}
-                          dateLabel={formatHomeDate(only.businessDate)}
-                          today={asBusinessDate(only.businessDate)}
-                          elevated={false}
-                        />,
-                      ];
-                    })}
+                    items={earlier.cards.map((card) => (
+                      <EarlierDaysCard key={card.key} card={card} earlier={earlier} />
+                    ))}
                   />
                 </div>
               ) : null}

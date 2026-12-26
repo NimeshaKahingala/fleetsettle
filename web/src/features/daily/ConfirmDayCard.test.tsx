@@ -1,6 +1,6 @@
 import type { DailyLeaseResponse, DayRecordResponse } from "@fleetsettle/shared/schemas";
 import { asBusinessDate } from "@fleetsettle/shared";
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
@@ -192,4 +192,53 @@ test("didn't run: opens the reason list, excluding On charter, and confirms with
       lostReason: "breakdown",
     }),
   );
+});
+
+const paidInFull: DayRecordResponse = {
+  id: "dr1",
+  dailyLeaseId,
+  vehicleId: "v1",
+  driverId: "d1",
+  businessDate: "2026-07-15",
+  state: "ran_paid_full",
+  earnedMinor: "500000",
+  expectedMinor: "500000",
+  receivedMinor: "500000",
+  lostReason: null,
+  note: null,
+};
+
+test("M-50: a day recorded from this card stays as the server answered it when a later re-read fails", async () => {
+  const user = userEvent.setup();
+  const get = vi.fn().mockImplementation((path: string) => {
+    if (path === `/api/daily-lease/${dailyLeaseId}`) return Promise.resolve(lease);
+    return Promise.reject(new ApiError(404, "NOT_FOUND", "not found", "req-1"));
+  });
+  const post = vi.fn().mockResolvedValue(paidInFull);
+  const { queryClient } = renderWithProviders(<ConfirmDayCard {...props()} />, { get, post });
+  await user.click(await screen.findByRole("button", { name: "Paid in full" }));
+  await vi.waitFor(() => expect(screen.queryByText("Not yet saved")).not.toBeInTheDocument());
+
+  get.mockRejectedValue(new ApiError(500, "INTERNAL_ERROR", "boom", "req-1"));
+  await act(() => queryClient.refetchQueries({ queryKey: ["day-record"] }));
+  expect(screen.getByText("Confirmed")).toBeInTheDocument();
+  expect(screen.queryByText(/Something went wrong/)).not.toBeInTheDocument();
+});
+
+test("M-50: paid short says what was received as well as what was earned", async () => {
+  const user = userEvent.setup();
+  const get = vi.fn().mockImplementation((path: string) => {
+    if (path === `/api/daily-lease/${dailyLeaseId}`) return Promise.resolve(lease);
+    return Promise.reject(new ApiError(404, "NOT_FOUND", "not found", "req-1"));
+  });
+  const post = vi
+    .fn()
+    .mockResolvedValue({ ...paidInFull, state: "ran_paid_short", receivedMinor: "300000" });
+  renderWithProviders(<ConfirmDayCard {...props()} />, { get, post });
+  await user.click(await screen.findByRole("button", { name: "Paid in full" }));
+
+  expect(await screen.findByText("Confirmed — paid short")).toBeInTheDocument();
+  expect(screen.getByText("Sunil")).toBeInTheDocument();
+  expect(screen.getByText("Rs 5,000")).toBeInTheDocument();
+  expect(screen.getByText("Rs 3,000")).toBeInTheDocument();
 });

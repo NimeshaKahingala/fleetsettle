@@ -7,7 +7,7 @@ import type {
 import type { BusinessDate, Minor } from "@fleetsettle/shared";
 import { parse, toWire } from "@fleetsettle/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { z } from "zod";
 import { DayCard } from "../../components/DayCard.js";
 import { Money } from "../../components/Money.js";
@@ -17,6 +17,7 @@ import { Card } from "../../design/primitives/Card.js";
 import { ReasonPicker, type ReasonOption } from "../../components/ReasonPicker.js";
 import { ApiError } from "../../lib/api.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { dayStateLabel } from "../../lib/dayStateLabel.js";
 import { LOST_REASON_OPTIONS } from "../../lib/lostReasonLabel.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { SomethingElseSheet } from "./SomethingElseSheet.js";
@@ -30,26 +31,18 @@ export interface ConfirmDayCardProps {
   today: BusinessDate;
   /** Threaded straight to `DayCard`/the settled summary's own `Card` — see `DayCard`'s doc comment (§3.2's 2–3-vehicle case). */
   elevated?: boolean;
+  /**
+   * M-50: Home keeps an earlier day's card in place once it is tapped, since
+   * the server's list drops the day as soon as it is recorded. Today's card
+   * is not on that list, so it passes none of these.
+   */
+  onSending?: () => void;
+  onFailed?: () => void;
+  onRecorded?: () => Promise<void>;
 }
 
 /** The wire shape `confirmDayRequestSchema` actually validates on arrival — money and dates as strings, the schema's `z.input` side rather than its `z.output` (domain types) side. */
 type ConfirmDayWireRequest = z.input<typeof confirmDayRequestSchema>;
-
-function stateLabel(state: DayRecordResponse["state"]): string {
-  switch (state) {
-    case "did_not_run":
-      return "Didn't run";
-    case "ran_unpaid":
-      return "Confirmed — unpaid";
-    case "ran_paid_short":
-      return "Confirmed — paid short";
-    case "ran_paid_full":
-      return "Confirmed";
-    case "open":
-    case "paused_for_trip":
-      return "Confirmed";
-  }
-}
 
 /**
  * F-4.2/F-4.4, assembled: `DayCard` wired to `POST /api/day-record/confirm`,
@@ -67,11 +60,19 @@ export function ConfirmDayCard({
   dateLabel,
   today,
   elevated = true,
+  onSending,
+  onFailed,
+  onRecorded,
 }: ConfirmDayCardProps) {
   const api = useApi();
   const queryClient = useQueryClient();
   const [somethingElseOpen, setSomethingElseOpen] = useState(false);
   const [reasonOpen, setReasonOpen] = useState(false);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  // M-50: how tall the card was when it was tapped. Its settled form is
+  // shorter by itself, and closing up would bring the next card's "Paid in
+  // full" under the finger. Null when the day was already recorded on arrival.
+  const [tappedHeight, setTappedHeight] = useState<number | null>(null);
 
   const dayQueryKey = ["day-record", dailyLeaseId, today];
 
@@ -95,8 +96,18 @@ export function ConfirmDayCard({
   const confirmMutation = useMutation({
     mutationFn: (body: ConfirmDayWireRequest) =>
       api.post<DayRecordResponse>("/api/day-record/confirm", body),
-    onSuccess: (data) => {
+    onMutate: () => {
+      setTappedHeight(cardRef.current?.getBoundingClientRect().height ?? null);
+      onSending?.();
+    },
+    onError: () => {
+      onFailed?.();
+    },
+    onSuccess: async (data) => {
+      // A read already on its way may predate this write; it must not land on top of it.
+      await queryClient.cancelQueries({ queryKey: dayQueryKey });
       queryClient.setQueryData(dayQueryKey, data);
+      await onRecorded?.();
     },
   });
 
@@ -106,8 +117,17 @@ export function ConfirmDayCard({
   // scheduled here."
   const dayState = useQueryState(dayQuery);
   const leaseState = useQueryState(leaseQuery);
-  const failedState =
-    dayState.kind === "error" ? dayState : leaseState.kind === "error" ? leaseState : null;
+  // A day recorded from this card stays as the server answered it even if a
+  // later re-read fails: that answer is still the last thing known.
+  const recordedHere =
+    confirmMutation.isSuccess && dayQuery.data != null && dayQuery.data.state !== "open";
+  const failedState = recordedHere
+    ? null
+    : dayState.kind === "error"
+      ? dayState
+      : leaseState.kind === "error"
+        ? leaseState
+        : null;
   if (failedState !== null) {
     return (
       <Card elevated={elevated}>
@@ -152,20 +172,29 @@ export function ConfirmDayCard({
 
   if (settled) {
     return (
-      <Card elevated={elevated} className="flex flex-col gap-2">
+      <Card
+        elevated={elevated}
+        className="flex flex-col gap-2"
+        {...(tappedHeight !== null ? { style: { minHeight: tappedHeight } } : {})}
+      >
         <div className="flex items-center justify-between">
           <p className="text-body-sm text-ink-muted">
             {vehicleLabel} · {dateLabel}
           </p>
           <SyncChip synced={!confirmMutation.isPending} />
         </div>
-        <p className="text-body text-ink-secondary">{stateLabel(settled.state)}</p>
+        {tappedHeight !== null ? (
+          <p className="text-body text-ink-secondary">{driverLabel}</p>
+        ) : null}
+        <p className="text-body text-ink-secondary">{dayStateLabel(settled.state)}</p>
         <div>
           <p className="text-label font-medium text-ink-muted">Earned</p>
           <Money value={parse(settled.earnedMinor)} className="text-hero font-semibold" />
         </div>
-        {confirmMutation.isError ? (
-          <p className="text-body-sm text-critical-ink">{confirmMutation.error.message}</p>
+        {tappedHeight !== null && settled.receivedMinor !== settled.earnedMinor ? (
+          <p className="text-body-sm text-ink-secondary">
+            Received <Money value={parse(settled.receivedMinor)} />
+          </p>
         ) : null}
       </Card>
     );
@@ -179,6 +208,8 @@ export function ConfirmDayCard({
         expectedFromLabel={`Expected from ${driverLabel}`}
         amountMinor={expectedMinor}
         elevated={elevated}
+        errorMessage={confirmMutation.isError ? confirmMutation.error.message : undefined}
+        cardRef={cardRef}
         onPaidInFull={() => {
           confirmMutation.mutate({ dailyLeaseId, businessDate: today, action: "paid_in_full" });
         }}

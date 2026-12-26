@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { TWO_CONFIRM_ALLS, TWO_EARLIER_DAYS, openRecordableHome } from "./support/homeWorkload.js";
 import { ME_OPERATE, SESSION_OPERATE, mockJson } from "./support/mocks.js";
 
 /**
@@ -132,4 +133,112 @@ test("F-4.1/F-2.2/F-2.7/F-10.1: Home's sections render in the spec's stated prio
     }),
   );
   expect(tops).toEqual([...tops].sort((a, b) => a - b));
+});
+
+/**
+ * M-50 (GAP-253): recording a day moves nothing, so a second click on the same
+ * spot cannot record another driver's. Only a real layout can show it.
+ */
+const WRITES = /^(Paid in full|Something else|Didn't run|Confirm all)/;
+
+interface Spot {
+  /** The button's words and the first line of the card it is on. */
+  name: string;
+  y: number;
+}
+
+/** Every button that writes money, and where it is. */
+const writeButtons = (page: Page): Promise<Spot[]> =>
+  page.locator("header + div button").evaluateAll(
+    (buttons, source) =>
+      buttons
+        .filter((button) => new RegExp(source).test(button.textContent ?? ""))
+        .map((button) => ({
+          name: `${button.textContent ?? ""} | ${button.closest(".rounded-md.border")?.querySelector("p")?.textContent ?? ""}`,
+          y: button.getBoundingClientRect().y,
+        })),
+    WRITES.source,
+  );
+
+const CLICKS = [
+  {
+    what: "one earlier day of two drivers",
+    work: TWO_EARLIER_DAYS,
+    button: "Paid in full",
+    // The two today cards come first.
+    nth: 2,
+    says: "Earlier days · 1",
+  },
+  {
+    what: '"Confirm all" with two drivers behind',
+    work: TWO_CONFIRM_ALLS,
+    button: "Confirm all 2 at expected amount",
+    nth: 0,
+    says: "Earlier days · 2",
+  },
+  {
+    what: "today's first bus of two",
+    work: TWO_EARLIER_DAYS,
+    button: "Paid in full",
+    nth: 0,
+    says: "Earlier days · 2",
+  },
+];
+
+for (const { width, height } of [
+  { width: 360, height: 640 },
+  { width: 1024, height: 768 },
+  { width: 1280, height: 800 },
+]) {
+  for (const { what, work, button, nth, says } of CLICKS) {
+    test(`${what} at ${width.toString()}px: no other money button moves, or lands under the click`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await openRecordableHome(page, work);
+      const tapped = page.getByRole("button", { name: button }).nth(nth);
+      await tapped.scrollIntoViewIfNeeded();
+      const box = await tapped.boundingBox();
+      if (box === null) throw new Error("expected the button to be laid out");
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const before = await writeButtons(page);
+      const card = await tapped.evaluate(
+        (el) => el.closest(".rounded-md.border")?.querySelector("p")?.textContent ?? "",
+      );
+      const others = before.filter((spot) => !spot.name.endsWith(card));
+      expect(others.length).toBeGreaterThan(0);
+      expect(others.length).toBeLessThan(before.length);
+
+      const unmoved = async () => {
+        expect(await writeButtons(page)).toEqual(others);
+        const under = await page.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.textContent ?? "",
+          point,
+        );
+        expect(under).not.toMatch(WRITES);
+      };
+
+      await page.mouse.click(point.x, point.y);
+      await expect(page.getByText("Not yet saved")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: WRITES })).toHaveCount(others.length);
+      await unmoved();
+
+      const list = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/day-record");
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await (await list).finished();
+      await expect(page.getByText(says, { exact: true })).toBeVisible();
+      await unmoved();
+    });
+  }
+}
+
+test("a recorded card is gone once the person has left Home and come back", async ({ page }) => {
+  await openRecordableHome(page, TWO_CONFIRM_ALLS);
+  await page.getByRole("button", { name: "Confirm all 2 at expected amount" }).first().click();
+  await expect(page.getByText("2 days recorded")).toBeVisible();
+  await page.getByRole("button", { name: "Vehicles" }).click();
+  await expect(page.getByRole("heading", { name: "Vehicles", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Home" }).click();
+  await expect(page.getByText("Earlier days · 2", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 days recorded")).toHaveCount(0);
 });

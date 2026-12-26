@@ -1,7 +1,9 @@
 import { add, parse, ZERO } from "@fleetsettle/shared";
 import type { ConfirmDaysBulkResponse, UnconfirmedDayRecordRow } from "@fleetsettle/shared/schemas";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { Money } from "../../components/Money.js";
+import { SyncChip } from "../../components/SyncChip.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Card } from "../../design/primitives/Card.js";
 import { useApi } from "../../lib/ApiContext.js";
@@ -12,6 +14,10 @@ export interface ConfirmWeekGroupCardProps {
   driverLabel: string;
   /** Oldest first — the same order `listUnconfirmedDayRecordsForBusiness` already returns. */
   days: UnconfirmedDayRecordRow[];
+  /** M-50: Home keeps this card's place, at this height in CSS px, from the tap on. */
+  onSending?: (height: number) => void;
+  onFailed?: () => void;
+  onRecorded?: (recorded: ConfirmDaysBulkResponse) => Promise<void>;
 }
 
 function formatShortDate(date: string): string {
@@ -37,14 +43,28 @@ export function ConfirmWeekGroupCard({
   vehicleLabel,
   driverLabel,
   days,
+  onSending,
+  onFailed,
+  onRecorded,
 }: ConfirmWeekGroupCardProps) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [tappedHeight, setTappedHeight] = useState(0);
 
   const mutation = useMutation({
     mutationFn: () =>
       api.post<ConfirmDaysBulkResponse>(`/api/day-record/${dailyLeaseId}/confirm-week`, {}),
-    onSuccess: () => {
+    onMutate: () => {
+      const height = cardRef.current?.getBoundingClientRect().height ?? 0;
+      setTappedHeight(height);
+      onSending?.(height);
+    },
+    onError: () => {
+      onFailed?.();
+    },
+    onSuccess: async (recorded) => {
+      await onRecorded?.(recorded);
       void queryClient.invalidateQueries({ queryKey: ["day-record", "unconfirmed"] });
     },
   });
@@ -53,7 +73,11 @@ export function ConfirmWeekGroupCard({
   const oldest = days[0];
 
   return (
-    <Card className="flex flex-col gap-3">
+    <Card
+      ref={cardRef}
+      className="flex flex-col gap-3"
+      {...(mutation.isPending ? { style: { minHeight: tappedHeight } } : {})}
+    >
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-body text-ink-primary">
@@ -67,12 +91,21 @@ export function ConfirmWeekGroupCard({
         </div>
         <Money value={totalExpected} className="text-title" />
       </div>
+      {mutation.isPending ? (
+        // M-12: sent, or queued while offline, and not recorded until the server answers.
+        <div className="flex min-h-tap items-center">
+          <SyncChip synced={false} />
+        </div>
+      ) : (
+        <Button size="default" onClick={() => mutation.mutate()}>
+          Confirm all {days.length} at expected amount
+        </Button>
+      )}
       {mutation.isError ? (
-        <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
+        <p role="alert" className="text-body-sm text-critical-ink">
+          {mutation.error.message}
+        </p>
       ) : null}
-      <Button size="default" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
-        Confirm all {days.length} at expected amount
-      </Button>
     </Card>
   );
 }
