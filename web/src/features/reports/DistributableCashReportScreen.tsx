@@ -132,6 +132,7 @@ export function DistributableCashReportScreen({ onBack }: DistributableCashRepor
           ? undefined
           : {
               dates: datesAsRead(query.dataUpdatedAt),
+              readAt: query.dataUpdatedAt,
               file: () => toFileTable({ columns: FIGURES, rows: [state.data] }),
               paper: (
                 <ReportTable columns={FIGURES} rows={[state.data]} rowKey={() => "figures"} paper />

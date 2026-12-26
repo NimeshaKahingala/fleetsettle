@@ -24,8 +24,12 @@ export interface FileTable {
 /** Lets a spreadsheet know the file is UTF-8. Without it Excel shows a Sinhala or Tamil name as noise. */
 const BOM = "\uFEFF";
 
-/** What a spreadsheet would run instead of show (CWE-1236). The same guard the transactions export applies. */
-const RUNS_AS_FORMULA = /^[=+\-@\t\r\n]/;
+/**
+ * What a spreadsheet would run instead of show (CWE-1236): a sign at the
+ * front, or behind spaces that a spreadsheet trims away. The last four are the
+ * full-width forms, which some keyboards type and Excel reads as the plain ones.
+ */
+const RUNS_AS_FORMULA = /^(?:[\t\r\n]|\s*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20])/;
 const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
 
 function toField(cell: FileCell): string {
@@ -148,7 +152,8 @@ function slug(words: string): string {
     .replaceAll(/^-|-$/g, "");
 }
 
-export function reportFileName(...parts: (string | undefined)[]): string {
+/** What a report is saved as, by either button, before `.csv` or `.pdf`. */
+export function reportFileStem(...parts: (string | undefined)[]): string {
   const name = parts.map((part) => slug(part ?? "")).filter((part) => part !== "");
-  return `${["fleetsettle", ...name].join("-")}.csv`;
+  return ["fleetsettle", ...name].join("-");
 }

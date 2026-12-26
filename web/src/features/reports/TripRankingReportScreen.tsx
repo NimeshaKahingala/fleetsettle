@@ -135,6 +135,7 @@ export function TripRankingReportScreen({ onBack }: TripRankingReportScreenProps
       arrangement="stacked"
       output={{
         dates: datesAsRead(query.dataUpdatedAt),
+        readAt: query.dataUpdatedAt,
         landscape: true,
         file: () => toFileTable({ columns: COLUMNS, rows: state.data }),
         paper: <ReportTable columns={COLUMNS} rows={state.data} rowKey={(row) => row.id} paper />,

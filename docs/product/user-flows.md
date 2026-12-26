@@ -1161,7 +1161,8 @@ A year of transactions to CSV, any report to CSV or to paper, for an accountant 
 · The file holds the rows and figures of the report's table, in the report's own order whatever sort is showing. Each money column adds up to the total the report shows
 · A figure that is not available is written in words, never as 0 (W-56)
 · A name or note that would run as a formula in a spreadsheet does not
-· The page names the business, the report, the dates its figures are for and the business date it was printed on, and holds every row. The form of both: UI M-51
+· A month that is still open says so on the page and in the file
+· The page names the business, the report, the dates its figures are for, and when they were read and printed on the business's own clock, and holds every row. The form of both: UI M-51
 
 > **CSV ships; PDF stays deferred, re-recorded 12 Sept 2026 on its stronger reason.** ⚑ 17 Aug 2026. The two halves are work of different kinds. **CSV is an ordinary data dump** and is built as specified, W-49 checks included. **PDF's original technical premise no longer settles the question by itself**: `TS §7` (not §8 as this note previously mis-cited — §8 is the environment-bindings table) argued from the Worker's own runtime limits, and now also records an option that renders off-Worker instead. **The deferral survives on the reason that was always the stronger one**: *"neither is needed to satisfy what UC-99 is actually for, which is getting the numbers out."* CSV does that today, and a statement prints from the screen that already shows it — nobody has asked for a document. Deferred until one is genuinely required, not until the runtime allows it; tracked as GAP-136. **Since 26 Dec 2026 the browser prints or saves any report as a PDF (GAP-260)**; what stays deferred is a document made by the server, and `use-cases.md` UC-99 says when to reopen it.
 

@@ -1,11 +1,11 @@
-import { businessToday } from "@fleetsettle/shared";
 import { Download, Printer } from "lucide-react";
+import { useLayoutEffect } from "react";
 import { Button } from "../../design/primitives/Button.js";
 import { cn } from "../../lib/cn.js";
-import { formatShortDate } from "../../lib/formatShortDate.js";
+import { formatTimestamp } from "../../lib/formatTimestamp.js";
 import { saveBlob } from "../../lib/saveBlob.js";
 import { useSelectedBusiness } from "../../lib/useSelectedBusiness.js";
-import { reportFileName, toCsv, type FileTable } from "./reportCsv.js";
+import { reportFileStem, toCsv, type FileTable } from "./reportCsv.js";
 import type { ReportOutput } from "./reportOutput.js";
 import { usePrinting } from "./usePrinting.js";
 
@@ -14,13 +14,17 @@ function withVehicle({ headers, rows }: FileTable, vehicle: string): FileTable {
   return { headers: ["Vehicle", ...headers], rows: rows.map((row) => [vehicle, ...row]) };
 }
 
+function stemOf(title: string, { vehicle, dates }: ReportOutput): string {
+  return reportFileStem(title, vehicle, dates.stamp);
+}
+
 export function ReportActions({ title, output }: { title: string; output: ReportOutput }) {
-  const { dates, vehicle, file } = output;
+  const { vehicle, file } = output;
   const download = () => {
     const table = vehicle === undefined ? file() : withVehicle(file(), vehicle);
     saveBlob(
       new Blob([toCsv(table)], { type: "text/csv;charset=utf-8" }),
-      reportFileName(title, vehicle, dates.stamp),
+      `${stemOf(title, output)}.csv`,
     );
   };
   return (
@@ -46,8 +50,26 @@ export function ReportPaper({ title, output }: { title: string; output: ReportOu
   return usePrinting() ? <Paper title={title} output={output} /> : null;
 }
 
+/** To the minute, by the business's clock. */
+function minute(at: number): string {
+  return formatTimestamp(new Date(at).toISOString(), { withTime: true });
+}
+
 function Paper({ title, output }: { title: string; output: ReportOutput }) {
   const business = useSelectedBusiness();
+  const stem = stemOf(title, output);
+  // "Save as PDF" offers the page's title as the file's name. A layout effect,
+  // so it is set before `beforeprint` returns. This is mounted only while
+  // printing, so the old title returns however the dialog was left.
+  useLayoutEffect(() => {
+    const before = document.title;
+    document.title = stem;
+    return () => {
+      document.title = before;
+    };
+  }, [stem]);
+  const read = minute(output.readAt);
+  const printed = minute(Date.now());
   return (
     <article
       className={cn(
@@ -62,9 +84,14 @@ function Paper({ title, output }: { title: string; output: ReportOutput }) {
           <p className="text-body text-ink-primary">{output.vehicle}</p>
         ) : null}
         <p className="text-body-sm text-ink-primary">{output.dates.words}</p>
-        <p className="text-caption text-ink-secondary">
-          Printed on {formatShortDate(businessToday())}
-        </p>
+        {read === printed ? (
+          <p className="text-caption text-ink-secondary">Figures read and printed on {printed}</p>
+        ) : (
+          <>
+            <p className="text-caption text-ink-secondary">Figures read on {read}</p>
+            <p className="text-caption text-ink-secondary">Printed on {printed}</p>
+          </>
+        )}
       </header>
       <div className="space-y-5">{output.paper}</div>
     </article>

@@ -1,5 +1,6 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import { act, screen } from "@testing-library/react";
+import { cloneElement } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import { mockMatchMedia } from "../../test/mockMatchMedia.js";
@@ -46,7 +47,11 @@ const REPORTS: [name: string, screen: React.ReactElement, empty?: unknown][] = [
     <AgeingReportScreen key="r" asOfDate={TO} today={TO} onParamsChange={noop} onBack={noop} />,
     [],
   ],
-  ["cash-position", <CashPositionReportScreen key="r" onBack={noop} />],
+  [
+    "cash-position",
+    <CashPositionReportScreen key="r" onBack={noop} />,
+    { partners: [], depositsHeldMinor: "0", banked: [], driverAdvances: [] },
+  ],
   ["distributable-cash", <DistributableCashReportScreen key="r" onBack={noop} />],
   [
     "lost-days",
@@ -73,7 +78,10 @@ function expectNothingToTake() {
   expect(document.querySelector(".print-area")).toBeNull();
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe.each(REPORTS)("%s hands nothing over", (_name, report) => {
   test("while it is loading", async () => {
@@ -111,6 +119,87 @@ const OWED = [
     oldestDueOn: "2026-11-02",
   },
 ];
+const VEHICLE = {
+  vehicleId: "v1",
+  registration: "NB-1234",
+  earnedMinor: "100",
+  costsMinor: "0",
+  profitMinor: "100",
+  noEntriesYet: false,
+  ownerShares: [],
+};
+const LOST = { driverId: "d1", driverName: "Sunil", lost: 1, ran: 1, leaseEligible: 2 };
+
+/** For each report, an answer with something in it to hand over. */
+const FULL: Record<string, unknown> = {
+  "vehicle-month": {
+    period: { id: "p1", periodStart: FROM, periodEnd: TO },
+    vehicles: [VEHICLE],
+  },
+  "vehicle-year": { from: FROM, to: TO, vehicles: [VEHICLE], overheadsMinor: "0" },
+  trips: [
+    {
+      id: "t1",
+      vehicleId: "v1",
+      registration: "NB-1234",
+      agreedAmountMinor: "100",
+      costsMinor: "0",
+      driverFeeMinor: "0",
+      profitMinor: "100",
+      distanceKm: null,
+      profitPerKmMinor: null,
+    },
+  ],
+  "fuel-efficiency": {
+    vehicleId: "v1",
+    points: [{ spentOn: FROM, amountMinor: "100", litres: 1, kmPerLitre: null }],
+  },
+  receivables: OWED,
+  ageing: [{ ...OWED[0], bucket: "current" }],
+  "cash-position": {
+    partners: [],
+    depositsHeldMinor: "100",
+    banked: [],
+    driverAdvances: [],
+  },
+  "distributable-cash": {
+    cashOnHandMinor: "100",
+    depositsHeldMinor: "0",
+    loanInstalmentsDueMinor: "0",
+    distributableMinor: "100",
+  },
+  "lost-days": {
+    byWeekday: [{ ...LOST, lostValueMinor: "100", weekday: 1 }],
+    byMonth: [{ ...LOST, lostValueMinor: "100", month: "2026-11" }],
+    byReason: [],
+  },
+  goodwill: { totalMinor: "100", byType: [{ adjustmentType: "waiver", totalMinor: "100" }] },
+  utilisation: {
+    vehicleId: "v1",
+    from: FROM,
+    to: TO,
+    earningDays: 1,
+    idleDays: 0,
+    offRoadDays: 0,
+    totalDays: 1,
+    revenuePerAvailableDayMinor: "100",
+  },
+};
+
+test.each(REPORTS)(
+  "%s takes its buttons and its page back when a later read fails",
+  async (name, report) => {
+    layOutAt(1000);
+    let answer = () => Promise.resolve(FULL[name]);
+    const { queryClient } = renderWithProviders(report, { get: answering(() => answer()) });
+    expect(await screen.findByRole("button", { name: "Download CSV" })).toBeInTheDocument();
+    answer = () => Promise.reject(new ApiError(500, "INTERNAL_ERROR", "No", "r1"));
+    await act(() => queryClient.invalidateQueries({ queryKey: ["reports"] }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expectNothingToTake();
+  },
+);
+
 const ME = { userId: "u1", businessId: "b1", role: "owner" } as const;
 
 test.each([
@@ -145,4 +234,66 @@ test("the page is there only while it prints, however the browser says so", asyn
   expect(paper()).toHaveTextContent("Lanka Tours");
   media.change();
   expect(paper()).toBeNull();
+});
+
+test.each(
+  REPORTS.filter(([name]) =>
+    ["trips", "receivables", "cash-position", "distributable-cash"].includes(name),
+  ),
+)("%s is as of the day it was read, even when drawn again the next day", async (name, report) => {
+  layOutAt(1000);
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-30T18:00:00Z") });
+  const { rerender } = renderWithProviders(
+    report,
+    { get: answering(() => Promise.resolve(FULL[name])) },
+    undefined,
+    ME,
+  );
+  await screen.findByRole("button", { name: "Download CSV" });
+  vi.setSystemTime(new Date("2026-12-01T01:40:00Z"));
+  // A copy: React skips drawing an element it has already drawn.
+  rerender(cloneElement(report));
+  act(() => void window.dispatchEvent(new Event("beforeprint")));
+  const paper = document.querySelector(".print-area");
+  expect(paper).toHaveTextContent("As of 30 Nov 2026");
+  expect(paper).toHaveTextContent("Figures read on 30 Nov 2026, 23:30");
+  expect(paper).toHaveTextContent("Printed on 1 Dec 2026, 07:10");
+  expect(document.title).toMatch(/-2026-11-30$/);
+});
+
+describe("the tab's title, which Save as PDF offers as a name", () => {
+  const print = (event: "beforeprint" | "afterprint") =>
+    act(() => void window.dispatchEvent(new Event(event)));
+
+  async function printing() {
+    document.title = "FleetSettle";
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-30T20:00:00Z"));
+    const rendered = renderWithProviders(
+      <ReceivablesReportScreen onBack={noop} />,
+      { get: answering(() => Promise.resolve(OWED)) },
+      undefined,
+      ME,
+    );
+    await screen.findByText("Lanka Tours");
+    print("beforeprint");
+    expect(document.title).toBe("fleetsettle-who-owes-us-2026-12-01");
+    return rendered;
+  }
+
+  // A browser sends `afterprint` when its dialog closes, whether it printed or was cancelled.
+  test("comes back when the dialog closes, and again the second time", async () => {
+    await printing();
+    print("afterprint");
+    expect(document.title).toBe("FleetSettle");
+    print("beforeprint");
+    expect(document.title).toBe("fleetsettle-who-owes-us-2026-12-01");
+    print("afterprint");
+    expect(document.title).toBe("FleetSettle");
+  });
+
+  test("comes back if the report goes while the dialog is open", async () => {
+    const { unmount } = await printing();
+    unmount();
+    expect(document.title).toBe("FleetSettle");
+  });
 });

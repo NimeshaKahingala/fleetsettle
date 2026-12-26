@@ -252,6 +252,9 @@ export function CashPositionReportScreen({ onBack }: CashPositionReportScreenPro
 
   const data = state.data;
   const deposits = parse(data.depositsHeldMinor);
+  const lists = [data.partners, data.banked, data.driverAdvances];
+  // Deposits held are a figure to hand over even with no list beside them, as the year's overheads are.
+  const empty = lists.every((list) => list.length === 0) && deposits === 0n;
 
   // In both views on a phone, where only one shows at a time; once, with the
   // table, where both do.
@@ -300,28 +303,35 @@ export function CashPositionReportScreen({ onBack }: CashPositionReportScreenPro
           {breakdowns}
         </div>
       )}
-      output={{
-        dates: datesAsRead(query.dataUpdatedAt),
-        file: () => toCashFile(data),
-        paper: (
-          <>
-            <div className="flex flex-col gap-1">
-              <CashList
-                heading={PARTNERS}
-                columns={PARTNER_COLUMNS}
-                rows={data.partners}
-                rowKey={(row) => row.userId}
-                paper
-              />
-            </div>
-            <CashBreakdowns data={data} paper />
-            <div>
-              <PaperFigure label={DEPOSITS} value={<Money value={deposits} />} />
-              <p className="px-3 text-caption text-ink-secondary">A liability, not partner cash.</p>
-            </div>
-          </>
-        ),
-      }}
+      output={
+        empty
+          ? undefined
+          : {
+              dates: datesAsRead(query.dataUpdatedAt),
+              readAt: query.dataUpdatedAt,
+              file: () => toCashFile(data),
+              paper: (
+                <>
+                  <div className="flex flex-col gap-1">
+                    <CashList
+                      heading={PARTNERS}
+                      columns={PARTNER_COLUMNS}
+                      rows={data.partners}
+                      rowKey={(row) => row.userId}
+                      paper
+                    />
+                  </div>
+                  <CashBreakdowns data={data} paper />
+                  <div>
+                    <PaperFigure label={DEPOSITS} value={<Money value={deposits} />} />
+                    <p className="px-3 text-caption text-ink-secondary">
+                      A liability, not partner cash.
+                    </p>
+                  </div>
+                </>
+              ),
+            }
+      }
     />
   );
 }

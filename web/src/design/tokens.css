@@ -293,8 +293,10 @@
 
 /* 3 — dark. Two selectors, identical bodies: the media query covers the OS
    setting, the attribute covers the in-app toggle, and the :not() guard lets a
-   manual light choice beat OS dark. */
-@media (prefers-color-scheme: dark) {
+   manual light choice beat OS dark. Both are for `screen` only: paper has no
+   dark theme, so print keeps every light value, a colour added later included,
+   with no second list to fall behind (GAP-260). */
+@media screen and (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) {
     --color-page: var(--d-page);
     --color-surface: var(--d-surface);
@@ -343,40 +345,42 @@
   }
 }
 
-:root[data-theme="dark"] {
-  --color-page: var(--d-page);
-  --color-surface: var(--d-surface);
-  --color-ink-primary: var(--d-ink1);
-  --color-ink-secondary: var(--d-ink2);
-  --color-ink-muted: var(--d-ink3);
-  --color-ink-faint: var(--d-faint);
-  --color-line-hairline: var(--d-hair);
-  --color-line-strong: var(--d-strong);
-  --color-surface-sunken: var(--d-surface-sunken);
-  --color-brand: var(--d-brand);
-  --color-brand-ink: var(--d-brandink);
-  --color-brand-wash: var(--d-wash);
-  --color-focus-ring: var(--d-brandink);
-  --color-direction-payable: var(--d-payable);
-  --color-direction-payable-ink: var(--d-payable-ink);
-  --color-chart-1: var(--d-chart-1);
-  --color-chart-2: var(--d-payable);
-  --color-chart-3: var(--d-chart-3);
-  --color-chart-4: var(--d-chart-4);
-  --color-chart-5: var(--d-chart-5);
-  --color-chart-6: var(--d-chart-6);
-  --color-chart-7: var(--d-chart-7);
-  --color-chart-8: var(--d-chart-8);
-  --color-good: #3fbf57;
-  --color-good-ink: #3fbf57;
-  --color-warning-ink: #fab219;
-  --color-serious-ink: #ec835a;
-  --color-trip-ink: #ec835a;
-  --color-critical: #f0736f;
-  --color-critical-ink: #f0736f;
-  --shadow-card: 0 10px 26px -14px rgb(0 0 0 / 55%);
-  --shadow-sheet: 0 -8px 24px -10px rgb(0 0 0 / 50%);
-  --shadow-btn-primary: 0 4px 10px -4px rgb(30 58 110 / 35%);
+@media screen {
+  :root[data-theme="dark"] {
+    --color-page: var(--d-page);
+    --color-surface: var(--d-surface);
+    --color-ink-primary: var(--d-ink1);
+    --color-ink-secondary: var(--d-ink2);
+    --color-ink-muted: var(--d-ink3);
+    --color-ink-faint: var(--d-faint);
+    --color-line-hairline: var(--d-hair);
+    --color-line-strong: var(--d-strong);
+    --color-surface-sunken: var(--d-surface-sunken);
+    --color-brand: var(--d-brand);
+    --color-brand-ink: var(--d-brandink);
+    --color-brand-wash: var(--d-wash);
+    --color-focus-ring: var(--d-brandink);
+    --color-direction-payable: var(--d-payable);
+    --color-direction-payable-ink: var(--d-payable-ink);
+    --color-chart-1: var(--d-chart-1);
+    --color-chart-2: var(--d-payable);
+    --color-chart-3: var(--d-chart-3);
+    --color-chart-4: var(--d-chart-4);
+    --color-chart-5: var(--d-chart-5);
+    --color-chart-6: var(--d-chart-6);
+    --color-chart-7: var(--d-chart-7);
+    --color-chart-8: var(--d-chart-8);
+    --color-good: #3fbf57;
+    --color-good-ink: #3fbf57;
+    --color-warning-ink: #fab219;
+    --color-serious-ink: #ec835a;
+    --color-trip-ink: #ec835a;
+    --color-critical: #f0736f;
+    --color-critical-ink: #f0736f;
+    --shadow-card: 0 10px 26px -14px rgb(0 0 0 / 55%);
+    --shadow-sheet: 0 -8px 24px -10px rgb(0 0 0 / 50%);
+    --shadow-btn-primary: 0 4px 10px -4px rgb(30 58 110 / 35%);
+  }
 }
 
 /* 4 — the base layer. The page colour is painted once, on the root element,
@@ -406,14 +410,16 @@
     color-scheme: light;
   }
 
-  @media (prefers-color-scheme: dark) {
+  @media screen and (prefers-color-scheme: dark) {
     html:where(:not([data-theme="light"])) {
       color-scheme: dark;
     }
   }
 
-  html[data-theme="dark"] {
-    color-scheme: dark;
+  @media screen {
+    html[data-theme="dark"] {
+      color-scheme: dark;
+    }
   }
 }
 
@@ -459,6 +465,9 @@
     max-height: none;
     overflow: visible;
     position: static;
+
+    /* The app's grey ground, which prints when a reader asks for backgrounds. */
+    background: none;
   }
 
   /* Everything else — tab bar, app bar, sticky CTA, on-screen controls — is
@@ -466,25 +475,6 @@
      it. `.print-area`'s own descendants are untouched. */
   body:has(.print-area) *:not(:has(.print-area), .print-area, .print-area *) {
     display: none;
-  }
-
-  /* The page is white whatever the device's theme, so the ink has to be the
-     light theme's too, or a dark phone prints pale grey on white. Doubled
-     `:root` to stand level with the dark block's own selector. */
-  :root:root {
-    --color-page: var(--l-page);
-    --color-surface: var(--l-surface);
-    --color-ink-primary: var(--l-ink1);
-    --color-ink-secondary: var(--l-ink2);
-    --color-ink-muted: var(--l-ink3);
-    --color-line-hairline: var(--l-hair);
-    --color-line-strong: var(--l-strong);
-    --color-surface-sunken: var(--l-surface-sunken);
-    --color-brand: var(--l-brand);
-    --color-brand-ink: var(--l-brandink);
-    --color-brand-wash: var(--l-wash);
-    --color-direction-payable: var(--l-payable);
-    --color-direction-payable-ink: var(--l-payable-ink);
   }
 
   /* 5b — a report on paper (GAP-260, M-51). A row and the lines beneath it
@@ -503,6 +493,13 @@
 
   .print-area :is(header, p:has(+ div > table)) {
     break-after: avoid;
+  }
+
+  /* Names are typed by people and can be long with no space in them. Only
+     where names go: given to every cell, it would let a long name squeeze
+     "Customer" down to a letter a line. */
+  .print-area :is(header, td:first-child) {
+    overflow-wrap: anywhere;
   }
 }
 

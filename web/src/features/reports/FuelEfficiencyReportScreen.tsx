@@ -199,6 +199,7 @@ export function FuelEfficiencyReportScreen({
           ? undefined
           : {
               dates: datesBetween(from, to),
+              readAt: reportQuery.dataUpdatedAt,
               vehicle: registration,
               file: () => toFileTable({ columns: COLUMNS, rows: fills }),
               paper: <ReportTable columns={COLUMNS} rows={fills} rowKey={(row) => row.id} paper />,

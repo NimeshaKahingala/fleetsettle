@@ -268,6 +268,7 @@ export function LostDaysReportScreen({
       }
       output={{
         dates: datesBetween(from, to),
+        readAt: query.dataUpdatedAt,
         file: () => toFileTable({ columns: COLUMNS, rows: totals }),
         paper: <ReportTable columns={COLUMNS} rows={totals} rowKey={(row) => row.driverId} paper />,
       }}

@@ -93,6 +93,7 @@ export function AgeingReportScreen({
           ? undefined
           : {
               dates: datesAsOf(asOfDate),
+              readAt: query.dataUpdatedAt,
               file: () => toFileTable({ columns: COLUMNS, rows }),
               paper: <ReportTable columns={COLUMNS} rows={rows} rowKey={rowKey} paper />,
             }

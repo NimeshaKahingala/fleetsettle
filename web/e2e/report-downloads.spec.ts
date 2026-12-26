@@ -46,21 +46,21 @@ const WINDOW = "1 Nov 2026 – 30 Nov 2026";
 const REPORTS: Record<Exclude<keyof typeof REPORT_PATHS, "catalogue" | "export">, Expected> = {
   "vehicle-month": {
     title: "How was this month",
-    file: "fleetsettle-how-was-this-month-2026-11-01-to-2026-11-30.csv",
+    file: "fleetsettle-how-was-this-month-2026-11-01-to-2026-11-30-open.csv",
     csv: [
-      "Vehicle,Line,Earned (Rs),Spent (Rs),Profit (Rs),Included in earned (Rs),Included in spent (Rs),Included in profit (Rs),Belongs to",
-      "NB-1234,Vehicle,180000.00,46000.00,134000.00,,,,",
-      "NB-1234,Kamal Silva · 50% profit share,,,,,,67000.00,",
-      "NB-1234,Ruwan Dias · 50% profit share,,,,,,67000.00,",
-      "NB-1234,Brake repair,,,,,8500.00,,2026-10-01",
-      "CAB-5678,Vehicle,95000.00,12500.50,82499.50,,,,",
-      "CAB-5678,Kamal Silva · 50% profit share,,,,,,41249.75,",
-      "CAB-5678,Ruwan Dias · 50% profit share,,,,,,41249.75,",
-      "CAA-9012,Vehicle,5000.00,8000.00,-3000.00,,,,",
-      "CAA-9012,Kamal Silva · 50% profit share,,,,,,-1500.00,",
-      "CAA-9012,Ruwan Dias · 50% profit share,,,,,,-1500.00,",
+      "Vehicle,Line,Earned (Rs),Spent (Rs),Profit (Rs),Included in earned (Rs),Included in spent (Rs),Included in profit (Rs),Belongs to,Month",
+      "NB-1234,Vehicle,180000.00,46000.00,134000.00,,,,,2026-11-01 to 2026-11-30 (open)",
+      "NB-1234,Kamal Silva · 50% profit share,,,,,,67000.00,,2026-11-01 to 2026-11-30 (open)",
+      "NB-1234,Ruwan Dias · 50% profit share,,,,,,67000.00,,2026-11-01 to 2026-11-30 (open)",
+      "NB-1234,Brake repair,,,,,8500.00,,2026-10-01,2026-11-01 to 2026-11-30 (open)",
+      "CAB-5678,Vehicle,95000.00,12500.50,82499.50,,,,,2026-11-01 to 2026-11-30 (open)",
+      "CAB-5678,Kamal Silva · 50% profit share,,,,,,41249.75,,2026-11-01 to 2026-11-30 (open)",
+      "CAB-5678,Ruwan Dias · 50% profit share,,,,,,41249.75,,2026-11-01 to 2026-11-30 (open)",
+      "CAA-9012,Vehicle,5000.00,8000.00,-3000.00,,,,,2026-11-01 to 2026-11-30 (open)",
+      "CAA-9012,Kamal Silva · 50% profit share,,,,,,-1500.00,,2026-11-01 to 2026-11-30 (open)",
+      "CAA-9012,Ruwan Dias · 50% profit share,,,,,,-1500.00,,2026-11-01 to 2026-11-30 (open)",
     ],
-    dates: WINDOW,
+    dates: `${WINDOW} (open)`,
     paper: [
       "Vehicle|Earned|Spent|Profit",
       "NB-1234|Rs 180,000|Rs 46,000.00|Rs 134,000.00",
@@ -310,7 +310,7 @@ for (const [name, expected] of each) {
       "Test Fleet",
       expected.title,
       expected.dates,
-      "Printed on 1 Dec 2026",
+      "Figures read and printed on 1 Dec 2026, 01:30",
       ...(expected.beside ?? []),
     ]) {
       await expect(paper.getByText(line, { exact: true }).first()).toBeVisible();
@@ -415,9 +415,9 @@ test("GAP-251: a vehicle with no entries yet, a real zero and a month before any
   await open(page, REPORT_PATHS["vehicle-month"]);
   const csv = (await saved(page)).bytes.toString("utf8").split("\r\n");
   expect(csv.slice(1, -1)).toEqual([
-    "CAB-5678,Vehicle,0.00,0.00,0.00,,,,",
-    "CAB-5678,Nothing earned or spent,,,,,,,",
-    "NEW-9012,Vehicle,no entries yet,no entries yet,no entries yet,,,,",
+    "CAB-5678,Vehicle,0.00,0.00,0.00,,,,,2026-11-01 to 2026-11-30 (open)",
+    "CAB-5678,Nothing earned or spent,,,,,,,,2026-11-01 to 2026-11-30 (open)",
+    "NEW-9012,Vehicle,no entries yet,no entries yet,no entries yet,,,,,2026-11-01 to 2026-11-30 (open)",
   ]);
   await page.emulateMedia({ media: "print" });
   const paper = page.locator(".print-area");
@@ -513,16 +513,256 @@ test("printing leaves the screen as it was: same table, same sort", async ({ pag
   );
 });
 
-test("a dark screen still prints dark ink on white", async ({ page }) => {
-  await page.emulateMedia({ colorScheme: "dark" });
-  await open(page, REPORT_PATHS.receivables);
-  await page.emulateMedia({ media: "print", colorScheme: "dark" });
-  const heading = page.locator(".print-area h1");
-  await expect(heading).toBeVisible();
-  const ink = () => heading.evaluate((el) => getComputedStyle(el).color);
-  const dark = await ink();
-  await page.emulateMedia({ media: "print", colorScheme: "light" });
-  expect(await ink()).toBe(dark);
+/** What everything on paper is painted with, and every colour the theme has. */
+async function printedColours(page: Page, colorScheme: "light" | "dark") {
+  await page.emulateMedia({ media: "print", colorScheme });
+  await expect(page.locator(".print-area")).toBeVisible();
+  return page.evaluate(() => {
+    const root = document.documentElement;
+    const theme = [...root.computedStyleMap()]
+      .map(([name]) => name)
+      .filter((name) => name.startsWith("--color-"))
+      .map((name) => `${name}: ${getComputedStyle(root).getPropertyValue(name)}`);
+    const painted = [...document.querySelectorAll(".print-area, .print-area *")].map((el) => {
+      const { color, backgroundColor, borderColor, boxShadow } = getComputedStyle(el);
+      return [el.textContent, color, backgroundColor, borderColor, boxShadow].join(" | ");
+    });
+    return { theme, painted };
+  });
+}
+
+const DAY_STATES = [
+  "open",
+  "ran_paid_full",
+  "ran_paid_short",
+  "ran_unpaid",
+  "did_not_run",
+  "paused_for_trip",
+];
+
+for (const [name, path, badges] of [
+  [
+    "who is overdue",
+    REPORT_PATHS.ageing,
+    ["Current", "1–30 days", "31–60 days", "61–90 days", "Over 90 days"],
+  ],
+  [
+    "the driver statement",
+    "/people/drivers/d1/statement",
+    ["Ran, paid full", "Ran, paid short", "Ran, unpaid", "Did not run", "Part settled"],
+  ],
+] as const) {
+  for (const theme of ["the device's", "the app's own"]) {
+    test(`${name}: a dark screen, by ${theme} setting, prints in the light theme's colours`, async ({
+      page,
+    }) => {
+      const owed = { owedToUsMinor: "800000", owedByUsMinor: "1200000" };
+      await mockJson(page, "**/api/driver/d1", 200, { id: "d1", name: "Sunil Fernando" });
+      await mockJson(page, "**/api/driver/d1/balances", 200, { driverId: "d1", ...owed });
+      await mockJson(page, "**/api/driver/d1/view?**", 200, {
+        ...owed,
+        days: DAY_STATES.map((state, n) => ({
+          businessDate: `2026-11-0${(n + 1).toString()}`,
+          state,
+          earnedMinor: "750000",
+          receivedMinor: "0",
+          lostReason: null,
+        })),
+        trips: [],
+        advances: ["open", "part_settled", "settled"].map((status) => ({
+          id: status,
+          amountMinor: "100000",
+          issuedOn: "2026-11-02",
+          status,
+        })),
+        offsets: [],
+        deposit: null,
+        owedToUsObligations: [],
+      });
+      await page.setViewportSize(LAPTOP);
+      await page.goto(path);
+      for (const badge of badges) {
+        await expect(page.getByText(badge, { exact: true }).first()).toBeVisible();
+      }
+      const light = await printedColours(page, "light");
+      expect(light.theme.length).toBeGreaterThan(30);
+      // Nothing behind the page but the white body, even with backgrounds printed.
+      const grounds = await page
+        .locator(":has(.print-area)")
+        .evaluateAll((all) => all.map((el) => getComputedStyle(el).backgroundColor));
+      expect([...new Set(grounds)].sort()).toEqual(["rgb(255, 255, 255)", "rgba(0, 0, 0, 0)"]);
+      if (theme === "the app's own") {
+        await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+      }
+      const dark = await printedColours(page, "dark");
+      expect(dark.theme).toEqual(light.theme);
+      expect(dark.painted).toEqual(light.painted);
+    });
+  }
+}
+
+/** The names in `reportMocks.ts` that a person typed. */
+const NAMES =
+  /NB-1234|CAB-5678|CAA-9012|Kamal Silva|Ruwan Dias|Brake repair|Nimal Perera|Lanka Tours|Sunil Fernando|Commercial Bank|Sampath Bank/g;
+
+for (const [name, { csv }] of each) {
+  // Goodwill and safe-to-take-out hold no name at all.
+  if (!csv.some((line) => line.search(NAMES) >= 0)) continue;
+  test(`${name}: a name that begins like a formula is made safe in this report's own file`, async ({
+    page,
+  }) => {
+    await mockReports(page, "=1+1 ");
+    await open(page, REPORT_PATHS[name]);
+    const { bytes } = await saved(page);
+    expect(bytes.subarray(3).toString("utf8")).toBe(
+      `${csv.map((line) => line.replaceAll(NAMES, "'=1+1 $&")).join("\r\n")}\r\n`,
+    );
+  });
+}
+
+test("a late line is under Earned if it was earned and Spent if it was a cost: on screen, in the file, on paper", async ({
+  page,
+}) => {
+  const late = (id: string, label: string, sign: "earned" | "cost", amountMinor: string) => ({
+    id,
+    line: "entry",
+    label,
+    amountMinor,
+    sign,
+    belongsToPeriodStart: "2026-10-01",
+  });
+  await page.route("**/api/reports/vehicle-month?**", (route) =>
+    route.fulfill({
+      json: {
+        period: { id: "p1", periodStart: "2026-10-01", periodEnd: "2026-10-31" },
+        vehicles: [
+          {
+            vehicleId: "v1",
+            registration: "NB-1234",
+            earnedMinor: "18000000",
+            costsMinor: "4600000",
+            profitMinor: "13400000",
+            noEntriesYet: false,
+            ownerShares: [],
+            lateFacts: [
+              late("l1", "Late rent", "earned", "1200000"),
+              late("l2", "Late repair", "cost", "850000"),
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  await open(page, `${REPORT_PATHS["vehicle-month"]}?periodId=p1`);
+  /** Where a line's amount stands, by the heading above it. */
+  const under = (scope: string, line: string) =>
+    page.locator(`${scope} tr`, { hasText: line }).evaluate((row) => {
+      const headings = [...(row.closest("table")?.querySelectorAll("th[scope=col]") ?? [])];
+      let column = 0;
+      for (const cell of (row as HTMLTableRowElement).cells) {
+        if (/^Rs/.test(cell.textContent)) {
+          return `${headings[column]?.textContent ?? "nothing"}: ${cell.textContent}`;
+        }
+        column += cell.colSpan;
+      }
+      return "no amount";
+    });
+  expect(await under("table", "Late rent")).toBe("Earned: Rs 12,000");
+  expect(await under("table", "Late repair")).toBe("Spent: Rs 8,500");
+
+  // A closed month, so its name and its rows do not say "open".
+  const { name, bytes } = await saved(page);
+  expect(name).toBe("fleetsettle-how-was-this-month-2026-10-01-to-2026-10-31.csv");
+  expect(bytes.toString("utf8").trimEnd().split("\r\n").slice(1)).toEqual([
+    "NB-1234,Vehicle,180000.00,46000.00,134000.00,,,,,2026-10-01 to 2026-10-31",
+    "NB-1234,Late rent,,,,12000.00,,,2026-10-01,2026-10-01 to 2026-10-31",
+    "NB-1234,Late repair,,,,,8500.00,,2026-10-01,2026-10-01 to 2026-10-31",
+  ]);
+
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".print-area")).toBeVisible();
+  expect(await under(".print-area", "Late rent")).toBe("Earned: Rs 12,000");
+  expect(await under(".print-area", "Late repair")).toBe("Spent: Rs 8,500");
+  await expect(
+    page.locator(".print-area").getByText("1 Oct 2026 – 31 Oct 2026", { exact: true }),
+  ).toBeVisible();
+});
+
+test("a tab left open overnight says which day its figures are from, in the file and on paper", async ({
+  page,
+}) => {
+  for (const name of ["trips", "receivables", "cash-position", "distributable-cash"] as const) {
+    await page.emulateMedia({ media: "screen" });
+    // Half past eleven at night in Colombo, then ten past seven the next morning.
+    await page.clock.setFixedTime(new Date("2026-11-30T18:00:00Z"));
+    await open(page, REPORT_PATHS[name]);
+    await expect(download(page)).toBeVisible();
+    await page.clock.setFixedTime(new Date("2026-12-01T01:40:00Z"));
+    const { name: fileName } = await saved(page);
+    expect(fileName).toBe(REPORTS[name].file.replace("2026-12-01", "2026-11-30"));
+    await page.emulateMedia({ media: "print" });
+    const heading = page.locator(".print-area header");
+    await expect(heading.getByText("As of 30 Nov 2026", { exact: true })).toBeVisible();
+    await expect(heading.getByText("Figures read on 30 Nov 2026, 23:30")).toBeVisible();
+    await expect(heading.getByText("Printed on 1 Dec 2026, 07:10")).toBeVisible();
+  }
+});
+
+test("a PDF is offered under the file's own name, and the tab gets its title back", async ({
+  page,
+}) => {
+  await open(page, REPORT_PATHS.ageing);
+  const title = await page.title();
+  expect(title).toBe("FleetSettle");
+  // What the browser itself wrote in the PDF as its title, which is what it names the file after.
+  const pdf = (await page.pdf()).toString("latin1");
+  expect(pdf).toContain(`/Title (${REPORTS.ageing.file.replace(/\.csv$/, "")})`);
+  await expect.poll(() => page.title()).toBe(title);
+});
+
+test("a name of seventy letters with no space wraps, and the amount beside it stays on the page", async ({
+  page,
+}) => {
+  const long = "W".repeat(70);
+  await mockReports(page, long);
+  for (const { name, width } of [
+    ...(["receivables", "ageing", "cash-position", "lost-days", "vehicle-month"] as const).map(
+      (report) => ({ name: report, width: 680 }),
+    ),
+    { name: "trips" as const, width: 1009 },
+  ]) {
+    await page.emulateMedia({ media: "screen" });
+    await open(page, REPORT_PATHS[name]);
+    await page.emulateMedia({ media: "print" });
+    await page.setViewportSize({ width, height: 900 });
+    const paper = page.locator(".print-area");
+    await expect(paper.getByText(long).first()).toBeVisible();
+    const past = await paper.locator("td, th, span").evaluateAll(
+      (all, right) =>
+        all
+          .filter((el) => {
+            const box = el.getBoundingClientRect();
+            return (
+              box.right > right || (el.scrollWidth > el.clientWidth + 1 && el.tagName === "TD")
+            );
+          })
+          .map((el) => el.textContent),
+      width,
+    );
+    expect(past, name).toEqual([]);
+    // Only the long name gives way: a short word beside it is still on one line.
+    if (name === "receivables") {
+      const lines = await paper
+        .getByText("Customer", { exact: true })
+        .first()
+        .evaluate((el) => {
+          const words = document.createRange();
+          words.selectNodeContents(el);
+          return words.getClientRects().length;
+        });
+      expect(lines).toBe(1);
+    }
+  }
 });
 
 for (const [name] of each) {

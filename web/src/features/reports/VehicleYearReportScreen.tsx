@@ -142,6 +142,7 @@ export function VehicleYearReportScreen({
           ? undefined
           : {
               dates: datesBetween(from, to),
+              readAt: query.dataUpdatedAt,
               file: () => toYearFile(report),
               paper: (
                 <>

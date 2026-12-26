@@ -177,6 +177,7 @@ export function UtilisationReportScreen({
           ? undefined
           : {
               dates: datesBetween(from, to),
+              readAt: reportQuery.dataUpdatedAt,
               vehicle: registration,
               file: () => toFileTable({ columns: COLUMNS, rows: [report] }),
               paper: (

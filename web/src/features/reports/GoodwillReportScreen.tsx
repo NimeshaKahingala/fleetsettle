@@ -111,6 +111,7 @@ export function GoodwillReportScreen({
           ? undefined
           : {
               dates: datesBetween(from, to),
+              readAt: query.dataUpdatedAt,
               file: () => toFileTable({ columns: COLUMNS, rows: given.byType }),
               paper: (
                 <>

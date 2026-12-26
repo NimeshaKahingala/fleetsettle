@@ -263,20 +263,42 @@ export const REPORT_PATHS = {
   export: `/reports/export?${WINDOW}`,
 } as const;
 
-export async function mockReports(page: Page): Promise<void> {
+/** Every field in these answers that a person typed. */
+const TYPED = new Set([
+  "registration",
+  "displayName",
+  "partyName",
+  "driverName",
+  "destination",
+  "label",
+]);
+
+/** `typedPrefix` goes before every name a person typed, in every report. */
+export async function mockReports(page: Page, typedPrefix = ""): Promise<void> {
+  const typed = <T>(body: T): T =>
+    JSON.parse(
+      JSON.stringify(body, (key, value: unknown) =>
+        TYPED.has(key) && typeof value === "string" ? typedPrefix + value : value,
+      ),
+    ) as T;
   await mockJson(page, "**/api/me", 200, ME_OPERATE);
   await mockJson(page, "**/api/session", 200, SESSION_OPERATE);
   await mockJson(page, "**/api/accounting-period", 200, PERIODS);
-  await mockJson(page, "**/api/vehicle", 200, [
-    {
-      id: "v1",
-      registration: "NB-1234",
-      vehicleType: "Bus",
-      lifecycle: "active",
-      serviceIntervalKm: null,
-      arrangement: "B",
-    },
-  ]);
+  await mockJson(
+    page,
+    "**/api/vehicle",
+    200,
+    typed([
+      {
+        id: "v1",
+        registration: "NB-1234",
+        vehicleType: "Bus",
+        lifecycle: "active",
+        serviceIntervalKm: null,
+        arrangement: "B",
+      },
+    ]),
+  );
   const bodies = {
     "vehicle-month": VEHICLE_MONTH,
     "vehicle-year": VEHICLE_YEAR,
@@ -293,7 +315,11 @@ export async function mockReports(page: Page): Promise<void> {
   for (const [name, body] of Object.entries(bodies)) {
     // A pattern, not a glob: `**/api/reports/x**` would also match a longer name.
     await page.route(new RegExp(`/api/reports/${name}(\\?|$)`), (route) =>
-      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }),
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(typed(body)),
+      }),
     );
   }
 }

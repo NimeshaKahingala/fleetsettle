@@ -18,6 +18,8 @@ export interface ReportDates {
  */
 export interface ReportOutput {
   dates: ReportDates;
+  /** When the figures were read, as `query.dataUpdatedAt`: a tab left open overnight prints them under a later date. */
+  readAt: number;
   /** The registration, for a report about one vehicle: its table does not say which. */
   vehicle?: string;
   /** For a table too wide for a page standing up. */
@@ -28,6 +30,12 @@ export interface ReportOutput {
 
 export function datesBetween(from: string, to: string): ReportDates {
   return { words: `${formatShortDate(from)} – ${formatShortDate(to)}`, stamp: `${from}-to-${to}` };
+}
+
+/** An accounting month, which says so while it is open: its figures can still change, and its last day may not have come. */
+export function datesOfMonth(from: string, to: string, open: boolean): ReportDates {
+  const { words, stamp } = datesBetween(from, to);
+  return open ? { words: `${words} (open)`, stamp: `${stamp}-open` } : { words, stamp };
 }
 
 export function datesAsOf(date: string): ReportDates {

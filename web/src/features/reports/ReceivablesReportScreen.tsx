@@ -76,6 +76,7 @@ export function ReceivablesReportScreen({ onBack }: ReceivablesReportScreenProps
           ? undefined
           : {
               dates: datesAsRead(query.dataUpdatedAt),
+              readAt: query.dataUpdatedAt,
               file: () => toFileTable({ columns: COLUMNS, rows }),
               paper: (
                 <ReportTable columns={COLUMNS} rows={rows} rowKey={(row) => row.partyId} paper />

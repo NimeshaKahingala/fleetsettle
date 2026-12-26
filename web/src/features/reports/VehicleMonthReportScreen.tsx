@@ -18,8 +18,8 @@ import { formatShortDate } from "../../lib/formatShortDate.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { HorizontalBarChart, type HorizontalBarDatum } from "./charts/HorizontalBarChart.js";
-import { toFileTable } from "./reportCsv.js";
-import { datesBetween } from "./reportOutput.js";
+import { toFileTable, type FileTable } from "./reportCsv.js";
+import { datesOfMonth } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
 import {
   ReportTable,
@@ -350,6 +350,15 @@ export function VehicleKpiTiles({ vehicles }: { vehicles: VehicleReportRow[] }) 
   );
 }
 
+/**
+ * The month, and whether it is still open, on every row: a column of words
+ * is in no sum, and still says it once the file is renamed, sorted or added
+ * to another month's.
+ */
+function withMonth({ headers, rows }: FileTable, month: string): FileTable {
+  return { headers: [...headers, "Month"], rows: rows.map((row) => [...row, month]) };
+}
+
 function PeriodPickerSheet({
   periods,
   currentPeriodId,
@@ -477,6 +486,8 @@ export function VehicleMonthReportScreen({
 
   const report = reportState.data;
   const periods = periodsState.data;
+  const { periodStart, periodEnd } = report.period;
+  const isOpen = periods.some((p) => p.id === report.period.id && p.status === "open");
 
   return (
     <>
@@ -504,15 +515,19 @@ export function VehicleMonthReportScreen({
           report.vehicles.length === 0
             ? undefined
             : {
-                dates: datesBetween(report.period.periodStart, report.period.periodEnd),
+                dates: datesOfMonth(periodStart, periodEnd, isOpen),
+                readAt: reportQuery.dataUpdatedAt,
                 file: () =>
-                  toFileTable({
-                    columns: VEHICLE_COLUMNS,
-                    rows: report.vehicles,
-                    detail: toDetailLines,
-                    detailColumns: ["earned", "spent", "profit"],
-                    detailMonths: true,
-                  }),
+                  withMonth(
+                    toFileTable({
+                      columns: VEHICLE_COLUMNS,
+                      rows: report.vehicles,
+                      detail: toDetailLines,
+                      detailColumns: ["earned", "spent", "profit"],
+                      detailMonths: true,
+                    }),
+                    `${periodStart} to ${periodEnd}${isOpen ? " (open)" : ""}`,
+                  ),
                 paper: <VehicleReportTable vehicles={report.vehicles} paper />,
               }
         }

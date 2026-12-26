@@ -1,6 +1,6 @@
 import type { Minor } from "@fleetsettle/shared";
 import { describe, expect, test } from "vitest";
-import { reportFileName, toCsv, toFileTable, type FileCell } from "./reportCsv.js";
+import { reportFileStem, toCsv, toFileTable, type FileCell } from "./reportCsv.js";
 import type { ReportFileColumn } from "./ReportTable.js";
 
 /** One cell as it lies in the file, without the mark and the line ends around it. */
@@ -15,6 +15,8 @@ describe("a cell", () => {
     ["two\nlines", '"two\nlines"'],
     ["two\r\nlines", '"two\r\nlines"'],
     ["", ""],
+    ["Kamal = driver", "Kamal = driver"],
+    [" Kamal", " Kamal"],
     ["නිමල් පෙරේරා", "නිමල් පෙරේරා"],
     ["சுனில், பெர்னாண்டோ", '"சுனில், பெர்னாண்டோ"'],
   ])("quotes %j only where it must", (words, field) => {
@@ -30,6 +32,12 @@ describe("a cell", () => {
     ["\r=1+1", '"\'\r=1+1"'],
     ["\n=1+1", '"\'\n=1+1"'],
     ['=HYPERLINK("http://x","y")', '"\'=HYPERLINK(""http://x"",""y"")"'],
+    [" =1+1", "' =1+1"],
+    ["\u00A0\t @SUM(A1)", "'\u00A0\t @SUM(A1)"],
+    ["＝1+1", "'＝1+1"],
+    ["＋1", "'＋1"],
+    ["－1", "'－1"],
+    [" ＠SUM(A1)", "' ＠SUM(A1)"],
   ])("%j typed by a person never runs as a formula", (words, field) => {
     expect(written(words)).toBe(field);
   });
@@ -115,10 +123,10 @@ test("a row's lines stand alone and stay out of the column their parent is summe
 });
 
 test("a file name is plain ASCII, and leaves out what cannot be", () => {
-  expect(reportFileName("Who is overdue, and by how long", "2026-11-30")).toBe(
-    "fleetsettle-who-is-overdue-and-by-how-long-2026-11-30.csv",
+  expect(reportFileStem("Who is overdue, and by how long", "2026-11-30")).toBe(
+    "fleetsettle-who-is-overdue-and-by-how-long-2026-11-30",
   );
-  expect(reportFileName("Lost days", "ශ්‍රී 12/..", undefined, "2026-11-30")).toBe(
-    "fleetsettle-lost-days-12-2026-11-30.csv",
+  expect(reportFileStem("Lost days", "ශ්‍රී 12/..", undefined, "2026-11-30")).toBe(
+    "fleetsettle-lost-days-12-2026-11-30",
   );
 });
