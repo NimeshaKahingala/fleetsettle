@@ -101,3 +101,29 @@ test("choosing 'Rejected' passes status: rejected", async () => {
     ),
   );
 });
+
+test("settling a claim makes every report already read out of date", async () => {
+  const user = userEvent.setup();
+  const onSettled = vi.fn();
+  const { queryClient } = renderWithProviders(
+    <SettleInsuranceClaimSheet
+      open
+      onOpenChange={() => {}}
+      incidentId="inc1"
+      claimId="claim1"
+      claimedAmountMinor={parse("7500000")}
+      excessBorneMinor={parse("1500000")}
+      receivedAmountMinor={null}
+      today={today}
+      onSettled={onSettled}
+    />,
+    { post: vi.fn().mockResolvedValue(settled) },
+  );
+  const october = ["reports", "vehicle-month", "p-2026-10"];
+  queryClient.setQueryData(october, { vehicles: [] });
+
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  await vi.waitFor(() => expect(onSettled).toHaveBeenCalledOnce());
+  expect(queryClient.getQueryState(october)?.isInvalidated).toBe(true);
+});
