@@ -439,8 +439,15 @@ test("the catalogue renders the nine phase-1 cards, owner-only ones filtered for
   expect(screen.getByText("Where is our cash")).toBeInTheDocument();
   expect(screen.getByText("Lost days")).toBeInTheDocument();
   expect(screen.getByText("Who is overdue, and by how long")).toBeInTheDocument();
-  // GAP-98: goodwill and utilisation are viewOwnerOnlyReports (UC-77/79) —
-  // a plain manager is staff but not an owner, so neither card renders here.
+  // Every folded card too, or an absence below could be a card not unfolded.
+  for (const button of screen.queryAllByRole("button", { name: /Show all/ })) {
+    await user.click(button);
+  }
+  expect(screen.getByText("What can we safely take out")).toBeInTheDocument();
+  // GAP-98/GAP-255: these four are viewOwnerOnlyReports — a plain manager is
+  // staff but not an owner, so none of their cards renders here.
+  expect(screen.queryByText("How was the year")).not.toBeInTheDocument();
+  expect(screen.queryByText("Export transactions (CSV)")).not.toBeInTheDocument();
   expect(screen.queryByText("Goodwill given")).not.toBeInTheDocument();
   expect(screen.queryByText("How hard is each vehicle working")).not.toBeInTheDocument();
 });
