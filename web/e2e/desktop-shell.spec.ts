@@ -177,7 +177,13 @@ for (const { name, from, to, navHeight } of CROSSINGS) {
       .poll(async () => (await box(page.locator("nav"))).width)
       .toBe(to.width >= 1024 ? 88 : to.width);
     await expect(field).toBeFocused();
-    expect(await scroller.evaluate((el) => el.scrollTop)).toBe(before);
+    // One pixel of slack: a resize can round the offset (seen once, 59 for 60).
+    const after = await scroller.evaluate((el) => el.scrollTop);
+    expect(
+      // eslint-disable-next-line no-restricted-syntax -- scroll offset in pixels, not money
+      Math.abs(after - before),
+      `scrollTop went from ${before.toString()} to ${after.toString()}`,
+    ).toBeLessThanOrEqual(1);
     await page.keyboard.type("dy");
     await expect(field).toHaveValue("Kandy");
   });

@@ -61,6 +61,38 @@ export interface ApiClient {
   getBlob(path: string): Promise<BlobResponse>;
 }
 
+/** `/api/` and plain segments, then at most one query. */
+const PLAIN_PATH = /^\/api(?:\/[A-Za-z0-9_-]+)+(?:\?[^?#\\\s\p{Cc}]*)?$/u;
+
+/** A refused path with everything but the app's own words taken out: `/api/driver/[refused]/view?…`. */
+function pathShape(path: string): string {
+  const [route = "", ...query] = path.split("?");
+  const segments = route.split("/").map((segment) => {
+    if (/^[a-z-]*$/.test(segment)) return segment;
+    return /^[A-Za-z0-9_-]+$/.test(segment) ? ":id" : "[refused]";
+  });
+  return segments.join("/") + (query.length > 0 ? "?…" : "");
+}
+
+/**
+ * GAP-257, the second layer. The shells already refuse an address whose id is
+ * not plain (`addressIds.ts`); this stops an id from anywhere else changing
+ * which endpoint is asked, reads and writes alike. It sees only the finished
+ * path, so a `/` or `?` inside an id looks like the path's own — that is the
+ * first layer's to catch.
+ *
+ * Fails as a 404 would, so a screen says the record is not there and the
+ * request is not retried. The warning is the only sign that no server was
+ * asked.
+ */
+function refuseAlteredPath(path: string): void {
+  if (!PLAIN_PATH.test(path)) {
+    // The shape carries no id, value or token.
+    console.warn(`Request refused before sending: ${pathShape(path)}`);
+    throw new ApiError(404, "NOT_FOUND", "Not a path this app asks for", "");
+  }
+}
+
 /**
  * The client never talks to the database (§12.1) — every read and write
  * goes through this, to the Worker API. Retrying a request whose token
@@ -74,6 +106,7 @@ export function createApiClient(
   getBusinessId: BusinessIdGetter,
 ): ApiClient {
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    refuseAlteredPath(path);
     const token = await getToken();
     const businessId = getBusinessId();
     const res = await fetch(`${baseUrl}${path}`, {
@@ -107,6 +140,7 @@ export function createApiClient(
    * and `res.blob()` each consume the body once, and only one applies).
    */
   async function requestBlob(path: string): Promise<BlobResponse> {
+    refuseAlteredPath(path);
     const token = await getToken();
     const businessId = getBusinessId();
     const res = await fetch(`${baseUrl}${path}`, {

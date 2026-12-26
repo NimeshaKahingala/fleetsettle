@@ -1,8 +1,8 @@
 import { X } from "lucide-react";
-import { useEffect, useRef } from "react";
 import { Drawer } from "vaul";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
+import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
 import { useCloseWatcherDismiss } from "../../lib/useCloseWatcherDismiss.js";
 
 export interface SheetProps {
@@ -38,43 +38,27 @@ export interface SheetProps {
  * a keyboard user lost their place. Both are covered by
  * `e2e/sheet-a11y.spec.ts`, which needs a real browser — jsdom has no
  * accessibility tree, and headless Chromium only computes one when asked.
+ *
+ * On closing, focus goes back to the opener, or to the nearest thing to it
+ * that is still there (GAP-252): `returnFocus` has the order.
  */
 export function Sheet({ open, onOpenChange, title, description, children, className }: SheetProps) {
   useCloseWatcherDismiss(open, onOpenChange);
-
-  // Where focus goes when this sheet closes. Radix's modal `DialogContent`
-  // unconditionally preventDefaults close-auto-focus and focuses its own
-  // `triggerRef` instead — which is only ever set by a `Dialog.Trigger`.
-  // Every sheet in this product is opened by a button somewhere else driving
-  // the `open` prop, so that ref is always null, nothing is focused, and a
-  // keyboard user is returned to `<body>` at the top of the page.
-  //
-  // Recorded from a `focusin` listener rather than read once when `open`
-  // flips: React runs a child's effects before its parent's, so by the time
-  // this component's own effect fires, focus has already moved into the
-  // drawer and the opener is gone. The listener is only attached while
-  // closed, so it cannot capture anything inside the sheet itself.
-  const openerRef = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    if (open) return undefined;
-    function remember(event: FocusEvent): void {
-      if (event.target instanceof HTMLElement) openerRef.current = event.target;
-    }
-    document.addEventListener("focusin", remember);
-    return () => {
-      document.removeEventListener("focusin", remember);
-    };
-  }, [open]);
 
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange} autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 bg-black/40" />
         <Drawer.Content
+          onOpenAutoFocus={(event) => {
+            rememberOpener(event.currentTarget as HTMLElement);
+          }}
+          // Radix would focus its own `triggerRef`, which only a
+          // `Dialog.Trigger` sets. Every sheet here is opened by a button
+          // elsewhere driving `open`, so left to itself it focuses nothing.
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            const opener = openerRef.current;
-            if (opener !== null && opener.isConnected) opener.focus();
+            returnFocus(event.currentTarget as HTMLElement);
           }}
           className={cn(
             "fixed inset-x-0 bottom-0 z-50 flex max-h-[90svh] flex-col md:mx-auto md:max-w-2xl rounded-t-lg bg-surface shadow-sheet outline-none",
