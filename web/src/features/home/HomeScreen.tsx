@@ -43,6 +43,7 @@ import { useQueryState } from "../../lib/useQueryState.js";
 import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
 import { ConfirmDayCard } from "../daily/ConfirmDayCard.js";
 import { ConfirmWeekGroupCard } from "../daily/ConfirmWeekGroupCard.js";
+import { homeLayoutClass, paneHasContent, waitingWorkBeside } from "./homeLayout.js";
 
 export interface HomeScreenProps {
   onSelectVehicle: (vehicleId: string) => void;
@@ -407,13 +408,18 @@ export function HomeScreen({
     receivablesState.kind === "ready" &&
     depositReleasesState.kind === "ready" &&
     tripsState.kind === "ready";
-  const hasSecondaryContent =
-    rentDue.length > 0 ||
-    depositReleases.length > 0 ||
-    inProgressTrips.length > 0 ||
-    receivablesState.kind === "error" ||
-    depositReleasesState.kind === "error" ||
-    tripsState.kind === "error";
+  const nothingToday = !anySectionHasContent && !anySectionErrored && allSectionsReady;
+  // §3.2's items 1–4 against 5–8: the order runs down one pane, then the other.
+  const waitingBeside = waitingWorkBeside([
+    { state: paperworkState, count: paperworkWarnings.length },
+    { state: activeLeasesState, count: activeLeases.length },
+    { state: unconfirmedState, count: unconfirmedDays.length },
+  ]);
+  const hasWaitingWork = paneHasContent([
+    { state: receivablesState, count: rentDue.length },
+    { state: depositReleasesState, count: depositReleases.length },
+    { state: tripsState, count: inProgressTrips.length },
+  ]);
 
   // M-36a (21 Aug 2026): §3.2's items 1/2/4–7, never item 3 — `activeLeases`
   // (today's own elevated card) is deliberately excluded from every one of
@@ -456,145 +462,143 @@ export function HomeScreen({
           ...(bellBadge !== undefined ? { badge: bellBadge } : {}),
         }}
       >
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(20rem,0.85fr)] lg:items-start">
-          {!anySectionHasContent && !anySectionErrored && allSectionsReady ? (
-            <div className="lg:col-span-2">
+        <div className={homeLayoutClass(waitingBeside)}>
+          {/* The empty message is centred across the page; it has no button to keep in place. */}
+          <div className={cn("flex min-w-0 flex-col gap-4", nothingToday && "lg:col-span-2")}>
+            {nothingToday ? (
               <EmptyState message="Nothing needs you today" detail={formatHomeDate(today)} />
-            </div>
-          ) : null}
-          {!anySectionHasContent && !anySectionErrored && !allSectionsReady ? (
-            <div className="lg:col-span-2">
+            ) : null}
+            {!anySectionHasContent && !anySectionErrored && !allSectionsReady ? (
               <p className="p-4 text-body-sm text-ink-muted">Loading…</p>
+            ) : null}
+
+            <div className="flex flex-col gap-2">
+              {paperworkState.kind === "error" ? (
+                <QueryStateFailure
+                  error={paperworkState.error}
+                  retry={paperworkState.retry}
+                  of="paperwork warnings"
+                />
+              ) : null}
+              {paperworkWarnings.map((row) => (
+                <AlertStrip
+                  key={`${row.subjectType}-${row.subjectId}-${row.docType}`}
+                  severity={row.isExpired ? "critical" : "warning"}
+                  icon={TriangleAlert}
+                  {...(row.subjectType === "vehicle"
+                    ? {
+                        action: {
+                          label: "View vehicle",
+                          onClick: () => onSelectVehicle(row.subjectId),
+                        },
+                      }
+                    : {})}
+                >
+                  <span className="flex flex-col gap-0.5">
+                    <span className="font-medium">{paperworkTitle(row)}</span>
+                    <span>{paperworkMessage(row)}</span>
+                  </span>
+                </AlertStrip>
+              ))}
             </div>
-          ) : null}
 
-          <div className="flex flex-col gap-2 lg:col-span-2">
-            {paperworkState.kind === "error" ? (
-              <QueryStateFailure
-                error={paperworkState.error}
-                retry={paperworkState.retry}
-                of="paperwork warnings"
-              />
+            {anySectionHasContent ? (
+              <Card className="flex flex-wrap divide-x divide-line-hairline p-0">
+                <HomeSummaryItem
+                  label="Rent due"
+                  icon={Banknote}
+                  tone={
+                    receivablesState.kind === "error"
+                      ? "warning"
+                      : rentDue.length > 0
+                        ? "critical"
+                        : "good"
+                  }
+                  value={
+                    receivablesState.kind === "error" ? (
+                      <NotAvailable reason="read failed" className="text-body-sm" />
+                    ) : receivablesState.kind !== "ready" ? (
+                      <NotAvailable reason="loading" className="text-body-sm" />
+                    ) : (
+                      <Money value={rentDueTotal} />
+                    )
+                  }
+                  detail={
+                    receivablesState.kind === "error"
+                      ? "Needs retry"
+                      : receivablesState.kind !== "ready"
+                        ? "Loading"
+                        : `${rentDue.length.toString()} customer ${rentDue.length === 1 ? "balance" : "balances"}`
+                  }
+                />
+                <HomeSummaryItem
+                  label="Trips"
+                  icon={Route}
+                  tone={
+                    tripsState.kind === "error"
+                      ? "warning"
+                      : inProgressTrips.length > 0
+                        ? "brand"
+                        : "good"
+                  }
+                  value={
+                    tripsState.kind === "error" ? (
+                      <NotAvailable reason="read failed" className="text-body-sm" />
+                    ) : tripsState.kind !== "ready" ? (
+                      <NotAvailable reason="loading" className="text-body-sm" />
+                    ) : (
+                      <span className="tabular-nums">{inProgressTrips.length}</span>
+                    )
+                  }
+                  detail={
+                    tripsState.kind === "error"
+                      ? "Needs retry"
+                      : tripsState.kind !== "ready"
+                        ? "Loading"
+                        : "Open trip containers"
+                  }
+                />
+                <HomeSummaryItem
+                  label="Expected"
+                  icon={CalendarCheck}
+                  tone={
+                    activeLeasesState.kind === "error"
+                      ? "warning"
+                      : activeLeases.length > 0
+                        ? "brand"
+                        : "good"
+                  }
+                  value={
+                    activeLeasesState.kind === "error" ? (
+                      <NotAvailable reason="read failed" className="text-body-sm" />
+                    ) : activeLeasesState.kind !== "ready" ? (
+                      <NotAvailable reason="loading" className="text-body-sm" />
+                    ) : (
+                      <Money value={todayExpectedTotal} />
+                    )
+                  }
+                  detail={
+                    activeLeasesState.kind === "error"
+                      ? "Needs retry"
+                      : activeLeasesState.kind !== "ready"
+                        ? "Loading"
+                        : `${activeLeases.length.toString()} ${activeLeases.length === 1 ? "vehicle" : "vehicles"} to confirm`
+                  }
+                />
+              </Card>
             ) : null}
-            {paperworkWarnings.map((row) => (
-              <AlertStrip
-                key={`${row.subjectType}-${row.subjectId}-${row.docType}`}
-                severity={row.isExpired ? "critical" : "warning"}
-                icon={TriangleAlert}
-                {...(row.subjectType === "vehicle"
-                  ? {
-                      action: {
-                        label: "View vehicle",
-                        onClick: () => onSelectVehicle(row.subjectId),
-                      },
-                    }
-                  : {})}
-              >
-                <span className="flex flex-col gap-0.5">
-                  <span className="font-medium">{paperworkTitle(row)}</span>
-                  <span>{paperworkMessage(row)}</span>
-                </span>
-              </AlertStrip>
-            ))}
-          </div>
 
-          {anySectionHasContent ? (
-            <Card className="flex flex-wrap divide-x divide-line-hairline p-0 lg:col-span-2">
-              <HomeSummaryItem
-                label="Rent due"
-                icon={Banknote}
-                tone={
-                  receivablesState.kind === "error"
-                    ? "warning"
-                    : rentDue.length > 0
-                      ? "critical"
-                      : "good"
-                }
-                value={
-                  receivablesState.kind === "error" ? (
-                    <NotAvailable reason="read failed" className="text-body-sm" />
-                  ) : receivablesState.kind !== "ready" ? (
-                    <NotAvailable reason="loading" className="text-body-sm" />
-                  ) : (
-                    <Money value={rentDueTotal} />
-                  )
-                }
-                detail={
-                  receivablesState.kind === "error"
-                    ? "Needs retry"
-                    : receivablesState.kind !== "ready"
-                      ? "Loading"
-                      : `${rentDue.length.toString()} customer ${rentDue.length === 1 ? "balance" : "balances"}`
-                }
-              />
-              <HomeSummaryItem
-                label="Trips"
-                icon={Route}
-                tone={
-                  tripsState.kind === "error"
-                    ? "warning"
-                    : inProgressTrips.length > 0
-                      ? "brand"
-                      : "good"
-                }
-                value={
-                  tripsState.kind === "error" ? (
-                    <NotAvailable reason="read failed" className="text-body-sm" />
-                  ) : tripsState.kind !== "ready" ? (
-                    <NotAvailable reason="loading" className="text-body-sm" />
-                  ) : (
-                    <span className="tabular-nums">{inProgressTrips.length}</span>
-                  )
-                }
-                detail={
-                  tripsState.kind === "error"
-                    ? "Needs retry"
-                    : tripsState.kind !== "ready"
-                      ? "Loading"
-                      : "Open trip containers"
-                }
-              />
-              <HomeSummaryItem
-                label="Expected"
-                icon={CalendarCheck}
-                tone={
-                  activeLeasesState.kind === "error"
-                    ? "warning"
-                    : activeLeases.length > 0
-                      ? "brand"
-                      : "good"
-                }
-                value={
-                  activeLeasesState.kind === "error" ? (
-                    <NotAvailable reason="read failed" className="text-body-sm" />
-                  ) : activeLeasesState.kind !== "ready" ? (
-                    <NotAvailable reason="loading" className="text-body-sm" />
-                  ) : (
-                    <Money value={todayExpectedTotal} />
-                  )
-                }
-                detail={
-                  activeLeasesState.kind === "error"
-                    ? "Needs retry"
-                    : activeLeasesState.kind !== "ready"
-                      ? "Loading"
-                      : `${activeLeases.length.toString()} ${activeLeases.length === 1 ? "vehicle" : "vehicles"} to confirm`
-                }
-              />
-            </Card>
-          ) : null}
+            <div className="flex flex-col gap-4">
+              {activeLeasesState.kind === "error" ? (
+                <QueryStateFailure
+                  error={activeLeasesState.error}
+                  retry={activeLeasesState.retry}
+                  of="today's vehicles"
+                />
+              ) : null}
+              {activeLeases.length > 0 ? <TodayCards leases={activeLeases} today={today} /> : null}
 
-          <div className="flex flex-col gap-4">
-            {activeLeasesState.kind === "error" ? (
-              <QueryStateFailure
-                error={activeLeasesState.error}
-                retry={activeLeasesState.retry}
-                of="today's vehicles"
-              />
-            ) : null}
-            {activeLeases.length > 0 ? <TodayCards leases={activeLeases} today={today} /> : null}
-
-            {/* Reuses ConfirmDayCard verbatim for a past date. F-4.3/GAP-2 landed
+              {/* Reuses ConfirmDayCard verbatim for a past date. F-4.3/GAP-2 landed
             a daily lease's own effective-dated rate history, so a date here
             can now genuinely differ from the lease's CURRENT rate — but
             ConfirmDayCard's own `expectedMinor` derivation already prefers
@@ -605,55 +609,56 @@ export function HomeScreen({
             keeps that figure correct across a rate change, so no
             date-aware lookup was needed here after all — only the write
             side (domain/dailyLease.ts) had to change. */}
-            {unconfirmedState.kind === "error" ? (
-              <QueryStateFailure
-                error={unconfirmedState.error}
-                retry={unconfirmedState.retry}
-                of="earlier unconfirmed days"
-              />
-            ) : null}
-            {unconfirmedDays.length > 0 ? (
-              // GAP-183: the bell's "Earlier days" row scrolls here rather
-              // than navigating — this section is already the full,
-              // interactive list (each card confirms a day), so there is
-              // nowhere better to send someone.
-              <div ref={earlierDaysRef} className="scroll-mt-4">
-                <Section
-                  title="Earlier days"
-                  count={unconfirmedDays.length}
-                  items={groupUnconfirmedByLease(unconfirmedDays).flatMap((group) => {
-                    if (group.days.length >= 2) {
+              {unconfirmedState.kind === "error" ? (
+                <QueryStateFailure
+                  error={unconfirmedState.error}
+                  retry={unconfirmedState.retry}
+                  of="earlier unconfirmed days"
+                />
+              ) : null}
+              {unconfirmedDays.length > 0 ? (
+                // GAP-183: the bell's "Earlier days" row scrolls here rather
+                // than navigating — this section is already the full,
+                // interactive list (each card confirms a day), so there is
+                // nowhere better to send someone.
+                <div ref={earlierDaysRef} className="scroll-mt-4">
+                  <Section
+                    title="Earlier days"
+                    count={unconfirmedDays.length}
+                    items={groupUnconfirmedByLease(unconfirmedDays).flatMap((group) => {
+                      if (group.days.length >= 2) {
+                        return [
+                          <ConfirmWeekGroupCard
+                            key={group.dailyLeaseId}
+                            dailyLeaseId={group.dailyLeaseId}
+                            vehicleLabel={group.vehicleRegistration}
+                            driverLabel={group.driverName}
+                            days={group.days}
+                          />,
+                        ];
+                      }
+                      const [only] = group.days;
+                      if (only === undefined) return [];
                       return [
-                        <ConfirmWeekGroupCard
-                          key={group.dailyLeaseId}
+                        <ConfirmDayCard
+                          key={only.id}
                           dailyLeaseId={group.dailyLeaseId}
                           vehicleLabel={group.vehicleRegistration}
                           driverLabel={group.driverName}
-                          days={group.days}
+                          dateLabel={formatHomeDate(only.businessDate)}
+                          today={asBusinessDate(only.businessDate)}
+                          elevated={false}
                         />,
                       ];
-                    }
-                    const [only] = group.days;
-                    if (only === undefined) return [];
-                    return [
-                      <ConfirmDayCard
-                        key={only.id}
-                        dailyLeaseId={group.dailyLeaseId}
-                        vehicleLabel={group.vehicleRegistration}
-                        driverLabel={group.driverName}
-                        dateLabel={formatHomeDate(only.businessDate)}
-                        today={asBusinessDate(only.businessDate)}
-                        elevated={false}
-                      />,
-                    ];
-                  })}
-                />
-              </div>
-            ) : null}
+                    })}
+                  />
+                </div>
+              ) : null}
+            </div>
           </div>
 
-          {hasSecondaryContent ? (
-            <aside className="flex flex-col gap-4 lg:sticky lg:top-4" aria-label="Waiting work">
+          {hasWaitingWork ? (
+            <aside className="flex flex-col gap-4" aria-label="Waiting work">
               {receivablesState.kind === "error" ? (
                 <QueryStateFailure
                   error={receivablesState.error}
