@@ -3,6 +3,7 @@ import { ApiError, createApiClient } from "./api.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 test("attaches a freshly-fetched token to every request, never a captured one", async () => {
@@ -273,4 +274,76 @@ test("ApiError is a real Error subclass", async () => {
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toBeInstanceOf(Error);
   }
+});
+
+const HOSTILE_PATHS = [
+  "/api/driver/../d2",
+  "/api/driver/..",
+  "/api/driver/./d2",
+  "/api/driver/",
+  "/api/driver//balances",
+  "/api/driver/..\\d2",
+  "/api/driver/%2e%2e%2fd2",
+  "/api/driver/d2%2Farchive",
+  "/api/driver/d2#x",
+  "/api/driver/d 2",
+  "/api/driver/d2\n",
+  "/api/driver/d2\u0000",
+  "/api/driver/d2?x=1/view?from=2026-01-01",
+  "/api/driver?id=d2#x",
+  "/other/driver",
+  "//elsewhere.example/api/driver",
+];
+
+test.each(HOSTILE_PATHS)("GAP-257: %j is refused before anything is sent", async (path) => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const getToken = vi.fn().mockResolvedValue("t");
+  const client = createApiClient("https://api.example", getToken, () => null);
+
+  for (const send of [
+    () => client.get(path),
+    () => client.post(path, {}),
+    () => client.put(path, {}),
+    () => client.patch(path, {}),
+    () => client.postBinary(path, new Blob(), "image/jpeg"),
+    () => client.getBlob(path),
+  ]) {
+    await expect(send()).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
+  }
+  expect(getToken).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledTimes(6);
+});
+
+test("GAP-257: the warning gives the shape of the path and none of its values", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const client = createApiClient(
+    "https://api.example",
+    () => Promise.resolve("t"),
+    () => null,
+  );
+  await expect(client.get("/api/lease/L77/x/../s ecret?from=2026-01-01")).rejects.toThrow();
+  expect(warn.mock.calls).toEqual([
+    ["Request refused before sending: /api/lease/:id/x/[refused]/[refused]?…"],
+  ]);
+});
+
+test.each([
+  "/api/session",
+  "/api/driver/0198c0de-7a11-7000-8000-00000000d002/view?from=2026-01-01&to=2026-12-25",
+  "/api/day-record/dl1/2026-12-25",
+  "/api/audit-log/vehicle_loan/x1",
+  `/api/attachment?${new URLSearchParams({ note: "a/b ../c?d#e", kind: "receipt" }).toString()}`,
+])("GAP-257: %s is sent as written", async (path) => {
+  const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const client = createApiClient(
+    "https://api.example",
+    () => Promise.resolve("t"),
+    () => null,
+  );
+  await client.get(path);
+  expect(fetchMock.mock.calls[0]?.[0]).toBe(`https://api.example${path}`);
 });

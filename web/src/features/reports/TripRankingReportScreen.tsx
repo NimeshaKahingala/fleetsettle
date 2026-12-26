@@ -1,7 +1,6 @@
 import { format, parse } from "@fleetsettle/shared";
 import type { RankedTripsResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
-import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { toAxisValue } from "../../lib/chartAxis.js";
@@ -62,20 +61,14 @@ const COLUMNS: ReportTableColumn<RankedTripsResponse[number]>[] = [
     key: "profitPerKm",
     header: "Profit / km",
     align: "end",
-    render: (row) =>
-      row.profitPerKm === null ? (
-        <NotAvailable reason="no closing odometer" />
-      ) : (
-        // eslint-disable-next-line no-restricted-syntax -- a ranking ratio (profit per km), not money
-        row.profitPerKm.toFixed(2)
-      ),
-    sort: (row) => ({ kind: "number", value: row.profitPerKm }),
+    money: (row) => (row.profitPerKmMinor === null ? null : parse(row.profitPerKmMinor)),
+    unavailable: "no distance recorded",
   },
 ];
 
 /**
- * UC-71 / `GET /api/reports/trips` — a trip with no closing odometer still
- * ranks by profit (the chart never excludes it), but its `profitPerKm`
+ * UC-71 / `GET /api/reports/trips` — a trip with no distance recorded still
+ * ranks by profit (the chart never excludes it), but its `profitPerKmMinor`
  * shows `NotAvailable` rather than a misleading ratio — the same
  * degradation `kmPerLitre` already gets server-side, carried through to
  * the table column that shows it (the chart itself only ever plots

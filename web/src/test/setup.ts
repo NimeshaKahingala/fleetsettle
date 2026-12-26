@@ -90,3 +90,9 @@ if (typeof globalThis.createImageBitmap === "undefined") {
 if (typeof window !== "undefined") {
   window.scrollTo = () => undefined;
 }
+
+// jsdom lays nothing out, so it has no scrollIntoView; every element there
+// measures as an empty box at 0,0, which `returnFocus` reads as out of view.
+if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => undefined;
+}

@@ -80,6 +80,7 @@ export function ListDetail({
         <div
           ref={panes.listRef}
           {...(wide ? { role: "region", "aria-label": listLabel } : {})}
+          data-inactive-pane={listVisible ? undefined : ""}
           className={cn(
             "h-full min-w-0 outline-none",
             wide ? "w-84 shrink-0 border-r border-line-hairline xl:w-96" : "flex-1",
@@ -118,8 +119,8 @@ export function ListDetail({
  * would send the next Tab to the top of the page.
  *
  * A sheet opened from the list and closed after the window narrowed is the
- * same case one step later: `Sheet` gives focus back to a control that is now
- * hidden, which does nothing.
+ * same case one step later: the control it would give focus back to is hidden.
+ * `Sheet` recognises that by `data-inactive-pane` and leaves the move to this.
  *
  * On a narrow window a route change is left alone — one screen replacing
  * another there is what every other route does.

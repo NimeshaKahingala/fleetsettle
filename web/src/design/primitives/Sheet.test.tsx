@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Fuel } from "lucide-react";
 import { useState } from "react";
@@ -115,4 +115,38 @@ test("GAP-104: on a touch device, saving a nested sheet leaves its still-open pa
   // opened — must still be there: this is the shape that discarded a whole
   // in-progress opening-balance entry.
   expect(await screen.findByText("Party selection")).toBeInTheDocument();
+});
+
+/** GAP-252. The browser half, with real animations and Escape, is `e2e/sheet-a11y.spec.ts`. */
+test("closing a sheet chosen from a menu gives focus to the button that opened the menu", async () => {
+  function Harness() {
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [formOpen, setFormOpen] = useState(false);
+    return (
+      <>
+        <button type="button" onClick={() => setMenuOpen(true)}>
+          Actions
+        </button>
+        <ActionSheet
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          title="Actions"
+          actions={[{ key: "fuel", label: "Fuel", icon: Fuel, onSelect: () => setFormOpen(true) }]}
+        />
+        {/* Mounted already open, so it never had the chance to listen for its opener. */}
+        {formOpen ? (
+          <Sheet open onOpenChange={setFormOpen} title="Log a fuel fill">
+            <p>Fuel amount</p>
+          </Sheet>
+        ) : null}
+      </>
+    );
+  }
+  const user = userEvent.setup();
+  render(<Harness />);
+  await user.click(screen.getByRole("button", { name: "Actions" }));
+  await user.click(await screen.findByRole("button", { name: "Fuel" }));
+  await screen.findByText("Fuel amount");
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Actions" })).toHaveFocus());
 });

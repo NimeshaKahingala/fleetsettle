@@ -1,10 +1,13 @@
 import type { RankedTripsResponse } from "@fleetsettle/shared/schemas";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { layOutAt } from "./testLayout.js";
 import { TripRankingReportScreen, toChartData } from "./TripRankingReportScreen.js";
+
+afterEach(() => vi.restoreAllMocks());
 
 const rows: RankedTripsResponse = [
   {
@@ -16,7 +19,7 @@ const rows: RankedTripsResponse = [
     driverFeeMinor: "500000",
     profitMinor: "1500000",
     distanceKm: 120,
-    profitPerKm: 125,
+    profitPerKmMinor: "12500",
   },
   {
     id: "t2",
@@ -27,7 +30,7 @@ const rows: RankedTripsResponse = [
     driverFeeMinor: "200000",
     profitMinor: "-600000",
     distanceKm: null,
-    profitPerKm: null,
+    profitPerKmMinor: null,
   },
 ];
 
@@ -40,15 +43,56 @@ describe("toChartData (trip ranking)", () => {
   });
 });
 
-test("the table view shows NotAvailable for a trip with no closing odometer, not a fabricated ratio", async () => {
+test("the table view shows NotAvailable for a trip with no distance recorded, not a fabricated ratio", async () => {
   const user = userEvent.setup();
   const get = vi.fn().mockResolvedValue(rows);
   renderWithProviders(<TripRankingReportScreen onBack={() => {}} />, { get });
 
   await user.click(await screen.findByRole("button", { name: "Table" }));
 
-  expect(screen.getByText("125.00")).toBeInTheDocument();
-  expect(screen.getByLabelText("Not available: no closing odometer")).toBeInTheDocument();
+  expect(screen.getByText("Rs 125")).toBeInTheDocument();
+  expect(screen.getByLabelText("Not available: no distance recorded")).toBeInTheDocument();
+});
+
+/** The first row is the trip the API's own test for this report closes: Rs 180 over 350 km, sent as "51". */
+const perKmRows: RankedTripsResponse = [
+  { profitMinor: "18000", distanceKm: 350, profitPerKmMinor: "51" },
+  // Text order would put "9" above "51" and "4501".
+  { profitMinor: "18002", distanceKm: 4, profitPerKmMinor: "4501" },
+  { profitMinor: "3600", distanceKm: 400, profitPerKmMinor: "9" },
+  { profitMinor: "2000", distanceKm: 0, profitPerKmMinor: null },
+  { profitMinor: "-18002", distanceKm: 4, profitPerKmMinor: "-4501" },
+].map((row, index) => ({
+  id: `k${String(index)}`,
+  vehicleId: `v${String(index)}`,
+  registration: `K-${String(index)}`,
+  agreedAmountMinor: "20000",
+  costsMinor: "0",
+  driverFeeMinor: "2000",
+  ...row,
+}));
+
+test("GAP-249: profit per km reads in rupees, and sorts by amount with not-available last both ways", async () => {
+  layOutAt(900);
+  const user = userEvent.setup();
+  const get = vi.fn().mockResolvedValue(perKmRows);
+  renderWithProviders(<TripRankingReportScreen onBack={() => {}} />, { get });
+
+  const header = await screen.findByRole("button", { name: "Profit / km" });
+  const lastCells = () =>
+    screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell").at(-1)?.textContent);
+
+  expect(lastCells()[0]).toBe("Rs 45.01");
+  await user.click(header);
+  const unavailable = screen
+    .getByLabelText("Not available: no distance recorded")
+    .closest("td")?.textContent;
+  expect(lastCells()).toEqual(["Rs 45.01", "Rs 0.51", "Rs 0.09", "Rs −45.01", unavailable]);
+  await user.click(header);
+  expect(lastCells()).toEqual(["Rs −45.01", "Rs 0.09", "Rs 0.51", "Rs 45.01", unavailable]);
 });
 
 test("no closed trips yet reads as a real message, not an empty chart", async () => {

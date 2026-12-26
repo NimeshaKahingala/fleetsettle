@@ -1,4 +1,11 @@
+import type {
+  DriverViewDepositMovement,
+  IncidentDetailResponse,
+  LeaseObligationRow,
+  VoidedDepositMovementResponse,
+} from "@fleetsettle/shared/schemas";
 import { expect, test } from "@playwright/test";
+import { depositAfterMovement, heldDeposit, mockDriverDetail } from "./support/driverDeposit.js";
 import {
   ME_OPERATE,
   SESSION_OPERATE,
@@ -26,6 +33,11 @@ import {
  * unmocked `fetch` (confirmed empirically: without this, every test below
  * timed out waiting on its first assertion — `ECONNREFUSED` against
  * `/api/session`, no backend running here).
+ *
+ * A mock is checked by nothing unless it says what it is: GAP-254 was five
+ * tests red because a required field reached the wire and not these bodies,
+ * and the screen threw on `undefined`. `satisfies <SharedResponseType>` on a
+ * mocked body makes the next such field a typecheck failure — use it.
  */
 const SESSION_NO_BUSINESS = {
   userId: "u1",
@@ -421,12 +433,13 @@ test("GAP-147: an unreceived incident contribution can be voided from incident d
         agreedAmountMinor: "2000000",
         receivedAmountMinor: "0",
         replacesId: null,
+        belongsToPeriodStart: null,
         voidedAt: null,
         voidedReason: null,
       },
     ],
     insuranceClaim: null,
-  });
+  } satisfies IncidentDetailResponse);
   await mockJson(page, "**/api/incident/inc1/expense", 200, []);
   await page.route("**/api/incident/inc1/recovery/rec1/void", async (route) => {
     voidRequest = route.request().postDataJSON();
@@ -562,11 +575,14 @@ test("GAP-150: adding a vehicle uses a closed native vehicle-type picker", async
   await page.getByLabel("Vehicle type").selectOption("Car");
   await page.getByRole("button", { name: "Add vehicle" }).click();
 
-  expect(posted).toMatchObject({
-    registration: "CAR-1200",
-    vehicleType: "Car",
-    defaultArrangement: "B",
-  });
+  // Polled: the click returns before the POST it starts has been intercepted.
+  await expect
+    .poll(() => posted)
+    .toMatchObject({
+      registration: "CAR-1200",
+      vehicleType: "Car",
+      defaultArrangement: "B",
+    });
   await expectNoHorizontalScrollAt360And320(page);
 });
 
@@ -719,9 +735,10 @@ test("GAP-148: an owner-manager can write off a lease due from the lease hub", a
       amountMinor: "7000000",
       settledMinor: "0",
       waivedMinor: "0",
+      writtenOffMinor: "0",
       status: "pending",
     },
-  ]);
+  ] satisfies LeaseObligationRow[]);
   await page.route("**/api/write-off", async (route) => {
     writeOffRequest = route.request().postDataJSON();
     await route.fulfill({
@@ -1315,53 +1332,13 @@ test("GAP-146: a held driver deposit can record a movement from driver detail", 
   page,
 }) => {
   let movementRequest: unknown;
-  await mockJson(page, "**/api/me", 200, ME_OPERATE);
-  await mockJson(page, "**/api/session", 200, SESSION_OPERATE);
-  await mockJson(page, "**/api/driver/d1", 200, {
-    id: "d1",
-    name: "Sunil Perera",
-    mobile: null,
-    driverDayFeeMinor: null,
-    driverTripFeeMinor: null,
-    licenceExpiry: null,
-  });
-  await mockJson(page, "**/api/driver/d1/balances", 200, {
-    driverId: "d1",
-    owedToUsMinor: "0",
-    owedByUsMinor: "0",
-  });
-  await page.route(/\/api\/driver\/d1\/view\?/, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        owedToUsMinor: "0",
-        owedByUsMinor: "0",
-        days: [],
-        trips: [],
-        advances: [],
-        offsets: [],
-        deposit: { id: "dep1", heldMinor: "250000", movements: [] },
-        owedToUsObligations: [],
-      }),
-    });
-  });
-  await page.route(/\/api\/write-off\?/, async (route) => {
-    await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
-  });
+  await mockDriverDetail(page, { deposit: heldDeposit() });
   await page.route("**/api/deposit/dep1/movement", async (route) => {
     movementRequest = route.request().postDataJSON();
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({
-        id: "dep1",
-        partyDriverId: "d1",
-        status: "held",
-        heldMinor: "225000",
-        movementId: "m1",
-        movementReplacesId: null,
-      }),
+      body: JSON.stringify(depositAfterMovement("225000")),
     });
   });
 
@@ -1392,64 +1369,29 @@ test("GAP-146: a held driver deposit can record a movement from driver detail", 
 test("GAP-146: a held driver deposit can be applied against selected arrears", async ({ page }) => {
   let movementRequest: unknown;
   const obligationId = "11111111-1111-4111-8111-111111111111";
-  await mockJson(page, "**/api/me", 200, ME_OPERATE);
-  await mockJson(page, "**/api/session", 200, SESSION_OPERATE);
-  await mockJson(page, "**/api/driver/d1", 200, {
-    id: "d1",
-    name: "Sunil Perera",
-    mobile: null,
-    driverDayFeeMinor: null,
-    driverTripFeeMinor: null,
-    licenceExpiry: null,
-  });
-  await mockJson(page, "**/api/driver/d1/balances", 200, {
-    driverId: "d1",
+  await mockDriverDetail(page, {
     owedToUsMinor: "50000",
-    owedByUsMinor: "0",
-  });
-  await page.route(/\/api\/driver\/d1\/view\?/, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        owedToUsMinor: "50000",
-        owedByUsMinor: "0",
-        days: [],
-        trips: [],
-        advances: [],
-        offsets: [],
-        deposit: { id: "dep1", heldMinor: "250000", movements: [] },
-        owedToUsObligations: [
-          {
-            id: obligationId,
-            kind: "daily_amount",
-            dueOn: "2026-08-01",
-            effectiveDueOn: "2026-08-01",
-            amountMinor: "75000",
-            settledMinor: "25000",
-            waivedMinor: "0",
-            status: "part_paid",
-          },
-        ],
-      }),
-    });
-  });
-  await page.route(/\/api\/write-off\?/, async (route) => {
-    await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+    deposit: heldDeposit(),
+    owedToUsObligations: [
+      {
+        id: obligationId,
+        kind: "daily_amount",
+        dueOn: "2026-08-01",
+        effectiveDueOn: "2026-08-01",
+        amountMinor: "75000",
+        settledMinor: "25000",
+        waivedMinor: "0",
+        writtenOffMinor: "0",
+        status: "part_paid",
+      },
+    ],
   });
   await page.route("**/api/deposit/dep1/movement", async (route) => {
     movementRequest = route.request().postDataJSON();
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({
-        id: "dep1",
-        partyDriverId: "d1",
-        status: "held",
-        heldMinor: "200000",
-        movementId: "m1",
-        movementReplacesId: null,
-      }),
+      body: JSON.stringify(depositAfterMovement("200000")),
     });
   });
 
@@ -1482,54 +1424,17 @@ test("GAP-146: a held driver deposit movement can be voided from driver detail",
   page,
 }) => {
   let voidRequest: unknown;
-  await mockJson(page, "**/api/me", 200, ME_OPERATE);
-  await mockJson(page, "**/api/session", 200, SESSION_OPERATE);
-  await mockJson(page, "**/api/driver/d1", 200, {
-    id: "d1",
-    name: "Sunil Perera",
-    mobile: null,
-    driverDayFeeMinor: null,
-    driverTripFeeMinor: null,
-    licenceExpiry: null,
-  });
-  await mockJson(page, "**/api/driver/d1/balances", 200, {
-    driverId: "d1",
-    owedToUsMinor: "0",
-    owedByUsMinor: "0",
-  });
-  await page.route(/\/api\/driver\/d1\/view\?/, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        owedToUsMinor: "0",
-        owedByUsMinor: "0",
-        days: [],
-        trips: [],
-        advances: [],
-        offsets: [],
-        deposit: {
-          id: "dep1",
-          heldMinor: "250000",
-          movements: [
-            {
-              id: "dm1",
-              movementType: "taken",
-              amountMinor: "250000",
-              occurredOn: "2026-08-01",
-              reason: null,
-              voidedAt: null,
-              voidedReason: null,
-            },
-          ],
-        },
-        owedToUsObligations: [],
-      }),
-    });
-  });
-  await page.route(/\/api\/write-off\?/, async (route) => {
-    await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
-  });
+  const taken: DriverViewDepositMovement = {
+    id: "dm1",
+    movementType: "taken",
+    amountMinor: "250000",
+    occurredOn: "2026-08-01",
+    reason: null,
+    belongsToPeriodStart: null,
+    voidedAt: null,
+    voidedReason: null,
+  };
+  await mockDriverDetail(page, { deposit: heldDeposit([taken]) });
   await page.route("**/api/deposit/dep1/movement/dm1/void", async (route) => {
     voidRequest = route.request().postDataJSON();
     await route.fulfill({
@@ -1538,8 +1443,15 @@ test("GAP-146: a held driver deposit movement can be voided from driver detail",
       body: JSON.stringify({
         id: "dm1",
         voidedAt: "2026-08-20T10:00:00.000Z",
-        deposit: { id: "dep1", partyDriverId: "d1", status: "held", heldMinor: "0" },
-      }),
+        deposit: {
+          id: "dep1",
+          partyType: "driver",
+          partyCustomerId: null,
+          partyDriverId: "d1",
+          status: "held",
+          heldMinor: "0",
+        },
+      } satisfies VoidedDepositMovementResponse),
     });
   });
 

@@ -86,7 +86,7 @@ export const getOverheadsReportRoute = createRoute({
   },
 });
 
-/** UC-71: trips ranked by profit; profit-per-km is `null` for any trip with no closing odometer. */
+/** UC-71: trips ranked by profit; profit-per-km is `null` for any trip with no distance to divide by — an odometer reading missing, or a closing one not above the opening. */
 export const getTripRankingReportRoute = createRoute({
   method: "get",
   path: "/trips",
