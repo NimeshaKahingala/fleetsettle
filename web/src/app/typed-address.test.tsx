@@ -10,7 +10,11 @@ afterEach(() => {
 
 const DECEMBER = { id: "p-dec", periodStart: "2026-12-01", periodEnd: "2026-12-31" };
 
-function openAs(role: SessionResponse["businesses"][number]["role"], address: string) {
+function openAs(
+  role: SessionResponse["businesses"][number]["role"],
+  address: string,
+  answers: Record<string, unknown> = {},
+) {
   const session: SessionResponse = {
     userId: "u1",
     isPlatformAdmin: false,
@@ -20,6 +24,7 @@ function openAs(role: SessionResponse["businesses"][number]["role"], address: st
   };
   const get = vi.fn((path: string) => {
     if (path === "/api/session") return Promise.resolve(session);
+    if (path in answers) return Promise.resolve(answers[path]);
     if (path === "/api/accounting-period") {
       return Promise.resolve([{ ...DECEMBER, status: "open", closedAt: null }]);
     }
@@ -52,16 +57,11 @@ test.each(["?periodId=p-dec", "", "?periodId="])(
   },
 );
 
-test("GAP-256: a period that is only a number is a month that is not there, not another month", async () => {
-  openAs("owner", "/review/vehicles/v1?periodId=5");
-  expect(await screen.findByText("That month isn't here any more.")).toBeInTheDocument();
-  expect(screen.queryByText("NB-1234")).not.toBeInTheDocument();
-});
-
 test("GAP-256: a route that throws shows the app's own message, inside the shell", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  openAs("manager", "/vehicles/v1/lease/new?startDate=2026-13-45");
+  // A month list that is not a list: the screen throws while drawing it.
+  openAs("manager", "/reports/vehicle-month", { "/api/accounting-period": {} });
   expect(await screen.findByText("This page couldn't be opened.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
@@ -72,6 +72,7 @@ test("GAP-256: a route that throws shows the app's own message, inside the shell
 test.each([
   ["owner", "/review/vehicles/v1?periodId=../p-dec"],
   ["owner", "/review/vehicles/v1?periodId=[1]"],
+  ["owner", "/review/vehicles/v1?periodId=5"],
   ["owner", "/reports/vehicle-month?periodId=5"],
   ["owner", "/review/vehicles/..%2fv1"],
   ["manager", "/people/drivers/..%2fd2"],

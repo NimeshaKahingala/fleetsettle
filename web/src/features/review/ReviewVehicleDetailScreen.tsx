@@ -20,6 +20,8 @@ export interface ReviewVehicleDetailScreenProps {
   vehicleId: string;
   /** Absent on an address without one: the open month is shown. */
   periodId?: string;
+  /** The address carries the month, so a reload or a shared link shows the same one. */
+  onPeriodChange: (periodId: string) => void;
   onBack: () => void;
 }
 
@@ -61,10 +63,10 @@ function tileColumns(vehicle: VehicleMonthResponse["vehicles"][number]): string 
 export function ReviewVehicleDetailScreen({
   vehicleId,
   periodId,
+  onPeriodChange,
   onBack,
 }: ReviewVehicleDetailScreenProps) {
   const api = useApi();
-  const [chosenPeriodId, setChosenPeriodId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const periodsQuery = useQuery({
@@ -73,7 +75,6 @@ export function ReviewVehicleDetailScreen({
   });
 
   const currentPeriodId =
-    chosenPeriodId ??
     periodId ??
     periodsQuery.data?.find((p) => p.status === "open")?.id ??
     periodsQuery.data?.[0]?.id;
@@ -97,6 +98,7 @@ export function ReviewVehicleDetailScreen({
   const reportState = useQueryState(reportQuery);
   const periodsState = useQueryState(periodsQuery);
   const vehicle = reportState.kind === "ready" ? reportState.data.vehicles[0] : undefined;
+  const noMonths = periodsState.kind === "ready" && currentPeriodId === undefined;
   const monthNotFound =
     reportState.kind === "error" &&
     periodsState.kind === "ready" &&
@@ -106,21 +108,23 @@ export function ReviewVehicleDetailScreen({
     <Screen title={vehicle?.registration ?? "Vehicle"} onBack={onBack} contentWidth="wide">
       <div className="@container">
         <div className="flex flex-col gap-3">
-          <button
-            type="button"
-            onClick={() => setPickerOpen(true)}
-            className="min-h-tap self-start rounded-sm border border-transparent bg-surface-sunken px-3 text-body text-ink-primary"
-          >
-            {monthNotFound ? (
-              "Choose a month"
-            ) : (
-              <>
-                {reportState.kind === "ready" ? reportState.data.period.periodStart : "…"} –{" "}
-                {reportState.kind === "ready" ? reportState.data.period.periodEnd : "…"}
-              </>
-            )}{" "}
-            ▾
-          </button>
+          {noMonths ? null : (
+            <button
+              type="button"
+              onClick={() => setPickerOpen(true)}
+              className="min-h-tap self-start rounded-sm border border-transparent bg-surface-sunken px-3 text-body text-ink-primary"
+            >
+              {monthNotFound ? (
+                "Choose a month"
+              ) : (
+                <>
+                  {reportState.kind === "ready" ? reportState.data.period.periodStart : "…"} –{" "}
+                  {reportState.kind === "ready" ? reportState.data.period.periodEnd : "…"}
+                </>
+              )}{" "}
+              ▾
+            </button>
+          )}
 
           {currentPeriodId === undefined && periodsState.kind === "error" ? (
             <QueryStateFailure
@@ -128,7 +132,7 @@ export function ReviewVehicleDetailScreen({
               retry={periodsState.retry}
               of="the accounting periods"
             />
-          ) : currentPeriodId === undefined && periodsState.kind === "ready" ? (
+          ) : noMonths ? (
             <EmptyState message="There is no month to show yet." />
           ) : monthNotFound ? (
             <EmptyState message="That month isn't here any more." detail="Choose another month." />
@@ -196,7 +200,7 @@ export function ReviewVehicleDetailScreen({
               key={p.id}
               type="button"
               onClick={() => {
-                setChosenPeriodId(p.id);
+                onPeriodChange(p.id);
                 setPickerOpen(false);
               }}
               className={cn(

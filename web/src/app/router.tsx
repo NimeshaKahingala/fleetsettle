@@ -34,6 +34,7 @@ import { PartnerDetailScreen } from "../features/cash/PartnerDetailScreen.js";
 import { PartnerSetupScreen } from "../features/cash/PartnerSetupScreen.js";
 import { BusinessSwitcherSheet } from "../features/setup/BusinessSwitcherSheet.js";
 import { hasUnusableId } from "../lib/addressIds.js";
+import { addressDates, addressIds } from "../lib/addressSearch.js";
 import { isBlockedOperatePathname } from "../lib/blockedOperatePathname.js";
 import { FirstRunGate } from "../features/setup/FirstRunGate.js";
 import { DepositReleasesScreen } from "../features/home/DepositReleasesScreen.js";
@@ -550,11 +551,21 @@ function ReviewVehiclesRoute() {
 function ReviewVehicleDetailRoute() {
   const { vehicleId } = useParams({ from: "/review/vehicles/$vehicleId" });
   const { periodId } = useSearch({ from: "/review/vehicles/$vehicleId" });
+  const navigate = useNavigate();
   const leave = useLeaveAddress("/review/vehicles");
   return (
     <ReviewVehicleDetailScreen
       vehicleId={vehicleId}
       {...(periodId !== undefined ? { periodId } : {})}
+      onPeriodChange={(id) => {
+        // Replaced, not added: Back leaves this vehicle, whatever months were looked at.
+        void navigate({
+          to: "/review/vehicles/$vehicleId",
+          params: { vehicleId },
+          search: { periodId: id },
+          replace: true,
+        });
+      }}
       onBack={leave}
     />
   );
@@ -1321,12 +1332,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const startLeaseRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/vehicles/$vehicleId/lease/new",
-    validateSearch: (search: Record<string, unknown>): { startDate?: BusinessDate } => {
-      const raw = search["startDate"];
-      return typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw)
-        ? { startDate: asBusinessDate(raw) }
-        : {};
-    },
+    validateSearch: (search: Record<string, unknown>) => addressDates(search, "startDate"),
     component: () => <StartLeaseRoute today={today} />,
   });
 
@@ -1339,12 +1345,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const bookTripRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/vehicles/$vehicleId/trip/new",
-    validateSearch: (search: Record<string, unknown>): { startDate?: BusinessDate } => {
-      const raw = search["startDate"];
-      return typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw)
-        ? { startDate: asBusinessDate(raw) }
-        : {};
-    },
+    validateSearch: (search: Record<string, unknown>) => addressDates(search, "startDate"),
     component: () => <BookTripRoute today={today} />,
   });
 
@@ -1481,15 +1482,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const reviewVehicleDetailRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/review/vehicles/$vehicleId",
-    validateSearch: (search: Record<string, unknown>): { periodId?: string | undefined } => {
-      const raw = search["periodId"];
-      // `periodId` is named even when there is none: the router lays this over
-      // the raw search, so a key left out would reach the screen as typed.
-      if (raw === undefined || raw === null || raw === "") return { periodId: undefined };
-      // `?periodId=5` arrives as a number. Kept, so the screen says that month
-      // is not there; dropping it would show a different month without a word.
-      return { periodId: typeof raw === "string" ? raw : JSON.stringify(raw) };
-    },
+    validateSearch: (search: Record<string, unknown>) => addressIds(search, "periodId"),
     component: ReviewVehicleDetailRoute,
   });
 
@@ -1505,20 +1498,10 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     component: ReportsRoute,
   });
 
-  // B4/§5.2: three of the six carry search params (§4's IA); the other
-  // three navigate straight through. `businessDateSchema`'s own
-  // `YYYY-MM-DD` shape, validated the same loose regex way
-  // `startLeaseRoute`'s `startDate` already is above.
-  const isBusinessDateLike = (v: unknown): v is BusinessDate =>
-    typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
-
   const vehicleMonthReportRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/vehicle-month",
-    validateSearch: (search: Record<string, unknown>): { periodId?: string } => {
-      const raw = search["periodId"];
-      return typeof raw === "string" && raw !== "" ? { periodId: raw } : {};
-    },
+    validateSearch: (search: Record<string, unknown>) => addressIds(search, "periodId"),
     component: VehicleMonthReportRoute,
   });
 
@@ -1531,20 +1514,10 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const fuelEfficiencyReportRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/fuel-efficiency",
-    validateSearch: (
-      search: Record<string, unknown>,
-    ): { vehicleId?: string; from?: BusinessDate; to?: BusinessDate } => {
-      const rawVehicleId = search["vehicleId"];
-      const rawFrom = search["from"];
-      const rawTo = search["to"];
-      return {
-        ...(typeof rawVehicleId === "string" && rawVehicleId !== ""
-          ? { vehicleId: rawVehicleId }
-          : {}),
-        ...(isBusinessDateLike(rawFrom) ? { from: rawFrom } : {}),
-        ...(isBusinessDateLike(rawTo) ? { to: rawTo } : {}),
-      };
-    },
+    validateSearch: (search: Record<string, unknown>) => ({
+      ...addressIds(search, "vehicleId"),
+      ...addressDates(search, "from", "to"),
+    }),
     component: () => <FuelEfficiencyReportRoute today={today} />,
   });
 
@@ -1569,94 +1542,45 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const lostDaysReportRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/lost-days",
-    validateSearch: (
-      search: Record<string, unknown>,
-    ): { from?: BusinessDate; to?: BusinessDate } => {
-      const rawFrom = search["from"];
-      const rawTo = search["to"];
-      return {
-        ...(isBusinessDateLike(rawFrom) ? { from: rawFrom } : {}),
-        ...(isBusinessDateLike(rawTo) ? { to: rawTo } : {}),
-      };
-    },
+    validateSearch: (search: Record<string, unknown>) => addressDates(search, "from", "to"),
     component: () => <LostDaysReportRoute today={today} />,
   });
 
   const ageingReportRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/ageing",
-    validateSearch: (search: Record<string, unknown>): { asOfDate?: BusinessDate } => {
-      const raw = search["asOfDate"];
-      return isBusinessDateLike(raw) ? { asOfDate: raw } : {};
-    },
+    validateSearch: (search: Record<string, unknown>) => addressDates(search, "asOfDate"),
     component: () => <AgeingReportRoute today={today} />,
   });
 
   const goodwillReportRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/goodwill",
-    validateSearch: (
-      search: Record<string, unknown>,
-    ): { from?: BusinessDate; to?: BusinessDate } => {
-      const rawFrom = search["from"];
-      const rawTo = search["to"];
-      return {
-        ...(isBusinessDateLike(rawFrom) ? { from: rawFrom } : {}),
-        ...(isBusinessDateLike(rawTo) ? { to: rawTo } : {}),
-      };
-    },
+    validateSearch: (search: Record<string, unknown>) => addressDates(search, "from", "to"),
     component: () => <GoodwillReportRoute today={today} />,
   });
 
   const utilisationReportRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/utilisation",
-    validateSearch: (
-      search: Record<string, unknown>,
-    ): { vehicleId?: string; from?: BusinessDate; to?: BusinessDate } => {
-      const rawVehicleId = search["vehicleId"];
-      const rawFrom = search["from"];
-      const rawTo = search["to"];
-      return {
-        ...(typeof rawVehicleId === "string" && rawVehicleId !== ""
-          ? { vehicleId: rawVehicleId }
-          : {}),
-        ...(isBusinessDateLike(rawFrom) ? { from: rawFrom } : {}),
-        ...(isBusinessDateLike(rawTo) ? { to: rawTo } : {}),
-      };
-    },
+    validateSearch: (search: Record<string, unknown>) => ({
+      ...addressIds(search, "vehicleId"),
+      ...addressDates(search, "from", "to"),
+    }),
     component: () => <UtilisationReportRoute today={today} />,
   });
 
   const vehicleYearReportRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/vehicle-year",
-    validateSearch: (
-      search: Record<string, unknown>,
-    ): { from?: BusinessDate; to?: BusinessDate } => {
-      const rawFrom = search["from"];
-      const rawTo = search["to"];
-      return {
-        ...(isBusinessDateLike(rawFrom) ? { from: rawFrom } : {}),
-        ...(isBusinessDateLike(rawTo) ? { to: rawTo } : {}),
-      };
-    },
+    validateSearch: (search: Record<string, unknown>) => addressDates(search, "from", "to"),
     component: () => <VehicleYearReportRoute today={today} />,
   });
 
   const exportTransactionsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/export",
-    validateSearch: (
-      search: Record<string, unknown>,
-    ): { from?: BusinessDate; to?: BusinessDate } => {
-      const rawFrom = search["from"];
-      const rawTo = search["to"];
-      return {
-        ...(isBusinessDateLike(rawFrom) ? { from: rawFrom } : {}),
-        ...(isBusinessDateLike(rawTo) ? { to: rawTo } : {}),
-      };
-    },
+    validateSearch: (search: Record<string, unknown>) => addressDates(search, "from", "to"),
     component: () => <ExportTransactionsRoute today={today} />,
   });
 

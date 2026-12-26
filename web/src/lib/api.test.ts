@@ -3,6 +3,7 @@ import { ApiError, createApiClient } from "./api.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 test("attaches a freshly-fetched token to every request, never a captured one", async () => {
@@ -295,6 +296,7 @@ const HOSTILE_PATHS = [
 ];
 
 test.each(HOSTILE_PATHS)("GAP-257: %j is refused before anything is sent", async (path) => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   const getToken = vi.fn().mockResolvedValue("t");
@@ -312,6 +314,20 @@ test.each(HOSTILE_PATHS)("GAP-257: %j is refused before anything is sent", async
   }
   expect(getToken).not.toHaveBeenCalled();
   expect(fetchMock).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledTimes(6);
+});
+
+test("GAP-257: the warning gives the shape of the path and none of its values", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const client = createApiClient(
+    "https://api.example",
+    () => Promise.resolve("t"),
+    () => null,
+  );
+  await expect(client.get("/api/lease/L77/x/../s ecret?from=2026-01-01")).rejects.toThrow();
+  expect(warn.mock.calls).toEqual([
+    ["Request refused before sending: /api/lease/:id/x/[refused]/[refused]?…"],
+  ]);
 });
 
 test.each([

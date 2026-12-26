@@ -36,7 +36,12 @@ test("renders this vehicle's figures for the given period", async () => {
     return Promise.resolve(report);
   });
   renderWithProviders(
-    <ReviewVehicleDetailScreen vehicleId="v1" periodId="p-jul" onBack={() => {}} />,
+    <ReviewVehicleDetailScreen
+      vehicleId="v1"
+      periodId="p-jul"
+      onPeriodChange={() => {}}
+      onBack={() => {}}
+    />,
     { get },
   );
 
@@ -50,7 +55,12 @@ test("GAP-101: a failed report read shows a failure notice, never the false 'No 
     return Promise.reject(new ApiError(500, "INTERNAL_ERROR", "boom", "req-1"));
   });
   renderWithProviders(
-    <ReviewVehicleDetailScreen vehicleId="v1" periodId="p-jul" onBack={() => {}} />,
+    <ReviewVehicleDetailScreen
+      vehicleId="v1"
+      periodId="p-jul"
+      onPeriodChange={() => {}}
+      onBack={() => {}}
+    />,
     { get },
   );
 
@@ -66,7 +76,12 @@ test("a genuinely empty result (read succeeded, no figures) still shows the hone
     return Promise.resolve({ ...report, vehicles: [] } satisfies VehicleMonthResponse);
   });
   renderWithProviders(
-    <ReviewVehicleDetailScreen vehicleId="v1" periodId="p-jul" onBack={() => {}} />,
+    <ReviewVehicleDetailScreen
+      vehicleId="v1"
+      periodId="p-jul"
+      onPeriodChange={() => {}}
+      onBack={() => {}}
+    />,
     { get },
   );
 
@@ -96,7 +111,12 @@ test.each([
     });
   });
   renderWithProviders(
-    <ReviewVehicleDetailScreen vehicleId="v1" periodId="p-jul" onBack={() => {}} />,
+    <ReviewVehicleDetailScreen
+      vehicleId="v1"
+      periodId="p-jul"
+      onPeriodChange={() => {}}
+      onBack={() => {}}
+    />,
     { get },
   );
 
@@ -141,9 +161,12 @@ test("GAP-256: with no period it waits for the list, then shows the open month",
     resolveList = resolve;
   });
   const get = answering(() => list);
-  renderWithProviders(<ReviewVehicleDetailScreen vehicleId="v1" onBack={() => {}} />, {
-    get: get as never,
-  });
+  renderWithProviders(
+    <ReviewVehicleDetailScreen vehicleId="v1" onPeriodChange={() => {}} onBack={() => {}} />,
+    {
+      get: get as never,
+    },
+  );
 
   expect(await screen.findByText("Loading…")).toBeInTheDocument();
   expect(get.mock.calls).toEqual([["/api/accounting-period"]]);
@@ -156,9 +179,12 @@ test("GAP-256: with no period it waits for the list, then shows the open month",
 
 test("GAP-256: with no period and a failed list, it says so rather than loading for ever", async () => {
   const get = answering(() => Promise.reject(new ApiError(500, "INTERNAL_ERROR", "boom", "r")));
-  renderWithProviders(<ReviewVehicleDetailScreen vehicleId="v1" onBack={() => {}} />, {
-    get: get as never,
-  });
+  renderWithProviders(
+    <ReviewVehicleDetailScreen vehicleId="v1" onPeriodChange={() => {}} onBack={() => {}} />,
+    {
+      get: get as never,
+    },
+  );
   expect(
     await screen.findByText("Something went wrong loading the accounting periods."),
   ).toBeInTheDocument();
@@ -166,21 +192,31 @@ test("GAP-256: with no period and a failed list, it says so rather than loading 
 
 test("GAP-256: a business with no months yet says so rather than loading for ever", async () => {
   const get = answering(() => Promise.resolve([]));
-  renderWithProviders(<ReviewVehicleDetailScreen vehicleId="v1" onBack={() => {}} />, {
-    get: get as never,
-  });
+  renderWithProviders(
+    <ReviewVehicleDetailScreen vehicleId="v1" onPeriodChange={() => {}} onBack={() => {}} />,
+    {
+      get: get as never,
+    },
+  );
   expect(await screen.findByText("There is no month to show yet.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /▾/ })).not.toBeInTheDocument();
 });
 
 test("GAP-256: an unknown month says so, and another can be chosen", async () => {
   const get = answering(() => Promise.resolve([july, august]));
+  const onPeriodChange = vi.fn();
   renderWithProviders(
-    <ReviewVehicleDetailScreen vehicleId="v1" periodId="p-gone" onBack={() => {}} />,
+    <ReviewVehicleDetailScreen
+      vehicleId="v1"
+      periodId="p-gone"
+      onPeriodChange={onPeriodChange}
+      onBack={() => {}}
+    />,
     { get: get as never },
   );
   expect(await screen.findByText("That month isn't here any more.")).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("button", { name: /Choose a month/ }));
   await userEvent.click(await screen.findByRole("button", { name: /2026-07-01/ }));
-  expect(await screen.findByText("NB-1234")).toBeInTheDocument();
+  expect(onPeriodChange).toHaveBeenCalledExactlyOnceWith("p-jul");
 });

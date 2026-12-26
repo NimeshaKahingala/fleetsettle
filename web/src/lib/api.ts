@@ -64,6 +64,16 @@ export interface ApiClient {
 /** `/api/` and plain segments, then at most one query. */
 const PLAIN_PATH = /^\/api(?:\/[A-Za-z0-9_-]+)+(?:\?[^?#\\\s\p{Cc}]*)?$/u;
 
+/** A refused path with everything but the app's own words taken out: `/api/driver/[refused]/view?…`. */
+function pathShape(path: string): string {
+  const [route = "", ...query] = path.split("?");
+  const segments = route.split("/").map((segment) => {
+    if (/^[a-z-]*$/.test(segment)) return segment;
+    return /^[A-Za-z0-9_-]+$/.test(segment) ? ":id" : "[refused]";
+  });
+  return segments.join("/") + (query.length > 0 ? "?…" : "");
+}
+
 /**
  * GAP-257, the second layer. The shells already refuse an address whose id is
  * not plain (`addressIds.ts`); this stops an id from anywhere else changing
@@ -72,10 +82,13 @@ const PLAIN_PATH = /^\/api(?:\/[A-Za-z0-9_-]+)+(?:\?[^?#\\\s\p{Cc}]*)?$/u;
  * first layer's to catch.
  *
  * Fails as a 404 would, so a screen says the record is not there and the
- * request is not retried.
+ * request is not retried. The warning is the only sign that no server was
+ * asked.
  */
 function refuseAlteredPath(path: string): void {
   if (!PLAIN_PATH.test(path)) {
+    // The shape carries no id, value or token.
+    console.warn(`Request refused before sending: ${pathShape(path)}`);
     throw new ApiError(404, "NOT_FOUND", "Not a path this app asks for", "");
   }
 }
