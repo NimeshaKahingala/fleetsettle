@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mockJson } from "./support/mocks.js";
-import { mockReviewEndpoints } from "./support/reviewMocks.js";
+import { mockNewVehicles, mockReviewEndpoints } from "./support/reviewMocks.js";
 
 /** M-49 / GAP-247. jsdom evaluates no container query, so which form shows, and that no figure is missing from the narrow one, is only provable here. */
 
@@ -322,37 +322,9 @@ for (const size of [PHONE, DESKTOP]) {
   test(`GAP-251: a car that joined this month and one with no entries never read Rs 0 at ${size.width.toString()}px`, async ({
     page,
   }) => {
-    const row = (id: string, registration: string, earned: string) => ({
-      vehicleId: id,
-      registration,
-      earnedMinor: earned,
-      costsMinor: "0",
-      profitMinor: earned,
-      ownerShares: [
-        { userId: "u1", displayName: "Nimal", shareBp: 10000, profitShareMinor: earned },
-      ],
-      lateFacts: [],
-      noEntriesYet: earned === "0",
-    });
-    const bus = row("v1", "NB-1234", "18000000");
-    const fleet = {
-      "p-dec": [bus, row("v2", "KL-4521", "7000000"), row("v3", "KP-8890", "0")],
-      "p-nov": [bus],
-    };
     await page.setViewportSize(size);
     await mockReviewEndpoints(page);
-    await page.route("**/api/reports/vehicle-month?**", (route) => {
-      const params = new URL(route.request().url()).searchParams;
-      const id = params.get("periodId") as keyof typeof fleet;
-      const only = params.get("vehicleId");
-      const month = id === "p-dec" ? "2026-12" : "2026-11";
-      return route.fulfill({
-        json: {
-          period: { id, periodStart: `${month}-01`, periodEnd: `${month}-30` },
-          vehicles: fleet[id].filter((v) => only === null || v.vehicleId === only),
-        },
-      });
-    });
+    await mockNewVehicles(page);
     await page.goto("/review");
     if (size === PHONE) await compareButton(page).click();
 
