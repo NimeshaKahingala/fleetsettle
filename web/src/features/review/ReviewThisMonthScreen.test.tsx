@@ -33,6 +33,7 @@ const currentReport: VehicleMonthResponse = {
       earnedMinor: "18000000",
       costsMinor: "4600000",
       profitMinor: "13400000",
+      noEntriesYet: false,
       ownerShares: [
         { userId: "u1", displayName: "Me", shareBp: 10000, profitShareMinor: "13400000" },
       ],
@@ -198,6 +199,7 @@ const juneReport: VehicleMonthResponse = {
       earnedMinor: "16000000",
       costsMinor: "5000000",
       profitMinor: "11000000",
+      noEntriesYet: false,
       ownerShares: [
         { userId: "u1", displayName: "Me", shareBp: 10000, profitShareMinor: "11000000" },
       ],
@@ -227,6 +229,7 @@ const twoPeriods: AccountingPeriodListRow[] = [
 ];
 
 function renderTwoMonths({
+  role = me.role,
   julyReport = currentReport,
   june = () => Promise.resolve(juneReport),
   july = "open",
@@ -234,6 +237,7 @@ function renderTwoMonths({
   julyReport?: VehicleMonthResponse;
   july?: "open" | "closed";
   june?: () => Promise<VehicleMonthResponse>;
+  role?: MeResponse["role"];
 } = {}) {
   const get = vi.fn().mockImplementation((path: string) => {
     if (path === "/api/accounting-period") {
@@ -254,7 +258,7 @@ function renderTwoMonths({
     <ReviewThisMonthScreen onSelectVehicle={() => {}} onSelectMyMoney={() => {}} />,
     { get },
     undefined,
-    me,
+    { ...me, role },
   );
 }
 
@@ -320,10 +324,55 @@ test("F-8.1: late entries keep their 'Belongs to' label, in both months", async 
   expect(screen.getAllByText("The figures above already allow for these")).toHaveLength(2);
 });
 
-test("a manager newly given a vehicle (reached by typed address; an owner's two months always list the same vehicles): it has no bar, no zero and no change, and the total refuses to compare", async () => {
+test("GAP-251: a vehicle that joined this month has no last month, no change and no percentage; the business's own totals still compare", async () => {
   const [vehicle] = currentReport.vehicles;
   if (vehicle === undefined) throw new Error("fixture has a vehicle");
   renderTwoMonths({
+    julyReport: {
+      ...currentReport,
+      vehicles: [vehicle, { ...vehicle, vehicleId: "v2", registration: "CAR-5678" }],
+    },
+  });
+  const joined = await screen.findByRole("group", { name: "CAR-5678, month by month" });
+  expect(
+    await within(joined).findAllByLabelText("Not available: not in the fleet yet"),
+  ).toHaveLength(4);
+  expect(within(joined).getAllByLabelText("Not available: can't compare")).toHaveLength(4);
+  expect(within(joined).queryByText(/%|Rs 0/)).not.toBeInTheDocument();
+
+  const fleet = screen.getByRole("group", { name: "All vehicles, month by month" });
+  expect(within(fleet).getByText("Rs 160,000")).toBeInTheDocument();
+  expect(within(fleet).queryByLabelText(/Not available/)).not.toBeInTheDocument();
+});
+
+test("GAP-251: a vehicle with no entries yet is on the screen with the reason, and has nothing to compare", async () => {
+  const [vehicle] = currentReport.vehicles;
+  if (vehicle === undefined) throw new Error("fixture has a vehicle");
+  const unused = {
+    ...vehicle,
+    vehicleId: "v9",
+    registration: "NEW-1",
+    earnedMinor: "0",
+    costsMinor: "0",
+    profitMinor: "0",
+    ownerShares: [],
+    noEntriesYet: true,
+  };
+  renderTwoMonths({ julyReport: { ...currentReport, vehicles: [unused, vehicle] } });
+  const card = await screen.findByRole("button", { name: /NEW-1/ });
+  expect(within(card).getByLabelText("Not available: no entries yet")).toBeInTheDocument();
+  expect(card).not.toHaveTextContent("Rs");
+  expect(screen.queryByRole("group", { name: "NEW-1, month by month" })).not.toBeInTheDocument();
+  const fleet = screen.getByRole("group", { name: "All vehicles, month by month" });
+  expect(await within(fleet).findByText("Rs 160,000")).toBeInTheDocument();
+  expect(within(fleet).queryByLabelText(/Not available/)).not.toBeInTheDocument();
+});
+
+test("a manager newly given a vehicle (reached by typed address): it has no bar, no zero and no change, and the total refuses to compare", async () => {
+  const [vehicle] = currentReport.vehicles;
+  if (vehicle === undefined) throw new Error("fixture has a vehicle");
+  renderTwoMonths({
+    role: "manager",
     julyReport: {
       ...currentReport,
       vehicles: [vehicle, { ...vehicle, vehicleId: "v2", registration: "CAR-5678" }],

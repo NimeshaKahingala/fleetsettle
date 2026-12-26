@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Badge } from "../../design/primitives/Badge.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Money } from "../../components/Money.js";
+import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
@@ -49,16 +50,24 @@ export function toKpiTotals(vehicles: VehicleMonthResponse["vehicles"]): KpiTota
   };
 }
 
+/** GAP-251: why a vehicle with nothing recorded has no figures. The server says which one it is; a screen never infers it from zeros. */
+export const NO_ENTRIES_YET = "no entries yet";
+/** For a total when no vehicle is listed at all: none had joined, or none was shared with this manager. */
+export const NO_VEHICLES = "no vehicles";
+
+/** A bar of no length says "Rs 0", so a vehicle with no entries yet has none (`VehicleReportChart` names it instead). */
 export function toChartData(vehicles: VehicleMonthResponse["vehicles"]): HorizontalBarDatum[] {
-  return vehicles.map((v) => {
-    const profit = parse(v.profitMinor);
-    return {
-      id: v.vehicleId,
-      label: v.registration,
-      value: toAxisValue(profit),
-      formattedValue: `Rs ${format(profit)}`,
-    };
-  });
+  return vehicles
+    .filter((v) => !v.noEntriesYet)
+    .map((v) => {
+      const profit = parse(v.profitMinor);
+      return {
+        id: v.vehicleId,
+        label: v.registration,
+        value: toAxisValue(profit),
+        formattedValue: `Rs ${format(profit)}`,
+      };
+    });
 }
 
 const SHARE_COLUMNS: ReportTableColumn<
@@ -90,11 +99,17 @@ type VehicleReportRow = VehicleMonthResponse["vehicles"][number];
 const LATE_FACTS_NOTE = "The figures above already allow for these";
 
 /**
- * GAP-162's own test: gated on earned/costs, never on a profit that can net to
- * zero. GAP-250: a vehicle whose one late charge was waived in full also reads
- * Rs 0 and Rs 0, but the lines saying so are activity.
+ * A real zero: the vehicle was in the fleet and these dates add nothing.
+ * It says so in words about the figures, not about activity — a charge waived
+ * in full on time also comes to Rs 0 (GAP-251).
  */
-function hasNoActivity(vehicle: VehicleReportRow): boolean {
+const NOTHING_EARNED_OR_SPENT = "Nothing earned or spent";
+
+/**
+ * GAP-162's own test: gated on earned/costs, never on a profit that can net to
+ * zero. GAP-250: late lines, where there are any, explain the zeros better.
+ */
+function cameToNothing(vehicle: VehicleReportRow): boolean {
   const late = vehicle.lateFacts ?? [];
   return parse(vehicle.earnedMinor) === 0n && parse(vehicle.costsMinor) === 0n && late.length === 0;
 }
@@ -102,6 +117,14 @@ function hasNoActivity(vehicle: VehicleReportRow): boolean {
 /** Exported for `VehicleYearReportScreen` (GAP-18) — the row shape is structurally identical between `vehicle-month` and `vehicle-year`, so this renders both rather than being re-typed and re-copied. */
 export function VehicleRow({ vehicle }: { vehicle: VehicleMonthResponse["vehicles"][number] }) {
   const [open, setOpen] = useState(false);
+  if (vehicle.noEntriesYet) {
+    return (
+      <Card className="flex min-h-tap flex-wrap items-center justify-between gap-2">
+        <span className="text-body font-medium text-ink-primary">{vehicle.registration}</span>
+        <NotAvailable reason={NO_ENTRIES_YET} />
+      </Card>
+    );
+  }
   return (
     <Card>
       <button
@@ -124,8 +147,8 @@ export function VehicleRow({ vehicle }: { vehicle: VehicleMonthResponse["vehicle
           real activity and nets to a 0 profit, which is not the same fact as no activity at all.
           Copilot review (PR #103): this VehicleRow is shared with VehicleYearReportScreen's own
           arbitrary date range, so the copy stays period-neutral rather than naming "this month". */}
-      {hasNoActivity(vehicle) ? (
-        <p className="text-caption text-ink-muted">No activity yet</p>
+      {cameToNothing(vehicle) ? (
+        <p className="text-caption text-ink-muted">{NOTHING_EARNED_OR_SPENT}</p>
       ) : null}
       {open ? (
         <div className="mt-3 flex flex-col gap-2 border-t border-line-hairline pt-3">
@@ -180,6 +203,21 @@ export function VehicleRow({ vehicle }: { vehicle: VehicleMonthResponse["vehicle
   );
 }
 
+function amountColumn(
+  key: string,
+  header: string,
+  amount: (row: VehicleReportRow) => Minor,
+): ReportTableColumn<VehicleReportRow> {
+  return {
+    key,
+    header,
+    align: "end",
+    money: (row) => (row.noEntriesYet ? null : amount(row)),
+    unavailable: NO_ENTRIES_YET,
+    addend: amount,
+  };
+}
+
 const VEHICLE_COLUMNS: ReportTableColumn<VehicleReportRow>[] = [
   {
     key: "vehicle",
@@ -187,9 +225,9 @@ const VEHICLE_COLUMNS: ReportTableColumn<VehicleReportRow>[] = [
     render: (row) => row.registration,
     sort: (row) => ({ kind: "text", value: row.registration }),
   },
-  { key: "earned", header: "Earned", align: "end", money: (row) => parse(row.earnedMinor) },
-  { key: "spent", header: "Spent", align: "end", money: (row) => parse(row.costsMinor) },
-  { key: "profit", header: "Profit", align: "end", money: (row) => parse(row.profitMinor) },
+  amountColumn("earned", "Earned", (row) => parse(row.earnedMinor)),
+  amountColumn("spent", "Spent", (row) => parse(row.costsMinor)),
+  amountColumn("profit", "Profit", (row) => parse(row.profitMinor)),
 ];
 
 /**
@@ -198,6 +236,7 @@ const VEHICLE_COLUMNS: ReportTableColumn<VehicleReportRow>[] = [
  * profit would not know to look for.
  */
 function toDetailLines(vehicle: VehicleReportRow): ReportTableDetailLine[] {
+  if (vehicle.noEntriesYet) return [];
   const lateFacts = vehicle.lateFacts ?? [];
   return [
     ...vehicle.ownerShares.map((share) => ({
@@ -216,12 +255,42 @@ function toDetailLines(vehicle: VehicleReportRow): ReportTableDetailLine[] {
       ),
       amounts: { [fact.sign === "earned" ? "earned" : "spent"]: parse(fact.amountMinor) },
     })),
-    ...(hasNoActivity(vehicle) ? [{ key: "no-activity", label: "No activity yet" }] : []),
+    ...(cameToNothing(vehicle) ? [{ key: "nothing", label: NOTHING_EARNED_OR_SPENT }] : []),
   ];
+}
+
+/** GAP-251: a month before any vehicle's first entry lists none. True for a manager with no vehicle shared that month too. */
+function NoVehicles() {
+  return <p className="text-body text-ink-muted">No vehicles to show for these dates</p>;
+}
+
+/** The chart view of UC-70 and UC-73. On a phone it is the only view showing, so it also names the vehicles that have no bar. */
+export function VehicleReportChart({
+  vehicles,
+  wide,
+}: {
+  vehicles: VehicleReportRow[];
+  wide: boolean;
+}) {
+  if (vehicles.length === 0) return wide ? null : <NoVehicles />;
+  const data = toChartData(vehicles);
+  const withoutBar = wide ? [] : vehicles.filter((v) => v.noEntriesYet);
+  return (
+    <>
+      {data.length > 0 ? <HorizontalBarChart data={data} fitLabels={wide} /> : null}
+      {withoutBar.map((v) => (
+        <p key={v.vehicleId} className="flex flex-wrap justify-between gap-x-2 py-1 text-body-sm">
+          <span className="text-ink-secondary">{v.registration}</span>
+          <NotAvailable reason={NO_ENTRIES_YET} />
+        </p>
+      ))}
+    </>
+  );
 }
 
 /** The table view of UC-70 and UC-73: a card per vehicle on a phone, one table with its totals on a wide screen. */
 export function VehicleReportTable({ vehicles }: { vehicles: VehicleReportRow[] }) {
+  if (vehicles.length === 0) return <NoVehicles />;
   return (
     <ReportTable
       columns={VEHICLE_COLUMNS}
@@ -236,20 +305,33 @@ export function VehicleReportTable({ vehicles }: { vehicles: VehicleReportRow[] 
 }
 
 /** §7.11/TwoBalances: same direction markers as VehicleRow's own Earned/Spent; profit is a derived net, left unmarked. */
-export function VehicleKpiTiles({ totals }: { totals: KpiTotals }) {
+export function VehicleKpiTiles({ vehicles }: { vehicles: VehicleReportRow[] }) {
+  const totals = toKpiTotals(vehicles);
+  // GAP-251: with entries for no vehicle at all, a total of Rs 0 is no more a
+  // figure than the zeros it adds up.
+  const known = vehicles.some((v) => !v.noEntriesYet);
+  const figure = (value: Minor) =>
+    known ? (
+      <Money value={value} />
+    ) : (
+      <NotAvailable
+        reason={vehicles.length === 0 ? NO_VEHICLES : NO_ENTRIES_YET}
+        className="font-normal"
+      />
+    );
   return (
     <div className="grid grid-cols-3 gap-2">
       <StatTile
         label="Earned"
-        value={<Money value={totals.earnedMinor} />}
+        value={figure(totals.earnedMinor)}
         className="border-l-[3px] border-l-brand"
       />
       <StatTile
         label="Spent"
-        value={<Money value={totals.costsMinor} />}
+        value={figure(totals.costsMinor)}
         className="border-l-[3px] border-l-direction-payable"
       />
-      <StatTile label="Profit" value={<Money value={totals.profitMinor} />} />
+      <StatTile label="Profit" value={figure(totals.profitMinor)} />
     </div>
   );
 }
@@ -296,9 +378,9 @@ function PeriodPickerSheet({
 }
 
 /**
- * UC-70 / `GET /api/reports/vehicle-month` — never degrades (UC-70's own
- * text: "always computable"), so there is no empty/NotAvailable branch here
- * the way the other five reports need. `periodId` defaults to the
+ * UC-70 / `GET /api/reports/vehicle-month` — a listed vehicle's figures are
+ * always computable; what can be missing is a vehicle, before its first entry
+ * (GAP-251). `periodId` defaults to the
  * currently-open period once the period list resolves — the same list
  * feeds this screen's own picker, so it is one fetch for both (B4-REPORTS-
  * DESIGN.md §5.2).
@@ -381,7 +463,6 @@ export function VehicleMonthReportScreen({
 
   const report = reportState.data;
   const periods = periodsState.data;
-  const totals = toKpiTotals(report.vehicles);
 
   return (
     <>
@@ -400,12 +481,10 @@ export function VehicleMonthReportScreen({
               {formatShortDate(report.period.periodStart)} –{" "}
               {formatShortDate(report.period.periodEnd)} ▾
             </button>
-            <VehicleKpiTiles totals={totals} />
+            <VehicleKpiTiles vehicles={report.vehicles} />
           </div>
         }
-        chart={(wide) => (
-          <HorizontalBarChart data={toChartData(report.vehicles)} fitLabels={wide} />
-        )}
+        chart={(wide) => <VehicleReportChart vehicles={report.vehicles} wide={wide} />}
         table={<VehicleReportTable vehicles={report.vehicles} />}
       />
       <PeriodPickerSheet

@@ -34,6 +34,7 @@ const VEHICLES: VehicleMonthResponse["vehicles"] = [
     earnedMinor: "18000000",
     costsMinor: "4600000",
     profitMinor: "13400000",
+    noEntriesYet: false,
     ownerShares: owners("6700000", "6700000"),
     lateFacts: [
       {
@@ -52,6 +53,7 @@ const VEHICLES: VehicleMonthResponse["vehicles"] = [
     earnedMinor: "9500000",
     costsMinor: "1250050",
     profitMinor: "8249950",
+    noEntriesYet: false,
     ownerShares: owners("4124975", "4124975"),
   },
   {
@@ -60,6 +62,7 @@ const VEHICLES: VehicleMonthResponse["vehicles"] = [
     earnedMinor: "500000",
     costsMinor: "800000",
     profitMinor: "-300000",
+    noEntriesYet: false,
     ownerShares: owners("-150000", "-150000"),
   },
 ];
@@ -83,6 +86,7 @@ const VEHICLE_YEAR: VehicleYearResponse = {
     earnedMinor: `${v.earnedMinor}0`,
     costsMinor: `${v.costsMinor}0`,
     profitMinor: `${v.profitMinor}0`,
+    noEntriesYet: v.noEntriesYet,
     ownerShares: v.ownerShares.map((s) => ({ ...s, profitShareMinor: `${s.profitShareMinor}0` })),
   })),
   overheadsMinor: "7250000",

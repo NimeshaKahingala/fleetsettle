@@ -46,6 +46,16 @@ export const lateFactLineSchema = z.object({
 });
 export type LateFactLine = z.infer<typeof lateFactLineSchema>;
 
+/**
+ * GAP-251: true when the vehicle has no entry, as `data-model.md` §15 defines
+ * one, for any date. A hold or a draft lease is not an entry, so a vehicle
+ * with only those is still true. A vehicle whose first entry is after the
+ * period or window is not flagged: it is not in the list. The three amounts beside a true are "0" only
+ * so that a page loaded before this field existed keeps working; a reader
+ * shows "not available", never Rs 0 (W-56).
+ */
+const noEntriesYetSchema = z.boolean();
+
 export const vehicleMonthRowSchema = z.object({
   vehicleId: uuidSchema,
   registration: z.string(),
@@ -57,6 +67,7 @@ export const vehicleMonthRowSchema = z.object({
   // can keep reusing VehicleMonthReportScreen's VehicleRow structurally —
   // GAP-188 is UC-70-scoped alone (data-model.md §15's own reasoning).
   lateFacts: z.array(lateFactLineSchema).optional(),
+  noEntriesYet: noEntriesYetSchema,
 });
 export type VehicleMonthRow = z.infer<typeof vehicleMonthRowSchema>;
 
@@ -84,6 +95,7 @@ export const vehicleYearRowSchema = z.object({
   costsMinor: z.string(),
   profitMinor: z.string(),
   ownerShares: z.array(vehicleMonthOwnerShareSchema),
+  noEntriesYet: noEntriesYetSchema,
 });
 export type VehicleYearRow = z.infer<typeof vehicleYearRowSchema>;
 

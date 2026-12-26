@@ -6,6 +6,9 @@ import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import {
   VehicleMonthReportScreen,
+  VehicleKpiTiles,
+  VehicleReportChart,
+  VehicleReportTable,
   VehicleRow,
   toChartData,
   toKpiTotals,
@@ -18,6 +21,7 @@ const bareVehicles: VehicleMonthResponse["vehicles"] = [
     earnedMinor: "18000000",
     costsMinor: "4600000",
     profitMinor: "13400000",
+    noEntriesYet: false,
     ownerShares: [],
   },
   {
@@ -26,6 +30,7 @@ const bareVehicles: VehicleMonthResponse["vehicles"] = [
     earnedMinor: "500000",
     costsMinor: "800000",
     profitMinor: "-300000",
+    noEntriesYet: false,
     ownerShares: [],
   },
 ];
@@ -46,8 +51,8 @@ describe("toKpiTotals", () => {
   });
 });
 
-describe("VehicleRow — GAP-162: 'No activity' must track earned/costs, not profit", () => {
-  test("equal earned and costs (real activity, zero profit) does not show 'No activity'", () => {
+describe("VehicleRow — GAP-162: a zero line must track earned/costs, not profit", () => {
+  test("equal earned and costs (real activity, zero profit) does not say nothing was earned or spent", () => {
     render(
       <VehicleRow
         vehicle={{
@@ -56,14 +61,15 @@ describe("VehicleRow — GAP-162: 'No activity' must track earned/costs, not pro
           earnedMinor: "100000",
           costsMinor: "100000",
           profitMinor: "0",
+          noEntriesYet: false,
           ownerShares: [],
         }}
       />,
     );
-    expect(screen.queryByText("No activity yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nothing earned or spent")).not.toBeInTheDocument();
   });
 
-  test("both earned and costs genuinely zero shows 'No activity'", () => {
+  test("GAP-251: both genuinely zero is a figure, Rs 0, and says nothing was earned or spent", () => {
     render(
       <VehicleRow
         vehicle={{
@@ -72,11 +78,14 @@ describe("VehicleRow — GAP-162: 'No activity' must track earned/costs, not pro
           earnedMinor: "0",
           costsMinor: "0",
           profitMinor: "0",
+          noEntriesYet: false,
           ownerShares: [],
         }}
       />,
     );
-    expect(screen.getByText("No activity yet")).toBeInTheDocument();
+    expect(screen.getByText("Rs 0")).toBeInTheDocument();
+    expect(screen.getByText("Nothing earned or spent")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Not available/)).not.toBeInTheDocument();
   });
 });
 
@@ -91,6 +100,7 @@ describe("VehicleRow — GAP-188/F-8.1: a late fact is its own line, never silen
           earnedMinor: "105000",
           costsMinor: "0",
           profitMinor: "105000",
+          noEntriesYet: false,
           ownerShares: [],
           lateFacts: [
             {
@@ -124,6 +134,7 @@ describe("VehicleRow — GAP-188/F-8.1: a late fact is its own line, never silen
           earnedMinor: "5000",
           costsMinor: "3000",
           profitMinor: "2000",
+          noEntriesYet: false,
           ownerShares: [],
           lateFacts: [
             {
@@ -157,7 +168,7 @@ describe("VehicleRow — GAP-188/F-8.1: a late fact is its own line, never silen
     );
   });
 
-  test("GAP-250 — a charge waived in full shows both facts, the waiver as a minus, and is not 'No activity'", async () => {
+  test("GAP-250 — a charge waived in full shows both facts, the waiver as a minus, and does not say nothing was earned", async () => {
     const onError = vi.spyOn(console, "error");
     const user = userEvent.setup();
     const late = { id: "f1", sign: "earned" as const, belongsToPeriodStart: "2026-06-01" };
@@ -169,6 +180,7 @@ describe("VehicleRow — GAP-188/F-8.1: a late fact is its own line, never silen
           earnedMinor: "0",
           costsMinor: "0",
           profitMinor: "0",
+          noEntriesYet: false,
           ownerShares: [],
           lateFacts: [
             { ...late, line: "entry", label: "Mileage excess", amountMinor: "34000" },
@@ -177,7 +189,7 @@ describe("VehicleRow — GAP-188/F-8.1: a late fact is its own line, never silen
         }}
       />,
     );
-    expect(screen.queryByText("No activity yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nothing earned or spent")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /NB-1234/ }));
 
     expect(screen.getByText("Rs 340")).toBeInTheDocument();
@@ -198,6 +210,7 @@ describe("VehicleRow — GAP-188/F-8.1: a late fact is its own line, never silen
           earnedMinor: "100000",
           costsMinor: "0",
           profitMinor: "100000",
+          noEntriesYet: false,
           ownerShares: [],
         }}
       />,
@@ -214,6 +227,59 @@ describe("toChartData (vehicle-month)", () => {
       { id: "v1", label: "NB-1234", value: 13400000, formattedValue: "Rs 134,000" },
       { id: "v2", label: "CAR-5678", value: -300000, formattedValue: "Rs −3,000" },
     ]);
+  });
+});
+
+describe("GAP-251 — a vehicle with no entries yet is not one that earned nothing", () => {
+  const [bus] = bareVehicles;
+  if (bus === undefined) throw new Error("fixture has a vehicle");
+  const unused = {
+    ...bus,
+    vehicleId: "v9",
+    registration: "NEW-1",
+    earnedMinor: "0",
+    costsMinor: "0",
+    profitMinor: "0",
+    noEntriesYet: true,
+  };
+
+  test("its card gives the reason and no amount, and has nothing to open", () => {
+    render(<VehicleRow vehicle={unused} />);
+    expect(screen.getByLabelText("Not available: no entries yet")).toBeInTheDocument();
+    expect(screen.queryByText(/Rs|Nothing earned/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  test("the chart draws no bar for it, and on a phone names it below", () => {
+    expect(toChartData([bus, unused]).map((d) => d.id)).toEqual(["v1"]);
+    render(<VehicleReportChart vehicles={[unused]} wide={false} />);
+    expect(screen.getByText("NEW-1")).toBeInTheDocument();
+    expect(screen.getByLabelText("Not available: no entries yet")).toBeInTheDocument();
+  });
+
+  test("the tiles total the others, and are not available when there are no others", () => {
+    const { unmount } = render(<VehicleKpiTiles vehicles={[bus, unused]} />);
+    expect(screen.getByText("Rs 134,000")).toBeInTheDocument();
+    unmount();
+    render(<VehicleKpiTiles vehicles={[unused]} />);
+    expect(screen.getAllByLabelText("Not available: no entries yet")).toHaveLength(3);
+    expect(screen.queryByText(/Rs/)).not.toBeInTheDocument();
+  });
+
+  test("with no vehicle listed, the tiles do not claim there are no entries", () => {
+    render(<VehicleKpiTiles vehicles={[]} />);
+    expect(screen.getAllByLabelText("Not available: no vehicles")).toHaveLength(3);
+    expect(screen.queryByText(/Rs|no entries/)).not.toBeInTheDocument();
+  });
+
+  test("a month before any vehicle says so, in both views", () => {
+    render(
+      <>
+        <VehicleReportChart vehicles={[]} wide={false} />
+        <VehicleReportTable vehicles={[]} />
+      </>,
+    );
+    expect(screen.getAllByText("No vehicles to show for these dates")).toHaveLength(2);
   });
 });
 
@@ -243,6 +309,7 @@ const report: VehicleMonthResponse = {
       earnedMinor: "18000000",
       costsMinor: "4600000",
       profitMinor: "13400000",
+      noEntriesYet: false,
       ownerShares: [
         { userId: "u1", displayName: "Nimesha", shareBp: 6000, profitShareMinor: "8040000" },
         { userId: "u2", displayName: "Tanuja", shareBp: 4000, profitShareMinor: "5360000" },

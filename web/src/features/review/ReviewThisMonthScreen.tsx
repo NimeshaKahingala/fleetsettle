@@ -9,6 +9,7 @@ import type {
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Money } from "../../components/Money.js";
+import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Screen } from "../../design/primitives/Screen.js";
@@ -189,12 +190,17 @@ export function ReviewThisMonthScreen({
     current: currentReport.period.periodStart,
     previous: previous?.periodStart,
   };
-  const totals = compareTotals(vehicles, previousMonth, me.userId);
+  // The API lists a manager only the vehicles shared with them (W-59).
+  const wholeFleet = me.role !== "manager";
+  const totals = compareTotals(vehicles, previousMonth, me.userId, wholeFleet);
   const share = totals.find((m) => m.key === "share");
   const stillOpen = current?.status === "open";
-  const comparisons = compareVehicles(vehicles, previousMonth, me.userId);
+  const comparisons = compareVehicles(vehicles, previousMonth, me.userId, wholeFleet);
   const axis = axisForMeasures(comparisons.flatMap((c) => c.measures));
   const vehicleById = new Map(vehicles.map((v) => [v.vehicleId, v]));
+  const firstCompared = comparisons.findIndex(
+    (c) => vehicleById.get(c.vehicleId)?.noEntriesYet !== true,
+  );
 
   // M-49: the same elements at every width. A phone opens the comparison
   // with a button; a wide screen always has it open.
@@ -255,7 +261,9 @@ export function ReviewThisMonthScreen({
                       <span className="text-right">
                         <AmountWithWord value={m.current.value} />
                       </span>
-                    ) : null}
+                    ) : (
+                      <NotAvailable reason={m.current.missing} />
+                    )}
                   </div>
                 ))}
               </div>
@@ -308,7 +316,7 @@ export function ReviewThisMonthScreen({
                     months={months}
                     axis={axis}
                     drawBars={barsFit}
-                    {...(index === 0 ? { trackRef } : {})}
+                    {...(index === firstCompared ? { trackRef } : {})}
                   />
                   {c.previousLateFacts.length > 0 && months.previous !== undefined ? (
                     <div className="mt-3 flex flex-col gap-2">
@@ -330,6 +338,21 @@ export function ReviewThisMonthScreen({
                   </Card>
                 );
               }
+              const open = () => {
+                if (current !== undefined) onSelectVehicle(c.vehicleId, current.id);
+              };
+              // GAP-251: no figure in either month, so nothing to compare.
+              if (vehicle.noEntriesYet) {
+                return (
+                  <VehiclePerformanceCard
+                    key={c.vehicleId}
+                    vehicle={vehicle}
+                    myShareMinor={undefined}
+                    {...(warning !== undefined ? { warning } : {})}
+                    onClick={open}
+                  />
+                );
+              }
               const mine = vehicle.ownerShares.find((s) => s.userId === me.userId);
               return (
                 <div key={c.vehicleId} className="flex min-w-0 flex-col">
@@ -339,9 +362,7 @@ export function ReviewThisMonthScreen({
                     {...(warning !== undefined ? { warning } : {})}
                     className={comparing ? "rounded-b-none" : "@min-[54rem]:rounded-b-none"}
                     rowsClassName={summary}
-                    onClick={() => {
-                      if (current !== undefined) onSelectVehicle(c.vehicleId, current.id);
-                    }}
+                    onClick={open}
                   />
                   <Card className={cn("flex-1 rounded-t-none border-t-0", block)}>
                     {comparison}

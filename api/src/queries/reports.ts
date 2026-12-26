@@ -2061,13 +2061,73 @@ export async function findPeriodBoundaries(
   db: ReadDb,
   businessId: string,
   periodId: string,
-): Promise<{ periodStart: string; periodEnd: string } | undefined> {
+): Promise<{ periodStart: string; periodEnd: string; status: string } | undefined> {
   const rows = await db
-    .select({ periodStart: accountingPeriod.periodStart, periodEnd: accountingPeriod.periodEnd })
+    .select({
+      periodStart: accountingPeriod.periodStart,
+      periodEnd: accountingPeriod.periodEnd,
+      status: accountingPeriod.status,
+    })
     .from(accountingPeriod)
     .where(and(eq(accountingPeriod.id, periodId), eq(accountingPeriod.businessId, businessId)))
     .limit(1);
   return rows[0];
+}
+
+/**
+ * GAP-251/DM §15: the date of each vehicle's first recorded entry, which is
+ * what says it was in the fleet (owner's decision, 26 Dec 2026). A vehicle
+ * with none has no key in the map. DM §15 lists every table that can name a
+ * vehicle and why it is or is not here; a new one needs a line there and,
+ * if it counts, an arm here.
+ *
+ * What the arms have in common: a live row a person's own record put there,
+ * dated by the day it is about, never by when it was typed. Voided rows, a
+ * trip that is only held or was cancelled, and a draft lease are not entries.
+ * A day record, a reading's assessment, a claim or a recovery always hangs
+ * off a lease or an incident that is read here already.
+ *
+ * A charge has only a due date, which can be before the business kept its
+ * books here (an opening balance) or after the month it is counted in, so it
+ * is held inside the period the charge belongs to.
+ *
+ * One round trip for the whole fleet (GAP-145's subrequest ceiling).
+ */
+export async function findFirstEntryDatesBulk(
+  db: ReadDb,
+  businessId: string,
+  vehicleIds: string[],
+): Promise<Map<string, string>> {
+  if (vehicleIds.length === 0) return new Map();
+  const result = await db.execute<{ vehicle_id: string; first_on: string }>(sql`
+    SELECT ${vehicle.id} AS vehicle_id, MIN(entry.on_date)::text AS first_on
+    FROM ${vehicle}
+    JOIN (
+      SELECT o.vehicle_id, GREATEST(p.period_start, LEAST(o.due_on, p.period_end)) AS on_date
+        FROM obligation o
+        JOIN accounting_period p ON p.id = COALESCE(o.belongs_to_period_id, o.posted_period_id)
+       WHERE o.voided_at IS NULL
+      UNION ALL SELECT vehicle_id, spent_on FROM expense WHERE voided_at IS NULL
+      UNION ALL SELECT vehicle_id, start_date FROM trip
+                 WHERE status IN ('booked', 'in_progress', 'closed')
+      UNION ALL SELECT vehicle_id, start_date FROM lease WHERE status <> 'draft'
+      UNION ALL SELECT vehicle_id, effective_from FROM daily_lease
+      UNION ALL SELECT vehicle_id, occurred_on FROM incident
+      UNION ALL SELECT vehicle_id, written_off_on FROM write_off WHERE voided_at IS NULL
+      UNION ALL SELECT vehicle_id, contributed_on FROM capital_contribution
+                 WHERE voided_at IS NULL
+      UNION ALL SELECT vehicle_id, started_on FROM vehicle_loan
+      UNION ALL SELECT l.vehicle_id, lp.paid_on
+                  FROM loan_payment lp JOIN vehicle_loan l ON l.id = lp.loan_id
+                 WHERE lp.voided_at IS NULL
+      UNION ALL SELECT vehicle_id, read_on FROM odometer_reading
+      UNION ALL SELECT vehicle_id, unavailable_from FROM vehicle_unavailability
+                 WHERE voided_at IS NULL
+    ) entry ON entry.vehicle_id = ${vehicle.id}
+    WHERE ${eq(vehicle.businessId, businessId)} AND ${inArray(vehicle.id, vehicleIds)}
+    GROUP BY ${vehicle.id}
+  `);
+  return new Map(result.rows.map((r) => [r.vehicle_id, r.first_on]));
 }
 
 /**

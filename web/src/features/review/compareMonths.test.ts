@@ -21,6 +21,7 @@ describe("computeMyShare", () => {
         earnedMinor: "0",
         costsMinor: "0",
         profitMinor: "13400000",
+        noEntriesYet: false,
         ownerShares: [
           { userId: "u1", displayName: "Me", shareBp: 6000, profitShareMinor: "8040000" },
           { userId: "u2", displayName: "Partner", shareBp: 4000, profitShareMinor: "5360000" },
@@ -32,6 +33,7 @@ describe("computeMyShare", () => {
         earnedMinor: "0",
         costsMinor: "0",
         profitMinor: "1000000",
+        noEntriesYet: false,
         ownerShares: [
           { userId: "u1", displayName: "Me", shareBp: 10000, profitShareMinor: "1000000" },
         ],
@@ -49,6 +51,7 @@ describe("computeMyShare", () => {
         earnedMinor: "0",
         costsMinor: "0",
         profitMinor: "1000000",
+        noEntriesYet: false,
         ownerShares: [
           { userId: "u2", displayName: "Partner", shareBp: 10000, profitShareMinor: "1000000" },
         ],
@@ -98,6 +101,7 @@ function row(vehicleId: string, profit: string, owners = ["u1"]): VehicleMonthRo
     earnedMinor: profit,
     costsMinor: "0",
     profitMinor: profit,
+    noEntriesYet: false,
     ownerShares: owners.map((userId) => ({
       userId,
       displayName: null,
@@ -115,6 +119,19 @@ describe("compareVehicles", () => {
       current: { missing: "not in that month's report" },
       previous: { value: 50n },
     });
+  });
+
+  test("GAP-251: an owner's vehicle missing from last month was not in the fleet; it has no zero to change from", () => {
+    const [joined] = compareVehicles([row("v1", "100")], { vehicles: [] }, "u1");
+    expect(joined?.measures).toHaveLength(4);
+    for (const m of joined?.measures ?? []) {
+      expect(m.previous).toEqual({ missing: "not in the fleet yet" });
+    }
+  });
+
+  test("GAP-251: for a manager it may only not have been shared, so the reason claims no more than that", () => {
+    const [added] = compareVehicles([row("v1", "100")], { vehicles: [] }, "u1", false);
+    expect(added?.measures[0]?.previous).toEqual({ missing: "not in that month's report" });
   });
 
   test("a share not held is not a share of zero", () => {
@@ -135,14 +152,35 @@ describe("compareVehicles", () => {
   });
 });
 
-test("compareTotals adds up each month, and, defensively, refuses when the vehicles differ", () => {
+test("compareTotals adds up each month, and refuses a manager whose vehicles differ", () => {
   const current = [row("v1", "100"), row("v2", "50")];
   expect(
     compareTotals(current, { vehicles: [row("v2", "10"), row("v1", "20")] }, "u1")[2],
   ).toMatchObject({ current: { value: 150n }, previous: { value: 30n } });
-  expect(compareTotals(current, { vehicles: [row("v1", "20")] }, "u1")[2]?.previous).toEqual({
+  const fewer = { vehicles: [row("v1", "20")] };
+  expect(compareTotals(current, fewer, "u1", false)[2]?.previous).toEqual({
     missing: "different vehicles that month",
   });
+  // An owner's total is the whole business's, whenever each vehicle joined it.
+  expect(compareTotals(current, fewer, "u1")[2]).toMatchObject({
+    current: { value: 150n },
+    previous: { value: 20n },
+  });
+});
+
+test("GAP-251: a vehicle with no entries yet adds nothing to a total and is not a total by itself", () => {
+  const unused = { ...row("v9", "0"), noEntriesYet: true };
+  const noOne = { vehicles: [] };
+  expect(compareTotals([row("v1", "100", ["u2"]), unused], noOne, "u1")).toMatchObject([
+    { current: { value: 100n }, previous: { missing: "no vehicles" } },
+    { current: { value: 0n } },
+    { current: { value: 100n } },
+    // The one vehicle this reader holds a share of is the one with no entries.
+    { current: { missing: "no entries yet" } },
+  ]);
+  for (const m of compareTotals([unused], noOne, "u1")) {
+    expect(m.current).toEqual({ missing: "no entries yet" });
+  }
 });
 
 describe("bars", () => {

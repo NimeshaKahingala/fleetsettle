@@ -53,11 +53,11 @@ function sum(vehicles: VehicleMonthRow[], pick: (v: VehicleMonthRow) => string):
 
 /**
  * A total over a different set of vehicles is not the same total a month
- * apart. For an owner both months always list every vehicle of the business,
- * so this never fires, not even for a vehicle bought since: the API reports
- * that one as zeros. It fires for a manager whose set of shared vehicles
- * changed (the API lists the ones shared in each month), who has no link to
- * this screen but can type its address.
+ * apart. This is asked only of a reader who does not see the whole fleet: a
+ * manager whose set of shared vehicles changed, who has no link to this
+ * screen but can type its address. An owner's total is the business's own in
+ * both months, and a vehicle that joined since added nothing to the earlier
+ * one (GAP-251), so the two always compare.
  */
 function sameVehicles(a: VehicleMonthRow[], b: VehicleMonthRow[]): boolean {
   const ids = new Set(a.map((v) => v.vehicleId));
@@ -65,6 +65,12 @@ function sameVehicles(a: VehicleMonthRow[], b: VehicleMonthRow[]): boolean {
 }
 
 const NO_SHARE = "no share held";
+const NO_ENTRIES = "no entries yet";
+/** No vehicle listed at all: none had joined, or none was shared with this manager. */
+const NO_VEHICLES = "no vehicles";
+/** The owner's rule for a month before a vehicle's first entry (GAP-251). */
+const NOT_IN_FLEET = "not in the fleet yet";
+/** For a manager the vehicle may only not have been shared that month. */
 const NOT_REPORTED = "not in that month's report";
 
 type FourFigures = Record<"earned" | "spent" | "profit" | "share", Figure>;
@@ -79,12 +85,17 @@ function allMissing(missing: string): FourFigures {
 }
 
 function figuresFor(vehicles: VehicleMonthRow[], userId: string): FourFigures {
-  const holdsShare = vehicles.some((v) => v.ownerShares.some((s) => s.userId === userId));
+  const recorded = vehicles.filter((v) => !v.noEntriesYet);
+  if (recorded.length === 0) return allMissing(vehicles.length === 0 ? NO_VEHICLES : NO_ENTRIES);
+  const holdsShare = (list: VehicleMonthRow[]) =>
+    list.some((v) => v.ownerShares.some((s) => s.userId === userId));
   return {
-    earned: { value: sum(vehicles, (v) => v.earnedMinor) },
-    spent: { value: sum(vehicles, (v) => v.costsMinor) },
-    profit: { value: sum(vehicles, (v) => v.profitMinor) },
-    share: holdsShare ? { value: computeMyShare(vehicles, userId) } : { missing: NO_SHARE },
+    earned: { value: sum(recorded, (v) => v.earnedMinor) },
+    spent: { value: sum(recorded, (v) => v.costsMinor) },
+    profit: { value: sum(recorded, (v) => v.profitMinor) },
+    share: holdsShare(recorded)
+      ? { value: computeMyShare(recorded, userId) }
+      : { missing: holdsShare(vehicles) ? NO_ENTRIES : NO_SHARE },
   };
 }
 
@@ -107,11 +118,15 @@ function toMeasures(current: FourFigures, previous: FourFigures | undefined): Me
  * One entry per vehicle in **either** month, this month's order first. A
  * vehicle only last month knew about keeps its entry with this month not
  * available: dropping it would make the rest look like the whole fleet.
+ *
+ * `wholeFleet`: the reader sees every vehicle of the business, so one missing
+ * from last month can only be one that had not joined it.
  */
 export function compareVehicles(
   current: VehicleMonthRow[],
   previous: PreviousMonth,
   userId: string,
+  wholeFleet = true,
 ): VehicleComparison[] {
   const before = previous !== undefined && "vehicles" in previous ? previous.vehicles : [];
   const currentIds = new Set(current.map((v) => v.vehicleId));
@@ -119,7 +134,9 @@ export function compareVehicles(
   const previousFigures = (match: VehicleMonthRow | undefined): FourFigures | undefined => {
     if (previous === undefined) return undefined;
     if ("missing" in previous) return allMissing(previous.missing);
-    return match !== undefined ? figuresFor([match], userId) : allMissing(NOT_REPORTED);
+    return match !== undefined
+      ? figuresFor([match], userId)
+      : allMissing(wholeFleet ? NOT_IN_FLEET : NOT_REPORTED);
   };
 
   return [
@@ -147,11 +164,12 @@ export function compareTotals(
   current: VehicleMonthRow[],
   previous: PreviousMonth,
   userId: string,
+  wholeFleet = true,
 ): Measure[] {
   let before: FourFigures | undefined;
   if (previous !== undefined) {
     if ("missing" in previous) before = allMissing(previous.missing);
-    else if (sameVehicles(current, previous.vehicles))
+    else if (wholeFleet || sameVehicles(current, previous.vehicles))
       before = figuresFor(previous.vehicles, userId);
     else before = allMissing("different vehicles that month");
   }

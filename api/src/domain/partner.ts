@@ -55,7 +55,7 @@ import {
 } from "../queries/reports.js";
 import { listVehiclesForBusiness } from "../queries/vehicle.js";
 import { findLiveLoanPaymentByPartnerPayoutId } from "../queries/vehicle-loan.js";
-import { getVehicleMonthReport, readBulkMinor } from "./reports.js";
+import { listVehicleMonthFigures, readBulkMinor } from "./reports.js";
 
 export interface SetOwnershipSharesInput {
   vehicleId: string;
@@ -549,12 +549,12 @@ export interface PartnerSummary {
   balanceMinor: Minor;
 }
 
-/** One user's profit share out of a `getVehicleMonthReport` result — shared by the open-period `earned` figure and GAP-74's all-time loop below, so the two can never disagree about how a share is read off the report. */
+/** One user's profit share out of the month's vehicle figures — shared by the open-period `earned` figure and GAP-74's all-time loop below, so the two can never disagree about how a share is read off the report. */
 function sumProfitShareForUser(
-  vehicleMonth: Awaited<ReturnType<typeof getVehicleMonthReport>>,
+  vehicleMonth: Awaited<ReturnType<typeof listVehicleMonthFigures>>,
   userId: string,
 ): bigint {
-  return vehicleMonth.vehicles.reduce((sum, v) => {
+  return vehicleMonth.reduce((sum, v) => {
     const share = v.ownerShares.find((s) => s.userId === userId);
     // eslint-disable-next-line no-restricted-syntax -- allow: no ownership_share row for this user on this vehicle is a real 0% share of it, not a missing figure (W-56 governs an unknown, not an absent one)
     return sum + (share?.profitShareMinor ?? 0n);
@@ -643,7 +643,7 @@ async function sumAllTimeEarnedForUser(
  * currently open period only, for the "this month" figures that read
  * beside it. `balanceMinor` is the new, separate all-time figure GAP-74
  * added — `putIn + earned(all periods) − takenOut`, never `holdingMinor`
- * netted in (W-2). Reused rather than duplicated: `getVehicleMonthReport`
+ * netted in (W-2). Reused rather than duplicated: `listVehicleMonthFigures`
  * for profit share (P11), `listPartnerCashPositions` for holding (P11).
  */
 export async function getPartnerSummary(
@@ -668,7 +668,7 @@ export async function getPartnerSummary(
     sumOutOfPocketExpensesForUser(db, businessId, userId),
     sumPartnerPayoutsForUser(db, businessId, userId),
     sumManagementFeeObligationForPeriod(db, businessId, userId, period.id),
-    getVehicleMonthReport(db, businessId, period.id, undefined),
+    listVehicleMonthFigures(db, businessId, period),
     listPartnerCashPositions(db, businessId),
     sumAllTimeEarnedForUser(db, businessId, userId),
   ]);

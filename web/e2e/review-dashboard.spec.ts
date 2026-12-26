@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mockJson } from "./support/mocks.js";
-import { mockReviewEndpoints } from "./support/reviewMocks.js";
+import { mockNewVehicles, mockReviewEndpoints } from "./support/reviewMocks.js";
 
 /** M-49 / GAP-247. jsdom evaluates no container query, so which form shows, and that no figure is missing from the narrow one, is only provable here. */
 
@@ -317,3 +317,39 @@ test("a long headline is full size where its card has room and steps down where 
   await page.setViewportSize({ width: 320, height: 640 });
   await expect(amount).toHaveCSS("font-size", "22px");
 });
+
+for (const size of [PHONE, DESKTOP]) {
+  test(`GAP-251: a car that joined this month and one with no entries never read Rs 0 at ${size.width.toString()}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await mockReviewEndpoints(page);
+    await mockNewVehicles(page);
+    await page.goto("/review");
+    if (size === PHONE) await compareButton(page).click();
+
+    const joined = panel(page, "KL-4521");
+    await expect(joined.getByLabel("Not available: not in the fleet yet")).toHaveCount(4);
+    await expect(joined.getByLabel("Not available: can't compare")).toHaveCount(4);
+    await expect(joined).not.toContainText("%");
+    await expect(joined.getByText("Rs 0")).toHaveCount(1); // December's own Spent, a real zero
+
+    const unused = page.getByRole("button", { name: /KP-8890/ });
+    await expect(unused.getByLabel("Not available: no entries yet")).toBeVisible();
+    await expect(unused).not.toContainText("Rs");
+    await expect(panel(page, "KP-8890")).toHaveCount(0);
+
+    // The business's own totals: Rs 250,000 against November's Rs 180,000.
+    await expect(panel(page, "All vehicles").getByText("39% · Rs 70,000 more")).toHaveCount(3);
+    await expectNoSidewaysScroll(page, size.width);
+    expect(await brokenFigures(page)).toEqual([]);
+
+    await page.getByRole("button", { name: /KL-4521/ }).click();
+    await expect(page.getByText("Rs 70,000").first()).toBeVisible();
+    await page.getByRole("button", { name: /2026-12-01/ }).click();
+    await page.getByRole("button", { name: /2026-11-01/ }).click();
+    await expect(page.getByText(/^Not in the fleet yet/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "KL-4521" })).toBeVisible();
+    await expect(page.getByText(/^Rs/)).toHaveCount(0);
+  });
+}

@@ -6,13 +6,11 @@ import { QueryStateFailure } from "../../components/QueryState.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
-import { HorizontalBarChart } from "./charts/HorizontalBarChart.js";
 import { ReportDateRangeFields } from "./ReportDateRangeFields.js";
 import { ReportScreen } from "./ReportScreen.js";
 import {
-  toChartData,
-  toKpiTotals,
   VehicleKpiTiles,
+  VehicleReportChart,
   VehicleReportTable,
 } from "./VehicleMonthReportScreen.js";
 
@@ -28,13 +26,13 @@ export interface VehicleYearReportScreenProps {
  * GAP-18/UC-73 / `GET /api/reports/vehicle-year` — "as UC-70, with overheads
  * (UC-66) stated beneath vehicle profit, never spread across it": the same
  * per-vehicle earned/costs/profit/owner-share breakdown
- * `VehicleMonthReportScreen` renders (its own `VehicleRow`/`toKpiTotals`/
- * `toChartData` reused here rather than re-copied — the row shape is
+ * `VehicleMonthReportScreen` renders (its own tiles, chart and table
+ * reused here rather than re-copied — the row shape is
  * structurally identical between `vehicle-month` and `vehicle-year`), plus
  * the window's own overheads figure as a fourth, unmarked `StatTile`
  * beneath the per-vehicle KPI row — a fourth number placed after the three
- * vehicle ones, never folded into `profitMinor`. Never degrades (same basis
- * as UC-70). Owner/owner-manager only (`viewOwnerOnlyReports`) — UC-73's own
+ * vehicle ones, never folded into `profitMinor`. Vehicles are missing before
+ * their first entry on the same basis as UC-70 (GAP-251). Owner/owner-manager only (`viewOwnerOnlyReports`) — UC-73's own
  * "Sees" line, narrower than UC-70's manager-inclusive audience, so there is
  * no manager-scoped branch here the way `VehicleMonthReportScreen` needs.
  */
@@ -86,7 +84,6 @@ export function VehicleYearReportScreen({
   }
 
   const report = state.data;
-  const totals = toKpiTotals(report.vehicles);
   const overheads = (
     <StatTile label="Overheads" value={<Money value={parse(report.overheadsMinor)} />} />
   );
@@ -100,11 +97,11 @@ export function VehicleYearReportScreen({
       controls={paramsForm}
       summary={
         <div className="flex flex-col gap-3">
-          <VehicleKpiTiles totals={totals} />
+          <VehicleKpiTiles vehicles={report.vehicles} />
           {overheads}
         </div>
       }
-      chart={(wide) => <HorizontalBarChart data={toChartData(report.vehicles)} fitLabels={wide} />}
+      chart={(wide) => <VehicleReportChart vehicles={report.vehicles} wide={wide} />}
       table={(wide) => (
         // The summary already carries overheads where both views show.
         <div className={wide ? undefined : "-mt-1 flex flex-col gap-2"}>
