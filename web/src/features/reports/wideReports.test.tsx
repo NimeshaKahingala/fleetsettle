@@ -38,6 +38,7 @@ const VEHICLES: VehicleMonthResponse["vehicles"] = [
     earnedMinor: "18000000",
     costsMinor: "4600000",
     profitMinor: "13400000",
+    noEntriesYet: false,
     ownerShares: [
       { userId: "u1", displayName: "Kamal", shareBp: 5000, profitShareMinor: "6700000" },
     ],
@@ -58,6 +59,7 @@ const VEHICLES: VehicleMonthResponse["vehicles"] = [
     earnedMinor: "0",
     costsMinor: "0",
     profitMinor: "0",
+    noEntriesYet: false,
     ownerShares: [],
   },
 ];
@@ -74,6 +76,31 @@ test("the wide vehicle table totals to the same figures as the tiles, without co
   ]);
 });
 
+test("GAP-251: a vehicle with no entries yet has a reason in every money column, sorts last, and leaves the total alone", async () => {
+  layOutAt(1000);
+  const [bus, car] = VEHICLES;
+  if (bus === undefined || car === undefined) throw new Error("fixture has two vehicles");
+  const unused = { ...car, vehicleId: "v9", registration: "NEW-1", noEntriesYet: true };
+  const { unmount } = renderWithProviders(
+    <VehicleReportTable vehicles={[unused, { ...car, profitMinor: "-100" }, bus]} />,
+  );
+  const cells = (name: RegExp) =>
+    within(screen.getByRole("row", { name }))
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+  expect(cells(/NEW-1/)).toEqual(["NEW-1", ...Array<string>(3).fill("—no entries yet")]);
+  expect(cells(/All vehicles/).slice(0, 2)).toEqual(["Rs 180,000", "Rs 46,000"]);
+  for (const _press of ["largest first", "smallest first"]) {
+    await userEvent.click(screen.getByRole("button", { name: "Profit" }));
+    const rows = screen.getAllByRole("row").map((row) => row.textContent ?? "");
+    expect(rows.filter((text) => /^(NEW-1|NB-1234|CAB-5678)/.test(text)).at(-1)).toMatch(/^NEW-1/);
+  }
+  unmount();
+
+  renderWithProviders(<VehicleReportTable vehicles={[unused]} />);
+  expect(cells(/All vehicles/)).toEqual(Array<string>(3).fill("—no entries yet"));
+});
+
 test("a late cost shows without a tap, says its own month, and sits under Spent — never under Profit", () => {
   layOutAt(1000);
   renderWithProviders(<VehicleReportTable vehicles={VEHICLES} />);
@@ -86,7 +113,7 @@ test("a late cost shows without a tap, says its own month, and sits under Spent 
   // The note heads the late lines and speaks for them together, once.
   expect(late.previousSibling).toHaveTextContent("The figures above already allow for these");
   expect(screen.getAllByText("The figures above already allow for these")).toHaveLength(1);
-  expect(screen.getByText("No activity yet")).toBeInTheDocument();
+  expect(screen.getByText("Nothing earned or spent")).toBeInTheDocument();
 });
 
 test("the phone card says the same of its late lines, and nothing where there are none", async () => {

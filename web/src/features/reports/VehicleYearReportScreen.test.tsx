@@ -22,6 +22,7 @@ test("GAP-18/UC-73: renders per-vehicle profit, the KPI row and overheads beneat
         earnedMinor: "5000000",
         costsMinor: "900000",
         profitMinor: "4100000",
+        noEntriesYet: false,
         ownerShares: [],
       },
     ],

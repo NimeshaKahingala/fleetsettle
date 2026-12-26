@@ -86,6 +86,13 @@
    VERIFY (GAP-250, 25 Dec 2026): Where a late charge was waived, two lines appear, the charge in full and "Waiver · {charge}" as a minus; a late customer contribution or write-off is listed too. The lines add up to exactly the late part of "Earned" and of "Spent".
 3. ACTION: Expand a vehicle row with **no** late facts for the month.
    VERIFY: No late-facts list renders at all — not an empty section, absent entirely.
+4. ACTION (GAP-251, 26 Dec 2026): Add a vehicle and record nothing for it. Open the report for the open month, then for the month before.
+   VERIFY: Open month: the vehicle is listed with "no entries yet" and no amount, not Rs 0. The month before: it is not listed.
+   VERIFY: The totals of both months are what they were before the vehicle was added.
+5. ACTION: Record one cost for that vehicle dated in the open month. Reload the report, then open Review → This month and compare with last month.
+   VERIFY: The report shows its figures. On Review, last month reads "not in the fleet yet" beside it and every change reads "can't compare"; no percentage appears.
+6. ACTION: Void that cost and reload.
+   VERIFY: The vehicle reads "no entries yet" again.
 
 **Assertions (post-test):**
 - [ ] Matches requirements in F-9.2 matrix (UC-70 row)

@@ -7,6 +7,7 @@ import { Screen } from "../../design/primitives/Screen.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
 import { Money } from "../../components/Money.js";
+import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
@@ -70,13 +71,17 @@ export function ReviewVehicleDetailScreen({
     queryFn: () => api.get<AccountingPeriodListRow[]>("/api/accounting-period"),
   });
 
-  const reportQuery = useQuery({
-    queryKey: ["reports", "vehicle-month", currentPeriodId, vehicleId],
+  const reportOptions = (forPeriodId: string) => ({
+    queryKey: ["reports", "vehicle-month", forPeriodId, vehicleId],
     queryFn: () =>
       api.get<VehicleMonthResponse>(
-        `/api/reports/vehicle-month?periodId=${currentPeriodId}&vehicleId=${vehicleId}`,
+        `/api/reports/vehicle-month?periodId=${forPeriodId}&vehicleId=${vehicleId}`,
       ),
   });
+  const reportQuery = useQuery(reportOptions(currentPeriodId));
+  // GAP-251: a month before the vehicle's first entry does not list it, so
+  // its name comes from the month the reader opened, already in the cache.
+  const openedQuery = useQuery(reportOptions(periodId));
 
   // GAP-101: the old guard was `vehicle === undefined ? (isPending ? "Loading…"
   // : "No figures…") : …` — a failed read has `isPending === false` too, so
@@ -86,8 +91,11 @@ export function ReviewVehicleDetailScreen({
   const periodsState = useQueryState(periodsQuery);
   const vehicle = reportState.kind === "ready" ? reportState.data.vehicles[0] : undefined;
 
+  const registration =
+    vehicle?.registration ?? openedQuery.data?.vehicles[0]?.registration ?? "Vehicle";
+
   return (
-    <Screen title={vehicle?.registration ?? "Vehicle"} onBack={onBack} contentWidth="wide">
+    <Screen title={registration} onBack={onBack} contentWidth="wide">
       <div className="@container">
         <div className="flex flex-col gap-3">
           <button
@@ -109,8 +117,10 @@ export function ReviewVehicleDetailScreen({
             <p className="text-body text-ink-muted">
               {reportState.kind !== "ready"
                 ? "Loading…"
-                : "No figures for this vehicle in this period."}
+                : "Not in the fleet yet: this vehicle had no entries by the end of this month."}
             </p>
+          ) : vehicle.noEntriesYet ? (
+            <NotAvailable reason="no entries yet" />
           ) : (
             <div className="flex flex-col gap-3 @min-[54rem]:grid @min-[54rem]:grid-cols-2 @min-[54rem]:items-start @min-[54rem]:gap-4">
               <div className="flex min-w-0 flex-col gap-3">
