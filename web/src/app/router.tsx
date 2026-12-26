@@ -82,6 +82,8 @@ import { useMe } from "../lib/useMe.js";
 import { useSelectedBusiness } from "../lib/useSelectedBusiness.js";
 import { useApi } from "../lib/ApiContext.js";
 import { NotBuiltYetScreen } from "./NotBuiltYetScreen.js";
+import { RouteErrorScreen } from "./RouteErrorScreen.js";
+import { useLeaveAddress } from "./useLeaveAddress.js";
 
 /**
  * GAP-183: one place that turns a party row into its own detail route. Three
@@ -542,16 +544,16 @@ function ReviewVehiclesRoute() {
   );
 }
 
-/** B4/§5.5: the read-only Review vehicle detail, reached from either `This month` or `Vehicles` — `router.history.back()` for the same "more than one entry point" reason `LeaseDetailRoute`/`TripDetailRoute` already use it. */
+/** B4/§5.5: the read-only Review vehicle detail, reached from either `This month` or `Vehicles`, so Back is history's own. GAP-256: `periodId` is optional and defaults inside the screen, as it does for `VehicleMonthReportRoute` — a shared or shortened address has neither the period nor any history to go back to. */
 function ReviewVehicleDetailRoute() {
   const { vehicleId } = useParams({ from: "/review/vehicles/$vehicleId" });
   const { periodId } = useSearch({ from: "/review/vehicles/$vehicleId" });
-  const router = useRouter();
+  const leave = useLeaveAddress("/review/vehicles");
   return (
     <ReviewVehicleDetailScreen
       vehicleId={vehicleId}
-      periodId={periodId}
-      onBack={() => router.history.back()}
+      {...(periodId !== undefined ? { periodId } : {})}
+      onBack={leave}
     />
   );
 }
@@ -1458,12 +1460,14 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const reviewVehicleDetailRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/review/vehicles/$vehicleId",
-    validateSearch: (search: Record<string, unknown>): { periodId: string } => {
+    validateSearch: (search: Record<string, unknown>): { periodId?: string | undefined } => {
       const raw = search["periodId"];
-      if (typeof raw !== "string" || raw === "") {
-        throw new Error("periodId is required to open a vehicle's Review detail");
-      }
-      return { periodId: raw };
+      // `periodId` is named even when there is none: the router lays this over
+      // the raw search, so a key left out would reach the screen as typed.
+      if (raw === undefined || raw === null || raw === "") return { periodId: undefined };
+      // `?periodId=5` arrives as a number. Kept, so the screen says that month
+      // is not there; dropping it would show a different month without a word.
+      return { periodId: typeof raw === "string" ? raw : JSON.stringify(raw) };
     },
     component: ReviewVehicleDetailRoute,
   });
@@ -1733,6 +1737,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     routeTree,
     ...(history !== undefined ? { history } : {}),
     defaultNotFoundComponent: () => <NotBuiltYetScreen title="Not found" />,
+    defaultErrorComponent: RouteErrorScreen,
   });
 }
 

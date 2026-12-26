@@ -1,5 +1,6 @@
 import type { AccountingPeriodListRow, VehicleMonthResponse } from "@fleetsettle/shared/schemas";
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
@@ -103,4 +104,83 @@ test.each([
   const shown = late ? 1 : 0;
   expect(screen.queryAllByText("The figures above already allow for these")).toHaveLength(shown);
   expect(screen.queryAllByText("Belongs to June 2026")).toHaveLength(shown);
+});
+
+const monthOf = (path: string) => new URL(path, "http://test").searchParams.get("periodId");
+
+const august: AccountingPeriodListRow = {
+  id: "p-aug",
+  periodStart: "2026-08-01",
+  periodEnd: "2026-08-31",
+  status: "open",
+  closedAt: null,
+};
+const july: AccountingPeriodListRow = {
+  id: "p-jul",
+  periodStart: "2026-07-01",
+  periodEnd: "2026-07-31",
+  status: "closed",
+  closedAt: "2026-08-02T04:00:00Z",
+};
+
+/** Figures for July and August; any other month is one the server does not know. */
+function answering(list: () => Promise<AccountingPeriodListRow[]>) {
+  return vi.fn((path: string) => {
+    if (path === "/api/accounting-period") return list();
+    const month = [july, august].find((p) => p.id === monthOf(path));
+    if (month === undefined) {
+      return Promise.reject(new ApiError(404, "NOT_FOUND", "No such accounting period", "r"));
+    }
+    return Promise.resolve({ ...report, period: month });
+  });
+}
+
+test("GAP-256: with no period it waits for the list, then shows the open month", async () => {
+  let resolveList: (list: AccountingPeriodListRow[]) => void = () => undefined;
+  const list = new Promise<AccountingPeriodListRow[]>((resolve) => {
+    resolveList = resolve;
+  });
+  const get = answering(() => list);
+  renderWithProviders(<ReviewVehicleDetailScreen vehicleId="v1" onBack={() => {}} />, {
+    get: get as never,
+  });
+
+  expect(await screen.findByText("Loading…")).toBeInTheDocument();
+  expect(get.mock.calls).toEqual([["/api/accounting-period"]]);
+
+  // The open month is not first: "open" decides, not the order.
+  resolveList([july, august]);
+  expect(await screen.findByText("NB-1234")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /2026-08-01 – 2026-08-31/ })).toBeInTheDocument();
+});
+
+test("GAP-256: with no period and a failed list, it says so rather than loading for ever", async () => {
+  const get = answering(() => Promise.reject(new ApiError(500, "INTERNAL_ERROR", "boom", "r")));
+  renderWithProviders(<ReviewVehicleDetailScreen vehicleId="v1" onBack={() => {}} />, {
+    get: get as never,
+  });
+  expect(
+    await screen.findByText("Something went wrong loading the accounting periods."),
+  ).toBeInTheDocument();
+});
+
+test("GAP-256: a business with no months yet says so rather than loading for ever", async () => {
+  const get = answering(() => Promise.resolve([]));
+  renderWithProviders(<ReviewVehicleDetailScreen vehicleId="v1" onBack={() => {}} />, {
+    get: get as never,
+  });
+  expect(await screen.findByText("There is no month to show yet.")).toBeInTheDocument();
+});
+
+test("GAP-256: an unknown month says so, and another can be chosen", async () => {
+  const get = answering(() => Promise.resolve([july, august]));
+  renderWithProviders(
+    <ReviewVehicleDetailScreen vehicleId="v1" periodId="p-gone" onBack={() => {}} />,
+    { get: get as never },
+  );
+  expect(await screen.findByText("That month isn't here any more.")).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: /Choose a month/ }));
+  await userEvent.click(await screen.findByRole("button", { name: /2026-07-01/ }));
+  expect(await screen.findByText("NB-1234")).toBeInTheDocument();
 });
