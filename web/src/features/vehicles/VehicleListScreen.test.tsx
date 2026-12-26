@@ -1,11 +1,18 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import type { VehicleResponse } from "@fleetsettle/shared/schemas";
-import { screen } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import { ListDetail } from "../../design/primitives/ListDetail.js";
 import { ApiError } from "../../lib/api.js";
+import { WIDE_QUERY } from "../../lib/useIsWide.js";
+import { mockMatchMedia } from "../../test/mockMatchMedia.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { VehicleListScreen } from "./VehicleListScreen.js";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const today = asBusinessDate("2026-07-30");
 
@@ -82,4 +89,46 @@ test("Add a vehicle opens the create-vehicle sheet", async () => {
 
   await user.click(screen.getByRole("button", { name: "Add a vehicle" }));
   expect(screen.getByLabelText("Registration")).toBeInTheDocument();
+});
+
+/** The list as `VehiclesLayout` renders it on a wide window. */
+function BesideDetail({ selectedId }: { selectedId: string | null }) {
+  return (
+    <ListDetail
+      listLabel="Vehicles"
+      list={<VehicleListScreen today={today} selectedId={selectedId} onSelectVehicle={vi.fn()} />}
+      selectedKey={selectedId}
+      detail={<p>Detail</p>}
+      detailLabel="Vehicle details"
+      emptyMessage="Choose."
+    />
+  );
+}
+
+test("beside a detail the open vehicle alone is marked, scrolled to, and still names its arrangement", async () => {
+  mockMatchMedia(WIDE_QUERY);
+  // jsdom has no layout, so it has no scrollIntoView either.
+  const scrollTo = vi.fn();
+  Element.prototype.scrollIntoView = scrollTo;
+  renderWithProviders(<BesideDetail selectedId="v2" />, {
+    get: vi.fn().mockResolvedValue(vehicles),
+  });
+
+  const row = await screen.findByRole("button", { name: /CAR-5678/ });
+  expect(row).toHaveAttribute("aria-current", "true");
+  expect(within(row).getByText("Lease out")).toBeInTheDocument();
+  expect(document.querySelectorAll("[aria-current]")).toHaveLength(1);
+  expect(scrollTo.mock.contexts).toEqual([row]);
+});
+
+test("the Add sheet closes when the vehicle beside the list changes", async () => {
+  mockMatchMedia(WIDE_QUERY);
+  const user = userEvent.setup();
+  const { rerender } = renderWithProviders(<BesideDetail selectedId={null} />, {
+    get: vi.fn().mockResolvedValue([]),
+  });
+  await user.click(screen.getByRole("button", { name: "Add a vehicle" }));
+  await user.type(screen.getByLabelText("Registration"), "WP");
+  rerender(<BesideDetail selectedId="gone" />);
+  await waitFor(() => expect(screen.queryByLabelText("Registration")).not.toBeInTheDocument());
 });

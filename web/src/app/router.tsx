@@ -142,20 +142,37 @@ function DepositReleasesRoute() {
  * inference with no build step and nothing generated in the diff.
  */
 
-function VehiclesListRoute({ today }: { today: BusinessDate }) {
+/**
+ * M-46: the layout route over the vehicle list and the vehicle itself, as
+ * `PeopleLayout` is for people. A vehicle's calendar and its three start
+ * flows are not under it: their Back goes to the vehicle, not the list, and
+ * a month grid or a form is work for the whole width.
+ */
+function VehiclesLayout({ today }: { today: BusinessDate }) {
   const navigate = useNavigate();
+  const { vehicleId = null } = useParams({ strict: false });
   return (
-    <VehicleListScreen
-      today={today}
-      onSelectVehicle={(vehicle: VehicleResponse) => {
-        void navigate({ to: "/vehicles/$vehicleId", params: { vehicleId: vehicle.id } });
-      }}
+    <ListDetail
+      listLabel="Vehicles"
+      list={
+        <VehicleListScreen
+          today={today}
+          selectedId={vehicleId}
+          onSelectVehicle={(vehicle: VehicleResponse) => {
+            void navigate({ to: "/vehicles/$vehicleId", params: { vehicleId: vehicle.id } });
+          }}
+        />
+      }
+      selectedKey={vehicleId}
+      detail={<Outlet />}
+      detailLabel="Vehicle details"
+      emptyMessage="Choose a vehicle to see its details here."
     />
   );
 }
 
 function VehicleDetailRoute() {
-  const { vehicleId } = useParams({ from: "/vehicles/$vehicleId" });
+  const { vehicleId } = useParams({ from: "/vehicle-panes/vehicles/$vehicleId" });
   const navigate = useNavigate();
   return (
     <VehicleOverviewScreen
@@ -1254,14 +1271,20 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     component: HomeRoute,
   });
 
-  const vehiclesRoute = createRoute({
+  const vehiclePanesRoute = createRoute({
     getParentRoute: () => rootRoute,
+    id: "vehicle-panes",
+    component: () => <VehiclesLayout today={today} />,
+  });
+
+  const vehiclesRoute = createRoute({
+    getParentRoute: () => vehiclePanesRoute,
     path: "/vehicles",
-    component: () => <VehiclesListRoute today={today} />,
+    component: () => null,
   });
 
   const vehicleDetailRoute = createRoute({
-    getParentRoute: () => rootRoute,
+    getParentRoute: () => vehiclePanesRoute,
     path: "/vehicles/$vehicleId",
     component: VehicleDetailRoute,
   });
@@ -1659,8 +1682,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
 
   const routeTree = rootRoute.addChildren([
     homeRoute,
-    vehiclesRoute,
-    vehicleDetailRoute,
+    vehiclePanesRoute.addChildren([vehiclesRoute, vehicleDetailRoute]),
     vehicleCalendarRoute,
     startLeaseRoute,
     startDailyLeaseRoute,
