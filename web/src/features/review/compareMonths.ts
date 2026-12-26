@@ -67,7 +67,7 @@ function sameVehicles(a: VehicleMonthRow[], b: VehicleMonthRow[]): boolean {
 const NO_SHARE = "no share held";
 const NO_ENTRIES = "no entries yet";
 /** The owner's rule for a month before a vehicle's first entry (GAP-251). */
-const NOT_IN_FLEET = "not in the fleet yet";
+export const NOT_IN_FLEET = "not in the fleet yet";
 /** For a manager the vehicle may only not have been shared that month. */
 const NOT_REPORTED = "not in that month's report";
 

@@ -1,0 +1,348 @@
+import { expect, test, type Page } from "@playwright/test";
+import { monthReport, PERIODS } from "./support/dashboardFigures.js";
+import { mockDashboardReads } from "./support/dashboardMocks.js";
+import { mockJson, mockOperateDashboardEndpoints } from "./support/mocks.js";
+import { mockReviewEndpoints } from "./support/reviewMocks.js";
+
+/** M-52 / GAP-261: the owner's dashboard. What it asks for, where it shows and where it leads are only provable in a browser. */
+
+const DESKTOP = { width: 1280, height: 800 };
+const SIX = "from=2026-07-01&to=2026-12-31";
+
+type Role = "owner" | "owner_manager" | "manager" | "driver";
+
+/** Everything asked for, as sent. */
+async function mockFor(page: Page, role: Role = "owner"): Promise<string[]> {
+  await mockOperateDashboardEndpoints(page);
+  await mockReviewEndpoints(page);
+  await mockJson(page, "**/api/me", 200, { userId: "u1", businessId: "b1", role });
+  await mockJson(page, "**/api/session", 200, {
+    userId: "u1",
+    isPlatformAdmin: false,
+    businesses: [{ businessId: "b1", name: "Test Fleet", role }],
+    pendingRequest: null,
+    hadMembership: true,
+  });
+  await mockJson(page, "**/api/accounting-period", 200, PERIODS);
+  await page.route("**/api/reports/overheads?**", (route) =>
+    route.fulfill({ json: { totalMinor: "940000" } }),
+  );
+  await page.route("**/api/reports/vehicle-month?**", (route) =>
+    route.fulfill({
+      json: monthReport(new URL(route.request().url()).searchParams.get("periodId") ?? ""),
+    }),
+  );
+  await mockDashboardReads(page);
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const { pathname, search } = new URL(request.url());
+    if (pathname.startsWith("/api/")) asked.push(pathname + search);
+  });
+  return asked;
+}
+
+const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+const months = (page: Page) => region(page, "Profit by month").getByRole("row");
+
+/** The last panel to have figures, so everything above it is laid out. */
+async function expectLoaded(page: Page) {
+  await expect(region(page, "Profit by month").getByText("Rs 199,800")).toBeVisible();
+  await expect(region(page, "Profit by vehicle").getByText("Rs 788,900")).toBeVisible();
+  await expect(region(page, "Lost days").getByText("16 of 128 days")).toBeVisible();
+  await expect(region(page, "Who owes us").getByText("Rs 181,000.50")).toBeVisible();
+  await expect(
+    region(page, "Who is overdue, and by how long").getByText("Rs 162,000", { exact: true }),
+  ).toBeVisible();
+  await expect(region(page, "What can we safely take out").getByText("Rs 416,500")).toBeVisible();
+  await expect(region(page, "Where is our cash").getByText("Rs 450,000")).toBeVisible();
+}
+
+for (const width of [1024, 1280, 1440]) {
+  test(`at ${width.toString()}px every panel has its figures and nothing scrolls sideways`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await mockFor(page);
+    await page.goto("/review?months=12");
+    await expectLoaded(page);
+    await expect(months(page)).toHaveCount(2 + 12);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    const overflow = (selector: string) =>
+      page.locator(selector).evaluateAll((els) => els.map((el) => el.scrollWidth - el.clientWidth));
+    expect(await overflow("header + div")).toEqual([0]);
+    expect(await overflow("section table")).toEqual([0, 0]);
+    expect(await overflow("section .overflow-x-auto")).toEqual([0]);
+  });
+}
+
+test("a missing month is a dash, a real zero is a 0, and a loss hangs below the line", async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await mockFor(page);
+  await page.goto("/review");
+  await expectLoaded(page);
+  const charts = region(page, "Profit by month").getByTestId("month-columns");
+  // All vehicles, the bus and the car that joined in September. The unused car has none.
+  await expect(charts).toHaveCount(3);
+  const car = charts.nth(2);
+  await expect(car.getByTestId("month-gap")).toHaveText(["—", "—"]);
+  await expect(car.getByTestId("month-column")).toHaveCount(4);
+  await expect(car.getByTestId("month-column").nth(1)).toHaveText("0");
+
+  const bus = charts.nth(1).getByTestId("month-column");
+  const box = async (i: number) => {
+    const found = await bus.nth(i).locator("span").first().boundingBox();
+    if (found === null) throw new Error("expected a column");
+    return found;
+  };
+  const [august, september] = [await box(1), await box(2)];
+  // August stands on the line that September's loss hangs from.
+  expect(september.y).toBeCloseTo(august.y + august.height, 0);
+});
+
+test("the span is in the address, survives a reload, and is not a step Back goes through", async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await mockFor(page);
+  await page.goto("/review/money");
+  await page.getByRole("button", { name: "This month" }).click();
+  await expectLoaded(page);
+  await expect(months(page)).toHaveCount(2 + 6);
+
+  await page.getByRole("button", { name: "12 months" }).click();
+  await expect(page).toHaveURL(/\/review\?months=12$/);
+  await expect(months(page)).toHaveCount(2 + 12);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "12 months" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(months(page)).toHaveCount(2 + 12);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/review\/money$/);
+
+  await page.goto("/review?months=7");
+  await expect(months(page)).toHaveCount(2 + 6);
+});
+
+const monthAsks = (count: number) =>
+  PERIODS.slice(0, count).map((p) => `/api/reports/vehicle-month?periodId=${p.id}`);
+
+test("it asks once for each month and each report, and twelve months ask only for what is new", async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  const asked = await mockFor(page);
+  await page.goto("/review");
+  await expectLoaded(page);
+  await page.waitForLoadState("networkidle");
+  const ageing = asked.filter((path) => /ageing\?asOfDate=\d{4}-\d\d-\d\d$/.test(path));
+  expect(ageing).toHaveLength(1);
+  expect([...asked].sort()).toEqual(
+    [
+      "/api/session",
+      "/api/accounting-period",
+      "/api/home/paperwork-warnings",
+      "/api/partner/u1",
+      ...PERIODS.slice(0, 2).map((p) => `/api/reports/overheads?periodId=${p.id}`),
+      ...monthAsks(6),
+      `/api/reports/vehicle-year?${SIX}`,
+      `/api/reports/lost-days?${SIX}`,
+      "/api/reports/receivables",
+      "/api/reports/distributable-cash",
+      "/api/reports/cash-position",
+      ...ageing,
+    ].sort(),
+  );
+
+  asked.length = 0;
+  await page.getByRole("button", { name: "12 months" }).click();
+  await expect(months(page)).toHaveCount(2 + 12);
+  await expect(region(page, "Profit by month").getByText("Loading…")).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  expect([...asked].sort()).toEqual(
+    [
+      ...monthAsks(12).slice(6),
+      "/api/reports/vehicle-year?from=2026-01-01&to=2026-12-31",
+      "/api/reports/lost-days?from=2026-01-01&to=2026-12-31",
+    ].sort(),
+  );
+});
+
+/** Panel, the address it must lead to, and figures that must be on both sides of the link. */
+const LINKS: { panel: string; report: string; address: RegExp; figures: string[] }[] = [
+  {
+    panel: "Profit by month",
+    report: "How was this month",
+    address: /\/reports\/vehicle-month\?periodId=p-2026-12$/,
+    figures: ["Rs 248,000", "Rs 48,200", "Rs 199,800", "Rs 138,000", "Rs 61,800"],
+  },
+  {
+    panel: "Profit by vehicle",
+    report: "How was the year",
+    address: new RegExp(`/reports/vehicle-year\\?${SIX}$`),
+    figures: ["Rs 788,900", "Rs 1,245,000", "Rs 456,100", "Rs 603,500", "Rs 185,400", "Rs 56,400"],
+  },
+  {
+    panel: "Lost days",
+    report: "Lost days",
+    address: new RegExp(`/reports/lost-days\\?${SIX}$`),
+    figures: ["9 / 21", "Rs 67,500", "7 / 107", "Rs 52,500"],
+  },
+  {
+    panel: "Who owes us",
+    report: "Who owes us",
+    address: /\/reports\/receivables$/,
+    figures: ["Rs 120,000", "Rs 45,000.50", "Rs 9,000", "Rs 3,000", "Rs 2,500"],
+  },
+  {
+    panel: "Who is overdue, and by how long",
+    report: "Who is overdue, and by how long",
+    address: /\/reports\/ageing\?asOfDate=\d{4}-\d\d-\d\d$/,
+    figures: ["Rs 120,000", "Rs 9,000"],
+  },
+  {
+    panel: "What can we safely take out",
+    report: "What can we safely take out",
+    address: /\/reports\/distributable-cash$/,
+    figures: ["Rs 416,500", "Rs 562,500", "Rs 50,000", "Rs 96,000"],
+  },
+  {
+    panel: "Where is our cash",
+    report: "Where is our cash",
+    address: /\/reports\/cash-position$/,
+    figures: ["Rs 38,500", "Rs 124,000", "Rs 450,000", "Rs 7,500", "Rs 50,000"],
+  },
+];
+
+for (const { panel, report, address, figures } of LINKS) {
+  test(`${panel} leads to its report, for the same dates, with the same figures`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(DESKTOP);
+    await mockFor(page);
+    await page.goto("/review");
+    await expectLoaded(page);
+    const text = async (locator: ReturnType<Page["locator"]>) =>
+      (await locator.innerText()).replaceAll(".00", "");
+    const shown = await text(region(page, panel));
+    for (const figure of figures) expect(shown).toContain(figure);
+
+    await region(page, panel)
+      .getByRole("button", { name: `Open report: ${report}` })
+      .click();
+    await expect(page).toHaveURL(address);
+    await expect(page.getByRole("heading", { name: report, level: 1 })).toBeVisible();
+    for (const figure of figures) {
+      await expect
+        .poll(async () => text(page.locator("header + div")), { message: figure })
+        .toContain(figure);
+    }
+    await page.goBack();
+    await expect(page).toHaveURL(/\/review$/);
+    await expectLoaded(page);
+  });
+}
+
+test("a month in the table opens that month's own report", async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await mockFor(page);
+  await page.goto("/review");
+  await expectLoaded(page);
+  await page.getByRole("button", { name: "September 2026" }).click();
+  await expect(page).toHaveURL(/vehicle-month\?periodId=p-2026-09$/);
+  await expect(page.getByText("Rs −16,200").first()).toBeVisible();
+});
+
+test("a panel that fails says so, offers another try and leaves the rest standing", async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  await mockFor(page);
+  const refusal = { error: { code: "BAD", message: "no", requestId: "r1" } };
+  await mockJson(page, /cash-position/, 409, refusal);
+  await mockJson(page, /vehicle-month\?periodId=p-2026-10/, 409, refusal);
+  await page.goto("/review");
+  const cash = region(page, "Where is our cash");
+  await expect(cash.getByText("The cash position couldn't be loaded.")).toBeVisible();
+  await expect(cash.getByText(/Rs/)).toHaveCount(0);
+  const trend = region(page, "Profit by month");
+  await expect(trend.getByText("October 2026 couldn't be loaded.")).toBeVisible();
+  await expect(trend.getByRole("row", { name: /October 2026/ })).not.toContainText("Rs");
+  await expect(trend.getByRole("row", { name: /November 2026/ })).toContainText("Rs 197,800");
+  await expect(region(page, "Who owes us").getByText("Rs 181,000.50")).toBeVisible();
+
+  await page.unroute(/cash-position/);
+  await page.unroute(/vehicle-month\?periodId=p-2026-10/);
+  await mockDashboardReads(page);
+  await cash.getByRole("button", { name: "Try again" }).click();
+  await expect(cash.getByText("Rs 450,000")).toBeVisible();
+  await trend.getByRole("button", { name: "Try again" }).click();
+  await expect(trend.getByRole("row", { name: /October 2026/ })).toContainText("Rs 134,000");
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+});
+
+const DASHBOARD_READS =
+  /reports\/(vehicle-year|receivables|ageing|distributable-cash|cash-position|lost-days)|p-2026-(0|10)/;
+
+test("a phone keeps today's screen: no dashboard, and none of its requests", async ({ page }) => {
+  const asked = await mockFor(page);
+  for (const size of [
+    { width: 360, height: 640 },
+    { width: 1023, height: 700 },
+  ]) {
+    await page.setViewportSize(size);
+    await page.goto("/review?months=12");
+    await expect(page.getByText("What I'm owed")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByRole("heading", { name: "Over time" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Open report/ })).toHaveCount(0);
+  }
+  expect(asked.filter((path) => DASHBOARD_READS.test(path))).toEqual([]);
+});
+
+test("nothing is asked for before the role is known", async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  const asked = await mockFor(page);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/session", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goto("/review");
+  await expect(page.getByText("Loading…")).toBeVisible();
+  expect(new Set(asked)).toEqual(new Set(["/api/session"]));
+  answer();
+  await expectLoaded(page);
+});
+
+test("an owner-manager has the same dashboard", async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await mockFor(page, "owner_manager");
+  await page.goto("/review");
+  await expectLoaded(page);
+});
+
+for (const [role, home] of [
+  ["manager", undefined],
+  ["driver", "/me"],
+] as const) {
+  test(`a ${role} is never shown it and never asks for an owner's report`, async ({ page }) => {
+    await page.setViewportSize(DESKTOP);
+    const asked = await mockFor(page, role);
+    await mockJson(page, /\/api\/driver\//, 404, { error: { code: "NOT_FOUND", message: "no" } });
+    await page.goto("/review?months=12");
+    if (home !== undefined) await expect(page).toHaveURL(new RegExp(`${home}$`));
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByRole("heading", { name: "Over time" })).toHaveCount(0);
+    // Receivables is left out: a manager's own Home reads it.
+    const owners = /vehicle-year|ageing|distributable-cash|cash-position|lost-days|p-2026-(0|10)/;
+    expect(asked.filter((path) => owners.test(path))).toEqual([]);
+  });
+}

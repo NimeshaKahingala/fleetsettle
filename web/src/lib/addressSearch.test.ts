@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { addressDates, addressIds } from "./addressSearch.js";
+import { addressChoice, addressDates, addressIds } from "./addressSearch.js";
 
 test.each([
   "x",
@@ -35,4 +35,16 @@ test.each([undefined, null, ""])("an id of %j is absent, and named", (raw) => {
 test("an id is kept as typed, and a value that is not text is left for the shell to refuse", () => {
   expect(addressIds({ periodId: "../p1" }, "periodId")).toStrictEqual({ periodId: "../p1" });
   expect(addressIds({ periodId: 5, vehicleId: ["v1"] }, "periodId", "vehicleId")).toStrictEqual({});
+});
+
+test.each([
+  [12, 12],
+  [6, 6],
+  [7, undefined],
+  ["12", undefined],
+  [[12], undefined],
+  [null, undefined],
+  [undefined, undefined],
+])("months=%j reads as %j, and the key is still named", (raw, months) => {
+  expect(addressChoice({ months: raw }, "months", [6, 12])).toStrictEqual({ months });
 });

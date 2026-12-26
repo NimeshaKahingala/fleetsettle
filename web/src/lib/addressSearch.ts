@@ -48,3 +48,14 @@ export function addressIds<K extends string>(
   }
   return ids;
 }
+
+/** One of a few whole numbers a control offers; anything else is as good as absent. The router reads `?months=12` as a number. */
+export function addressChoice<K extends string, C extends number>(
+  search: Record<string, unknown>,
+  key: K,
+  choices: readonly C[],
+): Partial<Record<K, C | undefined>> {
+  const chosen: Partial<Record<K, C | undefined>> = {};
+  chosen[key] = choices.find((choice) => choice === search[key]);
+  return chosen;
+}

@@ -34,7 +34,7 @@ import { PartnerDetailScreen } from "../features/cash/PartnerDetailScreen.js";
 import { PartnerSetupScreen } from "../features/cash/PartnerSetupScreen.js";
 import { BusinessSwitcherSheet } from "../features/setup/BusinessSwitcherSheet.js";
 import { hasUnusableId } from "../lib/addressIds.js";
-import { addressDates, addressIds } from "../lib/addressSearch.js";
+import { addressChoice, addressDates, addressIds } from "../lib/addressSearch.js";
 import { isBlockedOperatePathname } from "../lib/blockedOperatePathname.js";
 import { FirstRunGate } from "../features/setup/FirstRunGate.js";
 import { DepositReleasesScreen } from "../features/home/DepositReleasesScreen.js";
@@ -69,6 +69,7 @@ import { TripRankingReportScreen } from "../features/reports/TripRankingReportSc
 import { UtilisationReportScreen } from "../features/reports/UtilisationReportScreen.js";
 import { VehicleMonthReportScreen } from "../features/reports/VehicleMonthReportScreen.js";
 import { VehicleYearReportScreen } from "../features/reports/VehicleYearReportScreen.js";
+import { DEFAULT_SPAN, SPAN_CHOICES } from "../features/review/dashboard/trend.js";
 import { ReviewMoneyScreen } from "../features/review/ReviewMoneyScreen.js";
 import { ReviewThisMonthScreen } from "../features/review/ReviewThisMonthScreen.js";
 import { ReviewVehicleDetailScreen } from "../features/review/ReviewVehicleDetailScreen.js";
@@ -500,7 +501,8 @@ function useOperateReviewBack(): (() => void) | undefined {
 }
 
 /** B4/§5.4: `This month`'s own tab — the per-vehicle card navigates into the read-only Vehicles-tab detail (never `VehicleOverviewScreen`, §7.8's "no entry affordance anywhere"); "What I'm owed" navigates to `My money`, the same figure in more detail. */
-function ReviewThisMonthRoute() {
+function ReviewThisMonthRoute({ today }: { today: BusinessDate }) {
+  const { months } = useSearch({ from: "/review" });
   const navigate = useNavigate();
   const reviewBack = useOperateReviewBack();
   return (
@@ -515,6 +517,17 @@ function ReviewThisMonthRoute() {
       }}
       onSelectMyMoney={() => {
         void navigate({ to: "/review/money" });
+      }}
+      dashboard={{
+        months: months ?? DEFAULT_SPAN,
+        onMonthsChange: (chosen) => {
+          // Replaced, not added: Back leaves the screen, whichever span was looked at.
+          void navigate({ to: "/review", search: { months: chosen }, replace: true });
+        },
+        today,
+        onOpenReport: ({ report, ...search }) => {
+          void navigate({ to: REPORT_PATH[report], search });
+        },
       }}
     />
   );
@@ -1470,7 +1483,9 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const reviewThisMonthRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/review",
-    component: ReviewThisMonthRoute,
+    validateSearch: (search: Record<string, unknown>) =>
+      addressChoice(search, "months", SPAN_CHOICES),
+    component: () => <ReviewThisMonthRoute today={today} />,
   });
 
   const reviewVehiclesRoute = createRoute({
