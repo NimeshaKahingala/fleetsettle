@@ -212,7 +212,7 @@ Five tabs maximum, labels always visible, 56px tall plus `env(safe-area-inset-bo
 
 **The owner-manager is not a fourth shell.** He gets **Operate** exactly as above — the tab bar does not grow to six (M-3) and there is no mode switch. The Review screens (§7.8) live under **More → My share**, as the same components rendered read-only. He opens the app daily to record and monthly to review; the navigation reflects that ratio rather than splitting it down the middle.
 
-**A manager has neither Review nor the owner-only reports, by any address** *(the owner's decision, 26 Dec 2026, GAP-255)*. `/review` and everything under it needs `managePartnerCapital` (UC-03), and `/reports/goodwill`, `/reports/utilisation`, `/reports/vehicle-year` and `/reports/export` need `viewOwnerOnlyReports` (UC-73, UC-77, UC-79, UC-99); without it, a typed or shared address goes to Home, in place of the address rather than after it, and asks the server for nothing on the way.
+**A manager has neither Review nor the owner-only reports, by any address** *(the owner's decision, 26 Dec 2026, GAP-255)*. `/review` and everything under it needs `managePartnerCapital` (UC-03), and `/reports/goodwill`, `/reports/utilisation`, `/reports/vehicle-year` and `/reports/export` need `viewOwnerOnlyReports` (UC-73, UC-77, UC-79, UC-99); without it, a typed or shared address goes to Home, in place of the address rather than after it, and asks the server for nothing on the way. *Not covered, and not decided either way:* a manager who types `/vehicle-sharing`, `/period/close` or `/opening-balances` still gets that page with its owner-only read refused, and `/settings` still gives the message in M-42.
 
 **Review** (passive owner) — four tabs, no `＋`, no write affordance anywhere.
 

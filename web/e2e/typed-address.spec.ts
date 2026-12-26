@@ -365,7 +365,27 @@ const ODD_OWNERS_ADDRESSES = [
   "/reports/%65xport",
   "/review/vehicles/..%2fv1",
   "/review/no-such-screen",
+  "/reports/goodwill/x",
+  "/reports/export/more/bits",
 ];
+
+/**
+ * One address beneath each entry of `isBlockedOperatePathname`. The router
+ * matches these to the entry's own route, so a gate that refused the route but
+ * did not redirect the address would leave the page blank.
+ */
+const BENEATH_BLOCKED = {
+  always: ["/me/x", "/admin/x", "/admin/users/x"],
+  ownersOnly: [
+    "/review/x",
+    "/review/vehicles/v1/x",
+    "/review/money/x",
+    "/reports/goodwill/x",
+    "/reports/utilisation/v1?vehicleId=v1",
+    "/reports/vehicle-year/x",
+    "/reports/export/more/bits",
+  ],
+};
 
 for (const size of SIZES) {
   test.describe(`GAP-255: the owners' screens at ${size.width.toString()}px`, () => {
@@ -433,6 +453,28 @@ for (const size of SIZES) {
           expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(screen.address);
         });
       }
+    }
+
+    for (const { role, home, notFound } of [
+      {
+        role: "manager",
+        home: [...BENEATH_BLOCKED.always, ...BENEATH_BLOCKED.ownersOnly],
+        notFound: ["/reports/nope", "/reports/lost-days/x"],
+      },
+      { role: "owner_manager", home: BENEATH_BLOCKED.always, notFound: BENEATH_BLOCKED.ownersOnly },
+    ]) {
+      test(`${role}: no address beneath a blocked one is a blank page`, async ({ page }) => {
+        await recordApi(page, role);
+        for (const address of home) {
+          await page.goto(address);
+          await expect(heading(page, "Home"), address).toBeVisible();
+          await expect(page, address).toHaveURL(/:\d+\/$/);
+        }
+        for (const address of notFound) {
+          await page.goto(address);
+          await expect(heading(page, "Not found"), address).toBeVisible();
+        }
+      });
     }
 
     test("a driver who types one still gets Mine", async ({ page }) => {

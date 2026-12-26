@@ -8,17 +8,21 @@ import { can, type Capability } from "./capabilities.js";
  * as More's "My share" row already is; each of the four reports is
  * `viewOwnerOnlyReports`, as its card in the catalogue already is.
  */
-function neededCapability(pathname: string): Capability | undefined {
-  if (pathname === "/review" || pathname.startsWith("/review/")) return "managePartnerCapital";
-  switch (pathname) {
-    case "/reports/goodwill":
-    case "/reports/utilisation":
-    case "/reports/vehicle-year":
-    case "/reports/export":
-      return "viewOwnerOnlyReports";
-    default:
-      return undefined;
-  }
+const NEEDED_CAPABILITY: readonly (readonly [root: string, capability: Capability])[] = [
+  ["/review", "managePartnerCapital"],
+  ["/reports/goodwill", "viewOwnerOnlyReports"],
+  ["/reports/utilisation", "viewOwnerOnlyReports"],
+  ["/reports/vehicle-year", "viewOwnerOnlyReports"],
+  ["/reports/export", "viewOwnerOnlyReports"],
+];
+
+/**
+ * An address and everything beneath it. Never compared exactly: the router
+ * matches `/me/x` to the `/me` route, so `OperateLayout` would refuse to draw
+ * the route while nothing redirected the address, and the page would be blank.
+ */
+function isAtOrBeneath(pathname: string, root: string): boolean {
+  return pathname === root || pathname.startsWith(`${root}/`);
 }
 
 /**
@@ -41,7 +45,8 @@ function neededCapability(pathname: string): Capability | undefined {
  * the same reads (`lib/capabilities.ts`).
  */
 export function isBlockedOperatePathname(pathname: string, role: MeRole): boolean {
-  if (pathname === "/me" || pathname === "/admin" || pathname.startsWith("/admin/")) return true;
-  const capability = neededCapability(pathname);
-  return capability !== undefined && !can(role, capability);
+  if (isAtOrBeneath(pathname, "/me") || isAtOrBeneath(pathname, "/admin")) return true;
+  return NEEDED_CAPABILITY.some(
+    ([root, capability]) => isAtOrBeneath(pathname, root) && !can(role, capability),
+  );
 }
