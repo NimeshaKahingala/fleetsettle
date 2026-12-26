@@ -73,6 +73,8 @@ export function SettleInsuranceClaimSheet({
       ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
+      // Counted in the month the money came, which may be closed already (GAP-259).
+      void queryClient.invalidateQueries({ queryKey: ["reports"] });
       onSettled();
     },
   });

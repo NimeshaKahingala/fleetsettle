@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { LateFactLine } from "@fleetsettle/shared/schemas";
+import { mockDashboardReads } from "./dashboardMocks.js";
 import { LATE_OF_EVERY_KIND, LATE_WAIVED_IN_FULL } from "./lateLines.js";
 import { mockJson } from "./mocks.js";
 
@@ -96,6 +97,7 @@ export async function mockReviewEndpoints(page: Page, figures: "usual" | "extrem
   const extreme = figures === "extreme";
   const reports = extreme ? EXTREME_REPORTS : REPORTS;
   await Promise.all([
+    mockDashboardReads(page, figures),
     mockJson(page, "**/api/me", 200, { userId: "u1", businessId: "b1", role: "owner" }),
     mockJson(page, "**/api/session", 200, {
       userId: "u1",

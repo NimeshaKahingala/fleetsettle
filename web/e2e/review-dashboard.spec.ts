@@ -44,9 +44,9 @@ async function expectNoSidewaysScroll(page: Page, width: number) {
   expect(await region.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 }
 
-/** Every amount, percentage and "not available" a reader can see. */
+/** Every amount, percentage and "not available" a reader can see. The dashboard beneath is desktop-only (M-52), so it is left out. */
 async function visibleFigures(page: Page): Promise<Set<string>> {
-  const text = await page.locator("header + div").innerText();
+  const text = await page.locator("header + div > :first-child").innerText();
   return new Set(text.match(/Rs −?[\d,.]+|\d+%|no share held/g));
 }
 
