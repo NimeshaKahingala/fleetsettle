@@ -390,16 +390,24 @@ describe("the columns", () => {
     });
   const charts = (name: string) => within(panel(name)).getAllByTestId("month-columns").map(columns);
 
-  test("one month's profit is as tall in every chart, since they say they share one scale", async () => {
+  test("the charts share one scale, as the page says: the same line, and heights in proportion", async () => {
     open();
     await month("July 2026");
     await month("December 2026");
-    const [fleet, bus] = charts("Profit by month");
-    // July and August are the bus alone, so the fleet's profit is the bus's.
-    expect(fleet?.[0]).toMatch(/calc/);
-    expect(bus?.slice(0, 2)).toEqual(fleet?.slice(0, 2));
-    // November is not: the fleet's best month is taller than the bus's.
-    expect(bus?.[4]).not.toBe(fleet?.[4]);
+    const drawn = within(panel("Profit by month")).getAllByTestId("month-columns");
+    const lines = drawn.map(
+      (chart) => chart.querySelector<HTMLElement>(".bg-ink-faint")?.style.bottom,
+    );
+    expect(lines).toHaveLength(3);
+    expect(new Set(lines).size).toBe(1);
+    // November: Rs 197,800 in all, Rs 136,000 the bus and Rs 61,800 the car.
+    const [fleet = 0, bus = 0, car = 0] = charts("Profit by month").map((chart) =>
+      // eslint-disable-next-line no-restricted-syntax -- a bar's height in percent, not money
+      Number(/[\d.]+/.exec(chart[4] ?? "")?.[0]),
+    );
+    expect(car).toBeGreaterThan(0);
+    expect(bus / fleet).toBeCloseTo(136_000 / 197_800, 2);
+    expect(car / fleet).toBeCloseTo(61_800 / 197_800, 2);
   });
 
   test("a month that could not be loaded is a gap in every chart, never a zero", async () => {
