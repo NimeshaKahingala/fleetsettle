@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ME_OPERATE, SESSION_OPERATE, mockJson } from "./support/mocks.js";
+import { mockVehicles } from "./support/vehicles.js";
 
 /**
  * GAP-50 — found 6 August 2026 driving a real browser against QA, twice in
@@ -112,3 +113,90 @@ test("focus returns to the control that opened the sheet", async ({ page }) => {
   // restore (M-23), so it is asserted rather than assumed.
   await expect(page.getByRole("button", { name: "Add a vehicle" })).toBeFocused();
 });
+
+/**
+ * GAP-252: the opener is gone by the time the sheet closes. Driven by
+ * keyboard, because that is who loses their place. One test per kind of
+ * route, not per sheet: the way back is decided in `lib/returnFocus.ts`.
+ */
+const SIZES = [
+  { width: 360, height: 640 },
+  { width: 1280, height: 800 },
+];
+const WAYS_OUT = ["Escape", "Close"] as const;
+
+async function press(page: Page, name: string) {
+  const button = page.getByRole("button", { name, exact: true });
+  await button.focus();
+  await page.keyboard.press("Enter");
+}
+
+async function closeTopSheet(page: Page, title: string, way: (typeof WAYS_OUT)[number]) {
+  const sheet = page.getByRole("dialog", { name: title, exact: true });
+  await expect(sheet).toBeVisible();
+  // The sheet or menu it replaced has finished leaving, and Radix has had a
+  // frame to hand Escape over to this one; pressed sooner, the key is lost.
+  await expect(page.locator('[role="dialog"][data-state="closed"]')).toHaveCount(0);
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  if (way === "Escape") await page.keyboard.press("Escape");
+  else {
+    await sheet.getByRole("button", { name: "Close", exact: true }).focus();
+    await page.keyboard.press("Enter");
+  }
+  await expect(sheet).toHaveCount(0);
+}
+
+for (const size of SIZES) {
+  for (const way of WAYS_OUT) {
+    const how = `at ${size.width.toString()}px, by ${way}`;
+
+    test(`${how}: a sheet opened from a menu gives focus back to the menu's own button`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      await mockVehicles(page);
+      await page.goto("/vehicles/v1");
+      await press(page, "Vehicle actions");
+      await press(page, "Edit details");
+      await closeTopSheet(page, "Edit vehicle details", way);
+      await expect(page.getByRole("button", { name: "Vehicle actions" })).toBeFocused();
+    });
+
+    test(`${how}: sheets opened from sheets give focus back one step at a time`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      await mockVehicles(page);
+      await mockJson(page, "**/api/driver", 200, []);
+      await page.goto("/vehicles/v1");
+      await press(page, "Vehicle actions");
+      await press(page, "Change daily lease driver");
+      await press(page, "Choose driver");
+      // The picker closes as this opens, taking the button pressed with it.
+      await press(page, "Add a new driver");
+      await closeTopSheet(page, "Add a driver", way);
+      await expect(page.getByRole("button", { name: "Choose driver" })).toBeFocused();
+
+      await closeTopSheet(page, "Change driver", way);
+      await expect(page.getByRole("button", { name: "Vehicle actions" })).toBeFocused();
+    });
+  }
+
+  test(`at ${size.width.toString()}px, a sheet that leaves with its screen puts focus on the next one`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await mockVehicles(page);
+    await page.goto("/vehicles");
+    await page.getByRole("button", { name: /CAB-1002/ }).click();
+    await press(page, "Vehicle actions");
+    await press(page, "Edit details");
+    await expect(page.getByRole("dialog", { name: "Edit vehicle details" })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // Alone on a phone, the screen's heading; beside a detail, the list's pane.
+    await expect(page.locator(":focus")).toHaveAccessibleName("Vehicles");
+  });
+}
