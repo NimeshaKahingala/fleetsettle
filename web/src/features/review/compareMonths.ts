@@ -69,7 +69,7 @@ const NO_ENTRIES = "no entries yet";
 /** No vehicle listed at all: none had joined, or none was shared with this manager. */
 const NO_VEHICLES = "no vehicles";
 /** The owner's rule for a month before a vehicle's first entry (GAP-251). */
-const NOT_IN_FLEET = "not in the fleet yet";
+export const NOT_IN_FLEET = "not in the fleet yet";
 /** For a manager the vehicle may only not have been shared that month. */
 const NOT_REPORTED = "not in that month's report";
 

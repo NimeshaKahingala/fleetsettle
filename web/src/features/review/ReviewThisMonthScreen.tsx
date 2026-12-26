@@ -13,13 +13,16 @@ import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Screen } from "../../design/primitives/Screen.js";
+import { can } from "../../lib/capabilities.js";
 import { cn } from "../../lib/cn.js";
 import { formatPeriodLabel } from "../../lib/formatPeriodLabel.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useIsWide } from "../../lib/useIsWide.js";
 import { useMe } from "../../lib/useMe.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
+import { OwnerDashboard, type OwnerDashboardProps } from "./dashboard/OwnerDashboard.js";
 import { LateFacts } from "./LateFacts.js";
 import { HeadlineShare } from "./HeadlineShare.js";
 import { AmountWithWord, ComparisonKey, MonthComparison } from "./MonthComparison.js";
@@ -37,6 +40,8 @@ export interface ReviewThisMonthScreenProps {
   onSelectVehicle: (vehicleId: string, periodId: string) => void;
   onSelectMyMoney: () => void;
   onBack?: () => void;
+  /** M-52: what the owner's dashboard needs beside the months this screen reads itself. */
+  dashboard?: Omit<OwnerDashboardProps, "periods">;
 }
 
 function overheadsMeasure(current: OverheadsResponse, previous: Measure["previous"]): Measure {
@@ -66,9 +71,11 @@ export function ReviewThisMonthScreen({
   onSelectVehicle,
   onSelectMyMoney,
   onBack,
+  dashboard: dashboardProps,
 }: ReviewThisMonthScreenProps) {
   const api = useApi();
   const me = useMe();
+  const isWide = useIsWide();
   const { fits: barsFit, trackRef } = useTrackFits();
   const [comparing, setComparing] = useState(false);
 
@@ -142,6 +149,14 @@ export function ReviewThisMonthScreen({
     ...(onBack !== undefined ? { onBack } : {}),
   };
 
+  // M-52. Not mounted, rather than hidden, below `lg`: mounting it is what
+  // sends its requests. Always the screen's second child, so it stays as it is
+  // while this month's own figures load, fail or arrive.
+  const dashboard =
+    dashboardProps !== undefined && isWide && can(me.role, "viewOwnerOnlyReports") ? (
+      <OwnerDashboard periods={periodsQuery.data} {...dashboardProps} />
+    ) : null;
+
   // GAP-101: `periodsQuery` failing is checked first — without it `current`
   // never resolves, so `currentReportQuery` stays `idle` forever, not
   // `pending`. `previousReportQuery` failing is not blocking here: this
@@ -154,6 +169,7 @@ export function ReviewThisMonthScreen({
           retry={periodsState.retry}
           of="the accounting periods"
         />
+        {dashboard}
       </Screen>
     );
   }
@@ -165,6 +181,7 @@ export function ReviewThisMonthScreen({
           retry={currentReportState.retry}
           of="this month"
         />
+        {dashboard}
       </Screen>
     );
   }
@@ -172,6 +189,7 @@ export function ReviewThisMonthScreen({
     return (
       <Screen {...screenProps}>
         <p className="text-body text-ink-muted">Loading…</p>
+        {dashboard}
       </Screen>
     );
   }
@@ -428,6 +446,7 @@ export function ReviewThisMonthScreen({
           </div>
         </div>
       </div>
+      {dashboard}
     </Screen>
   );
 }
