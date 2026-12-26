@@ -81,6 +81,7 @@ test.each([
   const lateFacts = [
     {
       id: "f1",
+      line: "entry",
       label: "Mileage excess",
       amountMinor: "40000",
       sign: "earned" as const,

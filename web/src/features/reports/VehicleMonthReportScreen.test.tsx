@@ -95,6 +95,7 @@ describe("VehicleRow — GAP-188/F-8.1: a late fact is its own line, never silen
           lateFacts: [
             {
               id: "f1",
+              line: "entry",
               label: "Rent",
               amountMinor: "5000",
               sign: "earned",
@@ -108,7 +109,7 @@ describe("VehicleRow — GAP-188/F-8.1: a late fact is its own line, never silen
     expect(screen.queryByText("Belongs to June 2026")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /NB-1234/ }));
 
-    expect(screen.getByText("Rent")).toBeInTheDocument();
+    expect(screen.getByText("Earned · Rent")).toBeInTheDocument();
     expect(screen.getByText("Rs 50")).toBeInTheDocument();
     expect(screen.getByText("Belongs to June 2026")).toBeInTheDocument();
   });
@@ -127,6 +128,7 @@ describe("VehicleRow — GAP-188/F-8.1: a late fact is its own line, never silen
           lateFacts: [
             {
               id: "f1",
+              line: "entry",
               label: "Rent",
               amountMinor: "5000",
               sign: "earned",
@@ -134,6 +136,7 @@ describe("VehicleRow — GAP-188/F-8.1: a late fact is its own line, never silen
             },
             {
               id: "f2",
+              line: "entry",
               label: "Repairs",
               amountMinor: "3000",
               sign: "cost",
@@ -146,10 +149,43 @@ describe("VehicleRow — GAP-188/F-8.1: a late fact is its own line, never silen
 
     await user.click(screen.getByRole("button", { name: /NB-1234/ }));
 
-    expect(screen.getByText("Rent").closest("div.border-l-\\[3px\\]")).toHaveClass("border-brand");
-    expect(screen.getByText("Repairs").closest("div.border-l-\\[3px\\]")).toHaveClass(
+    expect(screen.getByText("Earned · Rent").closest("div.border-l-\\[3px\\]")).toHaveClass(
+      "border-brand",
+    );
+    expect(screen.getByText("Spent · Repairs").closest("div.border-l-\\[3px\\]")).toHaveClass(
       "border-direction-payable",
     );
+  });
+
+  test("GAP-250 — a charge waived in full shows both facts, the waiver as a minus, and is not 'No activity'", async () => {
+    const onError = vi.spyOn(console, "error");
+    const user = userEvent.setup();
+    const late = { id: "f1", sign: "earned" as const, belongsToPeriodStart: "2026-06-01" };
+    render(
+      <VehicleRow
+        vehicle={{
+          vehicleId: "v1",
+          registration: "NB-1234",
+          earnedMinor: "0",
+          costsMinor: "0",
+          profitMinor: "0",
+          ownerShares: [],
+          lateFacts: [
+            { ...late, line: "entry", label: "Mileage excess", amountMinor: "34000" },
+            { ...late, line: "waiver", label: "Waiver · Mileage excess", amountMinor: "-34000" },
+          ],
+        }}
+      />,
+    );
+    expect(screen.queryByText("No activity yet")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /NB-1234/ }));
+
+    expect(screen.getByText("Rs 340")).toBeInTheDocument();
+    expect(screen.getByText("Earned · Waiver · Mileage excess")).toBeInTheDocument();
+    expect(screen.getByText("Rs −340")).toBeInTheDocument();
+    // The two lines share an id: a repeated key is how React drops one.
+    expect(onError).not.toHaveBeenCalled();
+    onError.mockRestore();
   });
 
   test("no lateFacts at all (the year report's own row shape) renders nothing extra", async () => {

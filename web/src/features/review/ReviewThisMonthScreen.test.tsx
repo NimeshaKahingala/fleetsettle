@@ -204,6 +204,7 @@ const juneReport: VehicleMonthResponse = {
       lateFacts: [
         {
           id: "late-jun",
+          line: "entry",
           label: "Fuel",
           amountMinor: "300000",
           sign: "cost",
@@ -300,6 +301,7 @@ test("F-8.1: late entries keep their 'Belongs to' label, in both months", async 
           lateFacts: [
             {
               id: "late-jul",
+              line: "entry",
               label: "Repairs",
               amountMinor: "450000",
               sign: "cost",

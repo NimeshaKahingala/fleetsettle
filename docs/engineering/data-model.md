@@ -1,6 +1,8 @@
 # Data Model
 
-**Status:** v1.1.26 — **`business_settings` joins the audit trail, 25 Dec 2026 (GAP-242, migration `0042`).** D-23 is done: a purpose-built `write_business_settings_audit()`, keyed on `business_id`, records who changed a setting, from what and to what (§3, §12). §13's trigger count is re-measured at 61. D-23's optional day-range `CHECK`s are declined, with the reason in §17. No money table changes; golden fixtures unmoved.
+**Status:** v1.1.28 — **§15's late-fact lines now add up to what the totals took (GAP-250, 25 Dec 2026).** The query listed four of the sources the UC-70 sums read, and a waived charge at its full amount while the sum took it net. It now reads every source that can be late — customer contributions and write-offs join — and a waived charge is two rows, the charge and the waiver as a minus. The insurer settlement stays out: `insurance_claim` has no `belongs_to_period_id`, and §15 says why that is right. No schema change; golden fixtures unmoved.
+
+**v1.1.26** — **`business_settings` joins the audit trail, 25 Dec 2026 (GAP-242, migration `0042`).** D-23 is done: a purpose-built `write_business_settings_audit()`, keyed on `business_id`, records who changed a setting, from what and to what (§3, §12). §13's trigger count is re-measured at 61. D-23's optional day-range `CHECK`s are declined, with the reason in §17. No money table changes; golden fixtures unmoved.
 
 **v1.1.25** — **`business_settings` gets a writer, and §3 catches up to it (GAP-240, 24 Dec 2026).** `user-flows.md` F-1.13 lets an owner change four columns this table has always held — `auto_waive_threshold_minor`, `deposit_hold_days`, `paperwork_warn_days`, `hold_expiry_days`. §3's DDL never showed `hold_expiry_days` (migration `0020`) — added as the `ALTER` it was. **D-23 added: the table is not audited, and cannot be by the existing trigger as written** — `write_audit_log()` reads `NEW.id`, and this table's key is `business_id`. No migration in this change; D-23 states what the next one (`0042`) must do. §16 gains F-1.13.
 
@@ -2382,14 +2384,18 @@ Giving G-1's own `180,000 − 46,000 = 134,000`, unmoved — none of G-1's oblig
 
 **UC-70's late-fact lines — GAP-188, F-8.1's aggregate half**
 
-Same four sources as the two queries above (`obligation` twice, `trip`, `expense`), one extra predicate. A row this finds is one already counted inside `earnedMinor`/`costsMinor` — this never re-derives the total, only lists which of its own inputs are late:
+Every source the two queries above read that has a `belongs_to_period_id` (`obligation` twice, `trip`, `expense`, `write_off`), one extra predicate. A row this finds is one already counted inside `earnedMinor`/`costsMinor` — this never re-derives the total, only lists which of its own inputs are late.
+
+**The rule it must keep (GAP-250, 25 Dec 2026): for every vehicle and period, the listed lines, added up with their signs, equal the late part of `earned_minor` and of `costs_minor`.** A source or a kind added to either sum is added here in the same change; `reports.test.ts` walks the same kind lists as the sums and fails otherwise.
 
 ```sql
 -- Earned: obligation half
-SELECT id, vehicle_id, kind, amount_minor, belongs_to_period_id
+-- One line at amount_minor, and where waived_minor > 0 a second at -waived_minor.
+SELECT id, vehicle_id, kind, amount_minor, waived_minor, belongs_to_period_id
   FROM obligation
  WHERE vehicle_id = ANY($1) AND posted_period_id = $2
-   AND direction = 'owed_to_us' AND kind IN ('rent','daily_amount','mileage_excess')
+   AND direction = 'owed_to_us'
+   AND kind IN ('rent','daily_amount','mileage_excess','customer_contribution')
    AND voided_at IS NULL AND belongs_to_period_id IS NOT NULL;
 
 -- Earned: trip half
@@ -2410,9 +2416,19 @@ SELECT id, vehicle_id, kind, amount_minor, belongs_to_period_id
  WHERE vehicle_id = ANY($1) AND posted_period_id = $2
    AND direction = 'owed_by_us' AND kind IN ('driver_fee','management_fee')
    AND voided_at IS NULL AND belongs_to_period_id IS NOT NULL;
+
+-- Costs: write-off half
+SELECT id, vehicle_id, amount_minor, belongs_to_period_id
+  FROM write_off
+ WHERE vehicle_id = ANY($1) AND posted_period_id = $2
+   AND voided_at IS NULL AND belongs_to_period_id IS NOT NULL;
 ```
 
-`belongs_to_period_id` resolves to its own `period_start` for display the same way `listTransactionsForDateRange`'s export query already does (a `LEFT JOIN accounting_period`) — never a second, independent lookup. On an ordinary month every one of these four returns zero rows; the cost is a query most requests pay for nothing, which is the trade this makes rather than growing the two sum queries above into row-fetch-and-reduce ones (GAP-179/B26 moved them to SQL-side `SUM()` on purpose).
+**A waived charge is two lines, never one netted line** — FL F-2.4: "the month shows the 340 charged and the 340 waived". **The waiver is late when its charge is, whatever date it was given on**, and its amount is `obligation.waived_minor`, not the `adjustment` rows: that column, in the charge's own period, is what `earned_minor` subtracts. A waiver dated in June against July's own rent is therefore not a late line, and one given in July against June's late rent is. (UC-99's export dates a waiver by `occurred_on` instead, because it lists transactions, not a month's inputs.) A write-off is a separate cost line and never offsets a charge here (INV-14).
+
+**The insurer settlement is never a late line.** `earned_minor` counts it by `received_period_id`, the period covering `received_on`, so it always sits in the month the money came. A claim filed in one month and paid in another is the ordinary case, not a late fact.
+
+`belongs_to_period_id` resolves to its own `period_start` for display the same way `listTransactionsForDateRange`'s export query already does (a `LEFT JOIN accounting_period`) — never a second, independent lookup. On an ordinary month every one of these five returns zero rows; the cost is a query most requests pay for nothing, which is the trade this makes rather than growing the two sum queries above into row-fetch-and-reduce ones (GAP-179/B26 moved them to SQL-side `SUM()` on purpose).
 
 **UC-98 pre-close checklist — unconfirmed days**
 

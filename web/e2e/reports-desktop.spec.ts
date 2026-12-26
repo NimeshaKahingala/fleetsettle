@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { LATE_OF_EVERY_KIND, LATE_WAIVED_IN_FULL } from "./support/lateLines.js";
 import { mockJson } from "./support/mocks.js";
 import { REPORT_PATHS, mockReports } from "./support/reportMocks.js";
 
@@ -217,6 +218,65 @@ test("the catalogue is a grid with nothing folded away on a laptop, and a folded
 
   await page.setViewportSize(PHONE);
   await expect(page.getByRole("button", { name: "Show all (6)" })).toHaveCount(1);
+});
+
+test("late lines of every kind add up to the figures above them, whole at every width", async ({
+  page,
+}) => {
+  await mockReports(page);
+  const vehicle = (id: string, registration: string, [earned, costs, profit]: string[]) => ({
+    vehicleId: id,
+    registration,
+    earnedMinor: earned,
+    costsMinor: costs,
+    profitMinor: profit,
+    ownerShares: [],
+  });
+  await page.route("**/api/reports/vehicle-month?**", (route) =>
+    route.fulfill({
+      json: {
+        period: { id: "p2", periodStart: "2026-12-01", periodEnd: "2026-12-31" },
+        vehicles: [
+          {
+            ...vehicle("v1", "NB-1234", ["132906750", "265813550", "-132906800"]),
+            lateFacts: LATE_OF_EVERY_KIND,
+          },
+          { ...vehicle("v2", "KP-8890", ["0", "0", "0"]), lateFacts: LATE_WAIVED_IN_FULL },
+        ],
+      },
+    }),
+  );
+  await page.setViewportSize(PHONE);
+  await page.goto(REPORT_PATHS["vehicle-month"]);
+  await page.getByRole("button", { name: "Table", exact: true }).click();
+  await page.getByRole("button", { name: /NB-1234/ }).click();
+  await page.getByRole("button", { name: /KP-8890/ }).click();
+  await expect(page.getByText("Earned · Waiver · Rent")).toBeVisible();
+  await expect(page.getByText("Rs −1,000,000")).toBeVisible();
+  await expect(page.getByText("Spent · Write-off")).toBeVisible();
+  // Rs 0 and Rs 0, but a charge and its waiver are activity.
+  await expect(page.getByText("No activity yet")).toHaveCount(0);
+
+  for (const width of [320, 360, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    // Polled: the form is chosen by a measurement taken after the resize.
+    const broken = () =>
+      page.locator(".shadow-card span.tabular-nums").evaluateAll((all) =>
+        all.flatMap((el) => {
+          const card = el.closest(".shadow-card")?.getBoundingClientRect();
+          const lines = el.getClientRects();
+          const right = lines[0]?.right ?? 0;
+          return lines.length === 1 && card !== undefined && right <= card.right
+            ? []
+            : [el.textContent];
+        }),
+      );
+    await expect.poll(broken, `at ${width.toString()}px`).toEqual([]);
+  }
+  const waiver = page.getByRole("row", { name: /Waiver · Rent/ });
+  await expect(waiver.getByRole("cell").nth(1)).toHaveText("Rs −1,000,000.00");
+  await expect(page.getByText("No activity yet")).toHaveCount(0);
 });
 
 test("the driver statement still prints alone, and a report prints with its figures", async ({

@@ -118,7 +118,7 @@ function foldIntoNestedBigIntMap(
  * `listObligationTransactionsForDateRange`, so the two families cannot
  * drift again the same way.
  */
-const EARNED_OBLIGATION_KINDS = [
+export const EARNED_OBLIGATION_KINDS = [
   "rent",
   "daily_amount",
   "mileage_excess",
@@ -126,7 +126,7 @@ const EARNED_OBLIGATION_KINDS = [
   // any other, raised by `recordCustomerContribution` against `obligation`.
   "customer_contribution",
 ] as const;
-const COST_OBLIGATION_KINDS = ["driver_fee", "management_fee"] as const;
+export const COST_OBLIGATION_KINDS = ["driver_fee", "management_fee"] as const;
 
 /**
  * M-1/D1: the insurer half of an incident recovery, recognised when the
@@ -850,10 +850,20 @@ export async function sumVehicleCostsForPeriodBulk(
   return out;
 }
 
-/** GAP-188/DM §15: one late fact — a row `sumVehicleEarnedForPeriodBulk`/`sumVehicleCostsForPeriodBulk` already counted inside their sums, listed here separately rather than re-summed. `kind` is an obligation kind, `expense.category`, or the literal `"trip"` — labelled by the domain layer the same way `labelForTransactionKind` already labels the CSV export's identical vocabulary. */
+/**
+ * GAP-188/DM §15: one late line — an input `sumVehicleEarnedForPeriodBulk`/
+ * `sumVehicleCostsForPeriodBulk` already counted, listed here rather than
+ * re-summed. `kind` is an obligation kind, `expense.category`, `"trip"` or
+ * `"write_off"`, in `labelForTransactionKind`'s own vocabulary.
+ *
+ * `amountMinor` is signed: what the row did to the total `sign` names. Only a
+ * `"waiver"` line is negative; it carries the id and kind of the charge it
+ * reduces, so `id` alone does not identify a line.
+ */
 export interface LateFactRow {
   vehicleId: string;
   id: string;
+  line: "entry" | "waiver";
   kind: string;
   amountMinor: bigint;
   sign: "earned" | "cost";
@@ -861,16 +871,25 @@ export interface LateFactRow {
 }
 
 /**
- * GAP-188/DM §15: `sumVehicleEarnedForPeriodBulk`/`sumVehicleCostsForPeriodBulk`'s
- * own four sources, `belongs_to_period_id IS NOT NULL` added to each WHERE
- * and no `SUM()` — the individual rows, not their total, since a late fact
- * needs to be shown, not just counted. `belongsToPeriodId` is guaranteed
- * non-null by the same predicate, so the join to `accountingPeriod` is
- * inner rather than left: a dangling FK here would be a real data-integrity
- * bug, not a legitimate absence to tolerate. The four sources are
- * independent, so they run concurrently (Gitar review, PR #135) rather than
- * as four sequential round trips — an ordinary month still pays for all
- * four, since every one of them can legitimately return zero rows.
+ * GAP-188/GAP-250/DM §15: every row the two sums above read that carries a
+ * `belongs_to_period_id`, unsummed. **The invariant: a vehicle's lines, added
+ * up per `sign`, are exactly the late part of its earned and cost totals** —
+ * so a source added to either sum is added here too (`reports.test.ts` walks
+ * the same kind lists and fails if one is missed).
+ *
+ * A waived charge is two lines, the full charge and the waiver against it
+ * (F-2.4: "the 340 charged and the 340 waived"). The waiver is read from
+ * `obligation.waived_minor`, not from `adjustment`, because that is what the
+ * sum subtracts, and in the charge's own period: a waiver is late here when
+ * its charge is, whatever date it was given on.
+ *
+ * The insurer settlement is the one source with nothing to list.
+ * `insurance_claim` has no `belongs_to_period_id`: a settlement is counted in
+ * the month covering `received_on`, so it is never posted to another one.
+ *
+ * `belongsToPeriodId` is guaranteed non-null by the predicate, so the join to
+ * `accountingPeriod` is inner: a dangling FK would be a real data-integrity
+ * bug, not a legitimate absence to tolerate.
  */
 export async function listLateFactLinesForVehiclesBulk(
   db: ReadDb,
@@ -882,7 +901,7 @@ export async function listLateFactLinesForVehiclesBulk(
 
   const push = (row: LateFactRow) => out.get(row.vehicleId)?.push(row);
 
-  const [earnedObligationRows, earnedTripRows, costExpenseRows, costObligationRows] =
+  const [earnedObligationRows, earnedTripRows, costExpenseRows, costObligationRows, writeOffRows] =
     await Promise.all([
       db
         .select({
@@ -890,6 +909,7 @@ export async function listLateFactLinesForVehiclesBulk(
           id: obligation.id,
           kind: obligation.kind,
           amountMinor: obligation.amountMinor,
+          waivedMinor: obligation.waivedMinor,
           belongsToPeriodStart: accountingPeriod.periodStart,
         })
         .from(obligation)
@@ -899,7 +919,7 @@ export async function listLateFactLinesForVehiclesBulk(
             inArray(obligation.vehicleId, vehicleIds),
             eq(obligation.postedPeriodId, periodId),
             eq(obligation.direction, "owed_to_us"),
-            sql`${obligation.kind} IN ('rent', 'daily_amount', 'mileage_excess')`,
+            inArray(obligation.kind, EARNED_OBLIGATION_KINDS),
             isNull(obligation.voidedAt),
             isNotNull(obligation.belongsToPeriodId),
           ),
@@ -955,27 +975,46 @@ export async function listLateFactLinesForVehiclesBulk(
             inArray(obligation.vehicleId, vehicleIds),
             eq(obligation.postedPeriodId, periodId),
             eq(obligation.direction, "owed_by_us"),
-            sql`${obligation.kind} IN ('driver_fee', 'management_fee')`,
+            inArray(obligation.kind, COST_OBLIGATION_KINDS),
             isNull(obligation.voidedAt),
             isNotNull(obligation.belongsToPeriodId),
           ),
         ),
+      db
+        .select({
+          vehicleId: writeOff.vehicleId,
+          id: writeOff.id,
+          amountMinor: writeOff.amountMinor,
+          belongsToPeriodStart: accountingPeriod.periodStart,
+        })
+        .from(writeOff)
+        .innerJoin(accountingPeriod, eq(accountingPeriod.id, writeOff.belongsToPeriodId))
+        .where(
+          and(
+            inArray(writeOff.vehicleId, vehicleIds),
+            eq(writeOff.postedPeriodId, periodId),
+            isNull(writeOff.voidedAt),
+            isNotNull(writeOff.belongsToPeriodId),
+          ),
+        ),
     ]);
 
-  for (const r of earnedObligationRows) {
+  for (const { waivedMinor, ...r } of earnedObligationRows) {
     if (r.vehicleId === null) continue;
-    push({ ...r, vehicleId: r.vehicleId, sign: "earned" });
+    const charge = { ...r, vehicleId: r.vehicleId, sign: "earned" as const };
+    push({ ...charge, line: "entry" });
+    if (waivedMinor > 0n) push({ ...charge, line: "waiver", amountMinor: -waivedMinor });
   }
   for (const r of earnedTripRows) {
-    push({ ...r, kind: "trip", sign: "earned" });
+    push({ ...r, line: "entry", kind: "trip", sign: "earned" });
   }
-  for (const r of costExpenseRows) {
+  for (const r of [...costExpenseRows, ...costObligationRows]) {
     if (r.vehicleId === null) continue;
-    push({ ...r, vehicleId: r.vehicleId, sign: "cost" });
+    push({ ...r, line: "entry", vehicleId: r.vehicleId, sign: "cost" });
   }
-  for (const r of costObligationRows) {
+  for (const r of writeOffRows) {
     if (r.vehicleId === null) continue;
-    push({ ...r, vehicleId: r.vehicleId, sign: "cost" });
+    push({ ...r, line: "entry", kind: "write_off", vehicleId: r.vehicleId, sign: "cost" });
   }
 
   return out;

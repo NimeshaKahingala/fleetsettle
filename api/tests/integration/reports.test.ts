@@ -4,13 +4,16 @@ import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
 import {
   accountingPeriod,
+  adjustment,
   advance,
   bankingEvent,
   expense,
   obligation,
   ownershipShare,
   payment,
+  writeOff,
 } from "../../src/db/schema.js";
+import { COST_OBLIGATION_KINDS, EARNED_OBLIGATION_KINDS } from "../../src/queries/reports.js";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -392,6 +395,287 @@ describe("reports (P11)", () => {
         sign: "cost",
         belongsToPeriodStart: "2026-06-01",
       });
+
+      await ctx.cleanup();
+    });
+
+    it("GAP-250 — a vehicle's late lines add up to exactly the late part of its totals, for every source the totals read", async () => {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const june = newId();
+      await db.insert(accountingPeriod).values({
+        id: june,
+        businessId,
+        periodStart: "2026-06-01",
+        periodEnd: "2026-06-30",
+        status: "closed",
+      });
+      ctx.track(async () => {
+        // eslint-disable-next-line no-restricted-syntax -- allow: test fixture teardown, not a money-write path
+        await db.delete(accountingPeriod).where(eq(accountingPeriod.id, june));
+      });
+      const july = await ctx.createOpenPeriod(businessId, {
+        periodStart: "2026-07-01",
+        periodEnd: "2026-07-31",
+      });
+      const everything = await ctx.createVehicle(businessId, { registration: "L-1111" });
+      const onlyWaived = await ctx.createVehicle(businessId, { registration: "L-2222" });
+      const notShared = await ctx.createVehicle(businessId, { registration: "L-3333" });
+      const customerId = await ctx.createCustomer(businessId);
+      const driverId = await ctx.createDriver(businessId);
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+      const post = (path: string, body: unknown) =>
+        request(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...bearer(token).headers },
+          body: JSON.stringify(body),
+        });
+
+      interface Line {
+        id: string;
+        line: string;
+        label: string;
+        amountMinor: string;
+        sign: string;
+        belongsToPeriodStart: string;
+      }
+      interface Row {
+        vehicleId: string;
+        earnedMinor: string;
+        costsMinor: string;
+        lateFacts: Line[];
+      }
+      const readRows = async (as: string) => {
+        const res = await getReport(`/vehicle-month?periodId=${july}`, as);
+        expect(res.status).toBe(200);
+        const body: { vehicles: Row[] } = await res.json();
+        return new Map(body.vehicles.map((v) => [v.vehicleId, v]));
+      };
+      const rowOf = (rows: Map<string, Row>, vehicleId: string): Row => {
+        const row = rows.get(vehicleId);
+        if (!row) throw new Error("the report did not list this vehicle");
+        return row;
+      };
+      const linesTotal = (row: Row, sign: string) =>
+        row.lateFacts
+          .filter((f) => f.sign === sign)
+          .reduce((sum, f) => sum + BigInt(f.amountMinor), 0n);
+
+      const charge = (
+        vehicleId: string,
+        kind: (typeof EARNED_OBLIGATION_KINDS)[number] | "post_closure_charge",
+        amountMinor: bigint,
+        more: { waivedMinor?: bigint; belongsToPeriodId?: string; voidedAt?: string } = {},
+      ) =>
+        ctx.createObligation(businessId, july, {
+          direction: "owed_to_us",
+          partyType: "customer",
+          customerId,
+          vehicleId,
+          kind,
+          amountMinor,
+          dueOn: more.belongsToPeriodId === undefined ? "2026-07-05" : "2026-06-20",
+          ...more,
+        });
+      const spend = async (
+        amountMinor: bigint,
+        more: { borneBy?: string; belongsToPeriodId?: string; voidedAt?: string } = {},
+      ) => {
+        const id = newId();
+        await db.insert(expense).values({
+          id,
+          businessId,
+          vehicleId: everything,
+          category: "repairs",
+          amountMinor,
+          spentOn: more.belongsToPeriodId === undefined ? "2026-07-06" : "2026-06-25",
+          borneBy: more.borneBy ?? "us",
+          borneByDriverId: more.borneBy === "driver" ? driverId : undefined,
+          postedPeriodId: july,
+          belongsToPeriodId: more.belongsToPeriodId,
+          voidedAt: more.voidedAt,
+        });
+        ctx.trackCreatedExpense(id);
+        return id;
+      };
+      const writeOffLoss = async (amountMinor: bigint, voidedAt?: string) => {
+        const id = newId();
+        await db.insert(writeOff).values({
+          id,
+          businessId,
+          vehicleId: everything,
+          partyType: "customer",
+          partyCustomerId: customerId,
+          amountMinor,
+          reason: "customer unreachable",
+          writtenOffOn: "2026-06-28",
+          postedPeriodId: july,
+          belongsToPeriodId: june,
+          voidedAt,
+        });
+        ctx.trackCreatedWriteOff(id);
+        return id;
+      };
+
+      // --- This month's own money: none of it is late, so none is listed. ---
+      const julyRent = await charge(everything, "rent", 20_000n, { waivedMinor: 1_000n });
+      // The waiver is dated in June; the charge it reduces is July's. The
+      // total takes both in the charge's month, so neither is a late line.
+      await db.insert(adjustment).values({
+        id: newId(),
+        businessId,
+        obligationId: julyRent,
+        adjustmentType: "waiver",
+        amountMinor: 1_000n,
+        sign: -1,
+        occurredOn: "2026-06-29",
+        postedPeriodId: july,
+        belongsToPeriodId: june,
+      });
+      await spend(700n);
+      // Claimed in June, paid by the insurer in July: July's money (W-11).
+      const opened = await post("/api/incident", {
+        vehicleId: everything,
+        occurredOn: "2026-06-08",
+      });
+      expect(opened.status).toBe(201);
+      const { id: incidentId }: { id: string } = await opened.json();
+      ctx.trackCreatedIncident(incidentId);
+      const filed = await post(`/api/incident/${incidentId}/insurance-claim`, {
+        claimedAmountMinor: "20000",
+        excessBorneMinor: "8000",
+        claimedOn: "2026-06-10",
+      });
+      expect(filed.status).toBe(201);
+      const { id: claimId }: { id: string } = await filed.json();
+      const settled = await post(`/api/incident/${incidentId}/insurance-claim/${claimId}/settle`, {
+        receivedAmountMinor: "12000",
+        receivedOn: "2026-07-18",
+      });
+      expect(settled.status).toBe(200);
+
+      const before = await readRows(token);
+      expect(rowOf(before, everything)).toMatchObject({
+        earnedMinor: "31000", // 20,000 − 1,000 + 12,000
+        costsMinor: "700",
+        lateFacts: [],
+      });
+
+      // --- June's money, posted to July: one of every source, by the same
+      // kind lists the totals read, so a kind added there is tested here. ---
+      const late = { belongsToPeriodId: june };
+      const earnedIds = new Map<string, string>();
+      for (const [i, kind] of EARNED_OBLIGATION_KINDS.entries()) {
+        const amountMinor = 5_000n + BigInt(i) * 10n;
+        const waivedMinor = kind === "mileage_excess" ? amountMinor : 0n; // waived in full
+        earnedIds.set(kind, await charge(everything, kind, amountMinor, { ...late, waivedMinor }));
+      }
+      for (const [i, kind] of COST_OBLIGATION_KINDS.entries()) {
+        await ctx.createObligation(businessId, july, {
+          direction: "owed_by_us",
+          partyType: "driver",
+          driverId,
+          vehicleId: everything,
+          kind,
+          amountMinor: 900n + BigInt(i),
+          dueOn: "2026-06-21",
+          ...late,
+        });
+      }
+      const lateTrip = await ctx.createTrip(businessId, everything, july, {
+        agreedAmountMinor: 60_000n,
+        startDate: "2026-06-10",
+        endDate: "2026-06-12",
+        ...late,
+      });
+      await spend(3_000n, late);
+      const lateLoss = await writeOffLoss(2_500n);
+      await charge(onlyWaived, "mileage_excess", 400n, { ...late, waivedMinor: 400n });
+      await charge(notShared, "rent", 9_999n, late);
+
+      // Waived in part, through the real path: the waiver's own date is not
+      // June's, and it is listed all the same, because its charge is.
+      const rentId = earnedIds.get("rent");
+      const waived = await post("/api/adjustment", {
+        obligationId: rentId,
+        adjustmentType: "waiver",
+        amountMinor: "1500",
+        sign: -1,
+        reason: "goodwill",
+      });
+      expect(waived.status).toBe(201);
+
+      // Late, and in neither the totals nor the list.
+      const voidedAt = "2026-07-20T00:00:00Z";
+      await charge(everything, "rent", 7_777n, { ...late, waivedMinor: 777n, voidedAt });
+      await charge(everything, "post_closure_charge", 6_666n, late);
+      await spend(5_555n, { ...late, voidedAt });
+      await spend(4_444n, { ...late, borneBy: "driver" });
+      await writeOffLoss(3_333n, voidedAt);
+
+      const after = await readRows(token);
+
+      // The invariant, for every vehicle: what the late rows did to a total
+      // is what its late lines say they did.
+      for (const vehicleId of [everything, onlyWaived, notShared]) {
+        const was = rowOf(before, vehicleId);
+        const now = rowOf(after, vehicleId);
+        expect(linesTotal(now, "earned")).toBe(BigInt(now.earnedMinor) - BigInt(was.earnedMinor));
+        expect(linesTotal(now, "cost")).toBe(BigInt(now.costsMinor) - BigInt(was.costsMinor));
+        expect(now.lateFacts.every((f) => f.belongsToPeriodStart === "2026-06-01")).toBe(true);
+      }
+
+      // And the figures themselves, so an error made in both places shows.
+      const row = rowOf(after, everything);
+      expect(row).toMatchObject({ earnedMinor: "104540", costsMinor: "8001" });
+      const said = (lines: Line[]) =>
+        lines.map((f) => `${f.sign} ${f.label} ${f.amountMinor}`).sort();
+      expect(said(row.lateFacts)).toEqual(
+        [
+          "earned Rent 5000",
+          "earned Waiver · Rent -1500",
+          "earned Daily lease amount 5010",
+          "earned Mileage excess 5020",
+          "earned Waiver · Mileage excess -5020",
+          "earned Customer contribution 5030",
+          "earned Trip income 60000",
+          "cost Driver fee 900",
+          "cost Management fee 901",
+          "cost Repairs 3000",
+          "cost Write-off 2500",
+        ].sort(),
+      );
+      expect(row.lateFacts.map((f) => f.id)).toEqual(expect.arrayContaining([lateTrip, lateLoss]));
+      // A waiver sits directly under the charge it reduces, and shares its id.
+      const at = row.lateFacts.findIndex((f) => f.id === rentId);
+      expect(row.lateFacts.slice(at, at + 2).map((f) => [f.id, f.line])).toEqual([
+        [rentId, "entry"],
+        [rentId, "waiver"],
+      ]);
+
+      // Waived in full: nothing earned, and both facts still visible (F-2.4).
+      const waivedOnlyRow = rowOf(after, onlyWaived);
+      expect(waivedOnlyRow).toMatchObject({ earnedMinor: "0", costsMinor: "0" });
+      expect(said(waivedOnlyRow.lateFacts)).toEqual([
+        "earned Mileage excess 400",
+        "earned Waiver · Mileage excess -400",
+      ]);
+
+      // W-49: a manager's list stops where his totals do; a driver has none.
+      const manager = await mintUser(db, ctx, businessId, "manager");
+      await ctx.createManagementFeeAgreement(everything, manager.userId, {
+        effectiveFrom: "2026-06-01",
+      });
+      const managerRows = await readRows(await signAccessToken(manager.asgardeoSub));
+      expect([...managerRows.keys()]).toEqual([everything]);
+      expect(said(rowOf(managerRows, everything).lateFacts)).toEqual(said(row.lateFacts));
+      const linked = await mintLinkedDriver(db, ctx, driverId);
+      const refused = await getReport(
+        `/vehicle-month?periodId=${july}`,
+        await signAccessToken(linked.asgardeoSub),
+      );
+      expect(refused.status).toBe(403);
 
       await ctx.cleanup();
     });

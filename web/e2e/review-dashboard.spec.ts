@@ -212,7 +212,7 @@ for (const [path, ready] of [
       page,
     }) => {
       await open(page, path, PHONE, figures);
-      await expect(page.getByText(ready)).toBeVisible();
+      await expect(page.getByText(ready).first()).toBeVisible();
       if (path === "/review") await compareButton(page).click();
       for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: 800 });
