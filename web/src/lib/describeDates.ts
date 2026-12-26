@@ -7,6 +7,9 @@ const day = new Intl.DateTimeFormat("en-GB", {
 });
 const format = (date: string): string => day.format(new Date(`${date}T00:00:00Z`));
 
+/** `YYYY-MM-DD` in code-unit order is date order, in every locale. */
+const byDate = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /** As many separate runs of dates as fit two lines on a 320px screen. */
 const MOST_RUNS = 3;
 
@@ -17,7 +20,7 @@ const MOST_RUNS = 3;
  */
 export function describeDates(dates: string[]): string {
   const runs: [string, string][] = [];
-  for (const date of [...new Set(dates)].sort()) {
+  for (const date of [...new Set(dates)].sort(byDate)) {
     const run = runs.at(-1);
     if (run !== undefined && addDays(asBusinessDate(run[1]), 1) === date) run[1] = date;
     else runs.push([date, date]);

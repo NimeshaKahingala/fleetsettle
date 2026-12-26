@@ -10,6 +10,8 @@ test.each([
     dates: ["2027-01-01", "2026-12-30", "2026-12-31", "2026-12-27"],
     says: "27 Dec, 30 Dec–1 Jan",
   },
+  // Out of order across a month end, where the day of the month alone sorts wrongly.
+  { dates: ["2026-12-01", "2026-11-28", "2026-11-30"], says: "28 Nov, 30 Nov–1 Dec" },
   { dates: ["2026-12-01", "2026-12-03", "2026-12-05"], says: "1 Dec, 3 Dec, 5 Dec" },
   // Any longer could make a recorded card taller than the one it replaced (M-50).
   {
