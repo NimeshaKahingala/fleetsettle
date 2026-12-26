@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ME_OPERATE, SESSION_OPERATE, mockJson } from "./support/mocks.js";
-import { mockReviewEndpoints } from "./support/reviewMocks.js";
+import { mockNewVehicles, mockReviewEndpoints } from "./support/reviewMocks.js";
 
 /** Addresses nobody reached by a tap: shared, cut short, or made up. */
 
@@ -54,6 +54,93 @@ for (const size of SIZES) {
       await expect(page.getByText("Rs 165,000")).toBeVisible();
       await page.getByRole("button", { name: "Back" }).click();
       await expect(page).toHaveURL(/\/review\/vehicles$/);
+    });
+  });
+}
+
+/** KL-4521 (`v2`) joined in December, the open month; KP-8890 (`v3`) has no entries. */
+for (const size of SIZES) {
+  test.describe(`GAP-251: a vehicle that was not there, by its address, at ${size.width.toString()}px`, () => {
+    test.beforeEach(async ({ page }) => {
+      await page.setViewportSize(size);
+      await mockReviewEndpoints(page);
+      await mockNewVehicles(page);
+    });
+
+    for (const search of ["", "?periodId="]) {
+      test(`Review vehicle${search}: the open month, "no entries yet" where there are none`, async ({
+        page,
+      }) => {
+        await page.goto(`/review/vehicles/v3${search}`);
+        await expect(page.getByRole("heading", { name: "KP-8890", level: 1 })).toBeVisible();
+        await expect(page.getByRole("button", { name: /2026-12-01 – 2026-12-31/ })).toBeVisible();
+        await expect(page.getByLabel("Not available: no entries yet")).toBeVisible();
+        await expect(page.getByText(/^Rs/)).toHaveCount(0);
+
+        await page.goto(`/review/vehicles/v2${search}`);
+        await expect(page.getByText("Rs 70,000").first()).toBeVisible();
+      });
+
+      test(`Month report${search}: the open month, "no entries yet" beside one vehicle only`, async ({
+        page,
+      }) => {
+        await page.goto(`/reports/vehicle-month${search}`);
+        await expect(page.getByText("KP-8890")).toBeVisible();
+        const reasons = size.width === 360 ? 1 : 3;
+        await expect(page.getByLabel("Not available: no entries yet")).toHaveCount(reasons);
+      });
+    }
+
+    for (const [id, registration] of [
+      ["v2", "KL-4521"],
+      ["v3", "KP-8890"],
+    ] as const) {
+      test(`Review ${registration}: a month picked before its first entry says so, after a reload too`, async ({
+        page,
+      }) => {
+        await page.goto(`/review/vehicles/${id}`);
+        await page.getByRole("button", { name: /2026-12-01 – 2026-12-31/ }).click();
+        await page.getByRole("button", { name: "2026-11-01 – 2026-11-30" }).click();
+        await expect(page).toHaveURL(new RegExp(`/${id}\\?periodId=p-nov$`));
+        for (const reloaded of [false, true]) {
+          if (reloaded) await page.reload();
+          await expect(page.getByText(/^Not in the fleet yet/)).toBeVisible();
+          await expect(page.getByRole("heading", { name: registration, level: 1 })).toBeVisible();
+          await expect(page.getByRole("button", { name: /2026-11-01 – 2026-11-30/ })).toBeVisible();
+          await expect(page.getByText(/^Rs/)).toHaveCount(0);
+        }
+      });
+    }
+
+    test("Review vehicle: a month that is not there is not one before its first entry", async ({
+      page,
+    }) => {
+      await page.goto("/review/vehicles/v2?periodId=p-gone");
+      await expect(page.getByText("That month isn't here any more.")).toBeVisible();
+      await expect(page.getByText(/Not in the fleet yet|no entries yet/)).toHaveCount(0);
+      await expect(page.getByText(/^Rs/)).toHaveCount(0);
+    });
+
+    test("Month report: a month picked before their first entry leaves both out, after a reload too", async ({
+      page,
+    }) => {
+      await page.goto("/reports/vehicle-month");
+      await page.getByRole("button", { name: /▾/ }).click();
+      await page.getByRole("button", { name: /1 Nov 2026/ }).click();
+      await expect(page).toHaveURL(/periodId=p-nov$/);
+      for (const reloaded of [false, true]) {
+        if (reloaded) await page.reload();
+        await expect(page.getByRole("button", { name: /1 Nov 2026.*▾/ })).toBeVisible();
+        await expect(page.getByText("NB-1234").first()).toBeVisible();
+        await expect(page.getByText(/KL-4521|KP-8890|no entries yet/)).toHaveCount(0);
+      }
+    });
+
+    test("Month report: a month that is not there shows no figure", async ({ page }) => {
+      await page.goto("/reports/vehicle-month?periodId=p-gone");
+      await expect(page.getByText(/isn't here any more/)).toBeVisible();
+      await expect(page.getByText(/^Rs/)).toHaveCount(0);
+      await expect(page.getByText(/no entries yet/)).toHaveCount(0);
     });
   });
 }

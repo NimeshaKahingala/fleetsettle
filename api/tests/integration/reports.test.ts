@@ -1,6 +1,6 @@
 import { addCalendarMonths, businessToday, newId } from "@fleetsettle/shared";
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import { writer } from "../../src/db/client.js";
 import {
   accountingPeriod,
@@ -855,6 +855,9 @@ describe("reports (P11)", () => {
     /** May and June closed, July open — how a third month looks once two have been settled. */
     async function threeMonths() {
       const ctx = new TestContext(db);
+      // Here and not at the end of each test, so a failed assertion leaves no
+      // rows on the shared test branch.
+      onTestFinished(() => ctx.cleanup(), 60_000);
       const businessId = await ctx.createBusiness();
       const closed = async (periodStart: string, periodEnd: string) => {
         const id = newId();
@@ -916,7 +919,6 @@ describe("reports (P11)", () => {
       expect(await rowsFrom(`/vehicle-month?periodId=${june}&vehicleId=${bought}`, token)).toEqual(
         new Map(),
       );
-      await ctx.cleanup();
     });
 
     it("with no entries is listed in the open month as having none, and in no earlier one", async () => {
@@ -929,7 +931,6 @@ describe("reports (P11)", () => {
       expect((await year("2026-01-01", "2026-12-31")).get(unused)).toMatchObject(NOTHING);
       expect((await year("2026-01-01", "2026-06-30")).has(unused)).toBe(false);
       expect((await year("2027-01-01", "2027-12-31")).has(unused)).toBe(false);
-      await ctx.cleanup();
     });
 
     it("counts every kind of entry DM §15 lists, by the date it is about", async () => {
@@ -1134,7 +1135,6 @@ describe("reports (P11)", () => {
       expect(named(inJune)).toEqual(Object.keys(entries).sort());
       for (const [id, row] of inJune) expect(row, names.get(id) ?? id).toMatchObject(ZERO);
       expect([...(await month(july)).values()].filter((row) => row.noEntriesYet)).toEqual([]);
-      await ctx.cleanup();
     });
 
     it("does not count a voided entry, a hold, a cancelled trip, a draft lease, a later booking or who owns it", async () => {
@@ -1189,7 +1189,6 @@ describe("reports (P11)", () => {
       const open = [...(await month(july)).values()];
       expect(open).toHaveLength(Object.keys(notEntries).length);
       for (const row of open) expect(row).toMatchObject(NOTHING);
-      await ctx.cleanup();
     });
 
     it("moves no total and no partner's share: every vehicle left out had added nothing", async () => {
@@ -1245,7 +1244,6 @@ describe("reports (P11)", () => {
         earned: { profitShareMinor: "48700" }, // 50,000 − 1,000 − 300
         balanceMinor: "48700",
       });
-      await ctx.cleanup();
     });
 
     it("W-49/W-59: a manager's list is narrowed first, another business's entries never count, and its vehicle is 404", async () => {
@@ -1283,8 +1281,6 @@ describe("reports (P11)", () => {
         );
         expect(res.status).toBe(404);
       }
-      await other.ctx.cleanup();
-      await ctx.cleanup();
     });
   });
 
