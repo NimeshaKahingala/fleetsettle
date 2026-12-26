@@ -36,6 +36,7 @@ function close(sheet: HTMLElement) {
 
 beforeEach(() => {
   document.body.innerHTML = TWO_PANES;
+  window.history.replaceState(null, "", "/vehicles/v1");
 });
 
 test("the opener gets focus back while it is still there", () => {
@@ -116,4 +117,30 @@ test("an opener in a pane the window has hidden is left to ListDetail", () => {
   el("#detail").dataset["inactivePane"] = "";
   close(form);
   expect(document.body).toHaveFocus();
+});
+
+test("a tap on a blank part of the sheet beneath, as this one slides shut, does not lose the opener", () => {
+  const form = openFrom("#opener", "form", `<button id="choose">Choose driver</button>`);
+  const picker = openFrom("#choose", "picker");
+  form.focus();
+  close(picker);
+  expect(el("#choose")).toHaveFocus();
+});
+
+test.each([
+  { to: "/vehicles/v1?periodId=p2", goesTo: "#opener" },
+  { to: "/vehicles/v2", goesTo: "#detail-title" },
+])("with the opener still there, leaving for $to puts focus on $goesTo", ({ to, goesTo }) => {
+  const form = openFrom("#opener", "form");
+  window.history.replaceState(null, "", to);
+  close(form);
+  expect(el(goesTo)).toHaveFocus();
+});
+
+test("a new path does not send focus behind a sheet that is still open", () => {
+  openFrom("#opener", "form", `<button id="choose">Choose driver</button>`);
+  const picker = openFrom("#choose", "picker");
+  window.history.replaceState(null, "", "/vehicles/v2");
+  close(picker);
+  expect(el("#choose")).toHaveFocus();
 });

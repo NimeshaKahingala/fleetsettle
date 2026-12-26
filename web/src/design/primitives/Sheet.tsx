@@ -40,7 +40,7 @@ export interface SheetProps {
  * accessibility tree, and headless Chromium only computes one when asked.
  *
  * On closing, focus goes back to the opener, or to the nearest thing to it
- * that is still there, never to `<body>` (GAP-252): `returnFocus` has the order.
+ * that is still there (GAP-252): `returnFocus` has the order.
  */
 export function Sheet({ open, onOpenChange, title, description, children, className }: SheetProps) {
   useCloseWatcherDismiss(open, onOpenChange);
