@@ -110,7 +110,8 @@ export function Screen({
               <ChevronLeft className="size-5" aria-hidden />
             </button>
           ) : null}
-          <h1 className="truncate text-title-lg font-semibold text-ink-primary max-md:landscape:text-title">
+          {/* Takes focus only from `returnFocus`, when a sheet's opener is gone. */}
+          <h1 className="truncate text-title-lg font-semibold text-ink-primary focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring max-md:landscape:text-title">
             {title}
           </h1>
         </div>
