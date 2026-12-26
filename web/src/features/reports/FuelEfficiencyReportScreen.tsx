@@ -7,8 +7,10 @@ import { useApi } from "../../lib/ApiContext.js";
 import { formatShortDate } from "../../lib/formatShortDate.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { TrendLineChart, type TrendLineDatum } from "./charts/TrendLineChart.js";
+import { toFileTable } from "./reportCsv.js";
+import { datesBetween, useRegistration } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
-import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
+import { ReportTable, type ReportFileColumn } from "./ReportTable.js";
 import { VehicleReportControls, type VehicleReportParams } from "./VehicleReportControls.js";
 
 export interface FuelEfficiencyReportScreenProps extends VehicleReportParams {
@@ -40,11 +42,12 @@ function toFillRows(points: FuelEfficiencyResponse["points"]): FillRow[] {
   return points.map((point, index) => ({ ...point, id: index.toString() }));
 }
 
-const COLUMNS: ReportTableColumn<FillRow>[] = [
+const COLUMNS: ReportFileColumn<FillRow>[] = [
   {
     key: "date",
     header: "Date",
-    render: (row) => formatShortDate(row.spentOn),
+    text: (row) => formatShortDate(row.spentOn),
+    file: [{ header: "Date", value: (row) => row.spentOn }],
     sort: (row) => ({ kind: "date", value: row.spentOn }),
   },
   {
@@ -57,22 +60,18 @@ const COLUMNS: ReportTableColumn<FillRow>[] = [
     key: "litres",
     header: "Litres",
     align: "end",
-    render: (row) =>
-      // eslint-disable-next-line no-restricted-syntax -- a fuel volume, not money
-      row.litres === null ? <NotAvailable reason="no litres recorded" /> : row.litres.toFixed(1),
+    // eslint-disable-next-line no-restricted-syntax -- a fuel volume, not money
+    figure: (row) => row.litres?.toFixed(1) ?? null,
+    unavailable: "no litres recorded",
     sort: (row) => ({ kind: "number", value: row.litres }),
   },
   {
     key: "kmPerLitre",
     header: "km/l",
     align: "end",
-    render: (row) =>
-      row.kmPerLitre === null ? (
-        <NotAvailable reason="no paired odometer reading" />
-      ) : (
-        // eslint-disable-next-line no-restricted-syntax -- a fuel-efficiency ratio, not money
-        row.kmPerLitre.toFixed(2)
-      ),
+    // eslint-disable-next-line no-restricted-syntax -- a fuel-efficiency ratio, not money
+    figure: (row) => row.kmPerLitre?.toFixed(2) ?? null,
+    unavailable: "no paired odometer reading",
     sort: (row) => ({ kind: "number", value: row.kmPerLitre }),
   },
 ];
@@ -106,6 +105,7 @@ export function FuelEfficiencyReportScreen({
     enabled: vehicleId !== undefined,
   });
   const reportState = useQueryState(reportQuery);
+  const registration = useRegistration(vehicleId);
 
   const paramsForm = (
     <VehicleReportControls
@@ -164,6 +164,7 @@ export function FuelEfficiencyReportScreen({
     );
   }
 
+  const fills = toFillRows(reportState.data.points);
   const hasAnyReading = reportState.data.points.some((p) => p.kmPerLitre !== null);
 
   return (
@@ -185,7 +186,7 @@ export function FuelEfficiencyReportScreen({
         ) : (
           <ReportTable
             columns={COLUMNS}
-            rows={toFillRows(reportState.data.points)}
+            rows={fills}
             rowKey={(row) => row.id}
             sortable
             defaultSort={{ key: "date", direction: "ascending" }}
@@ -193,6 +194,16 @@ export function FuelEfficiencyReportScreen({
         )
       }
       arrangement="stacked"
+      output={
+        fills.length === 0 || registration === undefined
+          ? undefined
+          : {
+              dates: datesBetween(from, to),
+              vehicle: registration,
+              file: () => toFileTable({ columns: COLUMNS, rows: fills }),
+              paper: <ReportTable columns={COLUMNS} rows={fills} rowKey={(row) => row.id} paper />,
+            }
+      }
     />
   );
 }

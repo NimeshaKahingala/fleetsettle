@@ -8,10 +8,73 @@ import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { NOT_RECORDED, toFileTable } from "./reportCsv.js";
+import { datesAsRead } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
+import { ReportTable, type ReportTableMoneyColumn } from "./ReportTable.js";
 
 export interface DistributableCashReportScreenProps {
   onBack: () => void;
+}
+
+const NO_INSTALMENT = "a loan has no monthly instalment set";
+
+const orNull = (wire: string | null) => (wire === null ? null : parse(wire));
+
+/** One tile each on screen, one row of four on paper and in the file. */
+const FIGURES: ReportTableMoneyColumn<DistributableCashResponse>[] = [
+  {
+    key: "cashOnHand",
+    header: "Cash on hand and in bank",
+    align: "end",
+    money: (row) => parse(row.cashOnHandMinor),
+  },
+  {
+    key: "deposits",
+    header: "Held as deposits",
+    align: "end",
+    money: (row) => parse(row.depositsHeldMinor),
+  },
+  {
+    key: "instalments",
+    header: "Loan instalments due",
+    align: "end",
+    money: (row) => orNull(row.loanInstalmentsDueMinor),
+    unavailable: NO_INSTALMENT,
+  },
+  {
+    key: "distributable",
+    header: "Safe to take out",
+    align: "end",
+    money: (row) => orNull(row.distributableMinor),
+    unavailable: NO_INSTALMENT,
+  },
+];
+
+function FigureTile({
+  column,
+  data,
+  ...tile
+}: {
+  column: ReportTableMoneyColumn<DistributableCashResponse>;
+  data: DistributableCashResponse;
+  size?: "hero";
+  className?: string;
+}) {
+  const value = column.money(data);
+  return (
+    <StatTile
+      label={column.header}
+      value={
+        value === null ? (
+          <NotAvailable reason={column.unavailable ?? NOT_RECORDED} />
+        ) : (
+          <Money value={value} />
+        )
+      }
+      {...tile}
+    />
+  );
 }
 
 /**
@@ -50,38 +113,30 @@ export function DistributableCashReportScreen({ onBack }: DistributableCashRepor
           <p className="text-body text-ink-muted">Loading what we can safely take out…</p>
         ) : (
           <div className={cn("grid gap-2", wide ? "grid-cols-3" : "sm:grid-cols-2")}>
-            <StatTile
-              label="Cash on hand and in bank"
-              value={<Money value={parse(state.data.cashOnHandMinor)} />}
-            />
-            <StatTile
-              label="Held as deposits"
-              value={<Money value={parse(state.data.depositsHeldMinor)} />}
-            />
-            <StatTile
-              label="Loan instalments due"
-              value={
-                state.data.loanInstalmentsDueMinor !== null ? (
-                  <Money value={parse(state.data.loanInstalmentsDueMinor)} />
-                ) : (
-                  <NotAvailable reason="a loan has no monthly instalment set" />
-                )
-              }
-            />
-            <StatTile
-              label="Safe to take out"
-              value={
-                state.data.distributableMinor !== null ? (
-                  <Money value={parse(state.data.distributableMinor)} />
-                ) : (
-                  <NotAvailable reason="a loan has no monthly instalment set" />
-                )
-              }
-              size="hero"
-              className={wide ? "col-span-3" : "sm:col-span-2"}
-            />
+            {FIGURES.map((column, index) => (
+              <FigureTile
+                key={column.key}
+                column={column}
+                data={state.data}
+                // The answer leads; the three before it are what it is made of.
+                {...(index === FIGURES.length - 1
+                  ? { size: "hero" as const, className: wide ? "col-span-3" : "sm:col-span-2" }
+                  : {})}
+              />
+            ))}
           </div>
         )
+      }
+      output={
+        state.kind !== "ready"
+          ? undefined
+          : {
+              dates: datesAsRead(query.dataUpdatedAt),
+              file: () => toFileTable({ columns: FIGURES, rows: [state.data] }),
+              paper: (
+                <ReportTable columns={FIGURES} rows={[state.data]} rowKey={() => "figures"} paper />
+              ),
+            }
       }
     />
   );

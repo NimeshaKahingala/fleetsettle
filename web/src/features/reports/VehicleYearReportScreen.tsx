@@ -1,4 +1,4 @@
-import { parse, type BusinessDate } from "@fleetsettle/shared";
+import { parse, toDecimal, type BusinessDate } from "@fleetsettle/shared";
 import type { VehicleYearResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
 import { Money } from "../../components/Money.js";
@@ -7,11 +7,15 @@ import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { ReportDateRangeFields } from "./ReportDateRangeFields.js";
+import { toFileTable, type FileTable } from "./reportCsv.js";
+import { PaperFigure, datesBetween } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
 import {
+  VEHICLE_COLUMNS,
   VehicleKpiTiles,
   VehicleReportChart,
   VehicleReportTable,
+  toDetailLines,
 } from "./VehicleMonthReportScreen.js";
 
 export interface VehicleYearReportScreenProps {
@@ -20,6 +24,29 @@ export interface VehicleYearReportScreenProps {
   today: BusinessDate;
   onParamsChange: (params: { from: BusinessDate; to: BusinessDate }) => void;
   onBack: () => void;
+}
+
+/** Overheads belong to no vehicle, so they are a row with none, in a column of their own: under "Spent" they would be spread into the vehicles' total. */
+function toYearFile(report: VehicleYearResponse): FileTable {
+  const { headers, rows } = toFileTable({
+    columns: VEHICLE_COLUMNS,
+    rows: report.vehicles,
+    detail: toDetailLines,
+    detailColumns: ["profit"],
+  });
+  const [, , ...figures] = headers;
+  return {
+    headers: [...headers, "Overheads (Rs)"],
+    rows: [
+      ...rows.map((row) => [...row, ""]),
+      [
+        "",
+        "Overheads",
+        ...figures.map(() => ""),
+        { number: toDecimal(parse(report.overheadsMinor)) },
+      ],
+    ],
+  };
 }
 
 /**
@@ -109,6 +136,23 @@ export function VehicleYearReportScreen({
           <VehicleReportTable vehicles={report.vehicles} />
         </div>
       )}
+      output={
+        report.vehicles.length === 0 && parse(report.overheadsMinor) === 0n
+          ? undefined
+          : {
+              dates: datesBetween(from, to),
+              file: () => toYearFile(report),
+              paper: (
+                <>
+                  <VehicleReportTable vehicles={report.vehicles} paper />
+                  <PaperFigure
+                    label="Overheads"
+                    value={<Money value={parse(report.overheadsMinor)} />}
+                  />
+                </>
+              ),
+            }
+      }
     />
   );
 }

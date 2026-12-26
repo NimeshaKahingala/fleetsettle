@@ -2,6 +2,7 @@ import type { BusinessDate } from "@fleetsettle/shared";
 import { useMutation } from "@tanstack/react-query";
 import { Screen } from "../../design/primitives/Screen.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { saveBlob } from "../../lib/saveBlob.js";
 import { ReportDateRangeFields } from "./ReportDateRangeFields.js";
 
 export interface ExportTransactionsScreenProps {
@@ -10,18 +11,6 @@ export interface ExportTransactionsScreenProps {
   today: BusinessDate;
   onParamsChange: (params: { from: BusinessDate; to: BusinessDate }) => void;
   onBack: () => void;
-}
-
-/** Triggers a normal browser file save from an already-fetched blob — never `<a href>` straight to the API (that would carry no bearer token), and revoked immediately after: the object URL only exists to hand the browser one click's worth of bytes. */
-function saveBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
 }
 
 /**

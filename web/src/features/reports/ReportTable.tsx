@@ -6,6 +6,7 @@ import { NotAvailable } from "../../components/NotAvailable.js";
 import { Card } from "../../design/primitives/Card.js";
 import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
+import { NOT_RECORDED, type FileCell } from "./reportCsv.js";
 import {
   nextSort,
   sortRows,
@@ -15,7 +16,6 @@ import {
 } from "./reportSort.js";
 import { useChosenSort } from "./sortMemory.js";
 import { TABLE_WIDE_PX, useContainerAtLeast } from "./useContainerAtLeast.js";
-import { usePrinting } from "./usePrinting.js";
 
 interface ReportTableColumnBase {
   key: string;
@@ -23,9 +23,37 @@ interface ReportTableColumnBase {
   align?: "start" | "end";
 }
 
+/** Markup alone: for a table that is only ever on screen. */
 export interface ReportTableRenderColumn<Row> extends ReportTableColumnBase {
   render: (row: Row) => React.ReactNode;
-  /** What the column is ordered by in a `sortable` table. Left out, the column has no sort control: rendered markup has no order of its own. */
+  sort?: (row: Row) => SortValue;
+  text?: undefined;
+  unit?: undefined;
+  figure?: undefined;
+  money?: undefined;
+}
+
+export interface ReportTableTextColumn<Row> extends ReportTableColumnBase {
+  /** The cell in words: on screen, on paper and in the downloaded file. */
+  text: (row: Row) => string;
+  /** Markup around those same words, such as a badge. */
+  render?: (row: Row) => React.ReactNode;
+  /** Where the file must not repeat the screen's words: a date is ISO there, and a pair of counts is two columns. */
+  file?: { header: string; value: (row: Row) => FileCell }[];
+  /** What the column is ordered by in a `sortable` table. Left out, the column has no sort control. */
+  sort?: (row: Row) => SortValue;
+  unit?: undefined;
+  figure?: undefined;
+  money?: undefined;
+}
+
+/** A number that is not money — litres, days — already rounded for showing. */
+export interface ReportTableFigureColumn<Row> extends ReportTableColumnBase {
+  figure: (row: Row) => string | null;
+  /** Shown in place of a `null` figure (W-56). */
+  unavailable: string;
+  /** Said in the file's heading and on paper, where the figure stands without the screen around it. */
+  unit?: string;
   sort?: (row: Row) => SortValue;
   money?: undefined;
 }
@@ -43,7 +71,7 @@ export interface ReportTableMoneyColumn<Row> extends ReportTableColumnBase {
    * right-aligned `tabular-nums` column exists to make possible.
    */
   money: (row: Row) => Minor | null;
-  /** Shown in place of a `null` amount, and of a total that includes one (W-56). */
+  /** Shown in place of a `null` amount, and of a total that includes one (W-56). A column that is never `null` leaves it out. */
   unavailable?: string;
   /**
    * What a row adds to the total, for a column where a `null` cell is known to
@@ -52,15 +80,26 @@ export interface ReportTableMoneyColumn<Row> extends ReportTableColumnBase {
    * not available either way.
    */
   addend?: (row: Row) => Minor;
-  render?: undefined;
+  unit?: undefined;
+  figure?: undefined;
 }
 
-export type ReportTableColumn<Row> = ReportTableRenderColumn<Row> | ReportTableMoneyColumn<Row>;
+/** A column whose value is known apart from its markup, so a downloaded file can hold it (M-51). */
+export type ReportFileColumn<Row> =
+  ReportTableTextColumn<Row> | ReportTableFigureColumn<Row> | ReportTableMoneyColumn<Row>;
+
+export type ReportTableColumn<Row> = ReportFileColumn<Row> | ReportTableRenderColumn<Row>;
 
 /** A line belonging to a row. Its amounts sit in the table's own columns, so a late cost lands under "Spent" and can never be read as a profit. */
 export interface ReportTableDetailLine {
   key: string;
-  label: React.ReactNode;
+  /** What the line is, in words: the label, unless `label` gives markup, and the file's "Line". */
+  text: string;
+  label?: React.ReactNode;
+  /** The month a late line belongs to, as its first day. The file's last column. */
+  belongsTo?: string;
+  /** Heads the lines below it rather than being one. The file has no use for it. */
+  heading?: true;
   /** By money column key. A line may have none — it is then a remark. */
   amounts?: Readonly<Record<string, Minor>>;
 }
@@ -93,9 +132,14 @@ export interface ReportTableProps<Row> {
    * Every other of the 9 call sites wants the default (unset).
    */
   bare?: boolean;
+  /**
+   * M-51: the printed form. The wide form with every row in the order it
+   * came, no sort controls, nothing that scrolls or clips, a row kept on one
+   * page with its own lines, and the total at the end rather than, as a
+   * `tfoot` prints by default, at the foot of every page.
+   */
+  paper?: boolean;
 }
-
-const NOT_RECORDED = "not recorded";
 
 function totalOf<Row>(
   { addend }: ReportTableMoneyColumn<Row>,
@@ -185,7 +229,7 @@ function DetailRow<Row>({
   return (
     <tr className="text-ink-secondary">
       <td colSpan={labelSpan} className={cn("py-1 pr-3 pl-6", last && "pb-3")}>
-        {line.label}
+        {line.label ?? line.text}
       </td>
       {columns.slice(labelSpan).map((col) => {
         const amount = amounts[col.key];
@@ -221,14 +265,15 @@ function DetailRow<Row>({
  * stops a horizontally-scrolled row from painting over the rounded corners.
  *
  * **Sorting is a view of the rows and nothing else (M-48).** Nothing a report
- * fetches, exports or totals can see it, and it is set aside while the page prints, so paper carries the report's own order
- * whatever the reader last pressed.
+ * fetches, downloads or totals can see it, and the `paper` form ignores it, so
+ * paper carries the report's own order whatever the reader last pressed.
  */
 export function ReportTable<Row>({
   columns,
   rows,
   rowKey,
   bare = false,
+  paper = false,
   sortable = false,
   defaultSort,
   card,
@@ -237,10 +282,9 @@ export function ReportTable<Row>({
 }: ReportTableProps<Row>) {
   const [measureRef, fits] = useContainerAtLeast(TABLE_WIDE_PX);
   const [chosen, setChosen] = useChosenSort(columns);
-  const printing = usePrinting();
 
-  const wide = sortable && fits;
-  const active = (printing ? null : chosen) ?? defaultSort ?? null;
+  const wide = paper || (sortable && fits);
+  const active = paper ? null : (chosen ?? defaultSort ?? null);
   const activeValue = sortValueOf(columns.find((col) => col.key === active?.key));
   const shown =
     wide && active !== null && activeValue !== undefined
@@ -270,14 +314,20 @@ export function ReportTable<Row>({
 
   const cellPadding = wide ? "px-3 py-2.5" : "px-2 py-2";
 
+  // One `tbody` a row on paper, because that is what a page break can be told to leave whole.
+  const RowGroup = paper ? "tbody" : Fragment;
+  const Rows = paper ? Fragment : "tbody";
+
   const table = (
-    <div className="overflow-x-auto">
+    <div className={paper ? undefined : "overflow-x-auto"}>
       <table className={cn("w-full text-body-sm", !wide && "min-w-max")}>
         <thead>
           <tr className="border-b border-line-strong">
             {columns.map((col) => {
               const kind =
-                wide && rows[0] !== undefined ? sortValueOf(col)?.(rows[0]).kind : undefined;
+                wide && !paper && rows[0] !== undefined
+                  ? sortValueOf(col)?.(rows[0]).kind
+                  : undefined;
               const direction = active?.key === col.key ? active.direction : undefined;
               return (
                 <th
@@ -297,6 +347,8 @@ export function ReportTable<Row>({
                       direction={direction}
                       onClick={() => setChosen(nextSort(active, col.key, kind))}
                     />
+                  ) : paper && col.unit !== undefined ? (
+                    `${col.header} (${col.unit})`
                   ) : (
                     col.header
                   )}
@@ -305,17 +357,19 @@ export function ReportTable<Row>({
             })}
           </tr>
         </thead>
-        <tbody>
+        <Rows>
           {shown.map((row, rowIndex) => {
             const lines = details[rowIndex] ?? [];
             return (
-              <Fragment key={rowKey(row)}>
+              <RowGroup key={rowKey(row)}>
                 <tr
                   className={cn(
-                    detail === undefined || !wide
-                      ? "border-b border-line-hairline last:border-b-0"
-                      : // Above the row, so it parts one row's lines from the next row.
-                        "border-t border-line-hairline first:border-t-0",
+                    paper
+                      ? "border-t border-line-hairline"
+                      : detail === undefined || !wide
+                        ? "border-b border-line-hairline last:border-b-0"
+                        : // Above the row, so it parts one row's lines from the next row.
+                          "border-t border-line-hairline first:border-t-0",
                   )}
                 >
                   {columns.map((col) => (
@@ -333,6 +387,10 @@ export function ReportTable<Row>({
                           cents={columnShowsCents.get(col.key) ?? false}
                           unavailable={col.unavailable}
                         />
+                      ) : col.figure !== undefined ? (
+                        (col.figure(row) ?? <NotAvailable reason={col.unavailable} />)
+                      ) : col.text !== undefined ? (
+                        (col.render?.(row) ?? col.text(row))
                       ) : (
                         col.render(row)
                       )}
@@ -348,12 +406,12 @@ export function ReportTable<Row>({
                     last={lineIndex === lines.length - 1}
                   />
                 ))}
-              </Fragment>
+              </RowGroup>
             );
           })}
-        </tbody>
+        </Rows>
         {wide && totalLabel !== undefined ? (
-          <tfoot>
+          <tfoot className={paper ? "table-row-group" : undefined}>
             <tr className="border-t border-line-strong font-medium">
               {columns.map((col, index) =>
                 index === 0 ? (
@@ -390,11 +448,11 @@ export function ReportTable<Row>({
           <Fragment key={rowKey(row)}>{card(row)}</Fragment>
         ))}
       </div>
-    ) : bare ? (
+    ) : bare || paper ? (
       table
     ) : (
       <Card className="overflow-hidden p-0">{table}</Card>
     );
 
-  return sortable ? <div ref={measureRef}>{body}</div> : body;
+  return sortable && !paper ? <div ref={measureRef}>{body}</div> : body;
 }

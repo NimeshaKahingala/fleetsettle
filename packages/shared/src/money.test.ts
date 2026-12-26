@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { type Minor, divideHalfUp, format, fromInput, parse, split, toWire } from "./money.js";
+import {
+  type Minor,
+  divideHalfUp,
+  format,
+  fromInput,
+  parse,
+  split,
+  toDecimal,
+  toWire,
+} from "./money.js";
 
 const m = (v: bigint) => v as Minor;
 
@@ -146,5 +155,19 @@ describe("divideHalfUp (GAP-198)", () => {
 
   it("refuses a zero divisor", () => {
     expect(() => divideHalfUp(100n, 0n)).toThrow(RangeError);
+  });
+});
+
+describe("toDecimal (GAP-260)", () => {
+  it.each([
+    [0n, "0.00"],
+    [5n, "0.05"],
+    [-5n, "-0.05"],
+    [-300000n, "-3000.00"],
+    [1250050n, "12500.50"],
+    // Past 2^53, where a number would already have lost the last digits.
+    [900719925474099301n, "9007199254740993.01"],
+  ])("%s is %s: digits a spreadsheet can add up", (minor, text) => {
+    expect(toDecimal(m(minor))).toBe(text);
   });
 });

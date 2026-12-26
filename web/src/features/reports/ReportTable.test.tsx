@@ -1,5 +1,5 @@
 import type { Minor } from "@fleetsettle/shared";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ReportTable, type ReportTableColumn, type ReportTableProps } from "./ReportTable.js";
@@ -96,15 +96,19 @@ describe("wide", () => {
     expect(vehicles()).toEqual(["CAA-1", "CAB-9", "CAB-10", "NB-1"]);
   });
 
-  test("printing sets the reader's sort aside and puts it back afterwards", async () => {
-    layOutAt(1000);
-    renderTable();
-    await userEvent.click(screen.getByRole("button", { name: "Vehicle" }));
-    fireEvent(window, new Event("beforeprint"));
+  test("the paper form is wide whatever the width, in the report's own order, with nothing to press", () => {
+    layOutAt(320);
+    renderTable({
+      paper: true,
+      defaultSort: { key: "vehicle", direction: "ascending" },
+      totalLabel: "All vehicles",
+      card: () => <p>a phone card</p>,
+    });
     expect(vehicles()).toEqual(AS_GIVEN);
-    expect(header("Vehicle")).toHaveAttribute("aria-sort", "none");
-    fireEvent(window, new Event("afterprint"));
-    expect(vehicles()).toEqual(["CAA-1", "CAB-9", "CAB-10", "NB-1"]);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(header("Profit")).not.toHaveAttribute("aria-sort");
+    expect(screen.queryByText("a phone card")).not.toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /All vehicles/ })).toBeInTheDocument();
   });
 
   test("a total with an unknown addend is not available, not the sum of the rest", () => {
@@ -126,7 +130,7 @@ describe("wide", () => {
     renderTable({
       detail: (row) =>
         row.id === "NB-1"
-          ? [{ key: "late", label: "Brake repair", amounts: { profit: 850n as Minor } }]
+          ? [{ key: "late", text: "Brake repair", amounts: { profit: 850n as Minor } }]
           : [],
     });
     const rowAfterNb1 = () => screen.getByRole("cell", { name: "NB-1" }).closest("tr")?.nextSibling;

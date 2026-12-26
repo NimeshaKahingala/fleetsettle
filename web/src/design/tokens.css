@@ -467,4 +467,51 @@
   body:has(.print-area) *:not(:has(.print-area), .print-area, .print-area *) {
     display: none;
   }
+
+  /* The page is white whatever the device's theme, so the ink has to be the
+     light theme's too, or a dark phone prints pale grey on white. Doubled
+     `:root` to stand level with the dark block's own selector. */
+  :root:root {
+    --color-page: var(--l-page);
+    --color-surface: var(--l-surface);
+    --color-ink-primary: var(--l-ink1);
+    --color-ink-secondary: var(--l-ink2);
+    --color-ink-muted: var(--l-ink3);
+    --color-line-hairline: var(--l-hair);
+    --color-line-strong: var(--l-strong);
+    --color-surface-sunken: var(--l-surface-sunken);
+    --color-brand: var(--l-brand);
+    --color-brand-ink: var(--l-brandink);
+    --color-brand-wash: var(--l-wash);
+    --color-direction-payable: var(--l-payable);
+    --color-direction-payable-ink: var(--l-payable-ink);
+  }
+
+  /* 5b — a report on paper (GAP-260, M-51). A row and the lines beneath it
+     are one `tbody`, and a heading stays with the table it heads. */
+  .print-portrait {
+    page: report-portrait;
+  }
+
+  .print-landscape {
+    page: report-landscape;
+  }
+
+  .print-area :is(tbody, tr) {
+    break-inside: avoid;
+  }
+
+  .print-area :is(header, p:has(+ div > table)) {
+    break-after: avoid;
+  }
+}
+
+@page report-portrait {
+  size: a4 portrait;
+  margin: 15mm;
+}
+
+@page report-landscape {
+  size: a4 landscape;
+  margin: 15mm;
 }

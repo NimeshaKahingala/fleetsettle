@@ -7,17 +7,53 @@ import { QueryStateFailure } from "../../components/QueryState.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { NOT_RECORDED, toFileTable } from "./reportCsv.js";
+import { datesBetween, useRegistration } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
+import {
+  ReportTable,
+  type ReportFileColumn,
+  type ReportTableFigureColumn,
+  type ReportTableMoneyColumn,
+} from "./ReportTable.js";
 import { VehicleReportControls, type VehicleReportParams } from "./VehicleReportControls.js";
 
 export interface UtilisationReportScreenProps extends VehicleReportParams {
   onBack: () => void;
 }
 
-function statFor(report: UtilisationResponse, key: "earningDays" | "idleDays" | "offRoadDays") {
-  // eslint-disable-next-line no-restricted-syntax -- a day count, not money
-  return report[key].toString();
+const REVENUE: ReportTableMoneyColumn<UtilisationResponse> = {
+  key: "revenue",
+  header: "Revenue per available day",
+  align: "end",
+  money: (row) =>
+    row.revenuePerAvailableDayMinor === null ? null : parse(row.revenuePerAvailableDayMinor),
+  unavailable: "no available day in this window",
+};
+
+function dayColumn(
+  key: "earningDays" | "idleDays" | "offRoadDays",
+  header: string,
+): ReportTableFigureColumn<UtilisationResponse> {
+  return {
+    key,
+    header,
+    align: "end",
+    // eslint-disable-next-line no-restricted-syntax -- a day count, not money
+    figure: (row) => row[key].toString(),
+    unavailable: NOT_RECORDED,
+    unit: "days",
+  };
 }
+
+const DAYS = [
+  dayColumn("earningDays", "Earning"),
+  dayColumn("idleDays", "Idle"),
+  dayColumn("offRoadDays", "Off the road"),
+];
+
+/** Tiles on screen, one row on paper and in the file. */
+const COLUMNS: ReportFileColumn<UtilisationResponse>[] = [REVENUE, ...DAYS];
 
 /**
  * UC-79 / `GET /api/reports/utilisation` — "the comparison it exists to
@@ -49,6 +85,7 @@ export function UtilisationReportScreen({
     enabled: vehicleId !== undefined,
   });
   const reportState = useQueryState(reportQuery);
+  const registration = useRegistration(vehicleId);
 
   const paramsForm = (
     <VehicleReportControls
@@ -108,6 +145,7 @@ export function UtilisationReportScreen({
   }
 
   const report = reportState.data;
+  const revenue = REVENUE.money(report);
 
   return (
     <ReportScreen
@@ -118,22 +156,39 @@ export function UtilisationReportScreen({
       table={
         <div className="flex flex-col gap-4 pt-1">
           <StatTile
-            label="Revenue per available day"
+            label={REVENUE.header}
             size="hero"
             value={
-              report.revenuePerAvailableDayMinor === null ? (
-                <NotAvailable reason="no available day in this window" />
+              revenue === null ? (
+                <NotAvailable reason={REVENUE.unavailable ?? NOT_RECORDED} />
               ) : (
-                <Money value={parse(report.revenuePerAvailableDayMinor)} />
+                <Money value={revenue} />
               )
             }
           />
           <div className="grid grid-cols-3 gap-3">
-            <StatTile label="Earning" value={statFor(report, "earningDays")} />
-            <StatTile label="Idle" value={statFor(report, "idleDays")} />
-            <StatTile label="Off the road" value={statFor(report, "offRoadDays")} />
+            {DAYS.map((column) => (
+              <StatTile key={column.key} label={column.header} value={column.figure(report)} />
+            ))}
           </div>
         </div>
+      }
+      output={
+        registration === undefined
+          ? undefined
+          : {
+              dates: datesBetween(from, to),
+              vehicle: registration,
+              file: () => toFileTable({ columns: COLUMNS, rows: [report] }),
+              paper: (
+                <ReportTable
+                  columns={COLUMNS}
+                  rows={[report]}
+                  rowKey={(row) => row.vehicleId}
+                  paper
+                />
+              ),
+            }
       }
     />
   );

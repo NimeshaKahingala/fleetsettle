@@ -1,4 +1,4 @@
-import { format, parse } from "@fleetsettle/shared";
+import { format, parse, toDecimal } from "@fleetsettle/shared";
 import type { CashPositionResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, LabelList, ResponsiveContainer, XAxis, YAxis } from "recharts";
@@ -8,8 +8,10 @@ import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { toAxisValue } from "../../lib/chartAxis.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { toFileTable, type FileTable } from "./reportCsv.js";
+import { PaperFigure, datesAsRead } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
-import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
+import { ReportTable, type ReportFileColumn, type ReportTableProps } from "./ReportTable.js";
 
 export interface CashPositionReportScreenProps {
   onBack: () => void;
@@ -73,11 +75,11 @@ function CashStackedBar({ data }: { data: CashPositionResponse }) {
   );
 }
 
-const PARTNER_COLUMNS: ReportTableColumn<CashPositionResponse["partners"][number]>[] = [
+const PARTNER_COLUMNS: ReportFileColumn<CashPositionResponse["partners"][number]>[] = [
   {
     key: "name",
     header: "Partner",
-    render: (row) => row.displayName ?? "Unnamed partner",
+    text: (row) => row.displayName ?? "Unnamed partner",
     sort: (row) => ({ kind: "text", value: row.displayName }),
   },
   {
@@ -88,11 +90,11 @@ const PARTNER_COLUMNS: ReportTableColumn<CashPositionResponse["partners"][number
   },
 ];
 
-const BANKED_COLUMNS: ReportTableColumn<CashPositionResponse["banked"][number]>[] = [
+const BANKED_COLUMNS: ReportFileColumn<CashPositionResponse["banked"][number]>[] = [
   {
     key: "destination",
     header: "Account",
-    render: (row) => row.destination,
+    text: (row) => row.destination,
     sort: (row) => ({ kind: "text", value: row.destination }),
   },
   {
@@ -103,21 +105,108 @@ const BANKED_COLUMNS: ReportTableColumn<CashPositionResponse["banked"][number]>[
   },
 ];
 
-const DRIVER_ADVANCE_COLUMNS: ReportTableColumn<CashPositionResponse["driverAdvances"][number]>[] =
-  [
+const DRIVER_ADVANCE_COLUMNS: ReportFileColumn<CashPositionResponse["driverAdvances"][number]>[] = [
+  {
+    key: "driver",
+    header: "Driver",
+    text: (row) => row.driverName ?? "Unnamed driver",
+    sort: (row) => ({ kind: "text", value: row.driverName }),
+  },
+  {
+    key: "outstanding",
+    header: "Outstanding",
+    align: "end",
+    money: (row) => parse(row.outstandingMinor),
+  },
+];
+
+/** One of the report's three lists, as the screen and paper show it. */
+function CashList<Row>({
+  heading,
+  empty,
+  paper = false,
+  ...table
+}: {
+  heading: string;
+  /** Said when nothing is listed. */
+  empty?: string;
+  paper?: boolean;
+} & Pick<ReportTableProps<Row>, "columns" | "rows" | "rowKey">) {
+  return (
+    <>
+      <p className="text-caption text-ink-muted">{heading}</p>
+      {table.rows.length === 0 && empty !== undefined ? (
+        <p className="text-body-sm text-ink-secondary">{empty}</p>
+      ) : (
+        <ReportTable {...table} sortable paper={paper} />
+      )}
+    </>
+  );
+}
+
+const PARTNERS = "Held per partner";
+const BANKED = "In each account";
+const ADVANCES = "With drivers, as advances";
+const DEPOSITS = "Held as deposits";
+
+function CashBreakdowns({ data, paper = false }: { data: CashPositionResponse; paper?: boolean }) {
+  return (
+    <>
+      <div className="flex flex-col gap-1">
+        <CashList
+          heading={BANKED}
+          empty="Nothing banked yet."
+          columns={BANKED_COLUMNS}
+          rows={data.banked}
+          rowKey={(row) => row.destination}
+          paper={paper}
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <CashList
+          heading={ADVANCES}
+          empty="No advances outstanding."
+          columns={DRIVER_ADVANCE_COLUMNS}
+          rows={data.driverAdvances}
+          rowKey={(row) => row.driverId}
+          paper={paper}
+        />
+      </div>
+    </>
+  );
+}
+
+/**
+ * Three lists and the deposits, in one table: who or where, then an amount
+ * column for each list. One shared "Held" column would invite adding cash,
+ * bank and deposits together, which is the netting this report refuses (§6.13).
+ */
+export function toCashFile(data: CashPositionResponse): FileTable {
+  const lists = [
     {
-      key: "driver",
-      header: "Driver",
-      render: (row) => row.driverName ?? "Unnamed driver",
-      sort: (row) => ({ kind: "text", value: row.driverName }),
+      heading: PARTNERS,
+      rows: toFileTable({ columns: PARTNER_COLUMNS, rows: data.partners }).rows,
+    },
+    { heading: BANKED, rows: toFileTable({ columns: BANKED_COLUMNS, rows: data.banked }).rows },
+    {
+      heading: ADVANCES,
+      rows: toFileTable({ columns: DRIVER_ADVANCE_COLUMNS, rows: data.driverAdvances }).rows,
     },
     {
-      key: "outstanding",
-      header: "Outstanding",
-      align: "end",
-      money: (row) => parse(row.outstandingMinor),
+      heading: DEPOSITS,
+      rows: [["Deposits", { number: toDecimal(parse(data.depositsHeldMinor)) }]],
     },
   ];
+  return {
+    headers: ["Name", ...lists.map((list) => `${list.heading} (Rs)`)],
+    rows: lists.flatMap((list) =>
+      list.rows.map(([name = "", amount = ""]) => [
+        name,
+        ...lists.map((other) => (other === list ? amount : "")),
+      ]),
+    ),
+  };
+}
 
 /**
  * UC-75 / `GET /api/reports/cash-position` — **Wave 2, the full contract.**
@@ -165,36 +254,7 @@ export function CashPositionReportScreen({ onBack }: CashPositionReportScreenPro
 
   // In both views on a phone, where only one shows at a time; once, with the
   // table, where both do.
-  const breakdowns = (
-    <>
-      <div className="flex flex-col gap-1">
-        <p className="text-caption text-ink-muted">In each account</p>
-        {data.banked.length > 0 ? (
-          <ReportTable
-            columns={BANKED_COLUMNS}
-            rows={data.banked}
-            rowKey={(row) => row.destination}
-            sortable
-          />
-        ) : (
-          <p className="text-body-sm text-ink-secondary">Nothing banked yet.</p>
-        )}
-      </div>
-      <div className="flex flex-col gap-1">
-        <p className="text-caption text-ink-muted">With drivers, as advances</p>
-        {data.driverAdvances.length > 0 ? (
-          <ReportTable
-            columns={DRIVER_ADVANCE_COLUMNS}
-            rows={data.driverAdvances}
-            rowKey={(row) => row.driverId}
-            sortable
-          />
-        ) : (
-          <p className="text-body-sm text-ink-secondary">No advances outstanding.</p>
-        )}
-      </div>
-    </>
-  );
+  const breakdowns = <CashBreakdowns data={data} />;
 
   return (
     <ReportScreen
@@ -223,12 +283,11 @@ export function CashPositionReportScreen({ onBack }: CashPositionReportScreenPro
       table={(wide) => (
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
-            <p className="text-caption text-ink-muted">Held per partner</p>
-            <ReportTable
+            <CashList
+              heading={PARTNERS}
               columns={PARTNER_COLUMNS}
               rows={data.partners}
               rowKey={(row) => row.userId}
-              sortable
             />
             {/* The chart beside it already says this, and why it is kept apart. */}
             {wide ? null : (
@@ -240,6 +299,28 @@ export function CashPositionReportScreen({ onBack }: CashPositionReportScreenPro
           {breakdowns}
         </div>
       )}
+      output={{
+        dates: datesAsRead(query.dataUpdatedAt),
+        file: () => toCashFile(data),
+        paper: (
+          <>
+            <div className="flex flex-col gap-1">
+              <CashList
+                heading={PARTNERS}
+                columns={PARTNER_COLUMNS}
+                rows={data.partners}
+                rowKey={(row) => row.userId}
+                paper
+              />
+            </div>
+            <CashBreakdowns data={data} paper />
+            <div>
+              <PaperFigure label={DEPOSITS} value={<Money value={deposits} />} />
+              <p className="px-3 text-caption text-ink-secondary">A liability, not partner cash.</p>
+            </div>
+          </>
+        ),
+      }}
     />
   );
 }

@@ -6,14 +6,16 @@ import { useApi } from "../../lib/ApiContext.js";
 import { formatShortDate } from "../../lib/formatShortDate.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { PARTY_COLUMNS } from "./partyColumns.js";
+import { toFileTable } from "./reportCsv.js";
+import { datesAsRead } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
-import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
+import { ReportTable, type ReportFileColumn } from "./ReportTable.js";
 
 export interface ReceivablesReportScreenProps {
   onBack: () => void;
 }
 
-const COLUMNS: ReportTableColumn<ReceivablesResponse[number]>[] = [
+const COLUMNS: ReportFileColumn<ReceivablesResponse[number]>[] = [
   ...PARTY_COLUMNS,
   {
     key: "outstanding",
@@ -25,7 +27,8 @@ const COLUMNS: ReportTableColumn<ReceivablesResponse[number]>[] = [
     key: "oldestDueOn",
     header: "Oldest due",
     align: "end",
-    render: (row) => formatShortDate(row.oldestDueOn),
+    text: (row) => formatShortDate(row.oldestDueOn),
+    file: [{ header: "Oldest due", value: (row) => row.oldestDueOn }],
     sort: (row) => ({ kind: "date", value: row.oldestDueOn }),
   },
 ];
@@ -45,6 +48,7 @@ export function ReceivablesReportScreen({ onBack }: ReceivablesReportScreenProps
     queryFn: () => api.get<ReceivablesResponse>("/api/reports/receivables"),
   });
   const state = useQueryState(query);
+  const rows = state.kind === "ready" ? state.data : [];
 
   return (
     <ReportScreen
@@ -66,6 +70,17 @@ export function ReceivablesReportScreen({ onBack }: ReceivablesReportScreenProps
             defaultSort={{ key: "outstanding", direction: "descending" }}
           />
         )
+      }
+      output={
+        rows.length === 0
+          ? undefined
+          : {
+              dates: datesAsRead(query.dataUpdatedAt),
+              file: () => toFileTable({ columns: COLUMNS, rows }),
+              paper: (
+                <ReportTable columns={COLUMNS} rows={rows} rowKey={(row) => row.partyId} paper />
+              ),
+            }
       }
     />
   );

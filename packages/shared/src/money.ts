@@ -120,6 +120,17 @@ export function format(v: Minor, opts?: { cents?: boolean }): string {
 }
 
 /**
+ * An amount as a spreadsheet reads it (GAP-260): plain rupees, always two
+ * decimals, no grouping, no currency, and a hyphen for a minus — the U+2212
+ * `format` uses is text to a spreadsheet, and the column would not add up.
+ */
+export function toDecimal(v: Minor): string {
+  const value = raw(v);
+  const abs = value < 0n ? -value : value;
+  return `${value < 0n ? "-" : ""}${String(abs / 100n)}.${String(abs % 100n).padStart(2, "0")}`;
+}
+
+/**
  * Split an amount across weights, largest-remainder.
  *
  * The parts always add back to the whole. That is the entire point: a rent

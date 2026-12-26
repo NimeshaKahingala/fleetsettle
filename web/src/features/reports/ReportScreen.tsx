@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Screen } from "../../design/primitives/Screen.js";
 import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
+import { ReportActions, ReportPaper, type ReportOutput } from "./reportOutput.js";
 import { SortMemoryContext, useSortMemory } from "./sortMemory.js";
 import { REPORT_WIDE_PX, useContainerAtLeast } from "./useContainerAtLeast.js";
 
@@ -31,6 +32,8 @@ export interface ReportScreenProps {
    * for a table or a time axis that wants the whole width.
    */
   arrangement?: "beside" | "roomy" | "stacked";
+  /** What Download CSV and Print hand over (M-51). Left out while there is nothing to hand over. */
+  output?: ReportOutput | undefined;
 }
 
 function show(view: ReportView, wide: boolean): React.ReactNode {
@@ -52,6 +55,9 @@ const BESIDE = {
  * M-48: from `REPORT_WIDE_PX` of content width there is room, so both show
  * and the toggle goes. The report, not the table, holds the reader's sort, so
  * it outlasts the table being put away when a window narrows.
+ *
+ * M-51: Download CSV and Print show from that same width, by the owner's
+ * decision, so the phone form has no trace of them.
  */
 export function ReportScreen({
   title,
@@ -62,6 +68,7 @@ export function ReportScreen({
   chart,
   table,
   arrangement = "beside",
+  output,
 }: ReportScreenProps) {
   const [showTable, setShowTable] = useState(false);
   const [measureRef, wide] = useContainerAtLeast(REPORT_WIDE_PX);
@@ -72,7 +79,14 @@ export function ReportScreen({
   return (
     <Screen title={title} onBack={onBack} contentWidth="wide">
       <div ref={measureRef} className={cn("flex flex-col gap-3", wide && "@container")}>
-        {subtitle !== undefined ? <p className="text-body-sm text-ink-muted">{subtitle}</p> : null}
+        {wide && output !== undefined ? (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-body-sm text-ink-muted">{subtitle}</p>
+            <ReportActions title={title} output={output} />
+          </div>
+        ) : subtitle !== undefined ? (
+          <p className="text-body-sm text-ink-muted">{subtitle}</p>
+        ) : null}
         {controls !== undefined ? (
           // A date field is no easier to read at 1152px: the form measure (M-45).
           <div className={cn(wide && "max-w-2xl")}>{controls}</div>
@@ -121,6 +135,7 @@ export function ReportScreen({
           </div>
         ) : null}
       </div>
+      {output !== undefined ? <ReportPaper title={title} output={output} /> : null}
     </Screen>
   );
 }
