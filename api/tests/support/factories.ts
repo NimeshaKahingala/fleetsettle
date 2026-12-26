@@ -580,6 +580,8 @@ export class TestContext {
       status?: "pending" | "part_paid" | "paid" | "waived" | "written_off";
       sourceType?: string;
       sourceId?: string;
+      belongsToPeriodId?: string;
+      voidedAt?: string;
     } = {},
   ): Promise<string> {
     const id = newId();
@@ -602,6 +604,8 @@ export class TestContext {
       effectiveDueOn: overrides.dueOn ?? "2026-07-15",
       status: overrides.status ?? "pending",
       postedPeriodId: periodId,
+      belongsToPeriodId: overrides.belongsToPeriodId,
+      voidedAt: overrides.voidedAt,
     });
     this.track(async () => {
       await this.#db.delete(adjustment).where(eq(adjustment.obligationId, id));
@@ -665,6 +669,7 @@ export class TestContext {
       closingDate?: string;
       openingOdometerId?: string;
       closingOdometerId?: string;
+      belongsToPeriodId?: string;
     } = {},
   ): Promise<string> {
     const id = newId();
@@ -682,6 +687,7 @@ export class TestContext {
       openingOdometerId: overrides.openingOdometerId,
       closingOdometerId: overrides.closingOdometerId,
       postedPeriodId: periodId,
+      belongsToPeriodId: overrides.belongsToPeriodId,
     });
     this.track(async () => {
       await this.#db.delete(trip).where(eq(trip.id, id));

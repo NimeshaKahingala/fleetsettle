@@ -83,6 +83,7 @@
 2. ACTION: Expand a vehicle row that has at least one late-posted fact for this month (see HP-08-003 — a fact whose `belongs_to_period_id` differs from the report's own month).
    VERIFY: Below "Earned"/"Spent", a separate list appears — each late fact shown as its own line with a "Belongs to {month}" badge and its amount, coloured brand (earned) or direction-payable (spent) matching the Earned/Spent markers above it.
    VERIFY: The late fact's amount is **already counted inside** "Earned"/"Spent" above — the list is a label on an existing total's own input, not an addition to it (confirm the total does not double when the fact is present vs a control vehicle with none).
+   VERIFY (GAP-250, 25 Dec 2026): Where a late charge was waived, two lines appear, the charge in full and "Waiver · {charge}" as a minus; a late customer contribution or write-off is listed too. The lines add up to exactly the late part of "Earned" and of "Spent".
 3. ACTION: Expand a vehicle row with **no** late facts for the month.
    VERIFY: No late-facts list renders at all — not an empty section, absent entirely.
 

@@ -83,9 +83,10 @@ export interface VehicleMonthOwnerShare {
   profitShareMinor: bigint;
 }
 
-/** GAP-188/F-8.1: one late-posted fact still counted inside `earnedMinor`/`costsMinor` — never a second way of computing them, only a listing of which of those totals' own inputs belongs to an earlier, already-closed period. */
+/** GAP-188/F-8.1: one late line inside `earnedMinor`/`costsMinor` — never a second way of computing them, only a listing of which of those totals' own inputs belongs to an earlier period. `amountMinor` is signed (`LateFactRow`). */
 export interface VehicleMonthLateFact {
   id: string;
+  line: LateFactRow["line"];
   label: string;
   amountMinor: bigint;
   sign: "earned" | "cost";
@@ -209,7 +210,8 @@ export async function getVehicleMonthReport(
     const lateFacts: VehicleMonthLateFact[] = (lateFactsByVehicle.get(v.id) ?? []).map(
       (line: LateFactRow) => ({
         id: line.id,
-        label: labelForTransactionKind(line.kind),
+        line: line.line,
+        label: labelForLateFact(line),
         amountMinor: line.amountMinor,
         sign: line.sign,
         belongsToPeriodStart: line.belongsToPeriodStart,
@@ -732,6 +734,7 @@ const TRANSACTION_KIND_LABEL: Record<string, string> = {
   customer_contribution: "Customer contribution",
   insurance_settlement: "Insurance settlement",
   write_off: "Write-off",
+  waiver: "Waiver",
 };
 
 function labelForTransactionKind(kind: string): string {
@@ -739,6 +742,12 @@ function labelForTransactionKind(kind: string): string {
     TRANSACTION_KIND_LABEL[kind] ??
     kind.replace(/_/g, " ").replace(/^./, (c: string) => c.toUpperCase())
   );
+}
+
+/** GAP-250: a waiver line names the charge it reduces — a vehicle can have two late charges and one waiver. */
+function labelForLateFact(row: LateFactRow): string {
+  const label = labelForTransactionKind(row.kind);
+  return row.line === "waiver" ? `${labelForTransactionKind("waiver")} · ${label}` : label;
 }
 
 /**

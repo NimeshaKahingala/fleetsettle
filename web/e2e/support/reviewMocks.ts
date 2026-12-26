@@ -1,4 +1,6 @@
 import type { Page } from "@playwright/test";
+import type { LateFactLine } from "@fleetsettle/shared/schemas";
+import { LATE_OF_EVERY_KIND, LATE_WAIVED_IN_FULL } from "./lateLines.js";
 import { mockJson } from "./mocks.js";
 
 /** A bus and two cars, two months, two partners: the business the Review shell is for. */
@@ -10,7 +12,7 @@ function vehicle(
   registration: string,
   [earnedMinor, costsMinor, profitMinor]: [string, string, string],
   myShareMinor: string | null,
-  lateFacts: object[] = [],
+  lateFacts: LateFactLine[] = [],
 ) {
   const partner = { userId: "u2", displayName: "Ruwan", shareBp: 5000 };
   return {
@@ -30,8 +32,9 @@ function vehicle(
   };
 }
 
-const LATE_REPAIR = {
+const LATE_REPAIR: LateFactLine = {
   id: "late-1",
+  line: "entry",
   label: "Repairs",
   amountMinor: "1850000",
   sign: "cost",
@@ -61,16 +64,21 @@ const REPORTS = {
 /**
  * The figures that break a layout: a fleet loss, cents on everything, and
  * more than Rs 1,000,000, together. Shares are printed too, so half of each.
+ * The bus has a late line of every kind; one car has only a waived charge.
  */
 const EXTREME_REPORTS = {
   "p-dec": {
     period: DECEMBER,
     vehicles: [
-      vehicle("v1", "NB-1234", ["132906750", "265813550", "-132906800"], "-66453400", [
-        { ...LATE_REPAIR, amountMinor: "132906750" },
-      ]),
+      vehicle(
+        "v1",
+        "NB-1234",
+        ["132906750", "265813550", "-132906800"],
+        "-66453400",
+        LATE_OF_EVERY_KIND,
+      ),
       vehicle("v2", "KL-4521", ["25000050", "150000000", "-124999950"], "-62499975"),
-      vehicle("v3", "KP-8890", ["100000", "0", "100000"], "50000"),
+      vehicle("v3", "KP-8890", ["0", "0", "0"], "0", LATE_WAIVED_IN_FULL),
     ],
   },
   "p-nov": {
