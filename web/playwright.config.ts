@@ -18,8 +18,8 @@ export default defineConfig({
   // No retries, in CI either. A test that passes on the second attempt is a
   // race in the test or in the app, and a retry reports it as green.
   retries: 0,
-  // Two is what a private repository's runner has cores for. Stated rather
-  // than left to Playwright's default (half the cores, so one here).
+  // Fewer than the runner's four CPUs allow, on purpose: deploys wait on this
+  // suite, so a steady run is worth more than a fast one.
   ...(ci ? { workers: 2 } : {}),
   reporter: ci ? [["list"], ["github"], ["html", { open: "never" }]] : "html",
   use: {
