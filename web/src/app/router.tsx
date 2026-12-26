@@ -489,7 +489,8 @@ function BusinessSettingsRoute() {
 
 /**
  * GAP-153/F-5: `/review` and `/reports` are top-level tabs for an `owner`,
- * but drill-downs from Operate's `/more` for `owner_manager`/`manager`.
+ * but drill-downs from Operate's `/more` for `owner_manager`/`manager` — for
+ * a manager `/reports` alone, since `/review` sends them Home (GAP-255).
  * Only the latter needs a visible Back affordance.
  */
 function useOperateReviewBack(): (() => void) | undefined {
@@ -1020,7 +1021,7 @@ function useBusinessSwitcherToggle(): {
  * `onBack` conditionality for these same 4 components under the *Operate*
  * shell (`useOperateReviewBack`) is a separate, independent computation
  * that happens to agree by construction, not by referencing this one —
- * `owner_manager`/`manager` reach these pathnames through `/more`, where
+ * `owner_manager` (and `manager`, for `/reports`) reach these through `/more`, where
  * they keep the two-bar layout, matching the back button `Screen` already
  * gives them there.
  */
@@ -1036,7 +1037,6 @@ function isReviewTopLevelPathname(pathname: string): boolean {
 const isReviewPath = (path: string) => path.startsWith("/review") || path.startsWith("/reports");
 const isMinePath = (path: string) => path === "/me";
 const isAdminPath = (path: string) => path.startsWith("/admin");
-const isOperatePath = (path: string) => !isBlockedOperatePathname(path);
 
 /**
  * Whether the route `<Outlet />` would draw right now is one of this shell's.
@@ -1190,8 +1190,9 @@ function OperateLayout({ today }: { today: BusinessDate }) {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const selected = useSelectedBusiness();
   const switcher = useBusinessSwitcherToggle();
-  const blockedShellPathname = isBlockedOperatePathname(pathname);
-  const outletIsOperate = useOutletBelongsTo(isOperatePath);
+  const { role } = useMe();
+  const blockedShellPathname = isBlockedOperatePathname(pathname, role);
+  const outletIsOperate = useOutletBelongsTo((path) => !isBlockedOperatePathname(path, role));
   // M-36 (21 Aug 2026): the exact 4 pathnames for Operate's own tab roots —
   // deliberately excludes `/review`, `/reports` and every other pathname
   // `tabForPathname` also maps to "more" (`/cash`, `/members`, …), since
@@ -1212,7 +1213,8 @@ function OperateLayout({ today }: { today: BusinessDate }) {
 
   // GAP-154/F-6: Operate deliberately hosts `/review*` and `/reports*` when
   // reached from More, but it must not render the Mine or platform-admin
-  // surfaces inside Operate chrome.
+  // surfaces inside Operate chrome — nor, for a manager, the owners' screens
+  // among them (GAP-255).
   useEffect(() => {
     if (blockedShellPathname) void navigate({ to: "/", replace: true });
   }, [blockedShellPathname, navigate]);

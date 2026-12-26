@@ -1,10 +1,14 @@
 import { add, parse, ZERO } from "@fleetsettle/shared";
 import type { ConfirmDaysBulkResponse, UnconfirmedDayRecordRow } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 import { Money } from "../../components/Money.js";
+import { SyncChip } from "../../components/SyncChip.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Card } from "../../design/primitives/Card.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useKeptMutation } from "../../lib/useKeptMutation.js";
+import { writeErrorMessage } from "../../lib/writeErrorMessage.js";
 
 export interface ConfirmWeekGroupCardProps {
   dailyLeaseId: string;
@@ -12,6 +16,19 @@ export interface ConfirmWeekGroupCardProps {
   driverLabel: string;
   /** Oldest first — the same order `listUnconfirmedDayRecordsForBusiness` already returns. */
   days: UnconfirmedDayRecordRow[];
+  /**
+   * A day of this lease whose own card is not yet saved. The server records
+   * every waiting day of the lease, so until then there is no button here.
+   */
+  waitsFor?: string | null;
+  /**
+   * M-50: Home keeps this card's place, at this height in CSS px, from the tap
+   * on. What this returns stays with the write, for a Home that is opened
+   * again before the answer.
+   */
+  onSending?: (height: number) => unknown;
+  onFailed?: () => void;
+  onRecorded?: (recorded: ConfirmDaysBulkResponse) => Promise<void>;
 }
 
 function formatShortDate(date: string): string {
@@ -37,23 +54,42 @@ export function ConfirmWeekGroupCard({
   vehicleLabel,
   driverLabel,
   days,
+  waitsFor = null,
+  onSending,
+  onFailed,
+  onRecorded,
 }: ConfirmWeekGroupCardProps) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const cardRef = useRef<HTMLDivElement | null>(null);
 
-  const mutation = useMutation({
-    mutationFn: () =>
+  const mutation = useKeptMutation({
+    mutationKey: ["confirm-days", dailyLeaseId],
+    mutationFn: (_all: undefined) =>
       api.post<ConfirmDaysBulkResponse>(`/api/day-record/${dailyLeaseId}/confirm-week`, {}),
-    onSuccess: () => {
+    onMutate: () => {
+      const height = cardRef.current?.getBoundingClientRect().height ?? 0;
+      return { height, held: onSending?.(height) };
+    },
+    onError: () => {
+      onFailed?.();
+    },
+    onSuccess: async (recorded) => {
+      await onRecorded?.(recorded);
       void queryClient.invalidateQueries({ queryKey: ["day-record", "unconfirmed"] });
     },
   });
 
   const totalExpected = days.reduce((sum, d) => add(sum, parse(d.expectedMinor)), ZERO);
   const oldest = days[0];
+  const label = `Confirm all ${days.length.toString()} at expected amount`;
 
   return (
-    <Card className="flex flex-col gap-3">
+    <Card
+      ref={cardRef}
+      className="flex flex-col gap-3"
+      {...(mutation.isPending ? { style: { minHeight: mutation.context?.height } } : {})}
+    >
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-body text-ink-primary">
@@ -67,12 +103,35 @@ export function ConfirmWeekGroupCard({
         </div>
         <Money value={totalExpected} className="text-title" />
       </div>
-      {mutation.isError ? (
-        <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
+      {mutation.isPending || mutation.isSuccess ? (
+        // M-12: sent, or queued while offline, and not recorded until the server answers.
+        <div className="flex min-h-tap items-center">
+          <SyncChip synced={mutation.isSuccess} />
+        </div>
+      ) : waitsFor !== null ? (
+        // Over an unseen copy of the button's words, which can take two lines:
+        // the card must be no shorter without the button.
+        <div className="grid min-h-tap items-center">
+          <span
+            className="invisible col-start-1 row-start-1 px-4 text-body font-medium"
+            aria-hidden
+          >
+            {label}
+          </span>
+          <p className="col-start-1 row-start-1 text-body-sm text-ink-secondary">
+            {formatShortDate(waitsFor)} has to be saved first
+          </p>
+        </div>
+      ) : (
+        <Button size="default" onClick={() => mutation.mutate(undefined)}>
+          {label}
+        </Button>
+      )}
+      {mutation.error !== null ? (
+        <p role="alert" className="text-body-sm text-critical-ink">
+          {writeErrorMessage(mutation.error)}
+        </p>
       ) : null}
-      <Button size="default" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
-        Confirm all {days.length} at expected amount
-      </Button>
     </Card>
   );
 }
