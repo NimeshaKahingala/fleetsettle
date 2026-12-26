@@ -4,6 +4,7 @@ import { Button } from "../design/primitives/Button.js";
 import { ApiError } from "../lib/api.js";
 import { useAuthActions } from "../lib/AuthActionsContext.js";
 import { useQueryState, type QueryState as QueryStateValue } from "../lib/useQueryState.js";
+import { CANNOT_REACH_SERVER } from "../lib/writeErrorMessage.js";
 
 function capitalize(s: string): string {
   return s.length === 0 ? s : s.charAt(0).toUpperCase() + s.slice(1);
@@ -31,7 +32,7 @@ function messageFor(error: unknown, of: string): FailureMessage {
     }
     return { title: `${capitalize(of)} couldn't be loaded.`, action: "retry" };
   }
-  return { title: "Couldn't reach the server. Check your connection.", action: "retry" };
+  return { title: CANNOT_REACH_SERVER, action: "retry" };
 }
 
 /**

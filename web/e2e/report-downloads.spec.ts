@@ -614,14 +614,17 @@ for (const name of OWNERS_REPORTS) {
     page,
   }) => {
     const asked = await signInAs(page, "manager");
-    // For Home, which is where he is sent once GAP-255 is in.
+    // Home is where he is sent (GAP-255).
     await mockOperateDashboardEndpoints(page);
     await open(page, REPORT_PATHS[name]);
     await expect(download(page)).toHaveCount(0);
     await expect(print(page)).toHaveCount(0);
     await page.emulateMedia({ media: "print" });
     await expect(page.locator(".print-area")).toHaveCount(0);
-    expect(asked.filter((entry) => entry.startsWith("saved"))).toEqual([]);
+    await expect(page).toHaveURL(/\/$/);
+    expect(asked.filter((entry) => entry.startsWith("saved") || OWNERS_ONLY.test(entry))).toEqual(
+      [],
+    );
   });
 }
 

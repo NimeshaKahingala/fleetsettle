@@ -26,7 +26,7 @@ const STAFF_PATHS = [
   "/cash",
 ];
 
-/** `/review` and `/reports` are not here: Operate shows both, by design (UI §3.1). */
+/** `/review` and `/reports` are not here: Operate shows both to an owner-manager (UI §3.1); a manager's are in `typed-address.spec.ts`. */
 const NOT_OPERATE_PATHS = ["/me", "/admin", "/admin/users", "/admin/audit-log"];
 
 const SHELLS = [

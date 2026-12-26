@@ -144,7 +144,7 @@ export interface FirstRunGateProps {
   renderMine: () => React.ReactNode;
   /** UI §3.1 (added 18 Aug 2026): the platform admin surface — not a fourth business-role shell, reached by pathname alone once `isPlatformAdmin` is true (see the precedence note below). */
   renderAdmin: () => React.ReactNode;
-  /** GAP-154/F-6: rendered for Operate roles that arrive on a route owned by another shell before any child outlet can mount. */
+  /** GAP-154/F-6: rendered for Operate roles that arrive on a route owned by another shell — or, for a manager, on an owners' screen (GAP-255) — before any child outlet can mount. */
   renderBlockedOperatePathname?: () => React.ReactNode;
 }
 
@@ -269,7 +269,7 @@ function FirstRunGateInner({
   }
 
   const renderMembershipShell = (membership: SessionMembership) => {
-    if (isOperateRole(membership) && isBlockedOperatePathname(pathname)) {
+    if (isOperateRole(membership) && isBlockedOperatePathname(pathname, membership.role)) {
       return <>{renderBlockedOperatePathname?.() ?? null}</>;
     }
     return <>{renderShellFor(membership, renderOperate, renderReview, renderMine)}</>;
