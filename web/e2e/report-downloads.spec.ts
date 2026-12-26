@@ -531,6 +531,155 @@ test("a month closed elsewhere is handed over as closed only with figures read a
   expect(rowsOf(bytes)).toEqual([monthRow("2500.00", false)]);
 });
 
+/**
+ * A phone at a month's own address, with the month list and each read of the
+ * figures answered only when the test says so.
+ */
+async function phoneAtMonth(page: Page, status: "open" | "closed") {
+  const asked: string[] = [];
+  const answers: Record<string, () => void> = {};
+  const inTurn = (name: string) => {
+    asked.push(name);
+    return new Promise<void>((resolve) => {
+      answers[name] = resolve;
+    });
+  };
+  let reads = 0;
+  await page.route("**/api/accounting-period", async (route) => {
+    await inTurn("list");
+    await route.fulfill({
+      json: [{ id: "p2", periodStart: "2026-11-01", periodEnd: "2026-11-30", status }],
+    });
+  });
+  await page.route("**/api/reports/vehicle-month?**", async (route) => {
+    reads += 1;
+    await inTurn(`figures ${reads.toString()}`);
+    await route.fulfill({ json: oneVehicleMonth("p2", "100000") });
+  });
+  await page.setViewportSize(PHONE);
+  await page.goto(`${REPORT_PATHS["vehicle-month"]}?periodId=p2`);
+  await expect.poll(() => [...asked].sort()).toEqual(["figures 1", "list"]);
+  return {
+    asked,
+    answer: async (name: string) => {
+      const path = name === "list" ? "/api/accounting-period" : "/api/reports/vehicle-month";
+      const landed = page.waitForResponse((response) => response.url().includes(path));
+      answers[name]?.();
+      await (await landed).finished();
+    },
+  };
+}
+const kpis = (page: Page) => page.getByText("Rs 1,000", { exact: true });
+
+for (const order of [
+  ["list", "figures 1"],
+  ["figures 1", "list"],
+]) {
+  test(`on a phone an open month by address asks for list and figures together, once, and shows when both are in: ${order.join(", then ")}`, async ({
+    page,
+  }) => {
+    const { asked, answer } = await phoneAtMonth(page, "open");
+    await answer(order[0] ?? "");
+    await expect(page.getByText("Loading how this month went…")).toBeVisible();
+    await answer(order[1] ?? "");
+    await expect(kpis(page).first()).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(asked).toHaveLength(2);
+  });
+
+  test(`on a phone a closed month by address shows no later, and its second read changes nothing: ${order.join(", then ")}`, async ({
+    page,
+  }) => {
+    const { asked, answer } = await phoneAtMonth(page, "closed");
+    await answer(order[0] ?? "");
+    await answer(order[1] ?? "");
+    // Shown with the second read still unanswered.
+    await expect(kpis(page).first()).toBeVisible();
+    await expect.poll(() => asked).toHaveLength(3);
+    expect(asked[2]).toBe("figures 2");
+    await expect(page.locator(".recharts-bar-rectangle path").first()).toBeVisible();
+    // The chart draws itself in: wait until two looks in a row are the same.
+    let before = await page.screenshot();
+    await expect
+      .poll(async () => {
+        const last = before;
+        before = await page.screenshot();
+        return before.equals(last);
+      })
+      .toBe(true);
+    await page.evaluate(() => {
+      new MutationObserver((changes) => {
+        document.body.dataset["changed"] = changes
+          .map((change) => `${change.target.nodeName} ${change.attributeName ?? change.type}`)
+          .join(",");
+      }).observe(document.querySelector("#root") ?? document.body, {
+        attributes: true,
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    });
+    await answer("figures 2");
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("body")).not.toHaveAttribute("data-changed", /./);
+    expect((await page.screenshot()).equals(before)).toBe(true);
+    expect(asked).toHaveLength(3);
+
+    // Coming back to the tab asks for each once, as it always has.
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect.poll(() => asked.slice(3).sort()).toEqual(["figures 3", "list"]);
+    await answer("list");
+    await answer("figures 3");
+    await page.waitForLoadState("networkidle");
+    expect(asked).toHaveLength(5);
+
+    // On a laptop, those second figures are what is handed over.
+    await page.setViewportSize(LAPTOP);
+    expect((await saved(page)).name).toBe(`${MONTH_FILE}.csv`);
+  });
+}
+
+test("a closed month whose second read fails keeps its figures on screen, and hands nothing over", async ({
+  page,
+}) => {
+  await mockJson(page, "**/api/accounting-period", 200, [
+    { id: "p2", periodStart: "2026-11-01", periodEnd: "2026-11-30", status: "closed" },
+  ]);
+  let reads = 0;
+  await page.route("**/api/reports/vehicle-month?**", (route) => {
+    reads += 1;
+    return reads === 1
+      ? route.fulfill({ json: oneVehicleMonth("p2", "100000") })
+      : route.fulfill({ status: 409, json: { code: "CONFLICT", error: "no", requestId: "r1" } });
+  });
+  const refused = page.waitForResponse((response) => response.status() === 409);
+  await page.setViewportSize(LAPTOP);
+  await page.goto(`${REPORT_PATHS["vehicle-month"]}?periodId=p2`);
+  await refused;
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByRole("row", { name: /NB-1234/ })).toContainText("Rs 1,000");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(download(page)).toHaveCount(0);
+  await expect(print(page)).toHaveCount(0);
+});
+
+test("a month list that fails gives no figures to hand over", async ({ page }) => {
+  await mockJson(page, "**/api/accounting-period", 409, {
+    code: "CONFLICT",
+    error: "no",
+    requestId: "r1",
+  });
+  const figures = page.waitForResponse("**/api/reports/vehicle-month?**");
+  await page.setViewportSize(LAPTOP);
+  await page.goto(`${REPORT_PATHS["vehicle-month"]}?periodId=p2`);
+  await figures;
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(download(page)).toHaveCount(0);
+  await expect(print(page)).toHaveCount(0);
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".print-area")).toHaveCount(0);
+});
+
 test("after a save made over an open report the file and the page are the new reading, and the buttons never went", async ({
   page,
 }) => {

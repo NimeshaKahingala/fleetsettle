@@ -1,8 +1,8 @@
 import { format, parse, type Minor } from "@fleetsettle/shared";
 import type { AccountingPeriodListRow, VehicleMonthResponse } from "@fleetsettle/shared/schemas";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Badge } from "../../design/primitives/Badge.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Money } from "../../components/Money.js";
@@ -278,8 +278,8 @@ function NoVehicles() {
   return <p className="text-body text-ink-muted">{NO_VEHICLES_LISTED}</p>;
 }
 
-/** The chart view of UC-70 and UC-73. On a phone it is the only view showing, so it also names the vehicles that have no bar. */
-export function VehicleReportChart({
+/** The chart view of UC-70 and UC-73. On a phone it is the only view showing, so it also names the vehicles that have no bar. `memo`, because a chart drawn again plays its opening again. */
+export const VehicleReportChart = memo(function VehicleReportChart({
   vehicles,
   wide,
 }: {
@@ -300,7 +300,7 @@ export function VehicleReportChart({
       ))}
     </>
   );
-}
+});
 
 /** The table view of UC-70 and UC-73: a card per vehicle on a phone, one table with its totals on a wide screen and on paper. */
 export function VehicleReportTable({
@@ -421,7 +421,6 @@ export function VehicleMonthReportScreen({
   onBack,
 }: VehicleMonthReportScreenProps) {
   const api = useApi();
-  const queryClient = useQueryClient();
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const periodsQuery = useQuery({
@@ -434,31 +433,42 @@ export function VehicleMonthReportScreen({
     periodsQuery.data?.find((p) => p.status === "open")?.id ??
     periodsQuery.data?.[0]?.id;
 
+  const readMonth = () => {
+    // `enabled` below never lets this run while undefined — narrowed here
+    // rather than asserted, so a future edit dropping `enabled` fails loud.
+    if (resolvedPeriodId === undefined) throw new Error("no period resolved yet");
+    return api.get<VehicleMonthResponse>(`/api/reports/vehicle-month?periodId=${resolvedPeriodId}`);
+  };
   // Only a month the list says is closed is final, and it stays closed (W-35).
-  // Figures asked for before that was known may be from before it closed, so a
-  // closed month keeps its own, asked for afterwards. Until they arrive the
-  // shared ones stay on screen, and are not handed over.
   const closed = periodsQuery.data?.find((p) => p.id === resolvedPeriodId)?.status === "closed";
+  // Asked for beside the list, never after it, so nothing here makes the month show later.
   const sharedKey = ["reports", "vehicle-month", resolvedPeriodId];
-  const reportQuery = useQuery({
-    queryKey: closed ? [...sharedKey, "closed"] : sharedKey,
-    queryFn: () => {
-      // `enabled` below never lets this run while undefined — narrowed here
-      // rather than asserted, so a future edit dropping `enabled` fails loud.
-      if (resolvedPeriodId === undefined) throw new Error("no period resolved yet");
-      return api.get<VehicleMonthResponse>(
-        `/api/reports/vehicle-month?periodId=${resolvedPeriodId}`,
-      );
-    },
-    enabled: periodsQuery.data !== undefined && resolvedPeriodId !== undefined,
-    placeholderData: () =>
-      closed ? queryClient.getQueryData<VehicleMonthResponse>(sharedKey) : undefined,
+  const sharedQuery = useQuery({
+    queryKey: sharedKey,
+    queryFn: readMonth,
+    enabled: resolvedPeriodId !== undefined && !closed,
   });
+  // Those may be from before the month closed, so a closed month is read once
+  // more now that it is known to be. Until that lands they stay on screen, and
+  // are not handed over.
+  const closedQuery = useQuery({
+    queryKey: [...sharedKey, "closed"],
+    queryFn: readMonth,
+    enabled: closed,
+    placeholderData: () => sharedQuery.data,
+    // The same figures stay the same object, so nothing on screen is drawn again for them.
+    structuralSharing: (last, next) => replaceEqualDeep(last ?? sharedQuery.data, next),
+  });
+  // If it never lands, the figures already read are still worth showing.
+  const showsClosed = closed && !(closedQuery.isLoadingError && sharedQuery.data !== undefined);
+  const canHandOver = !closed || (showsClosed && !closedQuery.isPlaceholderData);
   const periodsState = useQueryState(periodsQuery);
-  const reportState = useQueryState(reportQuery);
+  const sharedState = useQueryState(sharedQuery);
+  const closedState = useQueryState(closedQuery);
+  const reportState = showsClosed ? closedState : sharedState;
 
   // GAP-101: `periodsQuery` failing is the primary cause — without it
-  // `resolvedPeriodId` never resolves, so `reportQuery` stays `idle`
+  // `resolvedPeriodId` never resolves, so `sharedQuery` stays `idle`
   // forever, not `pending`. Checked first so the real cause is what's shown.
   if (periodsState.kind === "error") {
     return (
@@ -527,11 +537,11 @@ export function VehicleMonthReportScreen({
         chart={(wide) => <VehicleReportChart vehicles={report.vehicles} wide={wide} />}
         table={<VehicleReportTable vehicles={report.vehicles} />}
         output={
-          report.vehicles.length === 0 || reportQuery.isPlaceholderData
+          report.vehicles.length === 0 || !canHandOver
             ? undefined
             : {
                 dates: datesOfMonth(periodStart, periodEnd, !closed),
-                readAt: reportQuery.dataUpdatedAt,
+                readAt: (showsClosed ? closedQuery : sharedQuery).dataUpdatedAt,
                 file: () =>
                   withMonth(
                     toFileTable({
