@@ -8,6 +8,7 @@ import { Screen } from "../../design/primitives/Screen.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
 import { Money } from "../../components/Money.js";
+import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
@@ -74,21 +75,30 @@ export function ReviewVehicleDetailScreen({
     queryFn: () => api.get<AccountingPeriodListRow[]>("/api/accounting-period"),
   });
 
-  const currentPeriodId =
-    periodId ??
-    periodsQuery.data?.find((p) => p.status === "open")?.id ??
-    periodsQuery.data?.[0]?.id;
+  const openPeriodId = periodsQuery.data?.find((p) => p.status === "open")?.id;
+  const currentPeriodId = periodId ?? openPeriodId ?? periodsQuery.data?.[0]?.id;
 
-  const reportQuery = useQuery({
-    queryKey: ["reports", "vehicle-month", currentPeriodId, vehicleId],
+  const reportOptions = (forPeriodId: string | undefined) => ({
+    queryKey: ["reports", "vehicle-month", forPeriodId, vehicleId],
     queryFn: () => {
       // `enabled` below never lets this run while undefined.
-      if (currentPeriodId === undefined) throw new Error("no period resolved yet");
+      if (forPeriodId === undefined) throw new Error("no period resolved yet");
       return api.get<VehicleMonthResponse>(
-        `/api/reports/vehicle-month?periodId=${currentPeriodId}&vehicleId=${vehicleId}`,
+        `/api/reports/vehicle-month?periodId=${forPeriodId}&vehicleId=${vehicleId}`,
       );
     },
+  });
+  const reportQuery = useQuery({
+    ...reportOptions(currentPeriodId),
     enabled: currentPeriodId !== undefined,
+  });
+  // GAP-251: a month before the vehicle's first entry does not list it. The
+  // open month always does, so that is where its name comes from, on a reload
+  // or a shared link too. Read only when it is needed.
+  // allow: only the title uses it; on a failure the title stays "Vehicle" and the month still says its own state
+  const nameQuery = useQuery({
+    ...reportOptions(openPeriodId),
+    enabled: openPeriodId !== undefined && reportQuery.data?.vehicles.length === 0,
   });
 
   // GAP-101: the old guard was `vehicle === undefined ? (isPending ? "Loading…"
@@ -104,8 +114,11 @@ export function ReviewVehicleDetailScreen({
     periodsState.kind === "ready" &&
     !periodsState.data.some((p) => p.id === currentPeriodId);
 
+  const registration =
+    vehicle?.registration ?? nameQuery.data?.vehicles[0]?.registration ?? "Vehicle";
+
   return (
-    <Screen title={vehicle?.registration ?? "Vehicle"} onBack={onBack} contentWidth="wide">
+    <Screen title={registration} onBack={onBack} contentWidth="wide">
       <div className="@container">
         <div className="flex flex-col gap-3">
           {noMonths ? null : (
@@ -146,8 +159,10 @@ export function ReviewVehicleDetailScreen({
             <p className="text-body text-ink-muted">
               {reportState.kind !== "ready"
                 ? "Loading…"
-                : "No figures for this vehicle in this period."}
+                : "Not in the fleet yet: this vehicle had no entries by the end of this month."}
             </p>
+          ) : vehicle.noEntriesYet ? (
+            <NotAvailable reason="no entries yet" />
           ) : (
             <div className="flex flex-col gap-3 @min-[54rem]:grid @min-[54rem]:grid-cols-2 @min-[54rem]:items-start @min-[54rem]:gap-4">
               <div className="flex min-w-0 flex-col gap-3">

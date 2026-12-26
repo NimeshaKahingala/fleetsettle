@@ -1,6 +1,8 @@
 # Data Model
 
-**Status:** v1.1.27 — **§15's late-fact lines now add up to what the totals took (GAP-250, 25 Dec 2026).** The query listed four of the sources the UC-70 sums read, and a waived charge at its full amount while the sum took it net. It now reads every source that can be late — customer contributions and write-offs join — and a waived charge is two rows, the charge and the waiver as a minus. The insurer settlement is not listed: it is counted by `received_period_id` and `insurance_claim` has no late flag. One recorded after its month closed changes that closed month's figure, a defect filed as GAP-259. No schema change; golden fixtures unmoved.
+**Status:** v1.1.28 — **§15 says when a vehicle was in the fleet: from its first recorded entry (GAP-251, owner's decision, 26 Dec 2026).** UC-70 and UC-73 listed every vehicle for every period, so one added later read Rs 0 for months before it was there. They now leave a vehicle out of a period that ends before its first entry, and mark one with no entries as having no figures. §15 gives the query and says, table by table, what counts as an entry. No schema change, no migration; no total and no golden fixture moves. **Declined: an "in fleet from" date on `vehicle`** — a field to fill in, wrong whenever it is left empty. **Declined: `vehicle.created_at`** — it says when the row was typed.
+
+**v1.1.27** — **§15's late-fact lines now add up to what the totals took (GAP-250, 25 Dec 2026).** The query listed four of the sources the UC-70 sums read, and a waived charge at its full amount while the sum took it net. It now reads every source that can be late — customer contributions and write-offs join — and a waived charge is two rows, the charge and the waiver as a minus. The insurer settlement is not listed: it is counted by `received_period_id` and `insurance_claim` has no late flag. One recorded after its month closed changes that closed month's figure, a defect filed as GAP-259. No schema change; golden fixtures unmoved.
 
 **v1.1.26** — **`business_settings` joins the audit trail, 25 Dec 2026 (GAP-242, migration `0042`).** D-23 is done: a purpose-built `write_business_settings_audit()`, keyed on `business_id`, records who changed a setting, from what and to what (§3, §12). §13's trigger count is re-measured at 61. D-23's optional day-range `CHECK`s are declined, with the reason in §17. No money table changes; golden fixtures unmoved.
 
@@ -35,7 +37,7 @@
 **v1.1.10** — **a platform tier above `business`, and `business_member` no longer capped at one row per user.** §3's own comment calling multi-business membership undescribed anywhere (`one_active_business_per_user`'s header) is corrected — it is now described, in `use-cases.md` Group L and `user-flows.md` §2.4/F-0.3/F-0.4/F-11. That index is **dropped**; `business_member_active_pair` alone now enforces "not the same business twice." New: `app_user.business_allowance`, `platform_admin`, `business_creation_request`, `platform_audit_log`; `driver.linked_user_id` becomes business-scoped. New triggers `platform_admin_audit` and `assert_platform_has_admin()`, mirroring `business_member_audit`/`assert_business_has_owner()` one level up. **§13.1's trigger count was found stale while adding these** — it read "expect 18" against a live schema carrying 43 (measured against QA 18 Aug 2026, not assumed); corrected to the measured figure, now 45 with the two added here. Mechanises `use-cases.md` W-63 to W-67/UC-102 to UC-105 and `user-flows.md` INV-38 to INV-42. Decided 17-18 Aug 2026.
 **v1.1.9** — **D-5 guarded.** The unbuilt `effective_due_on` derivation is now unreachable rather than merely known: `confirmDay` refuses a non-`'daily'` driver (`SETTLEMENT_RHYTHM_UNSUPPORTED`, 409) instead of writing a due date it cannot derive, so FL F-4.5's "a weekly settler is not in arrears on Thursday" can no longer be violated silently — it fails loudly instead. Deliberately **not** a `CHECK` pinning `settlement_rhythm` to `'daily'`: UC-31/UC-37/F-4.5 describe weekly settlement as a real arrangement, and constraining it away would put the schema in contradiction with the product. GAP-135 stays open as the feature it always was. Decided 17 Aug 2026.
 **v1.1.8** — **D-5** resolved: "worth confirming" is now confirmed negative. `confirmDay.ts` (the driver-side obligation write path) sets `effective_due_on` unconditionally to the business date and never reads `driver.settlement_rhythm`; the column itself is written by no endpoint and read nowhere in the codebase. Filed as **GAP-135**, found investigating an unrelated PR review comment on the customer-side ageing chip
-**Date:** 25 December 2026
+**Date:** 26 December 2026
 **Derived from:** `use-cases.md` v1.2.8 · `user-flows.md` v1.1.9
 **Platform:** Neon Postgres — see `tech-stack.md` §7 for the four constraints that shaped this
 
@@ -2429,6 +2431,67 @@ SELECT id, vehicle_id, amount_minor, belongs_to_period_id
 **The insurer settlement is not listed.** `earned_minor` counts it by `received_period_id`, the period covering `received_on`, open or closed, and `insurance_claim` has no late flag to list it by. A claim filed in one month and paid in the next is the ordinary case and not late. A settlement recorded after the month it was received in has closed is a late fact under W-35, and today it is written into that closed month and changes its figure instead of posting to the open one (GAP-259).
 
 `belongs_to_period_id` resolves to its own `period_start` for display the same way `listTransactionsForDateRange`'s export query already does (a `LEFT JOIN accounting_period`) — never a second, independent lookup. On an ordinary month every one of these five returns zero rows; the cost is a query most requests pay for nothing, which is the trade this makes rather than growing the two sum queries above into row-fetch-and-reduce ones (GAP-179/B26 moved them to SQL-side `SUM()` on purpose).
+
+**When a vehicle was in the fleet — its first entry (GAP-251, 26 Dec 2026)**
+
+`vehicle` has no acquisition date, and `created_at` is when the row was typed. The owner's rule: a vehicle was in the fleet from the first thing recorded about it.
+
+```sql
+SELECT v.id, MIN(e.on_date) AS first_on
+  FROM vehicle v
+  JOIN (
+    SELECT o.vehicle_id, GREATEST(p.period_start, LEAST(o.due_on, p.period_end)) AS on_date
+      FROM obligation o
+      JOIN accounting_period p ON p.id = COALESCE(o.belongs_to_period_id, o.posted_period_id)
+     WHERE o.voided_at IS NULL
+    UNION ALL SELECT vehicle_id, spent_on       FROM expense              WHERE voided_at IS NULL
+    UNION ALL SELECT vehicle_id, start_date     FROM trip                 WHERE status IN ('booked','in_progress','closed')
+    UNION ALL SELECT vehicle_id, start_date     FROM lease                WHERE status <> 'draft'
+    UNION ALL SELECT vehicle_id, effective_from FROM daily_lease
+    UNION ALL SELECT vehicle_id, occurred_on    FROM incident
+    UNION ALL SELECT vehicle_id, written_off_on FROM write_off            WHERE voided_at IS NULL
+    UNION ALL SELECT vehicle_id, contributed_on FROM capital_contribution WHERE voided_at IS NULL
+    UNION ALL SELECT vehicle_id, started_on     FROM vehicle_loan
+    UNION ALL SELECT l.vehicle_id, lp.paid_on   FROM loan_payment lp JOIN vehicle_loan l ON l.id = lp.loan_id
+                                                                          WHERE lp.voided_at IS NULL
+    UNION ALL SELECT vehicle_id, read_on        FROM odometer_reading
+    UNION ALL SELECT vehicle_id, unavailable_from FROM vehicle_unavailability WHERE voided_at IS NULL
+  ) e ON e.vehicle_id = v.id
+ WHERE v.business_id = $1 AND v.id = ANY($2)
+ GROUP BY v.id;
+```
+
+One query for the fleet, never one per vehicle. **What the report does with it**, `until` being the period's end or the year window's:
+
+| The vehicle | UC-70 and UC-73 |
+|---|---|
+| First entry on or before `until` | Listed with its figures. In a later month with nothing in it, Rs 0 is a fact |
+| First entry after `until`, or none | Left out. If the report covers the open month it is listed instead with `noEntriesYet`, and no figure is shown |
+
+"No entries yet" belongs to the open month alone: that is where someone who has just added the vehicle looks for it, and in an earlier month it would say something about a time nobody recorded. A booking for next month is not an entry until that month. **A vehicle with any money in the period is never left out, whatever its dates say**, so every total and every partner's share is the same with this rule as without it.
+
+**What counts, and why.** A table that gains a `vehicle_id` is added to this list in the same change.
+
+| Table | Counts | Date | Why |
+|---|---|---|---|
+| `obligation`, every kind | yes | `due_on`, held inside the period the charge belongs to | Money charged or owed for the vehicle, a charge waived in full included. It has no other date, and `due_on` can fall after the month it is counted in |
+| … an opening balance | yes | as above, so the period the books began in | It shows the vehicle was there at the start. The old due date says nothing about months before the business kept its books here |
+| `expense`, whoever bears it | yes | `spent_on` | Fuel the driver bore still went into this vehicle |
+| `trip` booked, in progress or closed | yes | `start_date` | The vehicle was promised or out |
+| `trip` on hold or cancelled | no | — | An enquiry does not occupy the vehicle (ST-5), and a cancelled trip did not happen. Money kept from either is its own row |
+| `lease`, not a draft; `daily_lease` | yes | `start_date`; `effective_from` | Someone recorded that it was out on hire from that day |
+| `day_record`, `billing_period`, `mileage_assessment`, `lease_day_exception`, `lease_extension`, `vehicle_day_allocation` | through the lease or trip | — | None exists without one. Counting day cards on their own would let a night the job failed decide when a vehicle joined |
+| `incident` | yes | `occurred_on` | It happened to this vehicle |
+| `insurance_claim`, `incident_recovery` | through the incident | — | Neither exists without one |
+| `write_off` | yes | `written_off_on` | The loss is the vehicle's |
+| `capital_contribution` naming a vehicle | yes | `contributed_on` | Money put into it, often the purchase itself |
+| `vehicle_loan`; `loan_payment` | yes | `started_on`; `paid_on` | It was being paid for |
+| `odometer_reading`; `vehicle_unavailability` | yes | `read_on`; `unavailable_from` | Someone read it, or took it off the road |
+| `payment`, `adjustment`, `deposit`, `advance`, `offset_record` | no | — | None names a vehicle. What they settle or belong to does, and counts |
+| `opening_balance_entry` | through its obligation | — | A draft is not an entry yet; committing it writes the obligation |
+| `ownership_share`, `management_fee_agreement`, `vehicle_arrangement`, `vehicle_document` | no | — | They say how the vehicle is set up, not that anything happened. `vehicle_arrangement` is written with the vehicle, so with it no vehicle could ever have no entries. A management fee, once charged, is an obligation |
+
+**A voided row is not an entry** (W-50: it stays visible, and says the thing did not happen), so a vehicle whose only entry was voided has no entries yet. **An entry recorded late counts from the month it is about**, so a closed month can gain a vehicle at Rs 0; its figures do not move, because the money posts to the open month (W-35).
 
 **UC-98 pre-close checklist — unconfirmed days**
 

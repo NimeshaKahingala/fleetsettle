@@ -12,6 +12,7 @@ import { sumInstalmentsDueForBusiness } from "./vehicle-loan.js";
 import {
   countAllocatedDaysForVehicle,
   countEarningDaysForVehicle,
+  findFirstEntryDatesBulk,
   findOwnershipSharesAsOfBulk,
   findPartyNames,
   findPeriodBoundaries,
@@ -47,6 +48,7 @@ import {
   type ReceivableRow,
   type TransactionRow,
 } from "../queries/reports.js";
+import { findOpenPeriodRow } from "../queries/accounting-period.js";
 import {
   findVehicleForBusiness,
   listVehiclesForBusiness,
@@ -101,6 +103,8 @@ export interface VehicleMonthRow {
   profitMinor: bigint;
   ownerShares: VehicleMonthOwnerShare[];
   lateFacts: VehicleMonthLateFact[];
+  /** GAP-251: nothing has been recorded for this vehicle yet, so the zeros above are not figures and nothing may show them as such (W-56). */
+  noEntriesYet: boolean;
 }
 
 export interface VehicleMonthReport {
@@ -148,6 +152,37 @@ function buildOwnerShares(
 }
 
 /**
+ * GAP-251/F-9.2: which vehicles a report up to `until` lists. A vehicle whose
+ * first entry is later was not in the fleet yet and is left out, so it never
+ * reads as one that earned nothing (W-56). While the report reaches the open
+ * month it is listed all the same, marked `noEntriesYet`, because that is
+ * where someone who has just added it looks for it.
+ *
+ * A row that carries money is never left out, whatever its dates say: that is
+ * what keeps every total and every partner's share the same with this as
+ * without it.
+ */
+function listByFirstEntry<
+  Row extends { vehicleId: string; earnedMinor: bigint; costsMinor: bigint },
+>(
+  rows: Row[],
+  firstEntryOn: Map<string, string>,
+  until: string,
+  reachesOpenMonth: boolean,
+): (Row & { noEntriesYet: boolean })[] {
+  return rows
+    .map((row) => {
+      const first = firstEntryOn.get(row.vehicleId);
+      const entered = first !== undefined && first <= until;
+      return {
+        ...row,
+        noEntriesYet: !entered && row.earnedMinor === 0n && row.costsMinor === 0n,
+      };
+    })
+    .filter((row) => !row.noEntriesYet || reachesOpenMonth);
+}
+
+/**
  * UC-70: "per vehicle and combined" — the caller sums this array for the
  * combined total (the same pre-computed-lines convention `AllocationPreview`
  * already uses, UI §6), never re-derived server-side a second way.
@@ -166,7 +201,7 @@ function buildOwnerShares(
  * this once per accounting period and hit Workers Free's 50-subrequest
  * ceiling at 79 for one six-vehicle business. Party names are resolved once
  * too, over every owner across every vehicle in the set, not once per
- * vehicle. Six queries total regardless of fleet size, not `3 + 5 ×
+ * vehicle. A fixed number of queries whatever the fleet size, not `3 + 5 ×
  * vehicles`.
  */
 export async function getVehicleMonthReport(
@@ -192,17 +227,19 @@ export async function getVehicleMonthReport(
   }
 
   const vehicleIds = vehicles.map((v) => v.id);
-  const [earnedByVehicle, costsByVehicle, sharesByVehicle, lateFactsByVehicle] = await Promise.all([
-    sumVehicleEarnedForPeriodBulk(db, vehicleIds, periodId),
-    sumVehicleCostsForPeriodBulk(db, vehicleIds, periodId),
-    findOwnershipSharesAsOfBulk(db, vehicleIds, period.periodEnd),
-    listLateFactLinesForVehiclesBulk(db, vehicleIds, periodId),
-  ]);
+  const [earnedByVehicle, costsByVehicle, sharesByVehicle, lateFactsByVehicle, firstEntryOn] =
+    await Promise.all([
+      sumVehicleEarnedForPeriodBulk(db, vehicleIds, periodId),
+      sumVehicleCostsForPeriodBulk(db, vehicleIds, periodId),
+      findOwnershipSharesAsOfBulk(db, vehicleIds, period.periodEnd),
+      listLateFactLinesForVehiclesBulk(db, vehicleIds, periodId),
+      findFirstEntryDatesBulk(db, businessId, vehicleIds),
+    ]);
 
   const allOwnerUserIds = [...new Set([...sharesByVehicle.values()].flat().map((s) => s.userId))];
   const names = await findPartyNames(db, businessId, [], [], allOwnerUserIds);
 
-  const rows: VehicleMonthRow[] = vehicles.map((v) => {
+  const rows = vehicles.map((v) => {
     const earnedMinor = readBulkMinor(earnedByVehicle, v.id);
     const costsMinor = readBulkMinor(costsByVehicle, v.id);
     const profitMinor = earnedMinor - costsMinor;
@@ -230,7 +267,7 @@ export async function getVehicleMonthReport(
 
   return {
     period: { id: periodId, periodStart: period.periodStart, periodEnd: period.periodEnd },
-    vehicles: rows,
+    vehicles: listByFirstEntry(rows, firstEntryOn, period.periodEnd, period.status === "open"),
   };
 }
 
@@ -254,6 +291,8 @@ export interface VehicleYearRow {
   costsMinor: bigint;
   profitMinor: bigint;
   ownerShares: VehicleMonthOwnerShare[];
+  /** GAP-251 — `VehicleMonthRow`'s own field, for the window instead of the period. */
+  noEntriesYet: boolean;
 }
 
 export interface VehicleYearReport {
@@ -296,17 +335,26 @@ export async function getVehicleYearReport(
   }
 
   const vehicleIds = vehicles.map((v) => v.id);
-  const [earnedByVehicle, costsByVehicle, sharesByVehicle, overheadsMinor] = await Promise.all([
+  const [
+    earnedByVehicle,
+    costsByVehicle,
+    sharesByVehicle,
+    overheadsMinor,
+    firstEntryOn,
+    openPeriod,
+  ] = await Promise.all([
     sumVehicleEarnedForDateRangeBulk(db, vehicleIds, from, to),
     sumVehicleCostsForDateRangeBulk(db, vehicleIds, from, to),
     findOwnershipSharesAsOfBulk(db, vehicleIds, to),
     sumOverheadsForDateRange(db, businessId, from, to),
+    findFirstEntryDatesBulk(db, businessId, vehicleIds),
+    findOpenPeriodRow(db, businessId),
   ]);
 
   const allOwnerUserIds = [...new Set([...sharesByVehicle.values()].flat().map((s) => s.userId))];
   const names = await findPartyNames(db, businessId, [], [], allOwnerUserIds);
 
-  const rows: VehicleYearRow[] = vehicles.map((v) => {
+  const rows = vehicles.map((v) => {
     const earnedMinor = readBulkMinor(earnedByVehicle, v.id);
     const costsMinor = readBulkMinor(costsByVehicle, v.id);
     const profitMinor = earnedMinor - costsMinor;
@@ -321,7 +369,16 @@ export async function getVehicleYearReport(
     };
   });
 
-  return { from, to, vehicles: rows, overheadsMinor };
+  // The open month has to overlap the window, not merely come before its end:
+  // next year's window says nothing about a vehicle with no entries today.
+  const reachesOpenMonth =
+    openPeriod !== undefined && openPeriod.periodStart <= to && openPeriod.periodEnd >= from;
+  return {
+    from,
+    to,
+    vehicles: listByFirstEntry(rows, firstEntryOn, to, reachesOpenMonth),
+    overheadsMinor,
+  };
 }
 
 /** UC-71: ranked by profit; profit-per-km is `null` (and excluded from a per-km ranking) for any trip with no distance to divide by — an odometer reading missing, or a closing one not above the opening — never ranked at zero. */

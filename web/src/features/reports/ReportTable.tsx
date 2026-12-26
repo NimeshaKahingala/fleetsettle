@@ -45,6 +45,13 @@ export interface ReportTableMoneyColumn<Row> extends ReportTableColumnBase {
   money: (row: Row) => Minor | null;
   /** Shown in place of a `null` amount, and of a total that includes one (W-56). */
   unavailable?: string;
+  /**
+   * What a row adds to the total, for a column where a `null` cell is known to
+   * add nothing (GAP-251: a vehicle with no entries yet). Without it one
+   * `null` makes the total unknown. A total of nothing but `null` cells stays
+   * not available either way.
+   */
+  addend?: (row: Row) => Minor;
   render?: undefined;
 }
 
@@ -89,6 +96,15 @@ export interface ReportTableProps<Row> {
 }
 
 const NOT_RECORDED = "not recorded";
+
+function totalOf<Row>(
+  { addend }: ReportTableMoneyColumn<Row>,
+  values: readonly (Minor | null)[],
+  rows: readonly Row[],
+): Minor | null {
+  if (addend === undefined) return sumOrNotAvailable(values);
+  return values.every((value) => value === null) ? null : sumOrNotAvailable(rows.map(addend));
+}
 
 function sortValueOf<Row>(
   column: ReportTableColumn<Row> | undefined,
@@ -352,7 +368,7 @@ export function ReportTable<Row>({
                   <td key={col.key} className={cn(cellPadding, "text-right tabular-nums")}>
                     {col.money !== undefined ? (
                       <MoneyCell
-                        value={sumOrNotAvailable(columnValues.get(col.key) ?? [])}
+                        value={totalOf(col, columnValues.get(col.key) ?? [], shown)}
                         cents={columnShowsCents.get(col.key) ?? false}
                         unavailable={col.unavailable}
                       />

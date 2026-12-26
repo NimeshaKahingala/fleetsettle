@@ -3,6 +3,7 @@ import type { VehicleMonthRow } from "@fleetsettle/shared/schemas";
 import { AlertTriangle } from "lucide-react";
 import { Card } from "../../design/primitives/Card.js";
 import { Money } from "../../components/Money.js";
+import { NotAvailable } from "../../components/NotAvailable.js";
 import { cn } from "../../lib/cn.js";
 import { LateFacts } from "./LateFacts.js";
 
@@ -34,34 +35,40 @@ export function VehiclePerformanceCard({
   rowsClassName,
 }: VehiclePerformanceCardProps) {
   return (
-    <button type="button" onClick={onClick} className="w-full text-left">
+    <button type="button" onClick={onClick} className="w-full self-start text-left">
       <Card className={cn("flex flex-col gap-2", className)}>
         <div className="flex items-center justify-between gap-2">
           <span className="text-body font-medium text-ink-primary">{vehicle.registration}</span>
           {/* Profit is a derived net, never a single-direction fact — no
               border marker, the same "Net" line treatment TwoBalances gives
               its own net (never a raw receivable/payable). */}
-          <Money value={parse(vehicle.profitMinor)} />
+          {vehicle.noEntriesYet ? (
+            <NotAvailable reason="no entries yet" />
+          ) : (
+            <Money value={parse(vehicle.profitMinor)} />
+          )}
         </div>
-        <div className={cn("flex flex-col gap-2", rowsClassName)}>
-          {/* §7.11/TwoBalances: "he owes you" (income, brand) vs "you owe
+        {vehicle.noEntriesYet ? null : (
+          <div className={cn("flex flex-col gap-2", rowsClassName)}>
+            {/* §7.11/TwoBalances: "he owes you" (income, brand) vs "you owe
               him" (a cost, direction-payable) — the same 3px leading-border
               marker, not a colour on the figure itself (M-15). */}
-          <div className="flex justify-between border-l-[3px] border-brand pl-2 text-body-sm text-ink-secondary">
-            <span>Earned</span>
-            <Money value={parse(vehicle.earnedMinor)} />
-          </div>
-          <div className="flex justify-between border-l-[3px] border-direction-payable pl-2 text-body-sm text-ink-secondary">
-            <span>Spent</span>
-            <Money value={parse(vehicle.costsMinor)} />
-          </div>
-          {myShareMinor !== undefined ? (
-            <div className="flex justify-between text-body-sm text-ink-secondary">
-              <span>My share</span>
-              <Money value={parse(myShareMinor)} />
+            <div className="flex justify-between border-l-[3px] border-brand pl-2 text-body-sm text-ink-secondary">
+              <span>Earned</span>
+              <Money value={parse(vehicle.earnedMinor)} />
             </div>
-          ) : null}
-        </div>
+            <div className="flex justify-between border-l-[3px] border-direction-payable pl-2 text-body-sm text-ink-secondary">
+              <span>Spent</span>
+              <Money value={parse(vehicle.costsMinor)} />
+            </div>
+            {myShareMinor !== undefined ? (
+              <div className="flex justify-between text-body-sm text-ink-secondary">
+                <span>My share</span>
+                <Money value={parse(myShareMinor)} />
+              </div>
+            ) : null}
+          </div>
+        )}
         <LateFacts facts={vehicle.lateFacts} />
         {warning !== undefined ? (
           <div className="flex items-center gap-1 text-caption text-warning-ink">

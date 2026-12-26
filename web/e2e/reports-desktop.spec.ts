@@ -254,8 +254,8 @@ test("late lines of every kind add up to the figures above them, whole at every 
   await expect(page.getByText("Earned · Waiver · Rent")).toBeVisible();
   await expect(page.getByText("Rs −1,000,000")).toBeVisible();
   await expect(page.getByText("Spent · Write-off")).toBeVisible();
-  // Rs 0 and Rs 0, but a charge and its waiver are activity.
-  await expect(page.getByText("No activity yet")).toHaveCount(0);
+  // Rs 0 and Rs 0, and the charge and its waiver say why.
+  await expect(page.getByText("Nothing earned or spent")).toHaveCount(0);
 
   for (const width of [320, 360, 1024, 1280]) {
     await page.setViewportSize({ width, height: 800 });
@@ -279,8 +279,74 @@ test("late lines of every kind add up to the figures above them, whole at every 
   }
   const waiver = page.getByRole("row", { name: /Waiver · Rent/ });
   await expect(waiver.getByRole("cell").nth(1)).toHaveText("Rs −1,000,000.00");
-  await expect(page.getByText("No activity yet")).toHaveCount(0);
+  await expect(page.getByText("Nothing earned or spent")).toHaveCount(0);
 });
+
+for (const size of [PHONE, DESKTOP]) {
+  test(`GAP-251: no entries yet, a real zero and a month before any vehicle all read differently at ${size.width.toString()}px`, async ({
+    page,
+  }) => {
+    const zero = { earnedMinor: "0", costsMinor: "0", profitMinor: "0", ownerShares: [] };
+    const month = {
+      p2: [
+        {
+          ...zero,
+          vehicleId: "v1",
+          registration: "NB-1234",
+          earnedMinor: "18000000",
+          profitMinor: "18000000",
+          noEntriesYet: false,
+        },
+        { ...zero, vehicleId: "v2", registration: "CAB-5678", noEntriesYet: false },
+        { ...zero, vehicleId: "v3", registration: "NEW-9012", noEntriesYet: true },
+      ],
+      p1: [],
+    };
+    await page.setViewportSize(size);
+    await mockReports(page);
+    await page.route("**/api/reports/vehicle-month?**", (route) => {
+      const id = new URL(route.request().url()).searchParams.get("periodId") as keyof typeof month;
+      const start = id === "p2" ? "2026-11" : "2026-10";
+      return route.fulfill({
+        json: {
+          period: { id, periodStart: `${start}-01`, periodEnd: `${start}-30` },
+          vehicles: month[id],
+        },
+      });
+    });
+    await page.goto(REPORT_PATHS["vehicle-month"]);
+    const wide = size === DESKTOP;
+    // The chart has a place for two vehicles; on a phone the third is named under it.
+    const chart = page.locator(".recharts-wrapper");
+    await expect(chart).toContainText("CAB-5678");
+    await expect(chart).not.toContainText("NEW-9012");
+    const reason = page.getByLabel("Not available: no entries yet");
+    await expect(reason).toHaveCount(wide ? 3 : 1);
+    if (!wide) await page.getByRole("button", { name: "Table", exact: true }).click();
+
+    await expect(page.getByText("Nothing earned or spent")).toHaveCount(1);
+    await expect(reason).toHaveCount(wide ? 3 : 1);
+    const unused = wide
+      ? page.getByRole("row", { name: /NEW-9012/ })
+      : page.locator(".shadow-card", { hasText: "NEW-9012" });
+    await expect(unused).toBeVisible();
+    await expect(unused).not.toContainText("Rs");
+    if (wide) {
+      await expect(page.getByRole("row", { name: /All vehicles/ })).toContainText("Rs 180,000");
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
+
+    await page.goto(`${REPORT_PATHS["vehicle-month"]}?periodId=p1`);
+    await expect(page.getByText("No vehicles to show for these dates")).toBeVisible();
+    await expect(page.getByText("NB-1234")).toHaveCount(0);
+    await expect(reason).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
+    const spill = await page
+      .locator(".shadow-card")
+      .evaluateAll((cards) => cards.map((card) => card.scrollWidth - card.clientWidth));
+    expect(spill.every((px) => px <= 0)).toBe(true);
+  });
+}
 
 test("the driver statement still prints alone, and a report prints with its figures", async ({
   page,

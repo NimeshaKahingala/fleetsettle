@@ -46,6 +46,13 @@ export const lateFactLineSchema = z.object({
 });
 export type LateFactLine = z.infer<typeof lateFactLineSchema>;
 
+/**
+ * GAP-251: true when nothing has been recorded for the vehicle yet. The three
+ * amounts beside it are then "0" only so that a page loaded before this field
+ * existed keeps working; a reader shows "not available", never Rs 0 (W-56).
+ */
+const noEntriesYetSchema = z.boolean();
+
 export const vehicleMonthRowSchema = z.object({
   vehicleId: uuidSchema,
   registration: z.string(),
@@ -57,6 +64,7 @@ export const vehicleMonthRowSchema = z.object({
   // can keep reusing VehicleMonthReportScreen's VehicleRow structurally —
   // GAP-188 is UC-70-scoped alone (data-model.md §15's own reasoning).
   lateFacts: z.array(lateFactLineSchema).optional(),
+  noEntriesYet: noEntriesYetSchema,
 });
 export type VehicleMonthRow = z.infer<typeof vehicleMonthRowSchema>;
 
@@ -84,6 +92,7 @@ export const vehicleYearRowSchema = z.object({
   costsMinor: z.string(),
   profitMinor: z.string(),
   ownerShares: z.array(vehicleMonthOwnerShareSchema),
+  noEntriesYet: noEntriesYetSchema,
 });
 export type VehicleYearRow = z.infer<typeof vehicleYearRowSchema>;
 
