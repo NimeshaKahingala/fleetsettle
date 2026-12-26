@@ -94,7 +94,7 @@ export const overheadsResponseSchema = z.object({
 });
 export type OverheadsResponse = z.infer<typeof overheadsResponseSchema>;
 
-/** UC-71: ranked by profit; profit-per-km degrades to `null` (and that trip is excluded from a per-km ranking) for any trip with no closing odometer. It is money — whole minor units per kilometre, rounded half-up — so it crosses the wire as a string like every other amount (GAP-249). */
+/** UC-71: ranked by profit; profit-per-km degrades to `null` (and that trip is excluded from a per-km ranking) for any trip with no distance to divide by — an odometer reading missing, or a closing one not above the opening. It is money — whole minor units per kilometre, rounded half-up — so it crosses the wire as a string like every other amount (GAP-249). */
 export const rankedTripRowSchema = z.object({
   id: uuidSchema,
   vehicleId: uuidSchema,

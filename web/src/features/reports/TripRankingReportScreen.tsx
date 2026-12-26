@@ -62,12 +62,12 @@ const COLUMNS: ReportTableColumn<RankedTripsResponse[number]>[] = [
     header: "Profit / km",
     align: "end",
     money: (row) => (row.profitPerKmMinor === null ? null : parse(row.profitPerKmMinor)),
-    unavailable: "no closing odometer",
+    unavailable: "no distance recorded",
   },
 ];
 
 /**
- * UC-71 / `GET /api/reports/trips` — a trip with no closing odometer still
+ * UC-71 / `GET /api/reports/trips` — a trip with no distance recorded still
  * ranks by profit (the chart never excludes it), but its `profitPerKmMinor`
  * shows `NotAvailable` rather than a misleading ratio — the same
  * degradation `kmPerLitre` already gets server-side, carried through to

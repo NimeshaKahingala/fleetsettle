@@ -322,7 +322,7 @@ export async function getVehicleYearReport(
   return { from, to, vehicles: rows, overheadsMinor };
 }
 
-/** UC-71: ranked by profit; profit-per-km is `null` (and excluded from a per-km ranking) for any trip with no closing odometer, never ranked at zero. */
+/** UC-71: ranked by profit; profit-per-km is `null` (and excluded from a per-km ranking) for any trip with no distance to divide by — an odometer reading missing, or a closing one not above the opening — never ranked at zero. */
 export interface RankedTripRow {
   id: string;
   vehicleId: string;

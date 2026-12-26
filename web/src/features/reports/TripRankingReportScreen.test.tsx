@@ -43,7 +43,7 @@ describe("toChartData (trip ranking)", () => {
   });
 });
 
-test("the table view shows NotAvailable for a trip with no closing odometer, not a fabricated ratio", async () => {
+test("the table view shows NotAvailable for a trip with no distance recorded, not a fabricated ratio", async () => {
   const user = userEvent.setup();
   const get = vi.fn().mockResolvedValue(rows);
   renderWithProviders(<TripRankingReportScreen onBack={() => {}} />, { get });
@@ -51,7 +51,7 @@ test("the table view shows NotAvailable for a trip with no closing odometer, not
   await user.click(await screen.findByRole("button", { name: "Table" }));
 
   expect(screen.getByText("Rs 125")).toBeInTheDocument();
-  expect(screen.getByLabelText("Not available: no closing odometer")).toBeInTheDocument();
+  expect(screen.getByLabelText("Not available: no distance recorded")).toBeInTheDocument();
 });
 
 /** The first row is the trip the API's own test for this report closes: Rs 180 over 350 km, sent as "51". */
@@ -60,7 +60,7 @@ const perKmRows: RankedTripsResponse = [
   // Text order would put "9" above "51" and "4501".
   { profitMinor: "18002", distanceKm: 4, profitPerKmMinor: "4501" },
   { profitMinor: "3600", distanceKm: 400, profitPerKmMinor: "9" },
-  { profitMinor: "2000", distanceKm: null, profitPerKmMinor: null },
+  { profitMinor: "2000", distanceKm: 0, profitPerKmMinor: null },
   { profitMinor: "-18002", distanceKm: 4, profitPerKmMinor: "-4501" },
 ].map((row, index) => ({
   id: `k${String(index)}`,
@@ -88,7 +88,7 @@ test("GAP-249: profit per km reads in rupees, and sorts by amount with not-avail
   expect(lastCells()[0]).toBe("Rs 45.01");
   await user.click(header);
   const unavailable = screen
-    .getByLabelText("Not available: no closing odometer")
+    .getByLabelText("Not available: no distance recorded")
     .closest("td")?.textContent;
   expect(lastCells()).toEqual(["Rs 45.01", "Rs 0.51", "Rs 0.09", "Rs −45.01", unavailable]);
   await user.click(header);

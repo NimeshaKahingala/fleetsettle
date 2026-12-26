@@ -1,6 +1,6 @@
 # Key User Flows
 
-**Status:** v1.1.36 — **UC-71's profit per km is stated as an amount of money, 26 Dec 2026 (GAP-249).** F-9.2's row now gives its unit and rounding: whole minor units per kilometre, half-up (§1.2), a loss rounded by the same size as the matching profit. The report had been sending cents and printing them as a bare number beside rupees, so it read a hundred times too large. The row also names the second case with no answer, a trip that covered no distance. No rule changes; no golden-fixture figure moves.
+**Status:** v1.1.36 — **UC-71's profit per km is stated as an amount of money, 26 Dec 2026 (GAP-249).** F-9.2's row now gives its unit and rounding: whole minor units per kilometre, half-up (§1.2), a loss rounded by the same size as the matching profit. The report had been sending cents and printing them as a bare number beside rupees, so it read a hundred times too large. The row also names every case with no answer, in the screen's own words, "no distance recorded": an odometer reading missing, or a closing one not above the opening. No rule changes; no golden-fixture figure moves.
 
 **v1.1.35** — **A change to the business settings is now recorded, 25 Dec 2026 (GAP-242).** F-1.13 drops its "not yet audited" flag: each change records who made it, when, and the figures before and after (`data-model.md` D-23, migration `0042`). It is not yet shown on a screen; F-1.13 says so. No rule changes; no golden-fixture figure moves.
 
@@ -1126,7 +1126,7 @@ Two partners share this ledger and one of them does all the entry. An edit histo
 | Report | Counts | Degrades to "not available" when | Phase |
 |---|---|---|---|
 | **UC-70** this month | Rent by billing period, daily amounts by day, trips by closing date (INV-30). Excludes below-the-line costs, deposits, advances, pending recoveries and opening balances | never | 1 |
-| **UC-71** trips that made money | Profit, and profit per km — the trip's profit over its distance, an amount of money in whole minor units rounded half-up (§1.2); a loss rounds by the same size as the matching profit (−4,500.5 is −4,501) | no closing odometer, or no distance covered — the trip leaves the per-km ranking rather than ranking at zero | 1 |
+| **UC-71** trips that made money | Profit, and profit per km — the trip's profit over its distance, an amount of money in whole minor units rounded half-up (§1.2); a loss rounds by the same size as the matching profit (−4,500.5 is −4,501) | no distance recorded — an odometer reading is missing, or the closing one is not above the opening — so the trip leaves the per-km ranking rather than ranking at zero | 1 |
 | **UC-72** fuel efficiency | Only fuel **you** bought | no complete fill-to-fill pair; always for arrangement B lease days | 1 |
 | **UC-73** the year | As UC-70, with overheads (UC-66) beneath vehicle profit, never spread across it | never | 1 |
 | **UC-74** who owes us | Customers, drivers, trip balances, post-closure charges. Excludes write-offs | never | 1 |
