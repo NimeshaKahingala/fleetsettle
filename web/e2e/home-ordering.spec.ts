@@ -1,8 +1,11 @@
+import { addDays, businessToday } from "@fleetsettle/shared";
 import { expect, test, type Page } from "@playwright/test";
 import {
   TWO_CONFIRM_ALLS,
   TWO_EARLIER_DAYS,
+  earlierDay,
   everyOtherDay,
+  lease,
   openRecordableHome,
 } from "./support/homeWorkload.js";
 import { ME_OPERATE, SESSION_OPERATE, mockJson } from "./support/mocks.js";
@@ -314,20 +317,196 @@ for (const width of [320, 360]) {
   }
 }
 
-test("the first click after midnight, on a Home left open, moves no other money button", async ({
-  page,
-}) => {
-  await page.clock.install({ time: new Date("2026-12-25T18:20:00Z") });
-  await openRecordableHome(page, TWO_EARLIER_DAYS);
-  await expect(page.getByText("Expected from Kamal Fernando")).toHaveCount(2);
-  // 23:50 in Colombo when it opened; a quarter past midnight now.
-  await page.clock.setFixedTime(new Date("2026-12-25T18:45:00Z"));
-  const tapped = page.getByRole("button", { name: "Paid in full" }).nth(2);
-  await tapped.scrollIntoViewIfNeeded();
-  const last = async () => (await writeButtons(page)).at(-1)?.y;
-  const before = await last();
-  await tapped.click();
-  await expect(page.getByText("Earlier days · 1", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Paid in full" })).toHaveCount(3);
-  expect(await last()).toBe(before);
-});
+/** Two minutes either side of the start of the real business day in Colombo, 18:30Z the day before. */
+const midnight = Date.parse(`${addDays(businessToday(), -1)}T18:30:00Z`);
+const BEFORE = new Date(midnight - 120_000);
+const AFTER = new Date(midnight + 120_000);
+// Home is opened yesterday, so an `earlierDay` one day ago is the day on its today's cards.
+
+const LONG_NAME = "Kankanamalage Don Sunil Jayasinghe Wickramasinghe Arachchige";
+
+const refresh = async (page: Page) => {
+  const list = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/day-record");
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await (await list).finished();
+};
+
+/**
+ * On every frame from now on: where the marked elements are, and any money
+ * button at the point that was clicked.
+ */
+const watch = (page: Page, point: { x: number; y: number }, marked: string[]) =>
+  page.evaluate(
+    ({ point, marked, source }) => {
+      const seen = new Set<string>();
+      (window as unknown as { seen: Set<string> }).seen = seen;
+      const elements = marked.map((text) =>
+        [...document.querySelectorAll("header + div .rounded-md.border")].find((card) =>
+          (card.textContent ?? "").includes(text),
+        ),
+      );
+      const sample = () => {
+        elements.forEach((el, i) => {
+          const at = el?.getBoundingClientRect();
+          seen.add(
+            `${marked[i] ?? ""}: ${at ? `${at.y.toString()}+${at.height.toString()}` : "?"}`,
+          );
+        });
+        const under = document.elementFromPoint(point.x, point.y)?.closest("button");
+        if (under && new RegExp(source).test(under.textContent ?? "")) {
+          seen.add(`under the click: ${under.textContent ?? ""}`);
+        }
+        requestAnimationFrame(sample);
+      };
+      sample();
+    },
+    { point, marked, source: WRITES.source },
+  );
+const seen = (page: Page) =>
+  page.evaluate(() => [...(window as unknown as { seen: Set<string> }).seen]);
+
+const centre = async (page: Page, name: string, nth: number) => {
+  const button = page.getByRole("button", { name }).nth(nth);
+  await button.scrollIntoViewIfNeeded();
+  const box = await button.boundingBox();
+  if (box === null) throw new Error("expected the button to be laid out");
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+
+function heldAnswer() {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    wait: () => held,
+    answer: () => {
+      release();
+    },
+  };
+}
+
+for (const { width, height } of [
+  { width: 360, height: 640 },
+  { width: 1280, height: 800 },
+]) {
+  test(`an earlier day unanswered across midnight at ${width.toString()}px: one write, nothing covers it, it settles in place`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.clock.install({ time: BEFORE });
+    const { wait, answer } = heldAnswer();
+    const home = await openRecordableHome(
+      page,
+      { earlier: [earlierDay(1, 2, "Nimal Silva"), earlierDay(2, 2, "Kamal Fernando")] },
+      wait,
+    );
+    await expect(page.getByText("Expected from Kamal Fernando")).toBeVisible();
+    const point = await centre(page, "Didn't run", 0);
+    await page.mouse.click(point.x, point.y);
+    await page.getByRole("button", { name: "Breakdown" }).click();
+    await expect(page.getByText("Not yet saved")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await watch(page, point, ["NB-1001", "NB-1002"]);
+
+    await page.clock.setFixedTime(AFTER);
+    home.arrive(earlierDay(1, 1, "Nimal Silva"));
+    await refresh(page);
+    await expect(page.getByText("Earlier days · 3", { exact: true })).toBeVisible();
+    await expect(page.getByText("Not yet saved")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /^Confirm all/ })).toHaveCount(0);
+
+    answer();
+    await expect(page.getByText("Not yet saved")).toHaveCount(0);
+    await refresh(page);
+    await expect(page.getByText("Earlier days · 2", { exact: true })).toBeVisible();
+    await expect(page.getByText("Didn't run", { exact: true }).first()).toBeVisible();
+    // One place and height each, and no money button under the click, on every frame.
+    expect(await seen(page)).toHaveLength(2);
+    expect(home.writes).toEqual([`dl1 ${addDays(businessToday(), -2)} did_not_run`]);
+  });
+
+  test(`today's card unanswered across midnight at ${width.toString()}px: one write, nothing covers it, it settles in place`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.clock.install({ time: BEFORE });
+    const { wait, answer } = heldAnswer();
+    const home = await openRecordableHome(
+      page,
+      {
+        today: [lease(1, "Nimal Silva"), lease(2, "Kamal Fernando")],
+        earlier: [earlierDay(1, 4, "Nimal Silva"), earlierDay(1, 3, "Nimal Silva")],
+      },
+      wait,
+    );
+    const all = page.getByRole("button", { name: "Confirm all 2 at expected amount" });
+    await expect(all).toBeVisible();
+    await expect(page.getByText("Expected from Kamal Fernando")).toBeVisible();
+    const point = await centre(page, "Didn't run", 0);
+    await page.mouse.click(point.x, point.y);
+    await page.getByRole("button", { name: "Breakdown" }).click();
+    await expect(page.getByText("Not yet saved")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await watch(page, point, ["NB-1001 · ", "2 days waiting"]);
+
+    await page.clock.setFixedTime(AFTER);
+    home.arrive(earlierDay(1, 1, "Nimal Silva"), earlierDay(2, 1, "Kamal Fernando"));
+    await refresh(page);
+    // Three waiting days here, and the fourth on its own card above.
+    await expect(page.getByText("Earlier days · 3", { exact: true })).toBeVisible();
+    await expect(page.getByText("Not yet saved")).toHaveCount(1);
+    await expect(page.getByText(/has to be saved first$/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Confirm all/ })).toHaveCount(0);
+    // Both buses' new day can be recorded, and bus 2's day before.
+    await expect(page.getByRole("button", { name: "Paid in full" })).toHaveCount(3);
+
+    answer();
+    await expect(page.getByText("Not yet saved")).toHaveCount(0);
+    await refresh(page);
+    await expect(all).toBeVisible();
+    await expect(page.getByText("Earlier days · 3", { exact: true })).toBeVisible();
+    expect(await seen(page)).toHaveLength(2);
+    expect(home.writes).toEqual([`dl1 ${addDays(businessToday(), -1)} did_not_run`]);
+  });
+}
+
+for (const width of [320, 360]) {
+  for (const { what, name } of [
+    { what: "short names", name: "Al" },
+    { what: "60-character names", name: LONG_NAME },
+  ]) {
+    test(`the first click after midnight at ${width.toString()}px, three buses, ${what}: nothing moves while the new day is read`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 640 });
+      await page.clock.install({ time: BEFORE });
+      await openRecordableHome(page, {
+        today: [lease(1, name), lease(2, name), lease(3, name)],
+        earlier: [1, 2].flatMap((n) => [earlierDay(n, 3, name), earlierDay(n, 2, name)]),
+      });
+      await expect(page.getByText(`Expected from ${name}`)).toHaveCount(3);
+      const { wait, answer } = heldAnswer();
+      await page.route(`**/api/day-record/*/${businessToday()}`, async (route) => {
+        await wait();
+        await route.fallback();
+      });
+      await page.clock.setFixedTime(AFTER);
+      const point = await centre(page, "Confirm all 2 at expected amount", 0);
+      await watch(page, point, [`NB-1002 · ${name}2 days waiting`]);
+      const own = "under the click: Confirm all 2 at expected amount";
+      await page.mouse.click(point.x, point.y);
+      await expect(page.getByText("2 days recorded")).toBeVisible();
+      // Today's three places are blank until the new day is read.
+      await expect(page.getByRole("button", { name: "Paid in full" })).toHaveCount(0);
+      answer();
+      await expect(page.getByRole("button", { name: "Paid in full" })).toHaveCount(3);
+      expect((await seen(page)).filter((line) => line !== own)).toHaveLength(1);
+      const under = await page.evaluate(
+        ({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.textContent ?? "",
+        point,
+      );
+      expect(under).not.toMatch(WRITES);
+    });
+  }
+}

@@ -35,14 +35,14 @@ export interface ConfirmDayCardProps {
   elevated?: boolean;
   /**
    * M-50: Home keeps an earlier day's card in place once it is tapped, since
-   * the server's list drops the day as soon as it is recorded. Today's card
-   * is not on that list, so it passes none of these. What `onSending` returns
-   * stays with the write, for a Home that is opened again before the answer.
+   * the server's list drops the day as soon as it is recorded, and one of
+   * today's if it is unanswered at midnight. What `onSending` returns stays
+   * with the write, for a Home that is opened again before the answer.
    */
   onSending?: (height: number) => unknown;
   onFailed?: () => void;
   onRecorded?: () => Promise<void>;
-  /** Draw a blank card while this day is being read, where another day's card has just been. */
+  /** Draw a blank card while this day is being read. The caller gives it the height of the one before it. */
   keepsPlace?: boolean;
 }
 
@@ -149,7 +149,7 @@ export function ConfirmDayCard({
   }
 
   if (dayQuery.data === undefined || leaseQuery.data === undefined) {
-    return keepsPlace ? <Card elevated={elevated} className="min-h-64" aria-busy /> : null;
+    return keepsPlace ? <Card elevated={elevated} aria-busy /> : null;
   }
 
   // P13's generate-day-cards pre-inserts a day_record in `open` state for

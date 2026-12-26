@@ -17,6 +17,11 @@ export interface ConfirmWeekGroupCardProps {
   /** Oldest first — the same order `listUnconfirmedDayRecordsForBusiness` already returns. */
   days: UnconfirmedDayRecordRow[];
   /**
+   * A day of this lease whose own card is not yet saved. The server records
+   * every waiting day of the lease, so until then there is no button here.
+   */
+  waitsFor?: string | null;
+  /**
    * M-50: Home keeps this card's place, at this height in CSS px, from the tap
    * on. What this returns stays with the write, for a Home that is opened
    * again before the answer.
@@ -49,6 +54,7 @@ export function ConfirmWeekGroupCard({
   vehicleLabel,
   driverLabel,
   days,
+  waitsFor = null,
   onSending,
   onFailed,
   onRecorded,
@@ -76,6 +82,7 @@ export function ConfirmWeekGroupCard({
 
   const totalExpected = days.reduce((sum, d) => add(sum, parse(d.expectedMinor)), ZERO);
   const oldest = days[0];
+  const label = `Confirm all ${days.length.toString()} at expected amount`;
 
   return (
     <Card
@@ -101,9 +108,23 @@ export function ConfirmWeekGroupCard({
         <div className="flex min-h-tap items-center">
           <SyncChip synced={mutation.isSuccess} />
         </div>
+      ) : waitsFor !== null ? (
+        // Over an unseen copy of the button's words, which can take two lines:
+        // the card must be no shorter without the button.
+        <div className="grid min-h-tap items-center">
+          <span
+            className="invisible col-start-1 row-start-1 px-4 text-body font-medium"
+            aria-hidden
+          >
+            {label}
+          </span>
+          <p className="col-start-1 row-start-1 text-body-sm text-ink-secondary">
+            {formatShortDate(waitsFor)} has to be saved first
+          </p>
+        </div>
       ) : (
         <Button size="default" onClick={() => mutation.mutate(undefined)}>
-          Confirm all {days.length} at expected amount
+          {label}
         </Button>
       )}
       {mutation.error !== null ? (

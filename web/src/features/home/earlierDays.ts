@@ -26,11 +26,19 @@ export interface HeldCard {
   bulk: ConfirmDaysBulkResponse | null;
   /** The card's height when it was tapped, in CSS px. */
   height: number;
+  /** One of today's cards when it was tapped. After midnight it keeps that place, not one in "Earlier days". */
+  ofToday: boolean;
 }
 
 export type EarlierCard =
   | { kind: "day"; key: string; days: [UnconfirmedDayRecordRow]; recorded: boolean }
-  | { kind: "group"; key: string; days: UnconfirmedDayRecordRow[] }
+  | {
+      kind: "group";
+      key: string;
+      days: UnconfirmedDayRecordRow[];
+      /** A day of the same lease, on its own card and not yet saved, which "Confirm all" would record too. */
+      waitsFor: string | null;
+    }
   | {
       kind: "recorded-group";
       key: string;
@@ -54,11 +62,11 @@ function waitingCards(rows: UnconfirmedDayRecordRow[]): EarlierCard[] {
   return [...byLease].map(([leaseId, days]) => toCard(leaseId, days));
 }
 
-function toCard(leaseId: string, days: UnconfirmedDayRecordRow[], recorded = false): EarlierCard {
+function toCard(key: string, days: UnconfirmedDayRecordRow[], recorded = false): EarlierCard {
   const [only] = days;
   return only !== undefined && days.length === 1
     ? { kind: "day", key: only.id, days: [only], recorded }
-    : { kind: "group", key: leaseId, days };
+    : { kind: "group", key, days, waitsFor: null };
 }
 
 function heldCard(held: HeldCard): EarlierCard {
@@ -82,8 +90,9 @@ function heldCard(held: HeldCard): EarlierCard {
  *
  * - Being sent: the held card stands in for its days even if a refetch that
  *   was already running drops them first.
- * - Failed: the server's list wins, so the card is actionable again; it is held
- *   only if its days have gone from the list (the write landed, its answer did not).
+ * - Failed: a single day keeps its own card, actionable and saying why. For
+ *   "Confirm all" the server's list wins; it is held only if its days have gone
+ *   from the list (the write landed, its answer did not).
  * - Recorded: held, less any day the server says is waiting again.
  *
  * `order` is the order on screen at the last tap. A day that was not on screen
@@ -96,22 +105,43 @@ export function earlierCards(
 ): EarlierCard[] {
   const kept = releaseWaitingAgain(held, rows);
   const sending = kept.filter((h) => h.status === "sending");
-  const sentDays = new Set(sending.flatMap((h) => h.days.map(dayKey)));
+  const ownCard = new Set(kept.flatMap((h) => h.days.map(dayKey)));
   // "Confirm all" records the lease's every waiting day, including one that has just arrived.
   const sentLeases = new Set(
     sending.filter((h) => h.days.length > 1).flatMap((h) => h.days.map((day) => day.dailyLeaseId)),
   );
+  const unsaved = unsavedDays(kept, rows);
   const cards = [
     ...waitingCards(
-      rows.filter((row) => !sentDays.has(dayKey(row)) && !sentLeases.has(row.dailyLeaseId)),
+      rows.filter((row) => !ownCard.has(dayKey(row)) && !sentLeases.has(row.dailyLeaseId)),
+    ).map((card) =>
+      card.kind === "group"
+        ? { ...card, waitsFor: unsaved.get(card.days[0]?.dailyLeaseId ?? "") ?? null }
+        : card,
     ),
-    ...kept.map(heldCard),
+    ...kept.filter((h) => !h.ofToday).map(heldCard),
   ];
   if (order.length === 0) return cards;
   const place = new Map(order.map((key, index) => [key, index]));
   const placeOf = (card: EarlierCard) =>
     Math.min(...card.days.map((day) => place.get(dayKey(day)) ?? order.length));
   return cards.sort((a, b) => placeOf(a) - placeOf(b));
+}
+
+/**
+ * By lease, a day the server still has to be told about from its own card.
+ * "Confirm all" sends no dates: the server records every waiting day of the
+ * lease, so sent now it could record this one as paid in full first.
+ */
+function unsavedDays(held: HeldCard[], rows: UnconfirmedDayRecordRow[]): Map<string, string> {
+  const waiting = new Set(rows.map(dayKey));
+  return new Map(
+    held
+      .filter((h) => h.days.length === 1 && h.status !== "recorded")
+      .flatMap((h) => h.days)
+      .filter((day) => waiting.has(dayKey(day)))
+      .map((day) => [day.dailyLeaseId, day.businessDate]),
+  );
 }
 
 /** Cards with nothing left to do on them. "Earlier days" shows this many more, so they use up no room for work. */
@@ -145,6 +175,7 @@ export function releaseWaitingAgain(held: HeldCard[], rows: UnconfirmedDayRecord
   const still = (day: { dailyLeaseId: string; businessDate: string }) => !waiting.has(dayKey(day));
   const next = held.flatMap((h) => {
     if (h.status === "sending" || spokenFor(h).every(still)) return [h];
+    if (h.status === "failed" && h.days.length === 1) return [h];
     if (h.status === "failed") return [];
     const days = h.days.filter(still);
     if (days.length === 0) return [];

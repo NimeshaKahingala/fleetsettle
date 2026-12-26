@@ -57,10 +57,8 @@ export function RecordedDaysCard({
       </div>
       {confirmed.length === 0 ? (
         // Someone else recorded them, a trip paused them, or this write landed
-        // and its answer was lost. Only the driver's own page can say which.
-        <p className="text-body-sm text-ink-secondary">
-          To see what is recorded, open the driver in People.
-        </p>
+        // and its answer was lost. Nothing here can say which.
+        <p className="text-body-sm text-ink-secondary">There is nothing left to record here.</p>
       ) : (
         <p className="flex items-start gap-2 text-body-sm text-ink-secondary">
           {recorded.length > 0 ? (

@@ -32,12 +32,36 @@ export interface Tap {
 
 export interface EarlierDays {
   cards: EarlierCard[];
+  /** Cards of the day before that keep their place among today's: unanswered when the date changed. */
+  heldFromToday: HeldCard[];
+  /** Days still to do under "Earlier days". */
+  waiting: number;
   /** At the tap: the card keeps its place, and its height, from here on. */
-  onSending: (card: EarlierCard, height: number) => Tap;
-  onFailed: (card: EarlierCard) => void;
+  onSending: (card: Tapped, height: number) => Tap;
+  onFailed: (card: Tapped) => void;
   /** `bulk` is the server's answer to "Confirm all"; `null` for a single day. */
-  onRecorded: (card: EarlierCard, bulk: ConfirmDaysBulkResponse | null) => Promise<void>;
+  onRecorded: (card: Tapped, bulk: ConfirmDaysBulkResponse | null) => Promise<void>;
 }
+
+/** A card that was tapped: one of "Earlier days", or one of today's. */
+export type Tapped = Pick<HeldCard, "key" | "days"> & { ofToday?: boolean };
+
+/**
+ * What is still held on `date`. A new date lets go of everything, unless an
+ * answer is awaited: then nothing goes, or the card would leave from under the
+ * finger as the answer lands. Today's cards are the exception. The new day's
+ * take their places, except where the write itself is unanswered.
+ */
+function heldOn(date: BusinessDate, was: Held): Held {
+  if (was.on === date) return was;
+  if (!was.cards.some((h) => h.status === "sending")) return { on: date, cards: [], order: [] };
+  return turnedTo(date, was);
+}
+
+const turnedTo = (date: BusinessDate, was: Held): Held =>
+  was.on === date
+    ? was
+    : { ...was, on: date, cards: was.cards.filter((h) => !h.ofToday || h.status === "sending") };
 
 const tapOf = (mutation: Mutation): Tap | undefined =>
   (mutation.state.context as { held?: Tap } | undefined)?.held;
@@ -54,8 +78,9 @@ function unansweredTaps(cache: MutationCache): Map<number, Tap> {
 
 /**
  * M-50 (GAP-253). What ends a held card: leaving Home (this state goes with
- * the screen, and a business switch reloads the page), a new business date, or
- * the server listing the day as waiting again. A refetch by itself does not.
+ * the screen, and a business switch reloads the page), a new business date once
+ * every answer is in, or the server listing the day as waiting again. A refetch
+ * by itself does not.
  *
  * A card whose write is unanswered is the exception to the first: a Home
  * opened again takes it up, still sending, and settles it when the answer lands.
@@ -68,9 +93,17 @@ export function useEarlierDays(
   const [takenUp] = useState(() => unansweredTaps(queryClient.getMutationCache()));
   const [stored, setStored] = useState<Held>(() => {
     const taps = [...takenUp.values()];
-    return { on: today, cards: taps.map((tap) => tap.card), order: taps.at(-1)?.order ?? [] };
+    return {
+      on: today,
+      cards: taps.map(({ card }) => ({
+        ...card,
+        // Its place among today's cards went with the visit that ended before midnight.
+        ofToday: card.ofToday && card.days[0]?.businessDate === today,
+      })),
+      order: taps.at(-1)?.order ?? [],
+    };
   });
-  const held: Held = stored.on === today ? stored : { on: today, cards: [], order: [] };
+  const held = heldOn(today, stored);
   const cards = earlierCards(rows ?? [], held.cards, held.order);
 
   // The callbacks of a write sent by an earlier visit end in that visit's
@@ -123,8 +156,16 @@ export function useEarlierDays(
     }
   }, [rows, stored.cards, queryClient]);
 
+  const heldFromToday = held.cards.filter(
+    (h) => h.ofToday && h.days.some((day) => day.businessDate !== today),
+  );
+  const elsewhere = new Set(heldFromToday.flatMap((h) => h.days.map(dayKey)));
+
   return {
     cards,
+    // A recorded one the list has waiting again is let go of by the effect above.
+    heldFromToday,
+    waiting: (rows ?? []).filter((row) => !elsewhere.has(dayKey(row))).length,
     onSending: (card, height) => {
       const order = cards.flatMap((shown) => shown.days.map(dayKey));
       const tapped: HeldCard = {
@@ -133,6 +174,7 @@ export function useEarlierDays(
         status: "sending",
         bulk: null,
         height,
+        ofToday: card.ofToday ?? false,
       };
       // The date now, not the one this was drawn with: on a Home left open
       // past midnight this tap is what draws it again, and the cards on it
@@ -141,7 +183,7 @@ export function useEarlierDays(
       setStored((was) => ({
         on,
         cards: [
-          ...(was.on === today ? was.cards : []).filter(
+          ...turnedTo(on, heldOn(today, was)).cards.filter(
             (h) => h.key !== card.key || h.status === "recorded",
           ),
           tapped,
@@ -154,9 +196,12 @@ export function useEarlierDays(
       setStored(change(card.key, { status: "failed" }));
     },
     onRecorded: async (card, bulk) => {
+      // One of today's days is not on the list until midnight.
+      const listed = card.days.some((day) => day.businessDate < businessToday());
+      const reading = queryClient.isFetching({ queryKey: UNCONFIRMED_DAYS_KEY }) > 0;
       // A list already on its way may have been read before this write. Left
       // alone it would land after it and put the day back as waiting.
-      await queryClient.cancelQueries({ queryKey: UNCONFIRMED_DAYS_KEY });
+      if (listed) await queryClient.cancelQueries({ queryKey: UNCONFIRMED_DAYS_KEY });
       // "Confirm all" records every waiting day of the lease, not only those shown.
       const recorded = new Set(card.days.map(dayKey));
       const leases = new Set(bulk === null ? [] : card.days.map((day) => day.dailyLeaseId));
@@ -164,6 +209,8 @@ export function useEarlierDays(
         list?.filter((row) => !recorded.has(dayKey(row)) && !leases.has(row.dailyLeaseId)),
       );
       setStored(change(card.key, { status: "recorded", bulk }));
+      // The read given up above may have been bringing new days.
+      if (listed && reading) void queryClient.invalidateQueries({ queryKey: UNCONFIRMED_DAYS_KEY });
     },
   };
 }
@@ -171,7 +218,13 @@ export function useEarlierDays(
 /** The card that is waiting for an answer, not one already recorded under the same key. */
 const change =
   (key: string, to: Partial<HeldCard>) =>
-  (was: Held): Held => ({
-    ...was,
-    cards: was.cards.map((h) => (h.key === key && h.status !== "recorded" ? { ...h, ...to } : h)),
-  });
+  (was: Held): Held => {
+    // Dated now, with the answer: a card must not go because its answer came after midnight.
+    const held = turnedTo(businessToday(), was);
+    return {
+      ...held,
+      cards: held.cards.map((h) =>
+        h.key === key && h.status !== "recorded" ? { ...h, ...to } : h,
+      ),
+    };
+  };

@@ -51,6 +51,7 @@ const held = (
       ? { confirmed: days.map(recordOf), totalReceivedMinor: "0" }
       : null,
   height: 132,
+  ofToday: false,
   ...over,
 });
 const summary = (cards: EarlierCard[]) =>

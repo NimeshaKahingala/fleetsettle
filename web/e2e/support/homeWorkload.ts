@@ -13,7 +13,7 @@ const alert = (n: number, docType: string, daysAgo: number) => ({
   expiryDate: ago(daysAgo),
   isExpired: daysAgo > 0,
 });
-const lease = (n: number, driverName: string) => ({
+export const lease = (n: number, driverName: string) => ({
   id: `dl${n.toString()}`,
   vehicleId: `v${n.toString()}`,
   vehicleRegistration: `NB-100${n.toString()}`,
@@ -22,7 +22,7 @@ const lease = (n: number, driverName: string) => ({
   driverName,
   dailyLeaseAmountMinor: DAILY_LEASE_AMOUNT,
 });
-const earlierDay = (n: number, daysAgo: number, driverName: string) => ({
+export const earlierDay = (n: number, daysAgo: number, driverName: string) => ({
   id: `dr${n.toString()}-${daysAgo.toString()}`,
   dailyLeaseId: `dl${n.toString()}`,
   vehicleId: `v${n.toString()}`,
@@ -160,6 +160,13 @@ export async function openHomeWith(
   await page.goto("/");
 }
 
+export interface RecordableHome {
+  /** Every write the Worker was sent, in order: lease, then day and action, or "all". */
+  writes: string[];
+  /** Days that join the waiting list, as yesterday's do at midnight. */
+  arrive: (...rows: ReturnType<typeof earlierDay>[]) => void;
+}
+
 /**
  * A Worker that remembers: a recorded day leaves the waiting list and its own
  * read answers with the record, so a refetch says what production's would.
@@ -169,20 +176,22 @@ export async function openRecordableHome(
   work: HomeWork,
   /** Resolves when the Worker may take a write: a slow connection. */
   mayWrite: () => Promise<void> = () => Promise.resolve(),
-): Promise<void> {
+): Promise<RecordableHome> {
   let waiting = work.earlier ?? [];
+  const writes: string[] = [];
   const recorded = new Map<string, unknown>();
-  const record = (dailyLeaseId: string, businessDate: string) => {
+  const record = (dailyLeaseId: string, businessDate: string, ran = true) => {
+    const amount = ran ? DAILY_LEASE_AMOUNT : "0";
     const day = {
       id: `dr-${dailyLeaseId}-${businessDate}`,
       dailyLeaseId,
       vehicleId: "v1",
       driverId: "d1",
       businessDate,
-      state: "ran_paid_full",
-      earnedMinor: DAILY_LEASE_AMOUNT,
+      state: ran ? "ran_paid_full" : "did_not_run",
+      earnedMinor: amount,
       expectedMinor: DAILY_LEASE_AMOUNT,
-      receivedMinor: DAILY_LEASE_AMOUNT,
+      receivedMinor: amount,
       lostReason: null,
       note: null,
     };
@@ -197,6 +206,7 @@ export async function openRecordableHome(
     await page.route("**/api/day-record/*/*", async (route) => {
       const [lease = "", last = ""] = new URL(route.request().url()).pathname.split("/").slice(-2);
       if (last === "confirm-week") {
+        writes.push(`${lease} all`);
         await mayWrite();
         const confirmed = waiting
           .filter((row) => row.dailyLeaseId === lease)
@@ -209,12 +219,21 @@ export async function openRecordableHome(
       await (day === undefined ? route.fallback() : route.fulfill({ json: day }));
     });
     await page.route("**/api/day-record/confirm", async (route) => {
-      const { dailyLeaseId, businessDate } = route.request().postDataJSON() as {
+      const { dailyLeaseId, businessDate, action } = route.request().postDataJSON() as {
         dailyLeaseId: string;
         businessDate: string;
+        action: string;
       };
+      writes.push(`${dailyLeaseId} ${businessDate} ${action}`);
       await mayWrite();
-      await route.fulfill({ json: record(dailyLeaseId, businessDate) });
+      const day = record(dailyLeaseId, businessDate, action !== "did_not_run");
+      await route.fulfill({ json: day });
     });
   });
+  return {
+    writes,
+    arrive: (...rows) => {
+      waiting = [...waiting, ...rows];
+    },
+  };
 }

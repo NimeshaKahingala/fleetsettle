@@ -44,6 +44,8 @@ import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
 import { ConfirmDayCard } from "../daily/ConfirmDayCard.js";
 import { ConfirmWeekGroupCard } from "../daily/ConfirmWeekGroupCard.js";
 import { RecordedDaysCard } from "../daily/RecordedDaysCard.js";
+import { KeepsHeight } from "./KeepsHeight.js";
+import { todayPlaces, type TodayPlace } from "./todayPlaces.js";
 import { settledCount, type EarlierCard } from "./earlierDays.js";
 import { homeLayoutClass, paneHasContent, waitingWorkBeside } from "./homeLayout.js";
 import { UNCONFIRMED_DAYS_KEY, useEarlierDays, type EarlierDays } from "./useEarlierDays.js";
@@ -188,6 +190,7 @@ function EarlierDaysCard({ card, earlier }: { card: EarlierCard; earlier: Earlie
           {...labels}
           dailyLeaseId={first.dailyLeaseId}
           days={card.days}
+          waitsFor={card.waitsFor}
           onSending={(height) => earlier.onSending(card, height)}
           onFailed={() => {
             earlier.onFailed(card);
@@ -210,29 +213,23 @@ function EarlierDaysCard({ card, earlier }: { card: EarlierCard; earlier: Earlie
  * confirmed today would need each one's own day-record fetch, the same
  * bulk-status endpoint gap recorded for F-4.6 (bulk week-confirm).
  */
-function TodayCards({ leases, today }: { leases: ActiveDailyLeaseRow[]; today: BusinessDate }) {
-  const [expanded, setExpanded] = useState(false);
-  // Past midnight each card is replaced by the new day's, which has to be read
-  // first. Blank cards meanwhile, or "Earlier days" would jump up under a tap.
-  const [openedOn] = useState(today);
-
-  const cards = leases.map((lease, index) => (
-    <ConfirmDayCard
-      // The date too: after midnight this is another day's card, and must not
-      // carry over a half-entered amount or yesterday's recorded state (M-50).
-      key={`${lease.id}-${today}`}
-      dailyLeaseId={lease.id}
-      vehicleLabel={lease.vehicleRegistration}
-      driverLabel={lease.driverName}
-      dateLabel={formatHomeDate(today)}
-      today={today}
-      elevated={index === 0}
-      keepsPlace={today !== openedOn}
-    />
-  ));
-
-  if (leases.length <= 3 || expanded) {
-    return <div className="flex flex-col gap-3">{cards}</div>;
+function TodayCards({
+  leases,
+  places,
+  today,
+  collapsed,
+  onExpand,
+  earlier,
+}: {
+  leases: ActiveDailyLeaseRow[];
+  places: TodayPlace[];
+  today: BusinessDate;
+  collapsed: boolean;
+  onExpand: () => void;
+  earlier: EarlierDays;
+}) {
+  if (!collapsed) {
+    return <TodayPlaces places={places} today={today} earlier={earlier} firstElevated />;
   }
 
   const totalExpected = leases.reduce(
@@ -241,7 +238,7 @@ function TodayCards({ leases, today }: { leases: ActiveDailyLeaseRow[]; today: B
   ) as Minor;
 
   return (
-    <button type="button" className="w-full text-left" onClick={() => setExpanded(true)}>
+    <button type="button" className="w-full text-left" onClick={onExpand}>
       <Card className="flex items-center justify-between gap-4">
         <p className="text-title text-ink-primary">{leases.length} vehicles running today</p>
         <Money value={totalExpected} />
@@ -249,6 +246,69 @@ function TodayCards({ leases, today }: { leases: ActiveDailyLeaseRow[]; today: B
     </button>
   );
 }
+
+/** Day cards, each in a place that is never shorter than the card it had before (M-50). */
+function TodayPlaces({
+  places,
+  today,
+  earlier,
+  firstElevated = false,
+}: {
+  places: TodayPlace[];
+  today: BusinessDate;
+  earlier: EarlierDays;
+  firstElevated?: boolean;
+}) {
+  // Past midnight each card is replaced by the new day's, which has to be read
+  // first. Blank cards meanwhile, or "Earlier days" would jump up under a tap.
+  const [openedOn] = useState(today);
+  return (
+    <div className="flex flex-col gap-3">
+      {places.map((place, index) => {
+        const day = place.lease === null ? place.day : todayRow(place.lease, today);
+        const tapped = { key: day.id, days: [day], ofToday: true };
+        const height = place.lease === null ? undefined : place.height;
+        return (
+          <KeepsHeight
+            key={place.lease === null && !firstElevated ? day.id : day.dailyLeaseId}
+            day={day.businessDate}
+            {...(height !== undefined ? { initialHeight: height } : {})}
+          >
+            <ConfirmDayCard
+              // The date too: after midnight this is another day's card, and must not
+              // carry over a half-entered amount or yesterday's recorded state (M-50).
+              key={day.id}
+              dailyLeaseId={day.dailyLeaseId}
+              vehicleLabel={day.vehicleRegistration}
+              driverLabel={day.driverName}
+              dateLabel={formatHomeDate(day.businessDate)}
+              today={asBusinessDate(day.businessDate)}
+              elevated={firstElevated && index === 0}
+              keepsPlace={today !== openedOn || height !== undefined}
+              onSending={(tappedHeight) => earlier.onSending(tapped, tappedHeight)}
+              onFailed={() => {
+                earlier.onFailed(tapped);
+              }}
+              onRecorded={() => earlier.onRecorded(tapped, null)}
+            />
+          </KeepsHeight>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Today's card in the shape of a waiting day, which is what it becomes at midnight. */
+const todayRow = (lease: ActiveDailyLeaseRow, today: BusinessDate): UnconfirmedDayRecordRow => ({
+  id: `${lease.id}-${today}`,
+  dailyLeaseId: lease.id,
+  vehicleId: lease.vehicleId,
+  vehicleRegistration: lease.vehicleRegistration,
+  driverId: lease.driverId,
+  driverName: lease.driverName,
+  businessDate: today,
+  expectedMinor: lease.dailyLeaseAmountMinor,
+});
 
 /**
  * §3.2's ordered stack, assembled from six independent reads — each section
@@ -391,11 +451,12 @@ export function HomeScreen({
 
   const paperworkWarnings = paperworkQuery.data ?? [];
   const activeLeases = activeLeasesQuery.data ?? [];
-  // The server's list, less what was recorded from this screen: every count
-  // of days still to do reads this. What is drawn is `earlier.cards`, which
-  // also keeps the recorded ones in their place (M-50).
-  const unconfirmedDays = unconfirmedQuery.data ?? [];
+  // What is drawn under "Earlier days" is `earlier.cards`, which keeps the
+  // recorded ones in their place; every count reads `earlier.waiting` (M-50).
   const earlier = useEarlierDays(today, unconfirmedQuery.data);
+  const [todayExpanded, setTodayExpanded] = useState(false);
+  const todayCollapsed = activeLeases.length > 3 && !todayExpanded;
+  const todayCards = todayPlaces(activeLeases, earlier.heldFromToday, todayCollapsed);
   // F-2.2's own territory is customer rent; the same receivables report also
   // carries driver arrears, which surface on the driver's own two-balance
   // screen (Web-P4), never duplicated here.
@@ -410,6 +471,7 @@ export function HomeScreen({
     paperworkWarnings.length > 0 ||
     activeLeases.length > 0 ||
     earlier.cards.length > 0 ||
+    earlier.heldFromToday.length > 0 ||
     rentDue.length > 0 ||
     depositReleases.length > 0 ||
     inProgressTrips.length > 0;
@@ -432,7 +494,7 @@ export function HomeScreen({
   const waitingBeside = waitingWorkBeside([
     { state: paperworkState, count: paperworkWarnings.length },
     { state: activeLeasesState, count: activeLeases.length },
-    { state: unconfirmedState, count: earlier.cards.length },
+    { state: unconfirmedState, count: earlier.cards.length + earlier.heldFromToday.length },
   ]);
   const hasWaitingWork = paneHasContent([
     { state: receivablesState, count: rentDue.length },
@@ -456,7 +518,7 @@ export function HomeScreen({
   const badgeHasError = badgeSourceStates.some((s) => s.kind === "error");
   const badgeCount =
     paperworkWarnings.length +
-    unconfirmedDays.length +
+    earlier.waiting +
     rentDue.length +
     depositReleases.length +
     inProgressTrips.length;
@@ -615,7 +677,18 @@ export function HomeScreen({
                   of="today's vehicles"
                 />
               ) : null}
-              {activeLeases.length > 0 ? <TodayCards leases={activeLeases} today={today} /> : null}
+              {activeLeases.length > 0 ? (
+                <TodayCards
+                  leases={activeLeases}
+                  places={todayCards.places}
+                  today={today}
+                  collapsed={todayCollapsed}
+                  onExpand={() => {
+                    setTodayExpanded(true);
+                  }}
+                  earlier={earlier}
+                />
+              ) : null}
 
               {/* Reuses ConfirmDayCard verbatim for a past date. F-4.3/GAP-2 landed
             a daily lease's own effective-dated rate history, so a date here
@@ -643,13 +716,16 @@ export function HomeScreen({
                 <div ref={earlierDaysRef} className="scroll-mt-4">
                   <Section
                     title="Earlier days"
-                    count={unconfirmedDays.length}
+                    count={earlier.waiting}
                     maxVisible={3 + settledCount(earlier.cards)}
                     items={earlier.cards.map((card) => (
                       <EarlierDaysCard key={card.key} card={card} earlier={earlier} />
                     ))}
                   />
                 </div>
+              ) : null}
+              {todayCards.after.length > 0 ? (
+                <TodayPlaces places={todayCards.after} today={today} earlier={earlier} />
               ) : null}
             </div>
           </div>
@@ -813,11 +889,11 @@ export function HomeScreen({
               count={paperworkWarnings.length}
             />
           ) : null}
-          {unconfirmedDays.length > 0 ? (
+          {earlier.waiting > 0 ? (
             <NeedsAttentionRow
               icon={Clock}
               label="Earlier days"
-              count={unconfirmedDays.length}
+              count={earlier.waiting}
               onGo={() => {
                 setBellOpen(false);
                 scrollSectionIntoView(earlierDaysRef);
