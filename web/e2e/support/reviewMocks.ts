@@ -148,3 +148,37 @@ export async function mockReviewEndpoints(page: Page, figures: "usual" | "extrem
     }),
   ]);
 }
+
+/**
+ * GAP-251, over `mockReviewEndpoints`: KL-4521's first entry is in December
+ * and KP-8890 (`v3`) has none. As the server does, November lists neither,
+ * and a month it does not know is a 404.
+ */
+export async function mockNewVehicles(page: Page) {
+  const row = (id: string, registration: string, earned: string) => ({
+    ...vehicle(id, registration, [earned, "0", earned], earned),
+    ownerShares: [{ userId: "u1", displayName: "Nimal", shareBp: 10000, profitShareMinor: earned }],
+    noEntriesYet: earned === "0",
+  });
+  const bus = row("v1", "NB-1234", "18000000");
+  const months = [
+    {
+      period: DECEMBER,
+      vehicles: [bus, row("v2", "KL-4521", "7000000"), row("v3", "KP-8890", "0")],
+    },
+    { period: NOVEMBER, vehicles: [bus] },
+  ];
+  await page.route("**/api/reports/vehicle-month?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const only = params.get("vehicleId");
+    const month = months.find((m) => m.period.id === params.get("periodId"));
+    return month === undefined
+      ? route.fulfill({ status: 404, json: { error: "Not found", code: "NOT_FOUND" } })
+      : route.fulfill({
+          json: {
+            ...month,
+            vehicles: month.vehicles.filter((v) => only === null || v.vehicleId === only),
+          },
+        });
+  });
+}
