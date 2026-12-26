@@ -29,6 +29,7 @@ function vehicle(
             { ...partner, profitShareMinor: myShareMinor },
           ],
     lateFacts,
+    noEntriesYet: false,
   };
 }
 

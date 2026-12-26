@@ -3,7 +3,7 @@ import type {
   MeResponse,
   VehicleMonthResponse,
 } from "@fleetsettle/shared/schemas";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
@@ -30,6 +30,7 @@ const report: VehicleMonthResponse = {
       earnedMinor: "18000000",
       costsMinor: "4600000",
       profitMinor: "13400000",
+      noEntriesYet: false,
       ownerShares: [
         { userId: "u1", displayName: "Me", shareBp: 10000, profitShareMinor: "13400000" },
       ],
@@ -45,6 +46,20 @@ test("lists every vehicle for the current open period", async () => {
   renderWithProviders(<ReviewVehiclesScreen onSelectVehicle={() => {}} />, { get }, undefined, me);
 
   expect(await screen.findByText("NB-1234")).toBeInTheDocument();
+});
+
+test("GAP-251: a vehicle with no entries yet is listed with the reason, never at Rs 0", async () => {
+  const get = vi.fn().mockImplementation((path: string) => {
+    if (path === "/api/accounting-period") return Promise.resolve(periods);
+    return Promise.resolve({
+      ...report,
+      vehicles: report.vehicles.map((v) => ({ ...v, noEntriesYet: true })),
+    });
+  });
+  renderWithProviders(<ReviewVehiclesScreen onSelectVehicle={() => {}} />, { get }, undefined, me);
+  const card = await screen.findByRole("button", { name: /NB-1234/ });
+  expect(within(card).getByLabelText("Not available: no entries yet")).toBeInTheDocument();
+  expect(card).not.toHaveTextContent(/Rs|Earned|My share/);
 });
 
 test("GAP-101: a failed period-list read shows a failure notice — without it the vehicle-month read can never resolve", async () => {

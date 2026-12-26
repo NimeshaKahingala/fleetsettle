@@ -317,3 +317,67 @@ test("a long headline is full size where its card has room and steps down where 
   await page.setViewportSize({ width: 320, height: 640 });
   await expect(amount).toHaveCSS("font-size", "22px");
 });
+
+for (const size of [PHONE, DESKTOP]) {
+  test(`GAP-251: a car that joined this month and one with no entries never read Rs 0 at ${size.width.toString()}px`, async ({
+    page,
+  }) => {
+    const row = (id: string, registration: string, earned: string) => ({
+      vehicleId: id,
+      registration,
+      earnedMinor: earned,
+      costsMinor: "0",
+      profitMinor: earned,
+      ownerShares: [
+        { userId: "u1", displayName: "Nimal", shareBp: 10000, profitShareMinor: earned },
+      ],
+      lateFacts: [],
+      noEntriesYet: earned === "0",
+    });
+    const bus = row("v1", "NB-1234", "18000000");
+    const fleet = {
+      "p-dec": [bus, row("v2", "KL-4521", "7000000"), row("v3", "KP-8890", "0")],
+      "p-nov": [bus],
+    };
+    await page.setViewportSize(size);
+    await mockReviewEndpoints(page);
+    await page.route("**/api/reports/vehicle-month?**", (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const id = params.get("periodId") as keyof typeof fleet;
+      const only = params.get("vehicleId");
+      const month = id === "p-dec" ? "2026-12" : "2026-11";
+      return route.fulfill({
+        json: {
+          period: { id, periodStart: `${month}-01`, periodEnd: `${month}-30` },
+          vehicles: fleet[id].filter((v) => only === null || v.vehicleId === only),
+        },
+      });
+    });
+    await page.goto("/review");
+    if (size === PHONE) await compareButton(page).click();
+
+    const joined = panel(page, "KL-4521");
+    await expect(joined.getByLabel("Not available: not in the fleet yet")).toHaveCount(4);
+    await expect(joined.getByLabel("Not available: can't compare")).toHaveCount(4);
+    await expect(joined).not.toContainText("%");
+    await expect(joined.getByText("Rs 0")).toHaveCount(1); // December's own Spent, a real zero
+
+    const unused = page.getByRole("button", { name: /KP-8890/ });
+    await expect(unused.getByLabel("Not available: no entries yet")).toBeVisible();
+    await expect(unused).not.toContainText("Rs");
+    await expect(panel(page, "KP-8890")).toHaveCount(0);
+
+    // The business's own totals: Rs 250,000 against November's Rs 180,000.
+    await expect(panel(page, "All vehicles").getByText("39% · Rs 70,000 more")).toHaveCount(3);
+    await expectNoSidewaysScroll(page, size.width);
+    expect(await brokenFigures(page)).toEqual([]);
+
+    await page.getByRole("button", { name: /KL-4521/ }).click();
+    await expect(page.getByText("Rs 70,000").first()).toBeVisible();
+    await page.getByRole("button", { name: /2026-12-01/ }).click();
+    await page.getByRole("button", { name: /2026-11-01/ }).click();
+    await expect(page.getByText(/^Not in the fleet yet/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "KL-4521" })).toBeVisible();
+    await expect(page.getByText(/^Rs/)).toHaveCount(0);
+  });
+}
