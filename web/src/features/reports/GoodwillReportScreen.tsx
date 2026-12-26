@@ -8,7 +8,8 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { ReportDateRangeFields } from "./ReportDateRangeFields.js";
 import { toFileTable } from "./reportCsv.js";
-import { PaperFigure, datesBetween } from "./reportOutput.js";
+import { datesBetween } from "./reportOutput.js";
+import { PaperFigure } from "./ReportPaper.js";
 import { ReportScreen } from "./ReportScreen.js";
 import { ReportTable, type ReportFileColumn } from "./ReportTable.js";
 

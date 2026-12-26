@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Screen } from "../../design/primitives/Screen.js";
 import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
-import { ReportActions, ReportPaper, type ReportOutput } from "./reportOutput.js";
+import type { ReportOutput } from "./reportOutput.js";
+import { ReportActions, ReportPaper } from "./ReportPaper.js";
 import { SortMemoryContext, useSortMemory } from "./sortMemory.js";
 import { REPORT_WIDE_PX, useContainerAtLeast } from "./useContainerAtLeast.js";
 

@@ -39,7 +39,6 @@ function dayColumn(
     key,
     header,
     align: "end",
-    // eslint-disable-next-line no-restricted-syntax -- a day count, not money
     figure: (row) => row[key].toString(),
     unavailable: NOT_RECORDED,
     unit: "days",

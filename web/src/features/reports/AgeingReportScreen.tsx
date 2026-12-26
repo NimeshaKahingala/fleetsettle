@@ -41,7 +41,9 @@ const COLUMNS: ReportFileColumn<AgeingResponse[number]>[] = [
 ];
 
 /** A party has one row per age, so the party alone names several rows. */
-const rowKey = (row: AgeingResponse[number]) => `${row.partyType}-${row.partyId}-${row.bucket}`;
+function rowKey(row: AgeingResponse[number]): string {
+  return [row.partyType, row.partyId, row.bucket].join("-");
+}
 
 /**
  * UC-78 / `GET /api/reports/ageing` — the UC-74 list bucketed **from the

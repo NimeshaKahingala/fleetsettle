@@ -9,7 +9,8 @@ import { useApi } from "../../lib/ApiContext.js";
 import { toAxisValue } from "../../lib/chartAxis.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { toFileTable, type FileTable } from "./reportCsv.js";
-import { PaperFigure, datesAsRead } from "./reportOutput.js";
+import { datesAsRead } from "./reportOutput.js";
+import { PaperFigure } from "./ReportPaper.js";
 import { ReportScreen } from "./ReportScreen.js";
 import { ReportTable, type ReportFileColumn, type ReportTableProps } from "./ReportTable.js";
 
@@ -181,7 +182,7 @@ function CashBreakdowns({ data, paper = false }: { data: CashPositionResponse; p
  * column for each list. One shared "Held" column would invite adding cash,
  * bank and deposits together, which is the netting this report refuses (§6.13).
  */
-export function toCashFile(data: CashPositionResponse): FileTable {
+function toCashFile(data: CashPositionResponse): FileTable {
   const lists = [
     {
       heading: PARTNERS,
