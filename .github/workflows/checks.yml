@@ -70,3 +70,49 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # GAP-254: 261 browser tests ran only on whoever's laptop remembered them.
+  # Its own job, so it runs beside `gate` instead of after it; in this file
+  # rather than a new one, so a merge clears the same bar its PR did.
+  #
+  # Needs no secret, database or deployed Worker: Playwright's own webServer
+  # builds the client with VITE_AUTH_MODE=stub and serves it on localhost,
+  # and every API response is a `page.route()` mock.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      # Not cached: Playwright advises against it, because restoring the cache
+      # takes about as long as the download and the system packages cannot be
+      # cached at all. The browser build is fixed by the @playwright/test
+      # version in package-lock.json. `--only-shell` because headless runs
+      # never open the full Chromium.
+      - name: Install Chromium
+        run: npx playwright install --with-deps --only-shell chromium
+        working-directory: web
+
+      # Both projects: `mobile-360x640` is the suite, `mobile-360x640-touch`
+      # the only one where the coarse-pointer sheet path (GAP-104/GAP-134) can
+      # run. Worker and retry counts are in web/playwright.config.ts.
+      - name: Browser tests
+        run: npm run test:e2e -w @fleetsettle/web
+
+      # The traces of the failed tests are inside the HTML report. Download
+      # it and run `npx playwright show-report <folder>`.
+      - name: Upload report and traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: web/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
