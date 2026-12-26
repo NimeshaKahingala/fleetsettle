@@ -1,6 +1,6 @@
 import { format, parse, type Minor } from "@fleetsettle/shared";
 import type { AccountingPeriodListRow, VehicleMonthResponse } from "@fleetsettle/shared/schemas";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "../../design/primitives/Badge.js";
@@ -421,6 +421,7 @@ export function VehicleMonthReportScreen({
   onBack,
 }: VehicleMonthReportScreenProps) {
   const api = useApi();
+  const queryClient = useQueryClient();
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const periodsQuery = useQuery({
@@ -433,8 +434,14 @@ export function VehicleMonthReportScreen({
     periodsQuery.data?.find((p) => p.status === "open")?.id ??
     periodsQuery.data?.[0]?.id;
 
+  // Only a month the list says is closed is final, and it stays closed (W-35).
+  // Figures asked for before that was known may be from before it closed, so a
+  // closed month keeps its own, asked for afterwards. Until they arrive the
+  // shared ones stay on screen, and are not handed over.
+  const closed = periodsQuery.data?.find((p) => p.id === resolvedPeriodId)?.status === "closed";
+  const sharedKey = ["reports", "vehicle-month", resolvedPeriodId];
   const reportQuery = useQuery({
-    queryKey: ["reports", "vehicle-month", resolvedPeriodId],
+    queryKey: closed ? [...sharedKey, "closed"] : sharedKey,
     queryFn: () => {
       // `enabled` below never lets this run while undefined — narrowed here
       // rather than asserted, so a future edit dropping `enabled` fails loud.
@@ -443,7 +450,9 @@ export function VehicleMonthReportScreen({
         `/api/reports/vehicle-month?periodId=${resolvedPeriodId}`,
       );
     },
-    enabled: resolvedPeriodId !== undefined,
+    enabled: periodsQuery.data !== undefined && resolvedPeriodId !== undefined,
+    placeholderData: () =>
+      closed ? queryClient.getQueryData<VehicleMonthResponse>(sharedKey) : undefined,
   });
   const periodsState = useQueryState(periodsQuery);
   const reportState = useQueryState(reportQuery);
@@ -494,7 +503,6 @@ export function VehicleMonthReportScreen({
   const report = reportState.data;
   const periods = periodsState.data;
   const { periodStart, periodEnd } = report.period;
-  const isOpen = periods.some((p) => p.id === report.period.id && p.status === "open");
 
   return (
     <>
@@ -519,10 +527,10 @@ export function VehicleMonthReportScreen({
         chart={(wide) => <VehicleReportChart vehicles={report.vehicles} wide={wide} />}
         table={<VehicleReportTable vehicles={report.vehicles} />}
         output={
-          report.vehicles.length === 0
+          report.vehicles.length === 0 || reportQuery.isPlaceholderData
             ? undefined
             : {
-                dates: datesOfMonth(periodStart, periodEnd, isOpen),
+                dates: datesOfMonth(periodStart, periodEnd, !closed),
                 readAt: reportQuery.dataUpdatedAt,
                 file: () =>
                   withMonth(
@@ -533,7 +541,7 @@ export function VehicleMonthReportScreen({
                       detailColumns: ["earned", "spent", "profit"],
                       detailMonths: true,
                     }),
-                    `${periodStart} to ${periodEnd}${isOpen ? " (open)" : ""}`,
+                    `${periodStart} to ${periodEnd}${closed ? "" : " (open)"}`,
                   ),
                 paper: <VehicleReportTable vehicles={report.vehicles} paper />,
               }

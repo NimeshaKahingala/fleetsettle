@@ -454,6 +454,141 @@ test("a year with overheads and no vehicle says there are no vehicles, on screen
   await expect(paper.getByText(/no entries yet|Rs 0/)).toHaveCount(0);
 });
 
+/** One vehicle that earned `earnedMinor` in the month `id`. */
+const oneVehicleMonth = (id: string, earnedMinor: string) => ({
+  period: { id, periodStart: "2026-11-01", periodEnd: "2026-11-30" },
+  vehicles: [
+    {
+      vehicleId: "v1",
+      registration: "NB-1234",
+      earnedMinor,
+      costsMinor: "0",
+      profitMinor: earnedMinor,
+      noEntriesYet: false,
+      ownerShares: [],
+    },
+  ],
+});
+const monthRow = (rupees: string, open: boolean) =>
+  `NB-1234,Vehicle,${rupees},0.00,${rupees},,,,,2026-11-01 to 2026-11-30${open ? " (open)" : ""}`;
+const MONTH_FILE = "fleetsettle-how-was-this-month-2026-11-01-to-2026-11-30";
+const rowsOf = (bytes: Buffer) => bytes.toString("utf8").trimEnd().split("\r\n").slice(1);
+
+test("a month the list does not have is not passed off as final", async ({ page }) => {
+  await page.route("**/api/reports/vehicle-month?**", (route) =>
+    route.fulfill({ json: oneVehicleMonth("p9", "100000") }),
+  );
+  await open(page, `${REPORT_PATHS["vehicle-month"]}?periodId=p9`);
+  const { name, bytes } = await saved(page);
+  expect(name).toBe(`${MONTH_FILE}-open.csv`);
+  expect(rowsOf(bytes)).toEqual([monthRow("1000.00", true)]);
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".print-area").getByText(`${WINDOW} (open)`)).toBeVisible();
+});
+
+test("a month closed elsewhere is handed over as closed only with figures read after that", async ({
+  page,
+}) => {
+  let closed = false;
+  let answer: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/accounting-period", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: "p2",
+          periodStart: "2026-11-01",
+          periodEnd: "2026-11-30",
+          status: closed ? "closed" : "open",
+        },
+      ],
+    }),
+  );
+  await page.route("**/api/reports/vehicle-month?**", async (route) => {
+    if (closed) await held;
+    await route.fulfill({ json: oneVehicleMonth("p2", closed ? "250000" : "100000") });
+  });
+  await open(page, REPORT_PATHS["vehicle-month"]);
+  expect((await saved(page)).name).toBe(`${MONTH_FILE}-open.csv`);
+
+  // Back to the tab: both are asked for again, and the list answers first.
+  closed = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(download(page)).toHaveCount(0);
+  await expect(print(page)).toHaveCount(0);
+  // The figures already on screen stay there.
+  await expect(page.getByRole("row", { name: /NB-1234/ })).toContainText("Rs 1,000");
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".print-area")).toHaveCount(0);
+  await page.emulateMedia({ media: "screen" });
+
+  answer();
+  await expect(page.getByRole("row", { name: /NB-1234/ })).toContainText("Rs 2,500");
+  const { name, bytes } = await saved(page);
+  expect(name).toBe(`${MONTH_FILE}.csv`);
+  expect(rowsOf(bytes)).toEqual([monthRow("2500.00", false)]);
+});
+
+test("after a save made over an open report the file and the page are the new reading, and the buttons never went", async ({
+  page,
+}) => {
+  let written = false;
+  let answer: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/reports/vehicle-month?**", async (route) => {
+    if (written) await held;
+    await route.fulfill({ json: oneVehicleMonth("p2", written ? "250000" : "100000") });
+  });
+  await page.route("**/api/expense", (route) => {
+    written = true;
+    return route.fulfill({ status: 201, json: { id: "e1" } });
+  });
+  await open(page, REPORT_PATHS["vehicle-month"]);
+  await expect(download(page)).toBeVisible();
+  // Every time the button leaves the page is counted, however short.
+  await page.evaluate(() => {
+    const button = [...document.querySelectorAll("button")].find((el) =>
+      el.textContent.includes("Download CSV"),
+    );
+    button?.setAttribute("data-first", "yes");
+    new MutationObserver(() => {
+      if (button?.isConnected !== true) document.body.dataset["lost"] = "yes";
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: /^Expense/ }).click();
+  await page.getByRole("button", { name: "Enter amount" }).click();
+  await page.getByRole("button", { name: "5", exact: true }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).last().click();
+  await page.getByRole("button", { name: "Choose category" }).click();
+  await page.getByRole("button", { name: "Servicing" }).click();
+  // Ten minutes after the report was first read.
+  await page.clock.setFixedTime(new Date("2026-11-30T20:10:00Z"));
+  const again = page.waitForRequest("**/api/reports/vehicle-month?**");
+  await page.getByRole("button", { name: "Record expense" }).click();
+  await again;
+
+  // Pressed while the figures are being read again: a whole file, of the ones on screen.
+  expect(rowsOf((await saved(page)).bytes)).toEqual([monthRow("1000.00", true)]);
+  await page.emulateMedia({ media: "print" });
+  const heading = page.locator(".print-area header");
+  await expect(heading.getByText("Figures read on 1 Dec 2026, 01:30")).toBeVisible();
+  await page.emulateMedia({ media: "screen" });
+
+  answer();
+  await expect(page.getByRole("row", { name: /NB-1234/ })).toContainText("Rs 2,500");
+  expect(rowsOf((await saved(page)).bytes)).toEqual([monthRow("2500.00", true)]);
+  await expect(download(page)).toHaveAttribute("data-first", "yes");
+  await expect(page.locator("body[data-lost]")).toHaveCount(0);
+  await page.emulateMedia({ media: "print" });
+  await expect(heading.getByText("Figures read and printed on 1 Dec 2026, 01:40")).toBeVisible();
+});
+
 /** Each vehicle, with its lines, is taller than half a page: whole vehicles need a page each, and split ones would fit on fewer. */
 test("a long report breaks between vehicles, never inside one", async ({ page }) => {
   const line = (id: string, n: number) => ({

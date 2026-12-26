@@ -236,11 +236,10 @@ test("the page is there only while it prints, however the browser says so", asyn
   expect(paper()).toBeNull();
 });
 
-test.each(
-  REPORTS.filter(([name]) =>
-    ["trips", "receivables", "cash-position", "distributable-cash"].includes(name),
-  ),
-)("%s is as of the day it was read, even when drawn again the next day", async (name, report) => {
+/** The four with no dates of their own, which are as of the day they were read. */
+const AS_READ = ["trips", "receivables", "cash-position", "distributable-cash"];
+
+test.each(REPORTS)("%s says when it was read, drawn again the next day", async (name, report) => {
   layOutAt(1000);
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-30T18:00:00Z") });
   const { rerender } = renderWithProviders(
@@ -255,10 +254,12 @@ test.each(
   rerender(cloneElement(report));
   act(() => void window.dispatchEvent(new Event("beforeprint")));
   const paper = document.querySelector(".print-area");
-  expect(paper).toHaveTextContent("As of 30 Nov 2026");
   expect(paper).toHaveTextContent("Figures read on 30 Nov 2026, 23:30");
   expect(paper).toHaveTextContent("Printed on 1 Dec 2026, 07:10");
-  expect(document.title).toMatch(/-2026-11-30$/);
+  if (AS_READ.includes(name)) {
+    expect(paper).toHaveTextContent("As of 30 Nov 2026");
+    expect(document.title).toMatch(/-2026-11-30$/);
+  }
 });
 
 describe("the tab's title, which Save as PDF offers as a name", () => {
