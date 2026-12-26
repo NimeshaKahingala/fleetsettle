@@ -142,9 +142,9 @@ test("sort controls are full-size, spaced, and work from the keyboard", async ({
   await page.keyboard.press("Enter");
   expect(await firstCells(page)).toEqual(["NB-1234", "CAA-9012", "CAB-5678"]);
   await page.keyboard.press("Enter");
-  // The trip with no closing odometer is still last, not the smallest.
+  // The trip with no distance recorded is still last, not the smallest.
   expect(await firstCells(page)).toEqual(["CAA-9012", "NB-1234", "CAB-5678"]);
-  await expect(page.getByLabel("Not available: no closing odometer")).toBeVisible();
+  await expect(page.getByLabel("Not available: no distance recorded")).toBeVisible();
 });
 
 test("two fills on one day both survive every sort", async ({ page }) => {

@@ -152,7 +152,7 @@
 
 **Steps:**
 1. ACTION: Navigate to Reports → "Which trips made money" (not "Trip Profitability")
-   VERIFY: Shows profit and profit per km (if odometer exists)
+   VERIFY: Shows profit and profit per km in rupees (if odometer exists)
 
 **Assertions (post-test):**
 - [ ] If no closing odometer, trip leaves the ranking rather than ranking at zero (degradation rule)

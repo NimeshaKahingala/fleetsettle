@@ -1,6 +1,6 @@
 # Data Model
 
-**Status:** v1.1.28 — **§15's late-fact lines now add up to what the totals took (GAP-250, 25 Dec 2026).** The query listed four of the sources the UC-70 sums read, and a waived charge at its full amount while the sum took it net. It now reads every source that can be late — customer contributions and write-offs join — and a waived charge is two rows, the charge and the waiver as a minus. The insurer settlement stays out: `insurance_claim` has no `belongs_to_period_id`, and §15 says why that is right. No schema change; golden fixtures unmoved.
+**Status:** v1.1.27 — **§15's late-fact lines now add up to what the totals took (GAP-250, 25 Dec 2026).** The query listed four of the sources the UC-70 sums read, and a waived charge at its full amount while the sum took it net. It now reads every source that can be late — customer contributions and write-offs join — and a waived charge is two rows, the charge and the waiver as a minus. The insurer settlement stays out: `insurance_claim` has no `belongs_to_period_id`, and §15 says why that is right. No schema change; golden fixtures unmoved.
 
 **v1.1.26** — **`business_settings` joins the audit trail, 25 Dec 2026 (GAP-242, migration `0042`).** D-23 is done: a purpose-built `write_business_settings_audit()`, keyed on `business_id`, records who changed a setting, from what and to what (§3, §12). §13's trigger count is re-measured at 61. D-23's optional day-range `CHECK`s are declined, with the reason in §17. No money table changes; golden fixtures unmoved.
 

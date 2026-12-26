@@ -1015,20 +1015,76 @@ describe("reports (P11)", () => {
         id: string;
         profitMinor: string;
         distanceKm: number | null;
-        profitPerKm: number | null;
+        profitPerKmMinor: string | null;
       }[] = await res.json();
 
       const row1 = rows.find((r) => r.id === trip1);
       const row2 = rows.find((r) => r.id === trip2);
-      expect(row1).toMatchObject({ profitMinor: "48000", distanceKm: null, profitPerKm: null });
+      expect(row1).toMatchObject({
+        profitMinor: "48000",
+        distanceKm: null,
+        profitPerKmMinor: null,
+      });
       expect(row2?.profitMinor).toBe("18000");
       expect(row2?.distanceKm).toBe(350);
-      expect(row2?.profitPerKm).toBeCloseTo(18000 / 350, 5);
+      // GAP-249: 51.43 cents a kilometre is 51 — Rs 0.51, not Rs 51.43. The web
+      // test for this report asserts the same trip reads "Rs 0.51".
+      expect(row2?.profitPerKmMinor).toBe("51");
 
       // Ranked by profit, largest first.
       expect(rows.findIndex((r) => r.id === trip1)).toBeLessThan(
         rows.findIndex((r) => r.id === trip2),
       );
+
+      await ctx.cleanup();
+    });
+
+    it("GAP-249: profit per km is whole minor units, half-up, and a loss rounds by the same size as a profit", async () => {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const periodId = await ctx.createOpenPeriod(businessId);
+      const vehicleId = await ctx.createVehicle(businessId);
+
+      const cases = [
+        // 4,500.25 — under half, down.
+        { agreed: 20_001n, fee: 2_000n, km: 4, expected: "4500" },
+        // 4,500.5 — exactly half, up.
+        { agreed: 20_002n, fee: 2_000n, km: 4, expected: "4501" },
+        // −4,500.5 — the same half on a loss: −4,501, not −4,500.
+        { agreed: 2_000n, fee: 20_002n, km: 4, expected: "-4501" },
+        // A real figure under half a cent is a real zero.
+        { agreed: 2_001n, fee: 2_000n, km: 4, expected: "0" },
+        // Past Number.MAX_SAFE_INTEGER: exact, where the old ratio gave up.
+        { agreed: 9_007_199_254_740_993n, fee: 0n, km: 1, expected: "9007199254740993" },
+        // Closed where it opened: no distance to divide by, so not available (W-56).
+        { agreed: 20_000n, fee: 2_000n, km: 0, expected: null },
+      ];
+      const expectedByTrip = new Map<string, string | null>();
+      for (const [index, { agreed, fee, km, expected }] of cases.entries()) {
+        const openingKm = 1000 + index * 10;
+        const day = `2026-07-${String(index + 1).padStart(2, "0")}`;
+        const tripId = await ctx.createTrip(businessId, vehicleId, periodId, {
+          agreedAmountMinor: agreed,
+          driverFeeMinor: fee,
+          startDate: day,
+          endDate: day,
+          openingOdometerId: await ctx.createOdometerReading(businessId, vehicleId, openingKm, day),
+          closingOdometerId: await ctx.createOdometerReading(
+            businessId,
+            vehicleId,
+            openingKm + km,
+            day,
+          ),
+        });
+        expectedByTrip.set(tripId, expected);
+      }
+
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const res = await getReport("/trips", await signAccessToken(owner.asgardeoSub));
+      expect(res.status).toBe(200);
+      const rows: { id: string; profitPerKmMinor: string | null }[] = await res.json();
+
+      expect(new Map(rows.map((r) => [r.id, r.profitPerKmMinor]))).toEqual(expectedByTrip);
 
       await ctx.cleanup();
     });

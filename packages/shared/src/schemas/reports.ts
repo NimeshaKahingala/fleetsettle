@@ -101,7 +101,7 @@ export const overheadsResponseSchema = z.object({
 });
 export type OverheadsResponse = z.infer<typeof overheadsResponseSchema>;
 
-/** UC-71: ranked by profit; profit-per-km degrades to `null` (and that trip is excluded from a per-km ranking) for any trip with no closing odometer — a ranking ratio, never a stored/allocated amount, the same treatment `kmPerLitre` already gets. */
+/** UC-71: ranked by profit; profit-per-km degrades to `null` (and that trip is excluded from a per-km ranking) for any trip with no distance to divide by — an odometer reading missing, or a closing one not above the opening. It is money — whole minor units per kilometre, rounded half-up — so it crosses the wire as a string like every other amount (GAP-249). */
 export const rankedTripRowSchema = z.object({
   id: uuidSchema,
   vehicleId: uuidSchema,
@@ -112,8 +112,7 @@ export const rankedTripRowSchema = z.object({
   profitMinor: z.string(),
   // eslint-disable-next-line no-restricted-syntax -- kilometres, not money
   distanceKm: z.number().nullable(),
-  // eslint-disable-next-line no-restricted-syntax -- a ranking ratio, not a stored monetary amount (W-56 "not available" when there's no distance to divide by)
-  profitPerKm: z.number().nullable(),
+  profitPerKmMinor: z.string().nullable(),
 });
 export type RankedTripRow = z.infer<typeof rankedTripRowSchema>;
 

@@ -146,7 +146,7 @@ export const getTripRankingReportHandler: RouteHandler<
       driverFeeMinor: toWire(r.driverFeeMinor as Minor),
       profitMinor: toWire(r.profitMinor as Minor),
       distanceKm: r.distanceKm,
-      profitPerKm: r.profitPerKm,
+      profitPerKmMinor: r.profitPerKmMinor === null ? null : toWire(r.profitPerKmMinor as Minor),
     })),
     200,
   );

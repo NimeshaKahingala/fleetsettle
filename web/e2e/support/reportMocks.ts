@@ -146,7 +146,7 @@ const TRIPS: RankedTripsResponse = [
     driverFeeMinor: "600000",
     profitMinor: "6800000",
     distanceKm: 420,
-    profitPerKm: 16190.476,
+    profitPerKmMinor: "16190",
   },
   {
     id: "t2",
@@ -157,7 +157,7 @@ const TRIPS: RankedTripsResponse = [
     driverFeeMinor: "350000",
     profitMinor: "2749950",
     distanceKm: null,
-    profitPerKm: null,
+    profitPerKmMinor: null,
   },
   {
     id: "t3",
@@ -168,7 +168,7 @@ const TRIPS: RankedTripsResponse = [
     driverFeeMinor: "250000",
     profitMinor: "-450000",
     distanceKm: 130,
-    profitPerKm: -3461.538,
+    profitPerKmMinor: "-3462",
   },
 ];
 
