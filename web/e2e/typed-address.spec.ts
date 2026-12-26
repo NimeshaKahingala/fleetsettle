@@ -77,9 +77,13 @@ const CRAFTED = [
       "/people/drivers/d2%0a",
       "/people/drivers/d%202",
       "/people/drivers/%EF%BD%842",
-      "/reports/utilisation?vehicleId=v1%26from%3D2020-01-01",
       "/reports/vehicle-month?periodId=../p1",
     ],
+  },
+  {
+    shell: "Operate",
+    role: "owner_manager",
+    addresses: ["/reports/utilisation?vehicleId=v1%26from%3D2020-01-01"],
   },
   {
     shell: "Review",
@@ -338,5 +342,109 @@ for (const size of SIZES) {
     await again.click();
     await expect(page.getByRole("heading", { name: "NB-1234", level: 1 })).toBeVisible();
     await expect(page.locator("html[data-same-document=yes]")).toHaveCount(1);
+  });
+}
+
+/** GAP-255: the owners' screens, and what each is headed for a role that may open it. */
+const OWNERS_SCREENS = [
+  { address: "/review", heading: "This month" },
+  { address: "/review/vehicles", heading: "Vehicles" },
+  { address: "/review/vehicles/v1?periodId=p-dec", heading: "NB-1234" },
+  { address: "/review/money", heading: "My money" },
+  { address: "/reports/goodwill?from=2026-01-01", heading: "Goodwill given" },
+  { address: "/reports/utilisation?vehicleId=v1", heading: "How hard is each vehicle working" },
+  { address: "/reports/vehicle-year", heading: "How was the year" },
+  { address: "/reports/export", heading: "Export transactions" },
+];
+
+/** Spelt oddly, or with an id no request may carry: still an owner's screen, so still Home. */
+const ODD_OWNERS_ADDRESSES = [
+  "/Review/",
+  "/REPORTS/Export",
+  "/%72eview/money",
+  "/reports/%65xport",
+  "/review/vehicles/..%2fv1",
+  "/review/no-such-screen",
+];
+
+for (const size of SIZES) {
+  test.describe(`GAP-255: the owners' screens at ${size.width.toString()}px`, () => {
+    test.beforeEach(({ page }) => page.setViewportSize(size));
+
+    const heading = (page: Page, name: string) =>
+      page.getByRole("heading", { name, level: 1, exact: true });
+
+    for (const address of [...OWNERS_SCREENS.map((s) => s.address), ...ODD_OWNERS_ADDRESSES]) {
+      test(`a manager who types ${address} gets Home, and nothing is asked for`, async ({
+        page,
+      }) => {
+        const asked = await recordApi(page, "manager");
+        await page.goto("/");
+        await expect(heading(page, "Home")).toBeVisible();
+        await page.waitForLoadState("networkidle");
+        const homeAsks = [...asked].sort();
+        await page.goto("/more");
+        await expect(heading(page, "More")).toBeVisible();
+        await page.waitForLoadState("networkidle");
+
+        asked.length = 0;
+        await page.goto(address);
+        await expect(heading(page, "Home")).toBeVisible();
+        expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe("/");
+        await page.waitForLoadState("networkidle");
+        expect([...asked].sort()).toEqual(homeAsks);
+
+        await page.goBack();
+        await expect(page).toHaveURL(/\/more$/);
+        await expect(heading(page, "More")).toBeVisible();
+      });
+    }
+
+    test("a manager moved to one inside the app gets Home, and Back skips it", async ({ page }) => {
+      const asked = await recordApi(page, "manager");
+      await page.goto("/more");
+      await expect(heading(page, "More")).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      for (const { address } of OWNERS_SCREENS) {
+        await page.evaluate((to) => window.history.pushState({}, "", to), address);
+        await expect(heading(page, "Home")).toBeVisible();
+        await expect(page).toHaveURL(/:\d+\/$/);
+        await page.waitForLoadState("networkidle");
+        await page.goBack();
+        await expect(heading(page, "More")).toBeVisible();
+      }
+      expect(
+        asked.filter((path) =>
+          /^\/api\/(partner|accounting-period|reports\/(?!receivables))/.test(path),
+        ),
+      ).toEqual([]);
+    });
+
+    for (const role of ["owner", "owner_manager"]) {
+      for (const screen of OWNERS_SCREENS) {
+        test(`${role} still opens ${screen.address}`, async ({ page }) => {
+          await mockReviewEndpoints(page);
+          await mockJson(page, "**/api/session", 200, {
+            ...SESSION_OPERATE,
+            businesses: SESSION_OPERATE.businesses.map((business) => ({ ...business, role })),
+          });
+          await page.goto(screen.address);
+          await expect(heading(page, screen.heading)).toBeVisible();
+          expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(screen.address);
+        });
+      }
+    }
+
+    test("a driver who types one still gets Mine", async ({ page }) => {
+      const asked = await recordApi(page, "driver");
+      for (const { address } of OWNERS_SCREENS) {
+        await page.goto(address);
+        await expect(page).toHaveURL(/\/me$/);
+        await expect(heading(page, "Mine")).toBeVisible();
+        await page.waitForLoadState("networkidle");
+      }
+      const reads = new Set(asked.map((path) => path.split("?")[0]));
+      expect(reads).toEqual(new Set(["/api/session", "/api/driver-view"]));
+    });
   });
 }

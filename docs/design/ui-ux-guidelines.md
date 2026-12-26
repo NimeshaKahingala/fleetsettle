@@ -1,6 +1,8 @@
 # UI/UX Guidelines
 
-**Status:** v1.18 — **Vehicles is the second two-pane list (M-46; GAP-248, 25 Dec 2026).** §14 says which vehicle routes keep the full width, and how a chosen vehicle's row differs from a chosen person's. No new decision. Below `lg` nothing changes.
+**Status:** v1.18.5 — **A manager who types an owners' address is sent to Home (GAP-255, 26 Dec 2026, the owner's decision).** §3.1 now says it: Review and the four owner-only reports. Until now it was only a reading of §1.1, §3.1 and UC-03, and the pages opened with a failed read. *Declined:* a "you don't have access" page, as Settings shows (M-42) — the owner chose Home, and a screen no menu offers a manager needs no explanation; changing Settings to match, which was not asked for and is left as M-42 has it; and hiding all of `/reports`, since a manager reads the other reports (W-59).
+
+**v1.18** — **Vehicles is the second two-pane list (M-46; GAP-248, 25 Dec 2026).** §14 says which vehicle routes keep the full width, and how a chosen vehicle's row differs from a chosen person's. No new decision. Below `lg` nothing changes.
 
 **v1.17** — **M-49: the Review shell's analytical layout, §14's "desktop dashboard" built (GAP-247, 25 Dec 2026).** On a wide screen *This month* shows the fleet's totals, every vehicle as a small multiple on one shared scale, and this month beside last month; *My money* draws its all-time figures as bars beside the amounts. A phone reaches every one of those figures through **Compare with {month}**. Late entries now keep their "Belongs to" label on *This month*, *Vehicles* and the vehicle's own screen; none of them showed it before. §7.8, §11.1 and §14 updated.
 
@@ -36,7 +38,7 @@
 **v1.6** — **M-34 added: House Style, the first brand-identity revision since §16 left it open.** The owner-manager found the shipped system generic — a fair read, since §5.1's brand blue and §5.2's system-only type stack were both cost trade-offs, not taste. §5.1's palette, §5.2's typography and §5.3's elevation rule all change; the reasoning and the measured numbers behind each are in M-34's own decisions-log entry rather than repeated at each section. Decided 21 Aug 2026.
 **v1.5** — **M-32/M-33 added: the admin panel and the business switcher, neither a fourth shell.** §1.1 and §3.1 gain the explicit sentence the platform-admin design's own §11 flagged as necessary — M-3 (three shells, never a fourth) is not being quietly reversed; the admin panel is a platform surface reached from within whichever shell an identity already has, and the switcher changes which business a shell's numbers describe, never the shell itself. The business name moves into `AppShell`'s app bar (§6.1), separate from `Screen`'s own `title`. Mechanises `PLATFORM-ADMIN-AND-MULTI-BUSINESS-DESIGN-2026-08-17.md` §8. Decided 18 Aug 2026.
 **v1.4.1** — GAP-134: `Sheet`'s mobile back-button/gesture mechanism changed from a hand-rolled `history.pushState`/`.back()` scheme to the platform `CloseWatcher` API (§3.3, §6.1, M-27's Why column); no conclusion changes, only how it's answered. M-31: the whole-app visual refresh is now a planned, route-wide design-system pass rather than a Home-only polish item. It keeps the mobile-first contract, uses semantic colour/icon/word pairings, and folds the live QA findings on login, Home and desktop stretch into §7.11, §14 and §15. M-30 still stands for `PhotoCapture`.
-**Date:** 25 December 2026
+**Date:** 26 December 2026
 **Companions:** `use-cases.md` (intent) · `user-flows.md` (mechanics) · `data-model.md` (schema) · `tech-stack.md` (platform) · `brand-guidelines.md` (identity)
 
 This document owns **surface**: what the user sees, touches and reads. It does not re-decide behaviour — the use-case document owns intent, the flows document owns mechanics, and every rule below is downstream of one of them. Where a rule here contradicts either, they win and this document is wrong.
@@ -205,6 +207,8 @@ Five tabs maximum, labels always visible, 56px tall plus `env(safe-area-inset-bo
 *Why cash and reports sit under More for a manager:* he opens the app to record, not to read. §4.4's monthly rhythm is ten minutes once a month; it does not deserve a permanent 20% of the thumb zone that the daily rhythm needs.
 
 **The owner-manager is not a fourth shell.** He gets **Operate** exactly as above — the tab bar does not grow to six (M-3) and there is no mode switch. The Review screens (§7.8) live under **More → My share**, as the same components rendered read-only. He opens the app daily to record and monthly to review; the navigation reflects that ratio rather than splitting it down the middle.
+
+**A manager has neither Review nor the owner-only reports, by any address** *(the owner's decision, 26 Dec 2026, GAP-255)*. `/review` and everything under it needs `managePartnerCapital` (UC-03), and `/reports/goodwill`, `/reports/utilisation`, `/reports/vehicle-year` and `/reports/export` need `viewOwnerOnlyReports` (UC-73, UC-77, UC-79, UC-99); without it, a typed or shared address goes to Home, in place of the address rather than after it, and asks the server for nothing on the way.
 
 **Review** (passive owner) — four tabs, no `＋`, no write affordance anywhere.
 
