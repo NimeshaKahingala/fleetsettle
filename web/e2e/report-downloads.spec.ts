@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { SESSION_OPERATE, mockJson } from "./support/mocks.js";
+import { SESSION_OPERATE, mockJson, mockOperateDashboardEndpoints } from "./support/mocks.js";
 import { REPORT_PATHS, mockReports } from "./support/reportMocks.js";
 
 /**
@@ -614,6 +614,8 @@ for (const name of OWNERS_REPORTS) {
     page,
   }) => {
     const asked = await signInAs(page, "manager");
+    // For Home, which is where he is sent once GAP-255 is in.
+    await mockOperateDashboardEndpoints(page);
     await open(page, REPORT_PATHS[name]);
     await expect(download(page)).toHaveCount(0);
     await expect(print(page)).toHaveCount(0);
