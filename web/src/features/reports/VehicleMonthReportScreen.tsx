@@ -1,8 +1,9 @@
 import { format, parse, type Minor } from "@fleetsettle/shared";
+import { NO_ENTRIES_YET, NO_VEHICLES, toKpiTotals, type KpiTotals } from "./vehicleMonthKpi.js";
 import type { AccountingPeriodListRow, VehicleMonthResponse } from "@fleetsettle/shared/schemas";
-import { useQuery } from "@tanstack/react-query";
+import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Badge } from "../../design/primitives/Badge.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Money } from "../../components/Money.js";
@@ -18,8 +19,15 @@ import { formatShortDate } from "../../lib/formatShortDate.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { HorizontalBarChart, type HorizontalBarDatum } from "./charts/HorizontalBarChart.js";
+import { toFileTable, type FileTable } from "./reportCsv.js";
+import { datesOfMonth } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
-import { ReportTable, type ReportTableColumn, type ReportTableDetailLine } from "./ReportTable.js";
+import {
+  ReportTable,
+  type ReportFileColumn,
+  type ReportTableColumn,
+  type ReportTableDetailLine,
+} from "./ReportTable.js";
 
 export interface VehicleMonthReportScreenProps {
   periodId?: string;
@@ -27,33 +35,9 @@ export interface VehicleMonthReportScreenProps {
   onBack: () => void;
 }
 
-export interface KpiTotals {
-  earnedMinor: Minor;
-  costsMinor: Minor;
-  profitMinor: Minor;
-}
-
-/** UC-70's KPI row: earned/spent/profit combined across every returned vehicle — bigint addition, never a `Number` intermediate. */
-export function toKpiTotals(vehicles: VehicleMonthResponse["vehicles"]): KpiTotals {
-  let earned = 0n;
-  let costs = 0n;
-  let profit = 0n;
-  for (const v of vehicles) {
-    earned += parse(v.earnedMinor);
-    costs += parse(v.costsMinor);
-    profit += parse(v.profitMinor);
-  }
-  return {
-    earnedMinor: earned as Minor,
-    costsMinor: costs as Minor,
-    profitMinor: profit as Minor,
-  };
-}
-
-/** GAP-251: why a vehicle with nothing recorded has no figures. The server says which one it is; a screen never infers it from zeros. */
-export const NO_ENTRIES_YET = "no entries yet";
-/** For a total when no vehicle is listed at all: none had joined, or none was shared with this manager. */
-export const NO_VEHICLES = "no vehicles";
+// KpiTotals, toKpiTotals, NO_ENTRIES_YET, NO_VEHICLES moved to ./vehicleMonthKpi.js
+// (GAP-260 code-split) and re-exported here for this screen's own test and consumers.
+export { toKpiTotals, NO_ENTRIES_YET, NO_VEHICLES, type KpiTotals };
 
 /** A bar of no length says "Rs 0", so a vehicle with no entries yet has none (`VehicleReportChart` names it instead). */
 export function toChartData(vehicles: VehicleMonthResponse["vehicles"]): HorizontalBarDatum[] {
@@ -207,7 +191,7 @@ function amountColumn(
   key: string,
   header: string,
   amount: (row: VehicleReportRow) => Minor,
-): ReportTableColumn<VehicleReportRow> {
+): ReportFileColumn<VehicleReportRow> {
   return {
     key,
     header,
@@ -218,11 +202,12 @@ function amountColumn(
   };
 }
 
-const VEHICLE_COLUMNS: ReportTableColumn<VehicleReportRow>[] = [
+/** Shared with the year, on screen, on paper and in the file. */
+export const VEHICLE_COLUMNS: ReportFileColumn<VehicleReportRow>[] = [
   {
     key: "vehicle",
     header: "Vehicle",
-    render: (row) => row.registration,
+    text: (row) => row.registration,
     sort: (row) => ({ kind: "text", value: row.registration }),
   },
   amountColumn("earned", "Earned", (row) => parse(row.earnedMinor)),
@@ -235,18 +220,22 @@ const VEHICLE_COLUMNS: ReportTableColumn<VehicleReportRow>[] = [
  * is room, and a late fact behind a control is one a reader sorting by
  * profit would not know to look for.
  */
-function toDetailLines(vehicle: VehicleReportRow): ReportTableDetailLine[] {
+export function toDetailLines(vehicle: VehicleReportRow): ReportTableDetailLine[] {
   if (vehicle.noEntriesYet) return [];
   const lateFacts = vehicle.lateFacts ?? [];
   return [
     ...vehicle.ownerShares.map((share) => ({
       key: share.userId,
-      label: `${share.displayName ?? "Unnamed owner"} · ${(share.shareBp / 100).toString()}% profit share`,
+      text: `${share.displayName ?? "Unnamed owner"} · ${(share.shareBp / 100).toString()}% profit share`,
       amounts: { profit: parse(share.profitShareMinor) },
     })),
-    ...(lateFacts.length > 0 ? [{ key: "late-note", label: LATE_FACTS_NOTE }] : []),
+    ...(lateFacts.length > 0
+      ? [{ key: "late-note", text: LATE_FACTS_NOTE, heading: true as const }]
+      : []),
     ...lateFacts.map((fact) => ({
       key: `${fact.id}-${fact.line}`,
+      text: fact.label,
+      belongsTo: fact.belongsToPeriodStart,
       label: (
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {fact.label}
@@ -255,17 +244,19 @@ function toDetailLines(vehicle: VehicleReportRow): ReportTableDetailLine[] {
       ),
       amounts: { [fact.sign === "earned" ? "earned" : "spent"]: parse(fact.amountMinor) },
     })),
-    ...(cameToNothing(vehicle) ? [{ key: "nothing", label: NOTHING_EARNED_OR_SPENT }] : []),
+    ...(cameToNothing(vehicle) ? [{ key: "nothing", text: NOTHING_EARNED_OR_SPENT }] : []),
   ];
 }
 
+export const NO_VEHICLES_LISTED = "No vehicles to show for these dates";
+
 /** GAP-251: a month before any vehicle's first entry lists none. True for a manager with no vehicle shared that month too. */
 function NoVehicles() {
-  return <p className="text-body text-ink-muted">No vehicles to show for these dates</p>;
+  return <p className="text-body text-ink-muted">{NO_VEHICLES_LISTED}</p>;
 }
 
-/** The chart view of UC-70 and UC-73. On a phone it is the only view showing, so it also names the vehicles that have no bar. */
-export function VehicleReportChart({
+/** The chart view of UC-70 and UC-73. On a phone it is the only view showing, so it also names the vehicles that have no bar. `memo`, because a chart drawn again plays its opening again. */
+export const VehicleReportChart = memo(function VehicleReportChart({
   vehicles,
   wide,
 }: {
@@ -286,10 +277,16 @@ export function VehicleReportChart({
       ))}
     </>
   );
-}
+});
 
-/** The table view of UC-70 and UC-73: a card per vehicle on a phone, one table with its totals on a wide screen. */
-export function VehicleReportTable({ vehicles }: { vehicles: VehicleReportRow[] }) {
+/** The table view of UC-70 and UC-73: a card per vehicle on a phone, one table with its totals on a wide screen and on paper. */
+export function VehicleReportTable({
+  vehicles,
+  paper = false,
+}: {
+  vehicles: VehicleReportRow[];
+  paper?: boolean;
+}) {
   if (vehicles.length === 0) return <NoVehicles />;
   return (
     <ReportTable
@@ -300,6 +297,7 @@ export function VehicleReportTable({ vehicles }: { vehicles: VehicleReportRow[] 
       detail={toDetailLines}
       totalLabel="All vehicles"
       sortable
+      paper={paper}
     />
   );
 }
@@ -334,6 +332,15 @@ export function VehicleKpiTiles({ vehicles }: { vehicles: VehicleReportRow[] }) 
       <StatTile label="Profit" value={figure(totals.profitMinor)} />
     </div>
   );
+}
+
+/**
+ * The month, and whether it is still open, on every row: a column of words
+ * is in no sum, and still says it once the file is renamed, sorted or added
+ * to another month's.
+ */
+function withMonth({ headers, rows }: FileTable, month: string): FileTable {
+  return { headers: [...headers, "Month"], rows: rows.map((row) => [...row, month]) };
 }
 
 function PeriodPickerSheet({
@@ -403,23 +410,42 @@ export function VehicleMonthReportScreen({
     periodsQuery.data?.find((p) => p.status === "open")?.id ??
     periodsQuery.data?.[0]?.id;
 
-  const reportQuery = useQuery({
-    queryKey: ["reports", "vehicle-month", resolvedPeriodId],
-    queryFn: () => {
-      // `enabled` below never lets this run while undefined — narrowed here
-      // rather than asserted, so a future edit dropping `enabled` fails loud.
-      if (resolvedPeriodId === undefined) throw new Error("no period resolved yet");
-      return api.get<VehicleMonthResponse>(
-        `/api/reports/vehicle-month?periodId=${resolvedPeriodId}`,
-      );
-    },
-    enabled: resolvedPeriodId !== undefined,
+  const readMonth = () => {
+    // `enabled` below never lets this run while undefined — narrowed here
+    // rather than asserted, so a future edit dropping `enabled` fails loud.
+    if (resolvedPeriodId === undefined) throw new Error("no period resolved yet");
+    return api.get<VehicleMonthResponse>(`/api/reports/vehicle-month?periodId=${resolvedPeriodId}`);
+  };
+  // Only a month the list says is closed is final, and it stays closed (W-35).
+  const closed = periodsQuery.data?.find((p) => p.id === resolvedPeriodId)?.status === "closed";
+  // Asked for beside the list, never after it, so nothing here makes the month show later.
+  const sharedKey = ["reports", "vehicle-month", resolvedPeriodId];
+  const sharedQuery = useQuery({
+    queryKey: sharedKey,
+    queryFn: readMonth,
+    enabled: resolvedPeriodId !== undefined && !closed,
   });
+  // Those may be from before the month closed, so a closed month is read once
+  // more now that it is known to be. Until that lands they stay on screen, and
+  // are not handed over.
+  const closedQuery = useQuery({
+    queryKey: [...sharedKey, "closed"],
+    queryFn: readMonth,
+    enabled: closed,
+    placeholderData: () => sharedQuery.data,
+    // The same figures stay the same object, so nothing on screen is drawn again for them.
+    structuralSharing: (last, next) => replaceEqualDeep(last ?? sharedQuery.data, next),
+  });
+  // If it never lands, the figures already read are still worth showing.
+  const showsClosed = closed && !(closedQuery.isLoadingError && sharedQuery.data !== undefined);
+  const canHandOver = !closed || (showsClosed && !closedQuery.isPlaceholderData);
   const periodsState = useQueryState(periodsQuery);
-  const reportState = useQueryState(reportQuery);
+  const sharedState = useQueryState(sharedQuery);
+  const closedState = useQueryState(closedQuery);
+  const reportState = showsClosed ? closedState : sharedState;
 
   // GAP-101: `periodsQuery` failing is the primary cause — without it
-  // `resolvedPeriodId` never resolves, so `reportQuery` stays `idle`
+  // `resolvedPeriodId` never resolves, so `sharedQuery` stays `idle`
   // forever, not `pending`. Checked first so the real cause is what's shown.
   if (periodsState.kind === "error") {
     return (
@@ -463,6 +489,7 @@ export function VehicleMonthReportScreen({
 
   const report = reportState.data;
   const periods = periodsState.data;
+  const { periodStart, periodEnd } = report.period;
 
   return (
     <>
@@ -486,6 +513,26 @@ export function VehicleMonthReportScreen({
         }
         chart={(wide) => <VehicleReportChart vehicles={report.vehicles} wide={wide} />}
         table={<VehicleReportTable vehicles={report.vehicles} />}
+        output={
+          report.vehicles.length === 0 || !canHandOver
+            ? undefined
+            : {
+                dates: datesOfMonth(periodStart, periodEnd, !closed),
+                readAt: (showsClosed ? closedQuery : sharedQuery).dataUpdatedAt,
+                file: () =>
+                  withMonth(
+                    toFileTable({
+                      columns: VEHICLE_COLUMNS,
+                      rows: report.vehicles,
+                      detail: toDetailLines,
+                      detailColumns: ["earned", "spent", "profit"],
+                      detailMonths: true,
+                    }),
+                    `${periodStart} to ${periodEnd}${closed ? "" : " (open)"}`,
+                  ),
+                paper: <VehicleReportTable vehicles={report.vehicles} paper />,
+              }
+        }
       />
       <PeriodPickerSheet
         periods={periods}

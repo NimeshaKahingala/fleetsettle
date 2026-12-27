@@ -2,7 +2,7 @@ import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, XAxis, YAxis } fro
 
 export interface HorizontalBarDatum {
   id: string;
-  /** Already resolved to display text (a registration, a driver's name via `<PartyName>`) — this component never derives a label. */
+  /** Already resolved to display text (a registration, a driver's name via `partyDisplayName`) — this component never derives a label. */
   label: string;
   /** Axis value, via `chartAxis.ts`'s `toAxisValue` — never a raw `Number(minor)` at the call site. */
   value: number;
