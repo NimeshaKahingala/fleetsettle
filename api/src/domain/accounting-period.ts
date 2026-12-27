@@ -1,6 +1,6 @@
 import { addDays, monthEnd, newId, type BusinessDate } from "@fleetsettle/shared";
 import type { Reader, Tx, Writer } from "../db/client.js";
-import { NotFoundError } from "../errors/app-error.js";
+import { NotFoundError, PeriodNotOpenError } from "../errors/app-error.js";
 import {
   buildCloseChecklist,
   closePeriodRow,
@@ -33,6 +33,14 @@ export async function getCloseChecklist(
 export interface CloseAccountingPeriodInput {
   businessId: string;
   userId: string;
+  /**
+   * GAP-275: the id of the period the screen is closing — the one it showed
+   * the owner, read from the same `getCloseChecklist` response. The close
+   * refuses unless this is still the business's open period, so a double-tap
+   * or a retry after a lost reply can never close the successor month that the
+   * first close opened.
+   */
+  periodId: string;
 }
 
 export interface ClosedAccountingPeriod {
@@ -61,6 +69,21 @@ export async function closeAccountingPeriod(
   return await writer.transaction(async (tx) => {
     const open = await findOpenPeriodRow(tx, input.businessId);
     if (!open) throw new NotFoundError("No open accounting period for this business");
+
+    // GAP-275: the close must name the month it means. If the open period is
+    // not the one the screen named, refuse — never close whichever month
+    // happens to be open now. This is the whole fix: a second tap, or a retry
+    // after the first close's reply was lost, names the period that first
+    // close *already* closed; by now its successor is the open one, so this
+    // mismatch fires and the successor is left untouched. It is an identity
+    // guard on the close action, not a re-implementation of the period-open
+    // trigger (which guards money writes, not this UPDATE), so it rightly
+    // lives here rather than being left to a catch. `closePeriodRow` below is
+    // still the real serialization point for a *concurrent* second close
+    // (both name the same, still-open period and race its conditional UPDATE).
+    if (open.id !== input.periodId) {
+      throw new PeriodNotOpenError();
+    }
 
     const checklist = await buildCloseChecklist(tx, input.businessId, open.id, open.periodEnd);
 

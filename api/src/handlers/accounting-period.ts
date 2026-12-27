@@ -42,8 +42,16 @@ export const closeAccountingPeriodHandler: RouteHandler<
   requireCapability(c, "closePeriod");
   const businessId = requireBusinessId(c);
   const userId = requireUserId(c);
+  // GAP-275: the close names the month it means — the server refuses if this
+  // is no longer the open period (PERIOD_NOT_OPEN), never closing a different
+  // month.
+  const body = c.req.valid("json");
 
-  const result = await closeAccountingPeriod(c.get("writer"), { businessId, userId });
+  const result = await closeAccountingPeriod(c.get("writer"), {
+    businessId,
+    userId,
+    periodId: body.periodId,
+  });
 
   return c.json(result, 200);
 };
