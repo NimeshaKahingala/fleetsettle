@@ -4,7 +4,7 @@ import { QueryStateFailure } from "../../../components/QueryState.js";
 import { cn } from "../../../lib/cn.js";
 import { formatPeriodLabel } from "../../../lib/formatPeriodLabel.js";
 import { rowButtonFocus } from "../../../lib/rowButtonFocus.js";
-import { NO_ENTRIES_YET } from "../../reports/VehicleMonthReportScreen.js";
+import { NO_ENTRIES_YET } from "../../reports/vehicleMonthKpi.js";
 import { AmountWithWord } from "../MonthComparison.js";
 import { axisOver, type Figure } from "../compareMonths.js";
 import { MonthColumns } from "./MonthColumns.js";

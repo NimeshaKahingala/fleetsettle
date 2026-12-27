@@ -1,4 +1,5 @@
 import { format, parse, type Minor } from "@fleetsettle/shared";
+import { NO_ENTRIES_YET, NO_VEHICLES, toKpiTotals, type KpiTotals } from "./vehicleMonthKpi.js";
 import type { AccountingPeriodListRow, VehicleMonthResponse } from "@fleetsettle/shared/schemas";
 import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp } from "lucide-react";
@@ -34,33 +35,9 @@ export interface VehicleMonthReportScreenProps {
   onBack: () => void;
 }
 
-export interface KpiTotals {
-  earnedMinor: Minor;
-  costsMinor: Minor;
-  profitMinor: Minor;
-}
-
-/** UC-70's KPI row: earned/spent/profit combined across every returned vehicle — bigint addition, never a `Number` intermediate. */
-export function toKpiTotals(vehicles: VehicleMonthResponse["vehicles"]): KpiTotals {
-  let earned = 0n;
-  let costs = 0n;
-  let profit = 0n;
-  for (const v of vehicles) {
-    earned += parse(v.earnedMinor);
-    costs += parse(v.costsMinor);
-    profit += parse(v.profitMinor);
-  }
-  return {
-    earnedMinor: earned as Minor,
-    costsMinor: costs as Minor,
-    profitMinor: profit as Minor,
-  };
-}
-
-/** GAP-251: why a vehicle with nothing recorded has no figures. The server says which one it is; a screen never infers it from zeros. */
-export const NO_ENTRIES_YET = "no entries yet";
-/** For a total when no vehicle is listed at all: none had joined, or none was shared with this manager. */
-export const NO_VEHICLES = "no vehicles";
+// KpiTotals, toKpiTotals, NO_ENTRIES_YET, NO_VEHICLES moved to ./vehicleMonthKpi.js
+// (GAP-260 code-split) and re-exported here for this screen's own test and consumers.
+export { toKpiTotals, NO_ENTRIES_YET, NO_VEHICLES, type KpiTotals };
 
 /** A bar of no length says "Rs 0", so a vehicle with no entries yet has none (`VehicleReportChart` names it instead). */
 export function toChartData(vehicles: VehicleMonthResponse["vehicles"]): HorizontalBarDatum[] {
