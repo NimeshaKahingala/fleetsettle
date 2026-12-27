@@ -6,8 +6,10 @@ import { useApi } from "../../lib/ApiContext.js";
 import { toAxisValue } from "../../lib/chartAxis.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { HorizontalBarChart, type HorizontalBarDatum } from "./charts/HorizontalBarChart.js";
+import { toFileTable } from "./reportCsv.js";
+import { datesAsRead } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
-import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
+import { ReportTable, type ReportFileColumn } from "./ReportTable.js";
 
 export interface TripRankingReportScreenProps {
   onBack: () => void;
@@ -26,11 +28,11 @@ export function toChartData(rows: RankedTripsResponse): HorizontalBarDatum[] {
   });
 }
 
-const COLUMNS: ReportTableColumn<RankedTripsResponse[number]>[] = [
+const COLUMNS: ReportFileColumn<RankedTripsResponse[number]>[] = [
   {
     key: "registration",
     header: "Vehicle",
-    render: (row) => row.registration,
+    text: (row) => row.registration,
     sort: (row) => ({ kind: "text", value: row.registration }),
   },
   {
@@ -131,6 +133,13 @@ export function TripRankingReportScreen({ onBack }: TripRankingReportScreenProps
         />
       }
       arrangement="stacked"
+      output={{
+        dates: datesAsRead(query.dataUpdatedAt),
+        readAt: query.dataUpdatedAt,
+        landscape: true,
+        file: () => toFileTable({ columns: COLUMNS, rows: state.data }),
+        paper: <ReportTable columns={COLUMNS} rows={state.data} rowKey={(row) => row.id} paper />,
+      }}
     />
   );
 }
