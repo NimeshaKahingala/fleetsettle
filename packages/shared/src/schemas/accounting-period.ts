@@ -29,6 +29,18 @@ export const closeChecklistResponseSchema = z.object({
 });
 export type CloseChecklistResponse = z.infer<typeof closeChecklistResponseSchema>;
 
+/**
+ * GAP-275: the close names the month it means. The screen sends the id of the
+ * period it is showing (the one `closeChecklistResponseSchema.period` returned);
+ * the server refuses if that is no longer the open period (PERIOD_NOT_OPEN) so
+ * a double-tap or a retry after a lost reply can never close the successor
+ * month instead. Required — a close with no named month is exactly the bug.
+ */
+export const closeAccountingPeriodRequestSchema = z.object({
+  periodId: z.string().uuid(),
+});
+export type CloseAccountingPeriodRequest = z.infer<typeof closeAccountingPeriodRequestSchema>;
+
 export const closeAccountingPeriodResponseSchema = z.object({
   closedPeriod: accountingPeriodSummarySchema,
   newPeriod: accountingPeriodSummarySchema,

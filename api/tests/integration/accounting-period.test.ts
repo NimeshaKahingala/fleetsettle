@@ -17,8 +17,27 @@ async function getChecklist(token: string) {
   return request("/api/accounting-period/checklist", bearer(token));
 }
 
-async function postClose(token: string) {
-  return request("/api/accounting-period/close", { method: "POST", ...bearer(token) });
+/**
+ * GAP-275: the close names the month it means. `periodId` is the id of the
+ * period the screen is showing; the server refuses (PERIOD_NOT_OPEN) unless it
+ * is still the open one, so a retry after a lost reply never closes the
+ * successor. Required in the body — a close that names no month is the bug.
+ */
+async function postClose(token: string, periodId: string) {
+  return request("/api/accounting-period/close", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...bearer(token).headers },
+    body: JSON.stringify({ periodId }),
+  });
+}
+
+/** GAP-275: a close whose body omits `periodId` — the old empty-body shape, now a 400. */
+async function postCloseRaw(token: string, body: unknown) {
+  return request("/api/accounting-period/close", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...bearer(token).headers },
+    body: JSON.stringify(body),
+  });
 }
 
 async function postExpense(token: string, body: unknown) {
@@ -219,7 +238,7 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
-    const res = await postClose(token);
+    const res = await postClose(token, periodId);
     expect(res.status).toBe(200);
     const body: ClosedPeriodBody = await res.json();
     expect(body.closedPeriod).toMatchObject({
@@ -249,11 +268,14 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
   it("a late fact after close posts to the new open period, belonging to the one it closed (W-35)", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
-    await ctx.createOpenPeriod(businessId, { periodStart: "2026-07-01", periodEnd: "2026-07-31" });
+    const julyId = await ctx.createOpenPeriod(businessId, {
+      periodStart: "2026-07-01",
+      periodEnd: "2026-07-31",
+    });
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
-    const closeRes = await postClose(token);
+    const closeRes = await postClose(token, julyId);
     const closeBody: ClosedPeriodBody = await closeRes.json();
     ctx.trackCreatedPeriod(closeBody.newPeriod.id);
 
@@ -282,18 +304,22 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
   });
 
   it("401 — missing Authorization header", async () => {
-    const res = await postClose("");
+    // Auth middleware runs before the route's own body validation, so 401
+    // fires regardless of the (here, throwaway) periodId.
+    const res = await postClose("", "00000000-0000-0000-0000-000000000000");
     expect(res.status).toBe(401);
   });
 
   it("403 — a manager cannot close a period (owners only)", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
-    await ctx.createOpenPeriod(businessId);
+    // A valid periodId: zod request validation runs before requireCapability,
+    // so a missing/invalid body would 400 before the 403 this test is about.
+    const periodId = await ctx.createOpenPeriod(businessId);
     const manager = await mintUser(db, ctx, businessId, "manager");
     const token = await signAccessToken(manager.asgardeoSub);
 
-    const res = await postClose(token);
+    const res = await postClose(token, periodId);
     expect(res.status).toBe(403);
 
     await ctx.cleanup();
@@ -311,17 +337,133 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
     // pg_advisory_xact_lock.
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
-    await ctx.createOpenPeriod(businessId);
+    const periodId = await ctx.createOpenPeriod(businessId);
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
-    const [r1, r2] = await Promise.all([postClose(token), postClose(token)]);
+    // GAP-275: both name the *same*, still-open period, so both pass the name
+    // check and race closePeriodRow's conditional UPDATE — the loser matches
+    // zero rows and 404s. The name check never turns this into a 409, because
+    // neither request named a stale month; that is the sequential-retry case
+    // tested separately below.
+    const [r1, r2] = await Promise.all([postClose(token, periodId), postClose(token, periodId)]);
     const statuses = [r1.status, r2.status].sort();
     expect(statuses).toEqual([200, 404]);
 
     const winner = r1.status === 200 ? r1 : r2;
     const winnerBody: ClosedPeriodBody = await winner.json();
     ctx.trackCreatedPeriod(winnerBody.newPeriod.id);
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-275 — a retry after a lost reply (same body, sequentially) refuses with PERIOD_NOT_OPEN and leaves the successor open, never closing it", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const julyId = await ctx.createOpenPeriod(businessId, {
+      periodStart: "2026-07-01",
+      periodEnd: "2026-07-31",
+    });
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    // The first close succeeds and opens August.
+    const firstRes = await postClose(token, julyId);
+    expect(firstRes.status).toBe(200);
+    const firstBody: ClosedPeriodBody = await firstRes.json();
+    ctx.trackCreatedPeriod(firstBody.newPeriod.id);
+    const augustId = firstBody.newPeriod.id;
+
+    // The reply was lost; the client retries the *same* request, still naming
+    // July. Before GAP-275 this closed August — the next month — permanently.
+    // Now the name no longer matches the open period, so it is refused.
+    const retryRes = await postClose(token, julyId);
+    expect(retryRes.status).toBe(409);
+    const retryBody: { code: string } = await retryRes.json();
+    expect(retryBody.code).toBe("PERIOD_NOT_OPEN");
+
+    // August is still open and still the only open period — untouched.
+    const openRows = await db
+      .select({ id: accountingPeriod.id })
+      .from(accountingPeriod)
+      .where(and(eq(accountingPeriod.businessId, businessId), eq(accountingPeriod.status, "open")));
+    expect(openRows).toHaveLength(1);
+    expect(openRows[0]?.id).toBe(augustId);
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-275 — closing a month that is already closed (not the open one) is refused, not a silent close of the open successor", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const julyId = await ctx.createOpenPeriod(businessId, {
+      periodStart: "2026-07-01",
+      periodEnd: "2026-07-31",
+    });
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    const firstBody: ClosedPeriodBody = await (await postClose(token, julyId)).json();
+    ctx.trackCreatedPeriod(firstBody.newPeriod.id);
+
+    // Name July again (already closed) a moment later — same refusal path.
+    const res = await postClose(token, julyId);
+    expect(res.status).toBe(409);
+    const body: { code: string } = await res.json();
+    expect(body.code).toBe("PERIOD_NOT_OPEN");
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-275 — a body with no periodId is a 400 (VALIDATION_ERROR), not a close of whatever is open", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const periodId = await ctx.createOpenPeriod(businessId);
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    const res = await postCloseRaw(token, {});
+    expect(res.status).toBe(400);
+
+    // The period is untouched — still open.
+    const rows = await db
+      .select({ status: accountingPeriod.status })
+      .from(accountingPeriod)
+      .where(eq(accountingPeriod.id, periodId));
+    expect(rows[0]).toMatchObject({ status: "open" });
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-275 — naming another business's open period never closes it; the caller's own open period is what the name is checked against (tenancy)", async () => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    await ctx.createOpenPeriod(businessId, { periodStart: "2026-07-01", periodEnd: "2026-07-31" });
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    // A second business with its own open period, whose id the attacker names.
+    const otherBusinessId = await ctx.createBusiness({ name: "Someone Else's Fleet" });
+    const otherPeriodId = await ctx.createOpenPeriod(otherBusinessId, {
+      periodStart: "2026-07-01",
+      periodEnd: "2026-07-31",
+    });
+
+    // The named id is not this caller's open period, so it is refused — and
+    // crucially the other business's period is never acted on. One response
+    // whether the named id is garbage, another tenant's, or an already-closed
+    // one of the caller's own: no existence leak (409, not a cross-tenant 404,
+    // because nothing is ever looked up by the named id — it is only compared).
+    const res = await postClose(token, otherPeriodId);
+    expect(res.status).toBe(409);
+    const body: { code: string } = await res.json();
+    expect(body.code).toBe("PERIOD_NOT_OPEN");
+
+    const otherRows = await db
+      .select({ status: accountingPeriod.status })
+      .from(accountingPeriod)
+      .where(eq(accountingPeriod.id, otherPeriodId));
+    expect(otherRows[0]).toMatchObject({ status: "open" });
 
     await ctx.cleanup();
   });
@@ -344,7 +486,7 @@ describe("GET /api/accounting-period (A3)", () => {
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
-    const closeRes = await postClose(token);
+    const closeRes = await postClose(token, julyId);
     expect(closeRes.status).toBe(200);
     const closeBody: ClosedPeriodBody = await closeRes.json();
     ctx.trackCreatedPeriod(closeBody.newPeriod.id);
@@ -683,7 +825,7 @@ describe("G-1 — one month of the bus (P9, §7.1/§9.1)", () => {
     expect(BigInt(busRow?.profitMinor ?? "-1")).toBe(13_400_000n); // Rs 134,000
 
     // Close July — the real lifecycle, not simulated (UC-98 as a side effect).
-    const closeRes = await postClose(token);
+    const closeRes = await postClose(token, julyPeriodId);
     expect(closeRes.status).toBe(200);
     const closeBody: ClosedPeriodBody = await closeRes.json();
     expect(closeBody.closedPeriod.id).toBe(julyPeriodId);

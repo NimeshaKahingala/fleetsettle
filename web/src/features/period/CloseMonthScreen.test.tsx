@@ -189,7 +189,63 @@ test("confirming surfaces the newly opened successor period", async () => {
 
   expect(await screen.findByText(/is closed\./)).toBeInTheDocument();
   expect(screen.getByText(/1 September 2026.*is now open/)).toBeInTheDocument();
-  await waitFor(() => expect(post).toHaveBeenCalledWith("/api/accounting-period/close", {}));
+  // GAP-275: the close names the month it means — the checklist's own period id.
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith("/api/accounting-period/close", { periodId: "p1" }),
+  );
+});
+
+test("GAP-275: once the close is in flight the confirm is disabled, so a double-tap cannot submit a second close", async () => {
+  const user = userEvent.setup();
+  const get = baseGet();
+  // A close that never resolves — the request is still in flight when the
+  // second tap lands, exactly the double-tap this guards against.
+  const post = vi.fn().mockImplementation(() => new Promise(() => {}));
+  renderWithProviders(
+    <CloseMonthScreen today={today} onBack={() => {}} />,
+    { get, post },
+    () => Promise.resolve(),
+    OWNER_MANAGER,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Close this month" }));
+  const confirm = await screen.findByRole("button", { name: "Close August permanently" });
+  await user.click(confirm);
+
+  // In flight: the confirm is inert.
+  await waitFor(() => expect(confirm).toBeDisabled());
+  // A second tap does nothing — still exactly one close request.
+  await user.click(confirm);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith("/api/accounting-period/close", { periodId: "p1" });
+});
+
+test("GAP-275: a PERIOD_NOT_OPEN refusal is shown to the owner verbatim, never swallowed into a silent close", async () => {
+  const user = userEvent.setup();
+  const get = baseGet();
+  const post = vi
+    .fn()
+    .mockRejectedValue(
+      new ApiError(
+        409,
+        "PERIOD_NOT_OPEN",
+        "This month is no longer open — it may already have been closed. Reload to see the current month.",
+        "req-1",
+      ),
+    );
+  renderWithProviders(
+    <CloseMonthScreen today={today} onBack={() => {}} />,
+    { get, post },
+    () => Promise.resolve(),
+    OWNER_MANAGER,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Close this month" }));
+  await user.click(await screen.findByRole("button", { name: "Close August permanently" }));
+
+  expect(await screen.findByText(/no longer open/)).toBeInTheDocument();
+  // The success card never appears — nothing was closed.
+  expect(screen.queryByText(/is now open/)).not.toBeInTheDocument();
 });
 
 test("tapping a payment opens the correction sheet", async () => {
