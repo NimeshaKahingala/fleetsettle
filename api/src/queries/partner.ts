@@ -269,11 +269,42 @@ export interface NewBankingEvent {
   belongsToPeriodId?: string;
   createdBy?: string;
   replacesId?: string;
+  /** GAP-274/GAP-271: the client's idempotency key, migration 0043. Only `recordBankingEvent` carries one. */
+  requestKey?: string;
 }
 
 /** F-7.4/UC-65/INV-23: banking is the same money in a different place — not income, not an expense, not a payout (§1.5). */
 export async function insertBankingEvent(db: WriteDb, values: NewBankingEvent): Promise<void> {
   await db.insert(bankingEvent).values(values);
+}
+
+export interface BankingEventByRequestKeyRow {
+  id: string;
+  amountRecordedMinor: bigint;
+  amountCountedMinor: bigint;
+}
+
+/**
+ * GAP-274/GAP-271: the banking event a duplicate `recordBankingEvent`
+ * collided with — looked up by its idempotency key so the retry returns the
+ * first write's own result. Scoped by `business_id` (the unique index is
+ * `(business_id, request_key)`, migration 0043).
+ */
+export async function findBankingEventByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<BankingEventByRequestKeyRow | undefined> {
+  const rows = await db
+    .select({
+      id: bankingEvent.id,
+      amountRecordedMinor: bankingEvent.amountRecordedMinor,
+      amountCountedMinor: bankingEvent.amountCountedMinor,
+    })
+    .from(bankingEvent)
+    .where(and(eq(bankingEvent.businessId, businessId), eq(bankingEvent.requestKey, requestKey)))
+    .limit(1);
+  return rows[0] as BankingEventByRequestKeyRow | undefined;
 }
 
 export interface BankingEventRow {

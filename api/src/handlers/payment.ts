@@ -88,6 +88,9 @@ export const recordPaymentHandler: RouteHandler<typeof recordPaymentRoute, Env> 
     amountMinor: body.amountMinor,
     occurredOn: body.occurredOn,
     userId,
+    // GAP-274/GAP-271: a duplicate of this key returns the first payment's
+    // result (domain/payment.ts), so a retry is a safe no-op.
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

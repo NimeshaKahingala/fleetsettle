@@ -20,11 +20,38 @@ export interface NewPayment {
   postedPeriodId: string;
   belongsToPeriodId?: string;
   createdBy?: string;
+  /** GAP-274/GAP-271: the client's idempotency key, migration 0043. NULL for every system-minted payment (confirmDay, write-off, incident, opening-balance batch) — only `recordPayment` carries one. */
+  requestKey?: string;
 }
 
 /** DM §10.2. `amountMinor` has a `CHECK (> 0)` — the caller only reaches this when something was actually received. */
 export async function insertPayment(db: WriteDb, values: NewPayment): Promise<void> {
   await db.insert(payment).values(values);
+}
+
+export interface PaymentByRequestKeyRow {
+  id: string;
+  amountMinor: bigint;
+}
+
+/**
+ * GAP-274/GAP-271: the row a duplicate `recordPayment` collided with — looked
+ * up by its idempotency key so the retry can return the first write's own
+ * result as success. Scoped by `business_id` (the unique index is
+ * `(business_id, request_key)`, migration 0043), and read after the unique
+ * violation, so the first transaction has committed and this row is visible.
+ */
+export async function findPaymentByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<PaymentByRequestKeyRow | undefined> {
+  const rows = await db
+    .select({ id: payment.id, amountMinor: payment.amountMinor })
+    .from(payment)
+    .where(and(eq(payment.businessId, businessId), eq(payment.requestKey, requestKey)))
+    .limit(1);
+  return rows[0] as PaymentByRequestKeyRow | undefined;
 }
 
 /** GAP-103: one `INSERT` for a whole opening-balance batch's `cash_held` entries (IG §3.1). */

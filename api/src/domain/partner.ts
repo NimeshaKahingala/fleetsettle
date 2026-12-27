@@ -28,6 +28,7 @@ import {
 import { sumOutOfPocketExpensesForUser } from "../queries/expense.js";
 import {
   closeOpenOwnershipShares,
+  findBankingEventByRequestKey,
   findBankingEventForBusiness,
   findCapitalContributionForBusiness,
   findOpenOwnershipShareEffectiveFroms,
@@ -312,6 +313,13 @@ export interface RecordBankingEventInput {
   discrepancyBearer?: "absorbed" | "unattributed";
   createdBy: string;
   replacesId?: string;
+  /**
+   * GAP-274/GAP-271: the client's idempotency key for this banking. A second
+   * request with the same key (a double-tap, or a retry after a lost reply)
+   * hits `banking_event_request_key_key` (migration 0043) and this function
+   * returns the first event's own result rather than recording it twice.
+   */
+  requestKey?: string;
 }
 
 export interface RecordedBankingEvent {
@@ -367,12 +375,30 @@ export async function recordBankingEvent(
           : {}),
         createdBy: input.createdBy,
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
     if (isUniqueViolation(err, "banking_event_replaces_id_key")) {
       throw new ReplacesTargetAlreadyReplacedError();
+    }
+    // GAP-274/GAP-271: the same key already recorded this banking — a
+    // double-tap or a retry after a lost reply. Return the first event's own
+    // result as success (one row, not two). The violation reaches here only
+    // once the first transaction has committed, so the lookup always finds it.
+    if (input.requestKey !== undefined && isUniqueViolation(err, "banking_event_request_key_key")) {
+      const existing = await findBankingEventByRequestKey(
+        writer,
+        input.businessId,
+        input.requestKey,
+      );
+      if (existing) {
+        return {
+          bankingEventId: existing.id,
+          discrepancyMinor: (existing.amountRecordedMinor - existing.amountCountedMinor) as Minor,
+        };
+      }
     }
     throw err;
   }

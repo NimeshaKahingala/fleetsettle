@@ -5,6 +5,7 @@ import { findActiveLeaseForVehicle } from "../queries/lease.js";
 import { findCurrentDailyLeaseForVehicle } from "../queries/dailyLease.js";
 import { resolvePeriodLinkage, type PeriodLinkage } from "../queries/accounting-period.js";
 import {
+  findExpenseByRequestKey,
   findExpenseForBusiness,
   insertExpense,
   voidExpenseRow,
@@ -111,6 +112,13 @@ export interface CreateExpenseInput {
   odometerSource?: OdometerSource;
   note?: string;
   replacesId?: string;
+  /**
+   * GAP-274/GAP-271: the client's idempotency key for this cost. A second
+   * request with the same key (a double-tap, or a retry after a lost reply)
+   * hits `expense_request_key_key` (migration 0043) and this function returns
+   * the first expense's own result rather than booking the cost twice.
+   */
+  requestKey?: string;
 }
 
 export interface CreatedExpense {
@@ -172,6 +180,7 @@ function buildNewExpenseValues(
   linkage: PeriodLinkage,
   odometerReadingId: string | undefined,
   replacesId: string | undefined,
+  requestKey: string | undefined,
 ): NewExpense {
   return {
     id,
@@ -195,6 +204,7 @@ function buildNewExpenseValues(
     ...(linkage.belongsToPeriodId !== null ? { belongsToPeriodId: linkage.belongsToPeriodId } : {}),
     createdBy: input.actorUserId,
     ...(replacesId !== undefined ? { replacesId } : {}),
+    ...(requestKey !== undefined ? { requestKey } : {}),
   };
 }
 
@@ -242,13 +252,30 @@ export async function createExpense(
 
       await insertExpense(
         tx,
-        buildNewExpenseValues(expenseId, input, linkage, odometerReadingId, input.replacesId),
+        buildNewExpenseValues(
+          expenseId,
+          input,
+          linkage,
+          odometerReadingId,
+          input.replacesId,
+          input.requestKey,
+        ),
       );
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
     if (isUniqueViolation(err, "expense_replaces_id_key")) {
       throw new ReplacesTargetAlreadyReplacedError();
+    }
+    // GAP-274/GAP-271: the same key already booked this cost — a double-tap or
+    // a retry after a lost reply. Return the first expense's own result as
+    // success (one row, not two). The violation reaches here only once the
+    // first transaction has committed, so the lookup always finds it.
+    if (input.requestKey !== undefined && isUniqueViolation(err, "expense_request_key_key")) {
+      const existing = await findExpenseByRequestKey(writer, input.businessId, input.requestKey);
+      if (existing) {
+        return { expenseId: existing.id, odometerReadingId: existing.odometerReadingId };
+      }
     }
     throw err;
   }
@@ -496,7 +523,17 @@ export async function replaceExpense(
 
       await insertExpense(
         tx,
-        buildNewExpenseValues(newExpenseId, input, linkage, odometerReadingId, input.expenseId),
+        // A replace is an edit, not a fresh create — its own idempotency is
+        // `expense_replaces_id_key` (two edits racing to replace one row),
+        // so it never carries a request key of its own.
+        buildNewExpenseValues(
+          newExpenseId,
+          input,
+          linkage,
+          odometerReadingId,
+          input.expenseId,
+          undefined,
+        ),
       );
 
       for (const receipt of copiedReceipts) {

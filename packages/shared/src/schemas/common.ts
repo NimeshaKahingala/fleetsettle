@@ -67,6 +67,24 @@ export const businessDateSchema = z
 export const uuidSchema = z.string().uuid();
 
 /**
+ * GAP-274/GAP-271: a client-generated idempotency key for a money write. The
+ * client makes one UUID per user action (a single press of Record/Confirm/
+ * Save) and reuses it for every retry of that same action, so a fast
+ * double-submit or a write retried after a lost reply carries the *same* key
+ * and cannot insert a second money row — the partial unique index
+ * `(business_id, request_key)` on `payment`/`expense`/`banking_event`
+ * (migration 0043) is the real guard; the handler catches the violation and
+ * returns the first write's own result as success (CLAUDE.md → Writes:
+ * "Idempotency lives in the constraints, not in code").
+ *
+ * Optional on the wire: a request without a key behaves exactly as before
+ * this gap (no idempotency), so every existing caller and the system-minted
+ * payments that never pass through these endpoints are unaffected. The
+ * phase-1 client always sends one.
+ */
+export const requestKeySchema = z.string().uuid();
+
+/**
  * GAP-12/A9b: the `voidExpense` request/response shape (`schemas/expense.ts`
  * `voidExpenseRequestSchema`/`voidedExpenseResponseSchema`), generalised —
  * every void endpoint across the remaining twelve W-50 tables sends and

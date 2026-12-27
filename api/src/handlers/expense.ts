@@ -243,6 +243,9 @@ export const createExpenseHandler: RouteHandler<typeof createExpenseRoute, Env> 
     businessId,
     ...buildExpenseWriteFields(body, resolved, spentOn, userId),
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    // GAP-274/GAP-271: a duplicate of this key returns the first expense's
+    // result (domain/expense.ts), so a retry is a safe no-op.
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

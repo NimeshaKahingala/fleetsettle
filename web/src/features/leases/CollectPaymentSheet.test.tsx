@@ -8,6 +8,8 @@ import { CollectPaymentSheet } from "./CollectPaymentSheet.js";
 
 const today = asBusinessDate("2026-07-15");
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const olderDue: LeaseObligationRow = {
   id: "o1",
   kind: "rent",
@@ -83,10 +85,74 @@ test("allocates oldest-first before writing, and shows any remainder as held cre
       partyId: "c1",
       amountMinor: "900000",
       occurredOn: today,
+      // GAP-274/GAP-271: a client-generated idempotency key accompanies the write.
+      requestKey: expect.stringMatching(UUID_RE),
     }),
   );
   await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   expect(onCollected).toHaveBeenCalled();
+});
+
+// GAP-274/GAP-271: a retry of one collection (the first attempt was a lost
+// reply, surfaced as an error) must carry the *same* key so the server records
+// it once rather than twice.
+test("a retry after a failed Confirm reuses the same request key", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce({
+    id: "p1",
+    amountMinor: "500000",
+    occurredOn: today,
+    allocations: [],
+    unallocatedMinor: "0",
+  });
+  renderWithProviders(
+    <CollectPaymentSheet
+      open
+      onOpenChange={() => {}}
+      customerId="c1"
+      customerName="Acme Traders"
+      dues={dues}
+      today={today}
+      onCollected={() => {}}
+    />,
+    { post },
+  );
+
+  await typeAmount(user, "500000");
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  // The button re-enables after the error, so the manager taps Confirm again.
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+
+  const firstKey = (post.mock.calls[0]?.[1] as { requestKey: string }).requestKey;
+  const secondKey = (post.mock.calls[1]?.[1] as { requestKey: string }).requestKey;
+  expect(firstKey).toMatch(UUID_RE);
+  expect(secondKey).toBe(firstKey);
+});
+
+test("Confirm is disabled while the collection write is in flight", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockImplementation(() => new Promise(() => {}));
+  renderWithProviders(
+    <CollectPaymentSheet
+      open
+      onOpenChange={() => {}}
+      customerId="c1"
+      customerName="Acme Traders"
+      dues={dues}
+      today={today}
+      onCollected={() => {}}
+    />,
+    { post },
+  );
+
+  await typeAmount(user, "500000");
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled());
+  expect(post).toHaveBeenCalledTimes(1);
 });
 
 test("a due already settled or waived is skipped by the client-side preview", async () => {

@@ -9,6 +9,7 @@ import { MoneyField } from "../../components/MoneyField.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface QuickPaymentParty {
   partyType: "customer" | "driver";
@@ -56,6 +57,7 @@ export function QuickPaymentSheet({
 }: QuickPaymentSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey();
   const { control, handleSubmit, reset } = useForm<QuickPaymentFormValues>({
     resolver: zodResolver(quickPaymentFormSchema),
     defaultValues: { occurredOn: today },
@@ -70,6 +72,9 @@ export function QuickPaymentSheet({
         partyId: party.partyId,
         amountMinor: toWire(values.amountMinor),
         occurredOn: values.occurredOn,
+        // GAP-274/GAP-271: same key for every retry of this one press, so a
+        // double-tap or a retry after a lost reply records the payment once.
+        requestKey: requestKey.current(),
       } satisfies QuickPaymentWireRequest);
     },
     onSuccess: () => {
@@ -90,6 +95,9 @@ export function QuickPaymentSheet({
         void queryClient.invalidateQueries({ queryKey: ["driver", party.partyId, "view"] });
         void queryClient.invalidateQueries({ queryKey: ["driver-view"] });
       }
+      // GAP-274: the write landed — the next payment is a fresh action and
+      // mints its own key.
+      requestKey.reset();
       reset({ occurredOn: today });
       onRecorded();
       onOpenChange(false);

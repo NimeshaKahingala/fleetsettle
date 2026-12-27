@@ -14,6 +14,8 @@ import { QuickAddSheet } from "./QuickAddSheet.js";
 
 const today = asBusinessDate("2026-08-04");
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const vehicles: VehicleResponse[] = [
   {
     id: "v1",
@@ -182,6 +184,8 @@ test("B15/GAP-82: Payment received picks a customer and posts a received payment
       partyId: "c1",
       amountMinor: "5",
       occurredOn: today,
+      // GAP-274/GAP-271: a client-generated idempotency key accompanies the write.
+      requestKey: expect.stringMatching(UUID_RE),
     }),
   );
 });
@@ -234,6 +238,8 @@ test("B15/GAP-82: Payment made picks a driver and posts a paid payment", async (
       partyId: "d1",
       amountMinor: "7",
       occurredOn: today,
+      // GAP-274/GAP-271: a client-generated idempotency key accompanies the write.
+      requestKey: expect.stringMatching(UUID_RE),
     }),
   );
 });

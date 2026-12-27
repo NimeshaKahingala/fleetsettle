@@ -25,11 +25,38 @@ export interface NewExpense {
   belongsToPeriodId?: string;
   createdBy?: string;
   replacesId?: string;
+  /** GAP-274/GAP-271: the client's idempotency key, migration 0043. NULL for a void-and-replace and for a loan payment's own finance charge — only `createExpense` carries one. */
+  requestKey?: string;
 }
 
 /** DM §9. `spent_on` is a real date, not the write's timestamp — an expense entered days late is still dated when it happened. */
 export async function insertExpense(db: WriteDb, values: NewExpense): Promise<void> {
   await db.insert(expense).values(values);
+}
+
+export interface ExpenseByRequestKeyRow {
+  id: string;
+  odometerReadingId: string | null;
+}
+
+/**
+ * GAP-274/GAP-271: the expense a duplicate `createExpense` collided with —
+ * looked up by its idempotency key so the retry returns the first write's own
+ * result. Scoped by `business_id` (the unique index is `(business_id,
+ * request_key)`, migration 0043); read after the violation, so the first
+ * transaction has committed and this row is visible.
+ */
+export async function findExpenseByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<ExpenseByRequestKeyRow | undefined> {
+  const rows = await db
+    .select({ id: expense.id, odometerReadingId: expense.odometerReadingId })
+    .from(expense)
+    .where(and(eq(expense.businessId, businessId), eq(expense.requestKey, requestKey)))
+    .limit(1);
+  return rows[0] as ExpenseByRequestKeyRow | undefined;
 }
 
 export interface ExpenseRow {
