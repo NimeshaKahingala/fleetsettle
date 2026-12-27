@@ -8,11 +8,7 @@ import {
   type Minor,
 } from "@fleetsettle/shared";
 import type { AccountingPeriodListRow, VehicleMonthResponse } from "@fleetsettle/shared/schemas";
-import {
-  NO_ENTRIES_YET,
-  NO_VEHICLES,
-  toKpiTotals,
-} from "../../reports/VehicleMonthReportScreen.js";
+import { NO_ENTRIES_YET, NO_VEHICLES, toKpiTotals } from "../../reports/vehicleMonthKpi.js";
 import { NOT_IN_FLEET, type Figure } from "../compareMonths.js";
 
 /** M-52: the spans the dashboard offers. The address carries the choice. */

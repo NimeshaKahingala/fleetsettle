@@ -1,6 +1,8 @@
 # Use Cases & User Workflows
 
-**Status:** v1.2.22 — **UC-70 no longer says it is always computable, 26 Dec 2026 (GAP-251, owner's decision).** A vehicle with no entries yet has no figure to show, and one is not listed before its first entry; `user-flows.md` F-9.2 has the mechanics.
+**Status:** v1.2.23 — **UC-99 widened: every report can be taken as a spreadsheet, or printed and saved as a PDF by the browser (GAP-260, 26 Dec 2026, owner's decision).** The owner asked for report downloads on the browser view, chose a CSV for each report and the browser's own print, for all twelve report screens, and accepted them on wide screens only. The document made by a server stays deferred. **Declined: an Excel file**, and **a PDF made by the server** — see UC-99. Mechanics in `user-flows.md` F-9.3, the file and the page in `ui-ux-guidelines.md` M-51.
+
+**v1.2.22** — **UC-70 no longer says it is always computable, 26 Dec 2026 (GAP-251, owner's decision).** A vehicle with no entries yet has no figure to show, and one is not listed before its first entry; `user-flows.md` F-9.2 has the mechanics.
 
 **v1.2.21** — **W-75 added ⚑: the business's own working figures become changeable, by an owner only, and only going forward (GAP-240, 24 Dec 2026).** The small-charge waiver limit (W-43), the deposit hold window (W-29), the paperwork warning window (W-31) and the trip hold length (FL ST-5) were each stored per business and read by the system, but nothing could change them, so every business ran on the defaults forever. UC-03's table gains its row; UC-08 says what may change after creation and what stays fixed (W-54 is untouched — currency and timezone still never change, and the business name is not opened up either). Mechanics in `user-flows.md` F-1.13.
 
@@ -1064,10 +1066,13 @@ Owner or owner-manager — monthly, per §4.4.
 **UC-99 Get the numbers out**
 Owner — for an accountant, a tax filing, or a bank.
 
-*Flow:* a year of transactions as a spreadsheet, or any statement as a document.
+*Flow:* a year of transactions as a spreadsheet, or any report as a spreadsheet or a printed page.
+*What exists, 26 Dec 2026 (GAP-260):* the transactions of any range of dates, for an owner; **a spreadsheet of each report**, holding what its table shows; and **each report printed**, which the browser can save as a PDF. A report can be taken by whoever may read it and nobody else: a manager gets no file or page of the owners' reports. Offered on a wide screen only, by the owner's decision; the figures themselves are on the phone too.
 *Respects who is asking (W-49):* a linked driver can export his own statement and nothing else. An export is one of the easier ways to leak past a permission boundary, so it is checked at the same place every other read is.
 
 *Delivery, decided 17 Aug 2026, re-recorded 12 Sept 2026 — the spreadsheet ships; the document stays deferred, on a different reason than the one that first justified it.* ⚑ The two halves of this use case turned out to be work of completely different kinds. **The spreadsheet is an ordinary data dump** and is built as specified. **The document's original technical objection no longer holds by itself**: this document argued from the Worker's own runtime limits (`tech-stack.md` §7) — true then, still true, and no longer the whole picture, since `TS §7` now also records an option that renders off-Worker. **The deferral survives on its other, always-stronger reason**: **neither is needed to get the numbers out**, which is what this use case is for — the spreadsheet does that today, and a statement can be printed from the screen that already shows it. Deferred until there is a real, stated need for a document rather than a page, not until the runtime allows one — tracked as GAP-136; mechanics in `user-flows.md` F-9.3.
+
+*Asked for and decided, 26 Dec 2026.* ⚑ The owner did ask for reports to hand over, and chose the browser's print rather than a document made by the server. **So the deferral stands on a firmer reason than "nobody asked": the need is met without it.** A server-made document would add a renderer that sees every figure, for the same page the browser already makes. It is worth reopening when a document has to be produced with nobody at a screen, such as one sent on a schedule. **An Excel file was declined too**: a CSV opens in Excel, and nothing asked for needs more than rows and figures.
 
 **UC-106 Record a vehicle loan** *(W-68, W-70)*
 Owner — the bus or a car was bought on a lease, and the leasing document is in hand.

@@ -10,9 +10,8 @@ import { Money } from "../../../components/Money.js";
 import { NotAvailable } from "../../../components/NotAvailable.js";
 import { AGEING_BUCKET_LABEL } from "../../../lib/ageingBucket.js";
 import { formatShortDate } from "../../../lib/formatShortDate.js";
-import { PARTY_TYPE_LABEL } from "../../../lib/partyTypeLabel.js";
+import { PARTY_TYPE_LABEL, partyDisplayName } from "../../../lib/partyTypeLabel.js";
 import type { QueryState } from "../../../lib/useQueryState.js";
-import { PartyName } from "../../reports/PartyName.js";
 import { AmountBar } from "../AmountBar.js";
 import { axisOver } from "../compareMonths.js";
 import { Lead, Line, Panel, PanelBody } from "./Panel.js";
@@ -44,7 +43,7 @@ export function WhoOwesPanel({ state, onOpen }: TodayPanelProps<ReceivablesRespo
                 {rows.slice(0, LARGEST).map((row) => (
                   <Line
                     key={`${row.partyType}-${row.partyId}`}
-                    label={<PartyName value={row.partyName} type={row.partyType} />}
+                    label={partyDisplayName(row.partyName, row.partyType)}
                     note={`${PARTY_TYPE_LABEL[row.partyType]} · oldest due ${formatShortDate(row.oldestDueOn)}`}
                   >
                     <Money value={parse(row.outstandingMinor)} />

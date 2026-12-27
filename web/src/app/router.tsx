@@ -19,7 +19,15 @@ import {
   useSearch,
   type RouterHistory,
 } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ComponentType,
+} from "react";
 import { AppShell, type OperateTabKey, type ReviewTabKey } from "../design/primitives/AppShell.js";
 import { ListDetail } from "../design/primitives/ListDetail.js";
 import { AdminHomeScreen } from "../features/admin/AdminHomeScreen.js";
@@ -53,27 +61,8 @@ import { DriverStatementScreen } from "../features/people/DriverStatementScreen.
 import { PeopleListScreen, type SelectedPerson } from "../features/people/PeopleListScreen.js";
 import { CloseMonthScreen } from "../features/period/CloseMonthScreen.js";
 import { QuickAddSheet } from "../features/quick-add/QuickAddSheet.js";
-import { AgeingReportScreen } from "../features/reports/AgeingReportScreen.js";
-import { CashPositionReportScreen } from "../features/reports/CashPositionReportScreen.js";
-import { DistributableCashReportScreen } from "../features/reports/DistributableCashReportScreen.js";
-import { ExportTransactionsScreen } from "../features/reports/ExportTransactionsScreen.js";
-import { FuelEfficiencyReportScreen } from "../features/reports/FuelEfficiencyReportScreen.js";
-import { GoodwillReportScreen } from "../features/reports/GoodwillReportScreen.js";
-import { LostDaysReportScreen } from "../features/reports/LostDaysReportScreen.js";
-import { ReceivablesReportScreen } from "../features/reports/ReceivablesReportScreen.js";
-import {
-  ReportsCatalogueScreen,
-  type ReportKey,
-} from "../features/reports/ReportsCatalogueScreen.js";
-import { TripRankingReportScreen } from "../features/reports/TripRankingReportScreen.js";
-import { UtilisationReportScreen } from "../features/reports/UtilisationReportScreen.js";
-import { VehicleMonthReportScreen } from "../features/reports/VehicleMonthReportScreen.js";
-import { VehicleYearReportScreen } from "../features/reports/VehicleYearReportScreen.js";
+import { type ReportKey } from "../features/reports/ReportsCatalogueScreen.js";
 import { DEFAULT_SPAN, SPAN_CHOICES } from "../features/review/dashboard/trend.js";
-import { ReviewMoneyScreen } from "../features/review/ReviewMoneyScreen.js";
-import { ReviewThisMonthScreen } from "../features/review/ReviewThisMonthScreen.js";
-import { ReviewVehicleDetailScreen } from "../features/review/ReviewVehicleDetailScreen.js";
-import { ReviewVehiclesScreen } from "../features/review/ReviewVehiclesScreen.js";
 import { BookTripScreen } from "../features/trips/BookTripScreen.js";
 import { TripDetailScreen } from "../features/trips/TripDetailScreen.js";
 import { StartDailyLeaseScreen } from "../features/vehicles/StartDailyLeaseScreen.js";
@@ -154,6 +143,116 @@ function DepositReleasesRoute() {
  * flows are not under it: their Back goes to the vehicle, not the list, and
  * a month grid or a form is work for the whole width.
  */
+/**
+ * GAP-260: the twelve report screens and the owner's Review dashboard are
+ * desktop-first weight — and the reports pull in the whole charting library.
+ * None of it is on the phone's first-paint path, so each is loaded on demand
+ * at its own route, out of the eager bundle the service worker precaches
+ * (`vite.config.ts`). Every usage below stays an ordinary element; the
+ * Suspense boundary here shows a brief loading line while the chunk arrives,
+ * the same words a screen shows while its own data loads.
+ */
+function screenFallback() {
+  return <p className="p-4 text-body text-ink-muted">Loading…</p>;
+}
+
+function lazyScreen<T extends ComponentType<any>>( // eslint-disable-line @typescript-eslint/no-explicit-any -- mirrors React.lazy's own `T extends ComponentType<any>`; the real props are recovered below via ComponentProps<T>
+  load: () => Promise<{ default: T }>,
+): (props: ComponentProps<T>) => React.JSX.Element {
+  const Loaded = lazy(load);
+  return function Lazy(props: ComponentProps<T>) {
+    return (
+      <Suspense fallback={screenFallback()}>
+        <Loaded {...props} />
+      </Suspense>
+    );
+  };
+}
+
+const AgeingReportScreen = lazyScreen(() =>
+  import("../features/reports/AgeingReportScreen.js").then((m) => ({
+    default: m.AgeingReportScreen,
+  })),
+);
+const CashPositionReportScreen = lazyScreen(() =>
+  import("../features/reports/CashPositionReportScreen.js").then((m) => ({
+    default: m.CashPositionReportScreen,
+  })),
+);
+const DistributableCashReportScreen = lazyScreen(() =>
+  import("../features/reports/DistributableCashReportScreen.js").then((m) => ({
+    default: m.DistributableCashReportScreen,
+  })),
+);
+const ExportTransactionsScreen = lazyScreen(() =>
+  import("../features/reports/ExportTransactionsScreen.js").then((m) => ({
+    default: m.ExportTransactionsScreen,
+  })),
+);
+const FuelEfficiencyReportScreen = lazyScreen(() =>
+  import("../features/reports/FuelEfficiencyReportScreen.js").then((m) => ({
+    default: m.FuelEfficiencyReportScreen,
+  })),
+);
+const GoodwillReportScreen = lazyScreen(() =>
+  import("../features/reports/GoodwillReportScreen.js").then((m) => ({
+    default: m.GoodwillReportScreen,
+  })),
+);
+const LostDaysReportScreen = lazyScreen(() =>
+  import("../features/reports/LostDaysReportScreen.js").then((m) => ({
+    default: m.LostDaysReportScreen,
+  })),
+);
+const ReceivablesReportScreen = lazyScreen(() =>
+  import("../features/reports/ReceivablesReportScreen.js").then((m) => ({
+    default: m.ReceivablesReportScreen,
+  })),
+);
+const ReportsCatalogueScreen = lazyScreen(() =>
+  import("../features/reports/ReportsCatalogueScreen.js").then((m) => ({
+    default: m.ReportsCatalogueScreen,
+  })),
+);
+const TripRankingReportScreen = lazyScreen(() =>
+  import("../features/reports/TripRankingReportScreen.js").then((m) => ({
+    default: m.TripRankingReportScreen,
+  })),
+);
+const UtilisationReportScreen = lazyScreen(() =>
+  import("../features/reports/UtilisationReportScreen.js").then((m) => ({
+    default: m.UtilisationReportScreen,
+  })),
+);
+const VehicleMonthReportScreen = lazyScreen(() =>
+  import("../features/reports/VehicleMonthReportScreen.js").then((m) => ({
+    default: m.VehicleMonthReportScreen,
+  })),
+);
+const VehicleYearReportScreen = lazyScreen(() =>
+  import("../features/reports/VehicleYearReportScreen.js").then((m) => ({
+    default: m.VehicleYearReportScreen,
+  })),
+);
+const ReviewMoneyScreen = lazyScreen(() =>
+  import("../features/review/ReviewMoneyScreen.js").then((m) => ({ default: m.ReviewMoneyScreen })),
+);
+const ReviewThisMonthScreen = lazyScreen(() =>
+  import("../features/review/ReviewThisMonthScreen.js").then((m) => ({
+    default: m.ReviewThisMonthScreen,
+  })),
+);
+const ReviewVehicleDetailScreen = lazyScreen(() =>
+  import("../features/review/ReviewVehicleDetailScreen.js").then((m) => ({
+    default: m.ReviewVehicleDetailScreen,
+  })),
+);
+const ReviewVehiclesScreen = lazyScreen(() =>
+  import("../features/review/ReviewVehiclesScreen.js").then((m) => ({
+    default: m.ReviewVehiclesScreen,
+  })),
+);
+
 function VehiclesLayout({ today }: { today: BusinessDate }) {
   const navigate = useNavigate();
   const { vehicleId = null } = useParams({ strict: false });
