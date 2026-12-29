@@ -270,6 +270,42 @@ test("GAP-63 — Pay the driver posts a 'paid'-direction payment", async () => {
   );
 });
 
+test("GAP-274: paying the driver again after no answer carries the same key, and the button waits for the first", async () => {
+  const user = userEvent.setup();
+  let fail: (err: Error) => void = () => undefined;
+  const post = vi.fn(
+    () =>
+      new Promise<never>((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, {
+    get: baseGet(),
+    post,
+  });
+
+  await user.click(await screen.findByRole("button", { name: "Driver money" }));
+  await user.click(await screen.findByText("Pay the driver"));
+  await user.click(await screen.findByRole("button", { name: "Enter amount" }));
+  await user.click(screen.getByRole("button", { name: "5" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  const pay = screen.getByRole("button", { name: "Pay driver" });
+  await user.click(pay);
+  await vi.waitFor(() => expect(pay).toBeDisabled());
+  fail(new Error("network"));
+  await vi.waitFor(() => expect(pay).toBeEnabled());
+  await user.click(pay);
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+
+  const calls = post.mock.calls as unknown as [
+    string,
+    { requestKey: string; amountMinor: string },
+  ][];
+  expect(calls[0]?.[1].amountMinor).toEqual(expect.any(String));
+  expect(calls[0]?.[1].requestKey).toEqual(expect.any(String));
+  expect(calls[1]?.[1].requestKey).toBe(calls[0]?.[1].requestKey);
+});
+
 test("GAP-64 — Record an advance posts to /api/advance", async () => {
   const user = userEvent.setup();
   const get = baseGet();
