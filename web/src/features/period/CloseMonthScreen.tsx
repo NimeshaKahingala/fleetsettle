@@ -87,8 +87,13 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
   const checklistState = useQueryState(checklistQuery);
   const paymentsState = useQueryState(paymentsQuery);
 
+  // GAP-275: the close names the month it means. We send the id of the
+  // period this screen is showing (the checklist's own `period.id`); the
+  // server refuses with PERIOD_NOT_OPEN if that is no longer the open period,
+  // so a retry after a lost reply cannot close the successor month instead.
   const closeMutation = useMutation({
-    mutationFn: () => api.post<CloseAccountingPeriodResponse>("/api/accounting-period/close", {}),
+    mutationFn: (periodId: string) =>
+      api.post<CloseAccountingPeriodResponse>("/api/accounting-period/close", { periodId }),
     onSuccess: () => {
       setConfirmOpen(false);
       void queryClient.invalidateQueries({ queryKey: ["accounting-period"] });
@@ -163,7 +168,7 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
               type="button"
               size="cta"
               onClick={() => setConfirmOpen(true)}
-              disabled={checklistQuery.data === undefined}
+              disabled={checklistQuery.data === undefined || closeMutation.isPending}
             >
               Close this month
             </Button>
@@ -240,7 +245,15 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
                 : "Close permanently"
             }
             variant="destructive"
-            onConfirm={() => closeMutation.mutate()}
+            // GAP-275: name the month, and only once — the confirm is inert
+            // without a loaded period and while the close is in flight, so an
+            // ordinary double-tap cannot submit a second close. The server's
+            // PERIOD_NOT_OPEN refusal is the real guard; this is defence in
+            // depth.
+            confirmDisabled={period === null || closeMutation.isPending}
+            onConfirm={() => {
+              if (period !== null) closeMutation.mutate(period.id);
+            }}
             onCancel={() => setConfirmOpen(false)}
           />
         }

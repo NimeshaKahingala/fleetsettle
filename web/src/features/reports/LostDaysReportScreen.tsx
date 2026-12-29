@@ -7,8 +7,10 @@ import { LOST_REASON_OPTIONS } from "../../lib/lostReasonLabel.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { ColumnChart, type ColumnDatum } from "./charts/ColumnChart.js";
 import { ReportDateRangeFields } from "./ReportDateRangeFields.js";
+import { toFileTable } from "./reportCsv.js";
+import { datesBetween } from "./reportOutput.js";
 import { ReportScreen } from "./ReportScreen.js";
-import { ReportTable, type ReportTableColumn } from "./ReportTable.js";
+import { ReportTable, type ReportFileColumn } from "./ReportTable.js";
 
 export interface LostDaysReportScreenProps {
   from: BusinessDate;
@@ -126,18 +128,23 @@ export function toReasonChartData(rows: LostDaysResponse["byReason"]): ColumnDat
   });
 }
 
-const COLUMNS: ReportTableColumn<DriverLostDaysTotal>[] = [
+const COLUMNS: ReportFileColumn<DriverLostDaysTotal>[] = [
   {
     key: "driver",
     header: "Driver",
-    render: (row) => row.driverName ?? "Unnamed driver",
+    text: (row) => row.driverName ?? "Unnamed driver",
     sort: (row) => ({ kind: "text", value: row.driverName }),
   },
   {
     key: "lost",
     header: "Lost / eligible",
     align: "end",
-    render: (row) => `${row.lost.toString()} / ${row.leaseEligible.toString()}`,
+    text: (row) => `${row.lost.toString()} / ${row.leaseEligible.toString()}`,
+    // Two columns in the file: a spreadsheet reads "4 / 24" as a date.
+    file: [
+      { header: "Lost (days)", value: (row) => ({ number: row.lost.toString() }) },
+      { header: "Eligible (days)", value: (row) => ({ number: row.leaseEligible.toString() }) },
+    ],
     sort: (row) => ({ kind: "number", value: row.lost }),
   },
   {
@@ -259,6 +266,12 @@ export function LostDaysReportScreen({
       table={
         <ReportTable columns={COLUMNS} rows={totals} rowKey={(row) => row.driverId} sortable />
       }
+      output={{
+        dates: datesBetween(from, to),
+        readAt: query.dataUpdatedAt,
+        file: () => toFileTable({ columns: COLUMNS, rows: totals }),
+        paper: <ReportTable columns={COLUMNS} rows={totals} rowKey={(row) => row.driverId} paper />,
+      }}
     />
   );
 }

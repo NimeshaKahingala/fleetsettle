@@ -30,6 +30,8 @@ export function useContainerAtLeast(
       if (node === null) return undefined;
       const measure = () => {
         const { width } = node.getBoundingClientRect();
+        // Not laid out at all, as while the page prints: that is not narrow.
+        if (width === 0) return;
         setWide((was) => width >= (was ? minWidth - SCROLLBAR_ALLOWANCE_PX : minWidth));
       };
       measure();

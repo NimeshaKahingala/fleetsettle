@@ -6,11 +6,7 @@ import { Provisional } from "../../../components/Provisional.js";
 import { formatPeriodLabel } from "../../../lib/formatPeriodLabel.js";
 import { formatShortDate } from "../../../lib/formatShortDate.js";
 import type { QueryState } from "../../../lib/useQueryState.js";
-import {
-  NO_ENTRIES_YET,
-  NO_VEHICLES,
-  toKpiTotals,
-} from "../../reports/VehicleMonthReportScreen.js";
+import { NO_ENTRIES_YET, NO_VEHICLES, toKpiTotals } from "../../reports/vehicleMonthKpi.js";
 import { AmountBar } from "../AmountBar.js";
 import { AmountWithWord } from "../MonthComparison.js";
 import { axisOver } from "../compareMonths.js";
