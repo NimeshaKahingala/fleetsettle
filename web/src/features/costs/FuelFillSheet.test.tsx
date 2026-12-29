@@ -223,7 +223,7 @@ test("GAP-274: another try after no answer carries the same key, and the button 
   const user = userEvent.setup();
   let fail: (err: Error) => void = () => undefined;
   const post = vi.fn(
-    (_path: string, _body: { requestKey: string }) =>
+    () =>
       new Promise<never>((_resolve, reject) => {
         fail = reject;
       }),
@@ -241,7 +241,8 @@ test("GAP-274: another try after no answer carries the same key, and the button 
   await user.click(save);
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 
-  const [first, second] = post.mock.calls.map(([, body]) => body.requestKey);
+  const calls = post.mock.calls as unknown as [string, { requestKey: string }][];
+  const [first, second] = calls.map(([, body]) => body.requestKey);
   expect(first).toEqual(expect.any(String));
   expect(second).toBe(first);
 });
