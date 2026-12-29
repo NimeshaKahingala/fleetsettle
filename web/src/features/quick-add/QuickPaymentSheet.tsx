@@ -57,7 +57,7 @@ export function QuickPaymentSheet({
 }: QuickPaymentSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const requestKey = useRequestKey();
+  const requestKey = useRequestKey(open);
   const { control, handleSubmit, reset } = useForm<QuickPaymentFormValues>({
     resolver: zodResolver(quickPaymentFormSchema),
     defaultValues: { occurredOn: today },
@@ -74,7 +74,7 @@ export function QuickPaymentSheet({
         occurredOn: values.occurredOn,
         // GAP-274/GAP-271: same key for every retry of this one press, so a
         // double-tap or a retry after a lost reply records the payment once.
-        requestKey: requestKey.current(),
+        requestKey: requestKey(),
       } satisfies QuickPaymentWireRequest);
     },
     onSuccess: () => {
@@ -95,9 +95,6 @@ export function QuickPaymentSheet({
         void queryClient.invalidateQueries({ queryKey: ["driver", party.partyId, "view"] });
         void queryClient.invalidateQueries({ queryKey: ["driver-view"] });
       }
-      // GAP-274: the write landed — the next payment is a fresh action and
-      // mints its own key.
-      requestKey.reset();
       reset({ occurredOn: today });
       onRecorded();
       onOpenChange(false);

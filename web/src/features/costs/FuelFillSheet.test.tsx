@@ -83,6 +83,7 @@ test("pre-fills the first vehicle (U-3) and saves with vehicle + amount alone â€
       category: "fuel",
       amountMinor: "5",
       spentOn: today,
+      requestKey: expect.any(String),
     }),
   );
   expect(onRecorded).toHaveBeenCalledWith(created);
@@ -216,4 +217,31 @@ test("a photo captured before Save uploads after the expense exists, tagged with
   expect(path).toContain("kind=expense_receipt");
   expect(path).toContain("subjectType=expense");
   expect(path).toContain(`subjectId=${created.id}`);
+});
+
+test("GAP-274: another try after no answer carries the same key, and the button waits for the first", async () => {
+  const user = userEvent.setup();
+  let fail: (err: Error) => void = () => undefined;
+  const post = vi.fn(
+    (_path: string, _body: { requestKey: string }) =>
+      new Promise<never>((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  renderSheet(vi.fn(), { get: vi.fn().mockResolvedValue(vehicles), post } as Partial<ApiClient>);
+
+  await user.click(await screen.findByRole("button", { name: "Enter amount" }));
+  await user.click(screen.getByRole("button", { name: "5" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  const save = screen.getByRole("button", { name: "Log fuel fill" });
+  await user.click(save);
+  await vi.waitFor(() => expect(save).toBeDisabled());
+  fail(new Error("network"));
+  await vi.waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+
+  const [first, second] = post.mock.calls.map(([, body]) => body.requestKey);
+  expect(first).toEqual(expect.any(String));
+  expect(second).toBe(first);
 });

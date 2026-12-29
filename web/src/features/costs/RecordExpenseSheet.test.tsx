@@ -148,6 +148,24 @@ test("a retry after a failed Record expense reuses the same request key", async 
   expect(secondKey).toBe(firstKey);
 });
 
+// GAP-274: defence in depth — Record expense must not fire a second write
+// while the first is still in flight.
+test("Record expense is disabled while the create write is in flight", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockImplementation(() => new Promise(() => {}));
+  renderSheet({}, { post });
+
+  await fillAmount(user);
+  await user.click(screen.getByRole("button", { name: "Choose category" }));
+  await user.click(screen.getByRole("button", { name: "Fuel" }));
+  await user.click(screen.getByRole("button", { name: "Record expense" }));
+
+  await vi.waitFor(() =>
+    expect(screen.getByRole("button", { name: "Record expense" })).toBeDisabled(),
+  );
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
 test("GAP-172: a tripId prop reaches the request alongside the vehicle, and invalidates the trip's own expense list", async () => {
   const user = userEvent.setup();
   const post = vi.fn().mockResolvedValue({ ...created, tripId: "t1" });

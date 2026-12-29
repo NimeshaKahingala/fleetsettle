@@ -72,7 +72,7 @@ export function CollectPaymentSheet({
   onCollected,
 }: CollectPaymentSheetProps) {
   const api = useApi();
-  const requestKey = useRequestKey();
+  const requestKey = useRequestKey(open);
   const [step, setStep] = useState<"enter" | "preview">("enter");
   const [amountMinor, setAmountMinor] = useState<Minor | null>(initialAmountMinor ?? null);
   const [occurredOn, setOccurredOn] = useState<BusinessDate>(today);
@@ -82,9 +82,6 @@ export function CollectPaymentSheet({
       setStep("enter");
       setAmountMinor(initialAmountMinor ?? null);
       setOccurredOn(today);
-      // GAP-274: a freshly opened sheet is a fresh collection — mint a new key
-      // on its first Confirm, never reuse the key the last collection sent.
-      requestKey.reset();
     }
     // Sync on open, not close — this sheet stays mounted continuously
     // (`LeaseHubScreen` never conditionally unmounts it, unlike
@@ -104,7 +101,7 @@ export function CollectPaymentSheet({
         occurredOn,
         // GAP-274/GAP-271: same key for every Confirm of this one collection,
         // so a double-tap or a retry after a lost reply collects it once.
-        requestKey: requestKey.current(),
+        requestKey: requestKey(),
       }),
     onSuccess: () => {
       onCollected();

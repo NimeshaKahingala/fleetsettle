@@ -306,3 +306,30 @@ test("GAP-125: New trip shows a loading notice while the vehicle list is in flig
   expect(await screen.findByRole("button", { name: "NC-1234" })).toBeInTheDocument();
   expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
 });
+
+test("GAP-274: another try after no answer carries the same key, and the button waits for the first", async () => {
+  const user = userEvent.setup();
+  let fail: (err: Error) => void = () => undefined;
+  const post = vi.fn(
+    () =>
+      new Promise<never>((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  renderWithProviders(<QuickAddSheetHarness />, { get: baseGet, post });
+
+  await user.click(screen.getByRole("button", { name: /^Payment received/ }));
+  await user.click(await screen.findByRole("button", { name: "Customer - Nimal" }));
+  await enterAmount(user, "5");
+  const save = screen.getByRole("button", { name: "Record payment" });
+  await user.click(save);
+  await waitFor(() => expect(save).toBeDisabled());
+  fail(new Error("network"));
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+
+  const calls = post.mock.calls as unknown as [string, { requestKey: string }][];
+  expect(calls[0]?.[1].requestKey).toMatch(UUID_RE);
+  expect(calls[1]?.[1].requestKey).toBe(calls[0]?.[1].requestKey);
+});

@@ -37,6 +37,13 @@ export function createAppQueryClient(): QueryClient {
       onSuccess: () => {
         void markReportsStale(queryClient);
       },
+      // GAP-274: "already saved, with different details" sends the person to
+      // look at what was recorded, and everything read since is missing it.
+      onError: (err) => {
+        if (err instanceof ApiError && err.code === "REQUEST_KEY_REUSED") {
+          void queryClient.invalidateQueries();
+        }
+      },
     }),
     queryCache: new QueryCache({
       onError: (err) => {

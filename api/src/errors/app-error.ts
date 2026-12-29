@@ -555,6 +555,15 @@ export class ReplacesTargetAlreadyReplacedError extends AppError {
   }
 }
 
+/** GAP-274: the key already recorded something else. Answering "saved" would report figures the record does not hold. */
+export class RequestKeyReusedError extends AppError {
+  constructor(
+    message = "This was already saved, with different details. Close this, check what was recorded, and correct that record if it is wrong.",
+  ) {
+    super(409, "REQUEST_KEY_REUSED", message);
+  }
+}
+
 // GAP-20: skippable individual daily-lease days. Migration 0027's partial
 // unique index (WHERE voided_at IS NULL) is what makes this a real conflict
 // rather than a silent duplicate — a date can carry at most one live

@@ -278,35 +278,6 @@ export async function insertBankingEvent(db: WriteDb, values: NewBankingEvent): 
   await db.insert(bankingEvent).values(values);
 }
 
-export interface BankingEventByRequestKeyRow {
-  id: string;
-  amountRecordedMinor: bigint;
-  amountCountedMinor: bigint;
-}
-
-/**
- * GAP-274/GAP-271: the banking event a duplicate `recordBankingEvent`
- * collided with — looked up by its idempotency key so the retry returns the
- * first write's own result. Scoped by `business_id` (the unique index is
- * `(business_id, request_key)`, migration 0043).
- */
-export async function findBankingEventByRequestKey(
-  db: ReadDb,
-  businessId: string,
-  requestKey: string,
-): Promise<BankingEventByRequestKeyRow | undefined> {
-  const rows = await db
-    .select({
-      id: bankingEvent.id,
-      amountRecordedMinor: bankingEvent.amountRecordedMinor,
-      amountCountedMinor: bankingEvent.amountCountedMinor,
-    })
-    .from(bankingEvent)
-    .where(and(eq(bankingEvent.businessId, businessId), eq(bankingEvent.requestKey, requestKey)))
-    .limit(1);
-  return rows[0] as BankingEventByRequestKeyRow | undefined;
-}
-
 export interface BankingEventRow {
   id: string;
   businessId: string;
@@ -349,6 +320,20 @@ export async function findBankingEventForBusiness(
     .select(BANKING_EVENT_COLUMNS)
     .from(bankingEvent)
     .where(and(eq(bankingEvent.id, id), eq(bankingEvent.businessId, businessId)))
+    .limit(1);
+  return rows[0] as BankingEventRow | undefined;
+}
+
+/** GAP-274: the banking event a repeated request already recorded. */
+export async function findBankingEventByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<BankingEventRow | undefined> {
+  const rows = await db
+    .select(BANKING_EVENT_COLUMNS)
+    .from(bankingEvent)
+    .where(and(eq(bankingEvent.businessId, businessId), eq(bankingEvent.requestKey, requestKey)))
     .limit(1);
   return rows[0] as BankingEventRow | undefined;
 }

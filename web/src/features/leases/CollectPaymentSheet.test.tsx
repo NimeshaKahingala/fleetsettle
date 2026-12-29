@@ -1,7 +1,8 @@
 import { asBusinessDate, parse } from "@fleetsettle/shared";
 import type { LeaseObligationRow } from "@fleetsettle/shared/schemas";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { CollectPaymentSheet } from "./CollectPaymentSheet.js";
@@ -130,6 +131,48 @@ test("a retry after a failed Confirm reuses the same request key", async () => {
   const secondKey = (post.mock.calls[1]?.[1] as { requestKey: string }).requestKey;
   expect(firstKey).toMatch(UUID_RE);
   expect(secondKey).toBe(firstKey);
+});
+
+test("GAP-274: a collection after reopening the sheet carries a new key", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockRejectedValue(new Error("network"));
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen((o) => !o)}>
+          toggle
+        </button>
+        <CollectPaymentSheet
+          open={open}
+          onOpenChange={setOpen}
+          customerId="c1"
+          customerName="Acme Traders"
+          dues={dues}
+          today={today}
+          onCollected={() => {}}
+        />
+      </>
+    );
+  }
+  renderWithProviders(<Harness />, { post });
+  const toggle = screen.getByText("toggle");
+
+  await typeAmount(user, "500000");
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  // `fireEvent`: the open sheet covers the rest of the page to a real pointer.
+  fireEvent.click(toggle);
+  await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull());
+  fireEvent.click(toggle);
+  await typeAmount(user, "500000");
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+
+  const [first, second] = post.mock.calls.map((c) => (c[1] as { requestKey: string }).requestKey);
+  expect(first).toMatch(UUID_RE);
+  expect(second).toMatch(UUID_RE);
+  expect(second).not.toBe(first);
 });
 
 test("Confirm is disabled while the collection write is in flight", async () => {

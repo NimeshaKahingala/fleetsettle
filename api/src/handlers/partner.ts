@@ -414,8 +414,6 @@ export const recordBankingEventHandler: RouteHandler<typeof recordBankingEventRo
     ...(body.discrepancyBearer !== undefined ? { discrepancyBearer: body.discrepancyBearer } : {}),
     createdBy: userId,
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
-    // GAP-274/GAP-271: a duplicate of this key returns the first event's
-    // result (domain/partner.ts), so a retry is a safe no-op.
     ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 

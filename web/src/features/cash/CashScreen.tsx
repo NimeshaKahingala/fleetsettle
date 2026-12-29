@@ -40,7 +40,7 @@ function BankingEventSheet({
 }) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const requestKey = useRequestKey();
+  const requestKey = useRequestKey(open);
   const [amountRecordedMinor, setAmountRecordedMinor] = useState<Minor | null>(null);
   const [amountCountedMinor, setAmountCountedMinor] = useState<Minor | null>(null);
   const [bankedOn, setBankedOn] = useState<BusinessDate>(today);
@@ -65,14 +65,12 @@ function BankingEventSheet({
         ...(hasDiscrepancy ? { discrepancyBearer } : {}),
         // GAP-274/GAP-271: same key for every Save banking of this one entry,
         // so a double-tap or a retry after a lost reply records it once.
-        requestKey: requestKey.current(),
+        requestKey: requestKey(),
       });
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["reports", "cash-position"] });
       void queryClient.invalidateQueries({ queryKey: ["banking-event"] });
-      // GAP-274: the banking landed — the next entry mints its own key.
-      requestKey.reset();
       setAmountRecordedMinor(null);
       setAmountCountedMinor(null);
       setDestination("");

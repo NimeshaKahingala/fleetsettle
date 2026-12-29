@@ -14,6 +14,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { usePhotoUpload } from "../../lib/attachmentUploader.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 import {
   isValidOdometerReadingKm,
   OdometerReadingField,
@@ -51,6 +52,7 @@ export interface FuelFillSheetProps {
 export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFillSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [selectedVehicle, setSelectedVehicle] = useState<EntityOption | null>(null);
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [litresText, setLitresText] = useState("");
@@ -120,6 +122,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
         ...(parsedReading !== undefined && odometerSource !== null
           ? { odometerReadingKm: parsedReading, odometerSource }
           : {}),
+        requestKey: requestKey(),
       });
     },
     onSuccess: (expense) => {

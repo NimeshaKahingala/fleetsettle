@@ -9,6 +9,7 @@ import {
   findExpenseForBusiness,
   insertExpense,
   voidExpenseRow,
+  type ExpenseByRequestKeyRow,
   type NewExpense,
 } from "../queries/expense.js";
 import { insertOdometerReading } from "../queries/odometer-reading.js";
@@ -22,6 +23,7 @@ import {
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
+  RequestKeyReusedError,
   ValidationError,
   VoidBlockedError,
 } from "../errors/app-error.js";
@@ -112,12 +114,7 @@ export interface CreateExpenseInput {
   odometerSource?: OdometerSource;
   note?: string;
   replacesId?: string;
-  /**
-   * GAP-274/GAP-271: the client's idempotency key for this cost. A second
-   * request with the same key (a double-tap, or a retry after a lost reply)
-   * hits `expense_request_key_key` (migration 0043) and this function returns
-   * the first expense's own result rather than booking the cost twice.
-   */
+  /** GAP-274: a repeat with the same key returns the first expense (migration 0043). */
   requestKey?: string;
 }
 
@@ -208,6 +205,33 @@ function buildNewExpenseValues(
   };
 }
 
+/** GAP-274: whether a repeated request asks for the expense already recorded under its key. Answering a different one as saved would lose the difference silently. */
+function isSameExpense(existing: ExpenseByRequestKeyRow, input: CreateExpenseInput): boolean {
+  // `litres` is stored to two decimals, so it is compared to that precision.
+  const sameLitres =
+    existing.litres === null || input.litres === undefined
+      ? existing.litres === (input.litres ?? null)
+      : // eslint-disable-next-line no-restricted-syntax -- litres of fuel, not money
+        Math.abs(existing.litres - input.litres) < 0.006;
+  return (
+    sameLitres &&
+    existing.vehicleId === (input.vehicleId ?? null) &&
+    existing.tripId === (input.tripId ?? null) &&
+    existing.incidentId === (input.incidentId ?? null) &&
+    existing.category === input.category &&
+    existing.amountMinor === input.amountMinor &&
+    existing.spentOn === input.spentOn &&
+    existing.borneBy === input.borneBy &&
+    existing.borneByDriverId === (input.borneByDriverId ?? null) &&
+    existing.borneByCustomerId === (input.borneByCustomerId ?? null) &&
+    existing.paidByUserId === input.paidByUserId &&
+    existing.note === (input.note ?? null) &&
+    existing.replacesId === (input.replacesId ?? null) &&
+    existing.odometerReadingKm === (input.odometerReadingKm ?? null) &&
+    existing.odometerSource === (input.odometerSource ?? null)
+  );
+}
+
 export async function createExpense(
   writer: Writer,
   input: CreateExpenseInput,
@@ -264,19 +288,20 @@ export async function createExpense(
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
-    if (isUniqueViolation(err, "expense_replaces_id_key")) {
-      throw new ReplacesTargetAlreadyReplacedError();
-    }
-    // GAP-274/GAP-271: the same key already booked this cost — a double-tap or
-    // a retry after a lost reply. Return the first expense's own result as
-    // success (one row, not two). The violation reaches here only once the
-    // first transaction has committed, so the lookup always finds it.
-    if (input.requestKey !== undefined && isUniqueViolation(err, "expense_request_key_key")) {
+    const alreadyReplaced = isUniqueViolation(err, "expense_replaces_id_key");
+    // GAP-274: a repeat that also carries `replacesId` breaks both indexes, and
+    // Postgres names only one, so the key is looked up for either.
+    if (
+      input.requestKey !== undefined &&
+      (alreadyReplaced || isUniqueViolation(err, "expense_request_key_key"))
+    ) {
       const existing = await findExpenseByRequestKey(writer, input.businessId, input.requestKey);
       if (existing) {
+        if (!isSameExpense(existing, input)) throw new RequestKeyReusedError();
         return { expenseId: existing.id, odometerReadingId: existing.odometerReadingId };
       }
     }
+    if (alreadyReplaced) throw new ReplacesTargetAlreadyReplacedError();
     throw err;
   }
 

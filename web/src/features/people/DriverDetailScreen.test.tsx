@@ -259,7 +259,13 @@ test("GAP-63 — Pay the driver posts a 'paid'-direction payment", async () => {
   await vi.waitFor(() =>
     expect(post).toHaveBeenCalledWith(
       "/api/payment",
-      expect.objectContaining({ direction: "paid", partyType: "driver", partyId: "d1" }),
+      expect.objectContaining({
+        direction: "paid",
+        partyType: "driver",
+        partyId: "d1",
+        // GAP-274: what lets the server recognise a repeat of this payment.
+        requestKey: expect.any(String),
+      }),
     ),
   );
 });

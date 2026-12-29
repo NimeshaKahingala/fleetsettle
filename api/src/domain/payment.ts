@@ -1,7 +1,7 @@
 import { newId, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { Tx, Writer } from "../db/client.js";
 import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
-import { PeriodClosedError } from "../errors/app-error.js";
+import { PeriodClosedError, RequestKeyReusedError } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import {
   findOutstandingObligationsForParty,
@@ -30,13 +30,7 @@ export interface RecordPaymentInput {
   amountMinor: Minor;
   occurredOn: BusinessDate;
   userId: string;
-  /**
-   * GAP-274/GAP-271: the client's idempotency key for this collection. When a
-   * second request carries the same key (a double-tap, or a retry after a
-   * lost reply), the insert hits `payment_request_key_key` (migration 0043)
-   * and this function returns the first payment's own result rather than
-   * minting a second — the constraint is the guard, not a pre-check.
-   */
+  /** GAP-274: a repeat with the same key returns the first payment (migration 0043). */
   requestKey?: string;
 }
 
@@ -110,18 +104,8 @@ export async function recordPayment(
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
-    // GAP-274/GAP-271: the same key already minted a payment — a double-tap or
-    // a retry after a lost reply. Return that first payment's own result as
-    // success rather than a second row or an error the user sees. The
-    // violation only reaches here once the first transaction has committed
-    // (Postgres blocks the duplicate insert until then), so the lookup always
-    // finds it. CLAUDE.md → Writes: idempotency lives in the constraint.
     if (input.requestKey !== undefined && isUniqueViolation(err, "payment_request_key_key")) {
-      const existing = await recordedPaymentForRequestKey(
-        writer,
-        input.businessId,
-        input.requestKey,
-      );
+      const existing = await findRecordedPayment(writer, input, input.requestKey);
       if (existing) return existing;
     }
     throw err;
@@ -129,23 +113,31 @@ export async function recordPayment(
 }
 
 /**
- * GAP-274: rebuild the `RecordedPayment` the first call returned, from the row
- * a duplicate request collided with. `findPaymentAllocationsForPayment`
- * returns live allocations newest-first; reversed here to the oldest-first
- * order the original response carried (§6.5). `unallocatedMinor` is the same
- * surplus-held-as-credit figure (DM §10.2: `amount_minor − Σ allocations`).
+ * GAP-274: what the first request recorded, for a repeat of it. The index only
+ * refuses the second insert once the first has committed, so the row is there
+ * to read. A repeat whose details differ is refused, never answered as saved.
  */
-async function recordedPaymentForRequestKey(
+async function findRecordedPayment(
   writer: Writer,
-  businessId: string,
+  input: RecordPaymentInput,
   requestKey: string,
 ): Promise<RecordedPayment | undefined> {
-  const existing = await findPaymentByRequestKey(writer, businessId, requestKey);
+  const existing = await findPaymentByRequestKey(writer, input.businessId, requestKey);
   if (!existing) return undefined;
 
-  const rows = await findPaymentAllocationsForPayment(writer, existing.id);
-  const allocations: PaymentAllocationResult[] = rows
-    .slice()
+  const partyId = existing.partyCustomerId ?? existing.partyDriverId ?? existing.partyUserId;
+  if (
+    existing.direction !== input.direction ||
+    existing.partyType !== input.partyType ||
+    partyId !== input.partyId ||
+    existing.amountMinor !== input.amountMinor ||
+    existing.occurredOn !== input.occurredOn
+  ) {
+    throw new RequestKeyReusedError();
+  }
+
+  // Read newest first; the first answer listed them oldest first (§6.5).
+  const allocations = (await findPaymentAllocationsForPayment(writer, existing.id))
     .reverse()
     .map((row) => ({ obligationId: row.obligationId, amountMinor: row.amountMinor as Minor }));
   const allocated = allocations.reduce((sum, a) => sum + a.amountMinor, 0n);

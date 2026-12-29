@@ -17,6 +17,7 @@ import {
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
+  RequestKeyReusedError,
   ValidationError,
   VoidBlockedError,
 } from "../errors/app-error.js";
@@ -47,6 +48,7 @@ import {
   voidCapitalContributionRow,
   voidPartnerPayoutRow,
   type OwnershipShareRow,
+  type BankingEventRow,
 } from "../queries/partner.js";
 import {
   listOwnershipShareHistoryForVehicles,
@@ -313,18 +315,27 @@ export interface RecordBankingEventInput {
   discrepancyBearer?: "absorbed" | "unattributed";
   createdBy: string;
   replacesId?: string;
-  /**
-   * GAP-274/GAP-271: the client's idempotency key for this banking. A second
-   * request with the same key (a double-tap, or a retry after a lost reply)
-   * hits `banking_event_request_key_key` (migration 0043) and this function
-   * returns the first event's own result rather than recording it twice.
-   */
+  /** GAP-274: a repeat with the same key returns the first banking event (migration 0043). */
   requestKey?: string;
 }
 
 export interface RecordedBankingEvent {
   bankingEventId: string;
   discrepancyMinor: Minor;
+}
+
+/** GAP-274: `isSameExpense`'s counterpart (domain/expense.ts). */
+function isSameBankingEvent(existing: BankingEventRow, input: RecordBankingEventInput): boolean {
+  return (
+    existing.fromUserId === input.fromUserId &&
+    existing.amountRecordedMinor === input.amountRecordedMinor &&
+    existing.amountCountedMinor === input.amountCountedMinor &&
+    existing.bankedOn === input.bankedOn &&
+    existing.destination === input.destination &&
+    existing.reference === (input.reference ?? null) &&
+    existing.discrepancyBearer === (input.discrepancyBearer ?? null) &&
+    existing.replacesId === (input.replacesId ?? null)
+  );
 }
 
 /**
@@ -380,26 +391,26 @@ export async function recordBankingEvent(
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
-    if (isUniqueViolation(err, "banking_event_replaces_id_key")) {
-      throw new ReplacesTargetAlreadyReplacedError();
-    }
-    // GAP-274/GAP-271: the same key already recorded this banking — a
-    // double-tap or a retry after a lost reply. Return the first event's own
-    // result as success (one row, not two). The violation reaches here only
-    // once the first transaction has committed, so the lookup always finds it.
-    if (input.requestKey !== undefined && isUniqueViolation(err, "banking_event_request_key_key")) {
+    const alreadyReplaced = isUniqueViolation(err, "banking_event_replaces_id_key");
+    // GAP-274: either index, for the reason `createExpense` gives.
+    if (
+      input.requestKey !== undefined &&
+      (alreadyReplaced || isUniqueViolation(err, "banking_event_request_key_key"))
+    ) {
       const existing = await findBankingEventByRequestKey(
         writer,
         input.businessId,
         input.requestKey,
       );
       if (existing) {
+        if (!isSameBankingEvent(existing, input)) throw new RequestKeyReusedError();
         return {
           bankingEventId: existing.id,
-          discrepancyMinor: (existing.amountRecordedMinor - existing.amountCountedMinor) as Minor,
+          discrepancyMinor: existing.discrepancyMinor as Minor,
         };
       }
     }
+    if (alreadyReplaced) throw new ReplacesTargetAlreadyReplacedError();
     throw err;
   }
 

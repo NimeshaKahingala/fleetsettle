@@ -103,7 +103,7 @@ export function RecordExpenseSheet({
 }: RecordExpenseSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const requestKey = useRequestKey();
+  const requestKey = useRequestKey(open);
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [category, setCategory] = useState<string | null>(null);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
@@ -190,9 +190,6 @@ export function RecordExpenseSheet({
       );
       setOdometerSource(editing !== undefined ? editing.odometerReadingSource : null);
       photoUpload.reset();
-      // GAP-274: a freshly opened sheet is a fresh cost — mint a new key on
-      // its first Save, never reuse the key the last create sent.
-      requestKey.reset();
     }
     // Sync on open, not close — the same reason `CloseTripSheet` does.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
@@ -282,7 +279,7 @@ export function RecordExpenseSheet({
       // edit (the PATCH above) is void-and-replace with its own guard.
       return api.post<ExpenseResponse>("/api/expense", {
         ...fields,
-        requestKey: requestKey.current(),
+        requestKey: requestKey(),
       });
     },
     onSuccess: (expense) => {
