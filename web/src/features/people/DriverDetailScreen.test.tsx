@@ -264,7 +264,7 @@ test("GAP-63 — Pay the driver posts a 'paid'-direction payment", async () => {
         partyType: "driver",
         partyId: "d1",
         // GAP-274: what lets the server recognise a repeat of this payment.
-        requestKey: expect.any(String),
+        requestKey: expect.any(String) as string,
       }),
     ),
   );

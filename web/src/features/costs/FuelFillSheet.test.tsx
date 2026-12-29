@@ -83,7 +83,7 @@ test("pre-fills the first vehicle (U-3) and saves with vehicle + amount alone â€
       category: "fuel",
       amountMinor: "5",
       spentOn: today,
-      requestKey: expect.any(String),
+      requestKey: expect.any(String) as string,
     }),
   );
   expect(onRecorded).toHaveBeenCalledWith(created);
@@ -228,7 +228,7 @@ test("GAP-274: another try after no answer carries the same key, and the button 
         fail = reject;
       }),
   );
-  renderSheet(vi.fn(), { get: vi.fn().mockResolvedValue(vehicles), post } as Partial<ApiClient>);
+  renderSheet(vi.fn(), { get: vi.fn().mockResolvedValue(vehicles), post });
 
   await user.click(await screen.findByRole("button", { name: "Enter amount" }));
   await user.click(screen.getByRole("button", { name: "5" }));

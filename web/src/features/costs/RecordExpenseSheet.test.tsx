@@ -117,7 +117,7 @@ test("saves with amount, category and a vehicle alone — U-2's level-1 fields, 
       amountMinor: "5",
       spentOn: today,
       // GAP-274/GAP-271: a client-generated idempotency key accompanies the create.
-      requestKey: expect.stringMatching(UUID_RE),
+      requestKey: expect.stringMatching(UUID_RE) as string,
     }),
   );
   expect(onRecorded).toHaveBeenCalledWith(created);

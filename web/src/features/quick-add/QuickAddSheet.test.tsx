@@ -185,7 +185,7 @@ test("B15/GAP-82: Payment received picks a customer and posts a received payment
       amountMinor: "5",
       occurredOn: today,
       // GAP-274/GAP-271: a client-generated idempotency key accompanies the write.
-      requestKey: expect.stringMatching(UUID_RE),
+      requestKey: expect.stringMatching(UUID_RE) as string,
     }),
   );
 });
@@ -239,7 +239,7 @@ test("B15/GAP-82: Payment made picks a driver and posts a paid payment", async (
       amountMinor: "7",
       occurredOn: today,
       // GAP-274/GAP-271: a client-generated idempotency key accompanies the write.
-      requestKey: expect.stringMatching(UUID_RE),
+      requestKey: expect.stringMatching(UUID_RE) as string,
     }),
   );
 });

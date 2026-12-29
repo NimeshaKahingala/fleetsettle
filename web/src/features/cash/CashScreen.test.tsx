@@ -78,7 +78,7 @@ test("B2: Cash records a banking event", async () => {
         amountCountedMinor: "50000",
         destination: "BOC",
         // GAP-274/GAP-271: a client-generated idempotency key accompanies the write.
-        requestKey: expect.stringMatching(UUID_RE),
+        requestKey: expect.stringMatching(UUID_RE) as string,
       }),
     ),
   );

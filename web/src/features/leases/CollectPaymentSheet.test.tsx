@@ -87,7 +87,7 @@ test("allocates oldest-first before writing, and shows any remainder as held cre
       amountMinor: "900000",
       occurredOn: today,
       // GAP-274/GAP-271: a client-generated idempotency key accompanies the write.
-      requestKey: expect.stringMatching(UUID_RE),
+      requestKey: expect.stringMatching(UUID_RE) as string,
     }),
   );
   await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
