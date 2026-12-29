@@ -51,6 +51,8 @@ export const ERROR_CODES = [
   "ATTACHMENT_SUBJECT_UNSUPPORTED",
   "ATTACHMENT_ID_CONFLICT",
   "DAY_RECORD_VOIDED",
+  // GAP-262: "Confirm all" named a day that has not ended yet.
+  "DAY_NOT_YET_ELIGIBLE",
   "PARTY_HAS_OPEN_MONEY",
   "PARTY_ALREADY_ARCHIVED",
   // GAP-178/B13: money inserted against an already-archived party, refused by

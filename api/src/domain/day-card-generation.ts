@@ -70,7 +70,7 @@ export function isPatternDay(
   return daysSinceStart % 2 === 0;
 }
 
-function resolveRateForDate(rates: DailyLeaseRateRow[], date: string): bigint | undefined {
+export function resolveRateForDate(rates: DailyLeaseRateRow[], date: string): bigint | undefined {
   return rates.find(
     (r) => r.effectiveFrom <= date && (r.effectiveTo === null || r.effectiveTo >= date),
   )?.dailyLeaseAmountMinor;

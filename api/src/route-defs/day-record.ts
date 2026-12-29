@@ -1,6 +1,7 @@
 import { createRoute } from "@hono/zod-openapi";
 import {
   confirmDayRequestSchema,
+  confirmDaysBulkRequestSchema,
   confirmDaysBulkResponseSchema,
   dayRecordResponseSchema,
   unconfirmedDayRecordsResponseSchema,
@@ -63,24 +64,39 @@ export const confirmDayRoute = createRoute({
 
 /**
  * F-4.6/UC-38/GAP-2, one transaction: "the stack shows every open day,
- * oldest first … Confirm all". Every open, unconfirmed day strictly before
- * today on this lease, confirmed at its own current expected amount — days
+ * oldest first … Confirm all". Each day the request names (GAP-262) that is
+ * still waiting is confirmed at its own current expected amount — days
  * already individually adjusted are untouched (they are no longer `open`),
  * and a `did_not_run` day is never reachable from here (W-4).
+ *
+ * `required: true` matters: without it a request with no body skips
+ * validation and reaches the handler naming nothing.
  */
 export const confirmDaysBulkRoute = createRoute({
   method: "post",
   path: "/{dailyLeaseId}/confirm-week",
-  request: { params: confirmDaysBulkParams },
+  request: {
+    params: confirmDaysBulkParams,
+    body: {
+      required: true,
+      content: { "application/json": { schema: confirmDaysBulkRequestSchema } },
+    },
+  },
   responses: {
     200: {
       content: { "application/json": { schema: confirmDaysBulkResponseSchema } },
-      description: "Every open day before today on this lease, now confirmed",
+      description: "The named days that were still waiting, now confirmed",
+    },
+    400: {
+      description: "No days named, or a named day this daily lease does not operate on",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot confirm a day" },
     404: { description: "No such daily lease in this business" },
-    409: { description: "That accounting period is closed (PERIOD_CLOSED)" },
+    409: {
+      description:
+        "That accounting period is closed (PERIOD_CLOSED), or a named day has not ended yet (DAY_NOT_YET_ELIGIBLE) — nothing was recorded",
+    },
   },
 });
 
