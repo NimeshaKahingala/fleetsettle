@@ -12,7 +12,7 @@ export interface VehicleDocumentWarningRow {
   expiryDate: string;
 }
 
-/** F-10.1/UC-92: every vehicle document expiring on or before `throughDate` — already-expired ones included, since the flow keeps warning until the new date is entered rather than dropping off the list. */
+/** F-10.1/UC-92: every vehicle document expiring on or before `throughDate` — already-expired ones included, since the flow keeps warning until the new date is entered rather than dropping off the list. GAP-264: an archived vehicle is left out, as an archived driver is below; unarchiving brings its warning back. */
 export async function listExpiringVehicleDocuments(
   db: ReadDb,
   businessId: string,
@@ -27,7 +27,13 @@ export async function listExpiringVehicleDocuments(
     })
     .from(vehicleDocument)
     .innerJoin(vehicle, eq(vehicle.id, vehicleDocument.vehicleId))
-    .where(and(eq(vehicle.businessId, businessId), lte(vehicleDocument.expiryDate, throughDate)));
+    .where(
+      and(
+        eq(vehicle.businessId, businessId),
+        eq(vehicle.lifecycle, "active"),
+        lte(vehicleDocument.expiryDate, throughDate),
+      ),
+    );
   return rows;
 }
 

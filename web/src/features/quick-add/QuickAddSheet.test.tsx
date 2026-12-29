@@ -300,3 +300,18 @@ test("GAP-125: New trip shows a loading notice while the vehicle list is in flig
   expect(await screen.findByRole("button", { name: "NC-1234" })).toBeInTheDocument();
   expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
 });
+
+test("GAP-264: New trip does not offer an archived vehicle", async () => {
+  const user = userEvent.setup();
+  const get = vi
+    .fn()
+    .mockResolvedValue([
+      { ...vehicles[0], id: "v0", registration: "CAB-0001", lifecycle: "archived" },
+      ...vehicles,
+    ]);
+  renderWithProviders(<QuickAddSheetHarness />, { get });
+
+  await user.click(screen.getByRole("button", { name: /^New trip/ }));
+  expect(await screen.findByRole("button", { name: "NC-1234" })).toBeInTheDocument();
+  expect(screen.queryByText("CAB-0001")).not.toBeInTheDocument();
+});

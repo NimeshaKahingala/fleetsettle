@@ -56,7 +56,7 @@ export const confirmDayRoute = createRoute({
     // INV-10: the trigger is the truth — no application pre-check (CLAUDE.md → Writes).
     409: {
       description:
-        "That accounting period is closed, or this day was voided by a driver/arrangement change (DAY_RECORD_VOIDED, GAP-118) — refresh and try again",
+        "That accounting period is closed, or this day was voided by a driver/arrangement change (DAY_RECORD_VOIDED, GAP-118) — refresh and try again — or it falls after its vehicle was archived (DATED_AFTER_VEHICLE_ARCHIVED)",
     },
   },
 });

@@ -55,7 +55,7 @@ export const startDailyLeaseRoute = createRoute({
     // DM §7's exclusion constraint, or GAP-84/F1's arrangement guard.
     409: {
       description:
-        "This vehicle already has a daily lease over one or more of these dates, or is not configured for arrangement B (GAP-84)",
+        "This vehicle already has a daily lease over one or more of these dates, is not configured for arrangement B (GAP-84), or is archived (VEHICLE_ARCHIVED)",
     },
   },
 });
@@ -99,7 +99,10 @@ export const changeDailyLeaseDriverRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot change a daily lease's driver" },
     404: { description: "No such daily lease or driver in this business" },
-    409: { description: "The new date range overlaps another daily lease on this vehicle" },
+    409: {
+      description:
+        "The new date range overlaps another daily lease on this vehicle, or the vehicle is archived (VEHICLE_ARCHIVED)",
+    },
   },
 });
 

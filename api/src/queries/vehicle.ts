@@ -226,15 +226,13 @@ export async function setVehiclePurchaseCost(
 }
 
 /**
- * GAP-36/A9b item 2: the `lifecycle` column DM §4 has carried since `0001`,
- * with no endpoint ever moving it off `'active'`. `mileage_package`'s
- * `archived_at` is the reference pattern for entity archiving, but this
- * table already has its own three-state column — archiving is a plain
- * transition on it, not a second mechanism. Unconditional, the same as
- * `mileage_package`: no domain code reads `lifecycle` at booking time
- * today, so an active lease survives an archive untouched, and the archive
- * itself is not a claim that nothing is using this vehicle right now — only
- * that nothing new should start.
+ * GAP-36/A9b item 2: the `lifecycle` column DM §4 has carried since `0001`.
+ * `mileage_package`'s `archived_at` is the reference pattern for entity
+ * archiving, but this table already has its own three-state column —
+ * archiving is a plain transition on it, not a second mechanism.
+ *
+ * GAP-264: `archivedOn` moves with it, the business date the caller derived
+ * from `businessToday()`. Migration 0044's guard reads both.
  */
 /**
  * Copilot review, PR #144: this UPDATE carried no `business_id` predicate —
@@ -248,11 +246,11 @@ export async function setVehicleLifecycle(
   db: WriteDb,
   businessId: string,
   vehicleId: string,
-  lifecycle: "active" | "archived",
+  next: { lifecycle: "active"; archivedOn: null } | { lifecycle: "archived"; archivedOn: string },
 ): Promise<void> {
   await db
     .update(vehicle)
-    .set({ lifecycle })
+    .set(next)
     .where(and(eq(vehicle.id, vehicleId), eq(vehicle.businessId, businessId)));
 }
 

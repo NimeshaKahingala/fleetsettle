@@ -1,6 +1,8 @@
 # Data Model
 
-**Status:** v1.1.28 — **§15 says when a vehicle was in the fleet: from its first recorded entry (GAP-251, owner's decision, 26 Dec 2026).** UC-70 and UC-73 listed every vehicle for every period, so one added later read Rs 0 for months before it was there. They now leave a vehicle out of a period that ends before its first entry, and mark one with no entries as having no figures. §15 gives the query and says, table by table, what counts as an entry. No schema change, no migration; no total and no golden fixture moves. **Declined: an "in fleet from" date on `vehicle`** — a field to fill in, wrong whenever it is left empty. **Declined: `vehicle.created_at`** — it says when the row was typed.
+**Status:** v1.1.30 — **§4: `vehicle.archived_on` and the archived-vehicle guard (GAP-264, migration `0044`, 29 Dec 2026).** The vehicle keeps the business date it was archived, and `assert_vehicle_not_archived()` refuses new work on it and late entries dated after that day (INV-53, §13, §14). It is `0031`'s archived-party guard applied to vehicles. **Declined: a `CHECK` tying `archived_on` to `lifecycle`** — production migrations are applied before the Worker that writes the column, and in that gap every archive would fail; a missing day reads as "no late entries" instead. **Declined: deriving the guarded tables from the catalogue, as `0031` does** — `obligation`, `write_off` and `odometer_reading` carry a `vehicle_id` and must stay open, so the list is written down and pinned by name in a test. **Declined: a check in the handlers as well** — two copies of one rule diverge. No fixture figure moves.
+
+**v1.1.28** — **§15 says when a vehicle was in the fleet: from its first recorded entry (GAP-251, owner's decision, 26 Dec 2026).** UC-70 and UC-73 listed every vehicle for every period, so one added later read Rs 0 for months before it was there. They now leave a vehicle out of a period that ends before its first entry, and mark one with no entries as having no figures. §15 gives the query and says, table by table, what counts as an entry. No schema change, no migration; no total and no golden fixture moves. **Declined: an "in fleet from" date on `vehicle`** — a field to fill in, wrong whenever it is left empty. **Declined: `vehicle.created_at`** — it says when the row was typed.
 
 **v1.1.27** — **§15's late-fact lines now add up to what the totals took (GAP-250, 25 Dec 2026).** The query listed four of the sources the UC-70 sums read, and a waived charge at its full amount while the sum took it net. It now reads every source that can be late — customer contributions and write-offs join — and a waived charge is two rows, the charge and the waiver as a minus. The insurer settlement is not listed: it is counted by `received_period_id` and `insurance_claim` has no late flag. One recorded after its month closed changes that closed month's figure, a defect filed as GAP-259. No schema change; golden fixtures unmoved.
 
@@ -37,7 +39,7 @@
 **v1.1.10** — **a platform tier above `business`, and `business_member` no longer capped at one row per user.** §3's own comment calling multi-business membership undescribed anywhere (`one_active_business_per_user`'s header) is corrected — it is now described, in `use-cases.md` Group L and `user-flows.md` §2.4/F-0.3/F-0.4/F-11. That index is **dropped**; `business_member_active_pair` alone now enforces "not the same business twice." New: `app_user.business_allowance`, `platform_admin`, `business_creation_request`, `platform_audit_log`; `driver.linked_user_id` becomes business-scoped. New triggers `platform_admin_audit` and `assert_platform_has_admin()`, mirroring `business_member_audit`/`assert_business_has_owner()` one level up. **§13.1's trigger count was found stale while adding these** — it read "expect 18" against a live schema carrying 43 (measured against QA 18 Aug 2026, not assumed); corrected to the measured figure, now 45 with the two added here. Mechanises `use-cases.md` W-63 to W-67/UC-102 to UC-105 and `user-flows.md` INV-38 to INV-42. Decided 17-18 Aug 2026.
 **v1.1.9** — **D-5 guarded.** The unbuilt `effective_due_on` derivation is now unreachable rather than merely known: `confirmDay` refuses a non-`'daily'` driver (`SETTLEMENT_RHYTHM_UNSUPPORTED`, 409) instead of writing a due date it cannot derive, so FL F-4.5's "a weekly settler is not in arrears on Thursday" can no longer be violated silently — it fails loudly instead. Deliberately **not** a `CHECK` pinning `settlement_rhythm` to `'daily'`: UC-31/UC-37/F-4.5 describe weekly settlement as a real arrangement, and constraining it away would put the schema in contradiction with the product. GAP-135 stays open as the feature it always was. Decided 17 Aug 2026.
 **v1.1.8** — **D-5** resolved: "worth confirming" is now confirmed negative. `confirmDay.ts` (the driver-side obligation write path) sets `effective_due_on` unconditionally to the business date and never reads `driver.settlement_rhythm`; the column itself is written by no endpoint and read nowhere in the codebase. Filed as **GAP-135**, found investigating an unrelated PR review comment on the customer-side ageing chip
-**Date:** 26 December 2026
+**Date:** 29 December 2026
 **Derived from:** `use-cases.md` v1.2.8 · `user-flows.md` v1.1.9
 **Platform:** Neon Postgres — see `tech-stack.md` §7 for the four constraints that shaped this
 
@@ -380,6 +382,9 @@ CREATE TABLE vehicle (
   -- in one step with two required fields, so there is nothing to save a draft of.
   lifecycle     text NOT NULL DEFAULT 'active'
                   CHECK (lifecycle IN ('active','archived','disposed')),
+  -- GAP-264, migration 0044: the business date it was archived; NULL while
+  -- active. Passed in by the application, never derived from a timestamp.
+  archived_on   date,
   created_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (business_id, registration)
 );
@@ -2094,6 +2099,17 @@ SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 61 (at 0042)
 
 **⚑ Corrected 19 Aug 2026 — the mechanism above was never built the way this paragraph described.** `lease.closure_summary_shown_at` is never written by any code path (grepped every write to the `lease` table, api/src — confirmed while fixing GAP-141/F-4, a live QA finding). `api/src/domain/lease-closure.ts`'s own comment on `getLeaseClosureSummary` states the actual, deliberate mechanism plainly: "INV-18 itself is enforced by this endpoint simply existing to be called (and being called) before `settleLeaseDeposit`, not by a stored flag." That is real reasoning, not an oversight left unrecorded — it just never made it back into this document, so the two disagreed for however long P5+ has been built. **The column stays** (dropping it is a separate decision nobody has asked for, and a future session may yet want the stronger, server-enforced version this paragraph originally specified) — but it is unused today, and `settleLeaseDeposit` has no check against it. The practical consequence: the five-step wizard's own ordering is what protects a real user, but nothing stops a direct API call from settling a deposit that was never shown its own closure summary first.
 
+### 13.2 The archived-vehicle guard *(migration `0044`, GAP-264, INV-53)*
+
+`assert_vehicle_not_archived()` is a `BEFORE INSERT` trigger function that reads the vehicle `FOR SHARE`; archiving takes the same row `FOR UPDATE`, so an archive and a booking made at the same moment cannot both succeed.
+
+| Table | Argument | Refused with |
+|---|---|---|
+| `lease`, `daily_lease`, `trip` (and `trip` on `hold` → `booked`) | none | `FS002`, whatever the date |
+| `expense` (not `finance`), `incident`, `day_record` | the row's own business-date column | `FS003`, when that date is after `archived_on` |
+
+`finance` is the interest half of a loan payment, not a cost somebody enters. A row with `replaces_id` on the same vehicle passes when it is dated no later than the row it replaces, so a correction always works (W-50). No other `UPDATE` is guarded, so voiding, closing, cancelling and confirming an existing card are untouched. **A new table that is new work on a vehicle has to be added by hand** — nothing in the catalogue can tell it from a table that records money already owed.
+
 ---
 
 ## 14. The invariant enforcement map
@@ -2150,6 +2166,7 @@ Every invariant in `user-flows.md` §5, and where it actually lives.
 | 40 platform always has an active admin *(added v1.1.10)* | `assert_platform_has_admin()` constraint trigger on `platform_admin` | **DB** |
 | 41 at most one pending business-creation request per identity *(added v1.1.10)* | `business_creation_request_one_pending` partial unique index | **DB** |
 | 42 a business is created only via allowance or approval *(added v1.1.10)* | The allowance check plus `business_creation_request.status`; no third code path calls the business-creation transaction | **App** |
+| 53 an archived vehicle takes no new work *(added v1.1.30)* | `assert_vehicle_not_archived()` on six tables (§13). The other half, no archive while a rental or daily lease is running, is a live check in `archiveVehicle` under the vehicle's row lock | **DB**; the archive check **App** |
 
 **23 of 31 original invariants are enforced by Postgres; INV-32 to INV-42 add eleven more, six of them (32, 33 mostly, 40, 41) at the database level.** The eight that are not are either arithmetic (9), workflow ordering (18, 22), scoping (25), or cross-cutting discipline (5, 12, 20, 28) — and each has a named test in `user-flows.md` §9.
 

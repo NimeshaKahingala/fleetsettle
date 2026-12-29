@@ -38,6 +38,10 @@ export const openIncidentRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot report an incident" },
     404: { description: "No such vehicle or lease in this business" },
+    409: {
+      description:
+        "The vehicle is archived and this date is after that (DATED_AFTER_VEHICLE_ARCHIVED)",
+    },
   },
 });
 

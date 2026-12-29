@@ -1360,3 +1360,46 @@ test("GAP-239: Change history, via Vehicle actions, shows the registration chang
     await screen.findByText("Registration changed from “CAB-1234” to “CAB-1243”"),
   ).toBeInTheDocument();
 });
+
+test("GAP-264: an archived vehicle offers no new work, but still takes a late cost or incident", async () => {
+  const user = userEvent.setup();
+  renderOverview({
+    get: baseGet({
+      "/api/vehicle/v1": { ...baseVehicle, lifecycle: "archived" },
+      "/api/vehicle/v1/daily-lease": [
+        {
+          id: "dl1",
+          driverId: "d1",
+          driverName: "Sunil",
+          patternType: "every_day",
+          patternWeekdays: null,
+          effectiveFrom: "2026-07-01",
+          effectiveTo: null,
+          dailyLeaseAmountMinor: "500000",
+        },
+      ],
+    }),
+  });
+  await screen.findByText(/^Sunil/);
+  await expectActionsAbsent(user, "Vehicle actions", "Unarchive vehicle", [
+    "Start a daily lease",
+    "Book trip",
+    "Change daily lease driver",
+  ]);
+  for (const name of ["Record expense", "Report incident", "End daily lease"]) {
+    expect(screen.getByRole("button", { name })).toBeInTheDocument();
+  }
+});
+
+test("GAP-264: a refused archive says why in the server's own words", async () => {
+  const user = userEvent.setup();
+  const why = "This vehicle has a rental that is not closed yet — close the rental first";
+  const post = vi
+    .fn()
+    .mockRejectedValue(new ApiError(409, "VEHICLE_HAS_RUNNING_LEASE", why, "req-1"));
+  renderOverview({ get: baseGet(), post });
+
+  await chooseAction(user, "Vehicle actions", "Archive vehicle");
+  await user.click(await screen.findByRole("button", { name: "Archive vehicle" }));
+  expect(await screen.findByText(why)).toBeInTheDocument();
+});

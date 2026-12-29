@@ -267,11 +267,48 @@ export async function listLeaseDayExceptionsForLease(
 export async function findCurrentDailyLeaseRowForVehicle(
   db: ReadDb,
   vehicleId: string,
-): Promise<{ id: string; effectiveFrom: string } | undefined> {
+): Promise<{ id: string; effectiveFrom: string; vehicleInUse: boolean } | undefined> {
   const rows = await db
-    .select({ id: dailyLease.id, effectiveFrom: dailyLease.effectiveFrom })
+    .select({
+      id: dailyLease.id,
+      effectiveFrom: dailyLease.effectiveFrom,
+      vehicleLifecycle: vehicle.lifecycle,
+    })
     .from(dailyLease)
+    .innerJoin(vehicle, eq(vehicle.id, dailyLease.vehicleId))
     .where(and(eq(dailyLease.vehicleId, vehicleId), isNull(dailyLease.effectiveTo)))
+    .limit(1);
+  const row = rows[0];
+  return row === undefined
+    ? undefined
+    : {
+        id: row.id,
+        effectiveFrom: row.effectiveFrom,
+        vehicleInUse: row.vehicleLifecycle === "active",
+      };
+}
+
+/**
+ * GAP-264: the daily lease that still has days to run after `today`, which is
+ * what stops its vehicle being archived. One that ends today does not: every
+ * day it owns is on or before the archive date, so all of them can still be
+ * confirmed.
+ */
+export async function findRunningDailyLeaseForVehicle(
+  db: ReadDb,
+  vehicleId: string,
+  today: string,
+): Promise<{ id: string; effectiveTo: string | null } | undefined> {
+  const rows = await db
+    .select({ id: dailyLease.id, effectiveTo: dailyLease.effectiveTo })
+    .from(dailyLease)
+    .where(
+      and(
+        eq(dailyLease.vehicleId, vehicleId),
+        or(isNull(dailyLease.effectiveTo), gt(dailyLease.effectiveTo, today)),
+      ),
+    )
+    .orderBy(desc(sql`${dailyLease.effectiveTo} IS NULL`))
     .limit(1);
   return rows[0];
 }

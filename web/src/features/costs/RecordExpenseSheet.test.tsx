@@ -674,3 +674,30 @@ test("Copilot review, PR 182: editing a servicing expense preserves its odometer
     ),
   );
 });
+
+test("GAP-264: an archived vehicle is listed as Archived, states the date rule once chosen, and shows the refusal", async () => {
+  const user = userEvent.setup();
+  const archived: VehicleResponse = {
+    id: "v9",
+    registration: "CAB-0009",
+    vehicleType: "Car",
+    lifecycle: "archived",
+    serviceIntervalKm: null,
+  };
+  const refusal = "This vehicle is archived, and that date is after the day it was archived";
+  const post = vi
+    .fn()
+    .mockRejectedValue(new ApiError(409, "DATED_AFTER_VEHICLE_ARCHIVED", refusal, "req-1"));
+  renderSheet({ vehicleId: undefined }, { get: vi.fn().mockResolvedValue([archived]), post });
+
+  expect(screen.queryByText(/only a cost dated on or before/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Choose vehicle" }));
+  await user.click(await screen.findByRole("button", { name: /CAB-0009.*Archived/ }));
+  expect(screen.getByText(/only a cost dated on or before the day it was archived/)).toBeVisible();
+
+  await fillAmount(user);
+  await user.click(screen.getByRole("button", { name: "Choose category" }));
+  await user.click(screen.getByRole("button", { name: "Repairs" }));
+  await user.click(screen.getByRole("button", { name: "Record expense" }));
+  expect(await screen.findByText(refusal)).toBeInTheDocument();
+});

@@ -32,7 +32,7 @@ interface VehicleResponseBody {
   lifecycle: "active" | "archived" | "disposed";
 }
 
-/** GAP-36/A9b item 2: the `lifecycle` column DM §4 has carried since `0001`, unmoved off `'active'` until now. Unconditional — `mileage_package`'s own archive is the reference pattern, and no booking flow reads `lifecycle` yet, so archiving a vehicle mid-lease does not need to be refused. */
+/** GAP-36/A9b item 2: the `lifecycle` column DM §4 has carried since `0001`, unmoved off `'active'` until now. What an archived vehicle then refuses, and what stops one being archived, is `vehicle-archive-guard.test.ts` (GAP-264). */
 describe("POST /api/vehicle/{id}/archive and /unarchive (GAP-36)", () => {
   const db = writer(TEST_DATABASE_URL);
   afterAll(async () => {
@@ -157,21 +157,6 @@ describe("POST /api/vehicle/{id}/archive and /unarchive (GAP-36)", () => {
 
     const openRes = await postArchiveVehicle(token, vehicleId);
     expect(openRes.status).toBe(200);
-
-    await ctx.cleanup();
-  });
-
-  it("archiving a vehicle mid-lease is not refused — an active arrangement survives untouched", async () => {
-    const ctx = new TestContext(db);
-    const businessId = await ctx.createBusiness();
-    const vehicleId = await ctx.createVehicle(businessId);
-    const customerId = await ctx.createCustomer(businessId);
-    await ctx.createLease(businessId, vehicleId, customerId, { status: "active" });
-    const owner = await mintUser(db, ctx, businessId, "owner_manager");
-    const token = await signAccessToken(owner.asgardeoSub);
-
-    const res = await postArchiveVehicle(token, vehicleId);
-    expect(res.status).toBe(200);
 
     await ctx.cleanup();
   });

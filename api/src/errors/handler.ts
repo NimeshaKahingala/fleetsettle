@@ -3,12 +3,20 @@ import { WireFormatError, type ErrorBody } from "@fleetsettle/shared";
 import type { Env } from "../types.js";
 import { HTTPException } from "hono/http-exception";
 import {
+  isDatedAfterVehicleArchivedViolation,
   isInvalidDateViolation,
   isNumericOutOfRangeViolation,
   isPartyArchivedViolation,
   isUnstorableTextViolation,
+  isVehicleArchivedViolation,
 } from "../db/pg-error.js";
-import { AppError, PartyArchivedError, ValidationError } from "./app-error.js";
+import {
+  AppError,
+  DatedAfterVehicleArchivedError,
+  PartyArchivedError,
+  ValidationError,
+  VehicleArchivedForNewWorkError,
+} from "./app-error.js";
 
 /**
  * The one global `app.onError` (IG §3.3). Handlers throw; this is the only
@@ -43,6 +51,8 @@ export const errorHandler: ErrorHandler<Env> = (err, c) => {
   // that made migration 0031 a trigger rather than a lock on each write
   // path. The guard covers every money write path by construction, so its
   // mapping should too.
+  //
+  // GAP-264: migration 0044's vehicle guard is mapped here for the same reason.
   //
   // `assert_period_open` stays per-site: a caller sometimes wants to handle
   // PERIOD_CLOSED rather than return it, and several do.
@@ -80,19 +90,23 @@ export const errorHandler: ErrorHandler<Env> = (err, c) => {
   const carriesInput = c.req.method !== "GET" && c.req.method !== "HEAD";
   const mapped = isPartyArchivedViolation(err)
     ? new PartyArchivedError()
-    : isInvalidDateViolation(err)
-      ? new ValidationError("Not a valid calendar date")
-      : err instanceof WireFormatError
-        ? new ValidationError(err.message)
-        : carriesInput && isUnstorableTextViolation(err)
-          ? new ValidationError(
-              "Some text contains a character that cannot be saved — remove it and try again",
-            )
-          : carriesInput && isNumericOutOfRangeViolation(err)
-            ? new ValidationError("A number is too large to save")
-            : isMalformedBody(err)
-              ? new ValidationError("The request body is not valid JSON")
-              : err;
+    : isVehicleArchivedViolation(err)
+      ? new VehicleArchivedForNewWorkError()
+      : isDatedAfterVehicleArchivedViolation(err)
+        ? new DatedAfterVehicleArchivedError()
+        : isInvalidDateViolation(err)
+          ? new ValidationError("Not a valid calendar date")
+          : err instanceof WireFormatError
+            ? new ValidationError(err.message)
+            : carriesInput && isUnstorableTextViolation(err)
+              ? new ValidationError(
+                  "Some text contains a character that cannot be saved — remove it and try again",
+                )
+              : carriesInput && isNumericOutOfRangeViolation(err)
+                ? new ValidationError("A number is too large to save")
+                : isMalformedBody(err)
+                  ? new ValidationError("The request body is not valid JSON")
+                  : err;
   const appError = mapped instanceof AppError ? mapped : undefined;
   const status = appError?.status ?? 500;
   const level = status >= 500 ? "error" : "warn";

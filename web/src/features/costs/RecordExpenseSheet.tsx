@@ -24,6 +24,7 @@ import { BUSINESS_MEMBER_ROLE_LABEL } from "../../lib/businessMemberRoleLabel.js
 import { usePhotoUpload } from "../../lib/attachmentUploader.js";
 import { EXPENSE_CATEGORY_LABEL } from "../../lib/expenseCategoryLabels.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { VEHICLE_LIFECYCLE_LABEL } from "../../lib/vehicleLifecycle.js";
 import {
   isValidOdometerReadingKm,
   OdometerReadingField,
@@ -304,10 +305,15 @@ export function RecordExpenseSheet({
     },
   });
 
+  // GAP-264: an archived vehicle stays in this list, because a late bill for
+  // it is real, and says so in words both in the list and once chosen.
   const vehicleOptions: EntityOption[] = (vehiclesQuery.data ?? []).map((v) => ({
     id: v.id,
     label: v.registration,
+    ...(v.lifecycle !== "active" ? { sublabel: VEHICLE_LIFECYCLE_LABEL[v.lifecycle] } : {}),
   }));
+  const selectedVehicleArchived =
+    vehiclesQuery.data?.find((v) => v.id === selectedVehicle?.id)?.lifecycle === "archived";
   const paidByOptions: EntityOption[] = [
     { id: "you", label: "You" },
     ...(membersQuery.data ?? []).map((member) => ({
@@ -394,6 +400,11 @@ export function RecordExpenseSheet({
             <p className="text-caption text-ink-muted">
               Optional — leave blank for a cost with no vehicle (UC-66)
             </p>
+            {selectedVehicleArchived ? (
+              <p className="text-body-sm text-ink-secondary">
+                Archived — only a cost dated on or before the day it was archived can be recorded
+              </p>
+            ) : null}
           </div>
         ) : null}
 
