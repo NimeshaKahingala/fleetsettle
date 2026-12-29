@@ -207,9 +207,10 @@ export async function openRecordableHome(
       const [lease = "", last = ""] = new URL(route.request().url()).pathname.split("/").slice(-2);
       if (last === "confirm-week") {
         writes.push(`${lease} all`);
+        const { dates } = route.request().postDataJSON() as { dates: string[] };
         await mayWrite();
         const confirmed = waiting
-          .filter((row) => row.dailyLeaseId === lease)
+          .filter((row) => row.dailyLeaseId === lease && dates.includes(row.businessDate))
           .map((row) => record(lease, row.businessDate));
         const total = BigInt(DAILY_LEASE_AMOUNT) * BigInt(confirmed.length);
         await route.fulfill({ json: { confirmed, totalReceivedMinor: total.toString() } });

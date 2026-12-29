@@ -412,31 +412,20 @@ export async function listUnconfirmedDayRecordsForBusiness(
 }
 
 /**
- * F-4.6/GAP-2: "the stack shows every open day, oldest first" — the same
- * unconfirmed-before-today definition `listUnconfirmedDayRecordsForBusiness`
- * uses for Home item 4, scoped down to one daily lease's own backlog rather
- * than the whole business, since "a week in one pass" is one driver's
- * catch-up. Each row's own `expectedMinor` is read as-is, already kept
- * current by any rate change's own reprice write (`repriceFutureOpenDayRecords`) —
- * the bulk write below never re-derives it from `daily_lease_rate` itself.
+ * F-4.6/GAP-262: this lease's cards on the dates "Confirm all" named, whatever
+ * their state, so the caller can tell a day already dealt with from one that
+ * has no card. Each row's `expectedMinor` is already kept current by a rate
+ * change's own reprice (`repriceFutureOpenDayRecords`).
  */
-export async function listOpenDayRecordsForLeaseBeforeDate(
+export async function listDayRecordsForLeaseOnDates(
   db: ReadDb,
   dailyLeaseId: string,
-  today: string,
+  dates: string[],
 ): Promise<DayRecordRow[]> {
   const rows = await db
     .select(COLUMNS)
     .from(dayRecord)
-    .where(
-      and(
-        eq(dayRecord.dailyLeaseId, dailyLeaseId),
-        eq(dayRecord.state, "open"),
-        lt(dayRecord.businessDate, today),
-        isNull(dayRecord.voidedAt),
-      ),
-    )
-    .orderBy(asc(dayRecord.businessDate));
+    .where(and(eq(dayRecord.dailyLeaseId, dailyLeaseId), inArray(dayRecord.businessDate, dates)));
   return rows as DayRecordRow[];
 }
 
