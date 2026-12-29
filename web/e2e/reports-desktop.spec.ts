@@ -177,7 +177,7 @@ test("a sort survives the window narrowing and coming back, and paper ignores it
 
   await page.evaluate(() => {
     window.addEventListener("beforeprint", () => {
-      document.body.dataset["printed"] = [...document.querySelectorAll("tbody tr")]
+      document.body.dataset["printed"] = [...document.querySelectorAll(".print-area tbody tr")]
         .map((row) => row.querySelector("td")?.textContent)
         .join("|");
     });

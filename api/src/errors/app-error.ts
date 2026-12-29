@@ -64,6 +64,21 @@ export class PeriodClosedError extends AppError {
   }
 }
 
+// GAP-275: the close named a month that is no longer the open one — already
+// closed (a double-tap, or a retry after a lost reply opened the successor),
+// or never open. A separate code from PERIOD_CLOSED because the cause is
+// different: not a money write the period-open trigger refused, but the close
+// action declining to close any month other than the one the screen named.
+// The message is shown to the owner verbatim (CloseMonthScreen renders
+// `error.message`), so it says what to do: reload.
+export class PeriodNotOpenError extends AppError {
+  constructor(
+    message = "This month is no longer open — it may already have been closed. Reload to see the current month.",
+  ) {
+    super(409, "PERIOD_NOT_OPEN", message);
+  }
+}
+
 // IG §13: the Workers rate-limiting binding, never a database row per
 // request — that is two round trips and unbounded growth for the one thing
 // rate limiting exists to bound.

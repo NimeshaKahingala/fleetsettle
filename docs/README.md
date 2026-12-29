@@ -64,7 +64,7 @@ Three rules that have already earned their place:
 
 | Document | Version | Date |
 |---|---|---|
-| use-cases | v1.2.22 | 26 Dec 2026 |
+| use-cases | v1.2.23 | 26 Dec 2026 |
 | user-flows | v1.1.41 | 29 Dec 2026 |
 | data-model | v1.1.28 | 26 Dec 2026 |
 | tech-stack | v1.6 | 13 Sept 2026 |
@@ -83,7 +83,7 @@ Three rules that have already earned their place:
 | Criterion | Status | Why |
 |---|---|---|
 | **FL F-6.6** — shareable without a login | **corrected 27 Aug 2026 — the printed slip half is built.** GAP-170 (PR #143) shipped `DriverStatementScreen` and print CSS, closing the gap this row flagged 22 Aug (no printed slip existed anywhere for any role); the **share link half stays deferred, phase 2, GAP-65** | The share link would be the first route outside the login, carrying a full financial position (UC-57). The slip now covers an unlinked driver or customer's own reachability, which is what made deferring the link acceptable in the first place |
-| **FL F-9.3** — a statement to PDF | CSV built; **PDF deferred, reasoning re-recorded 12 Sept 2026** | Its original ground — no PDF renderer has a home in this runtime, `TS §7` (not §8, a stale citation corrected the same pass) — no longer settles the question by itself, now that `TS §7` also records an off-Worker rendering option. The deferral now rests on its always-stronger reason instead: nothing has asked for a document, and the spreadsheet already gets the numbers out (UC-99) |
+| **FL F-9.3** — a statement to PDF | CSV built, and every report prints from the browser (GAP-260); **a PDF made by the server deferred, reasoning re-recorded 26 Dec 2026** | Its original ground — no PDF renderer has a home in this runtime, `TS §7` (not §8, a stale citation corrected the same pass) — no longer settles the question by itself, now that `TS §7` also records an off-Worker rendering option. The deferral rested on nothing having asked for a document; the owner has since asked, and chose the browser's own print, so the need is met without one (UC-99) |
 
 **FL F-4.5 — a weekly settler is not in arrears on Thursday — closed 12 Sept 2026 (GAP-135).** `driver.settlement_weekday` (migration `0040`) now derives `effective_due_on` from the agreed settlement day; `SETTLEMENT_RHYTHM_UNSUPPORTED` retires. `DM §17` D-5 and `user-flows.md` F-4.5 carry the full account.
 

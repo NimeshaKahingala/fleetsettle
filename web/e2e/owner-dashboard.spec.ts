@@ -561,6 +561,38 @@ test("nothing is asked for before the role is known", async ({ page }) => {
   await expectLoaded(page);
 });
 
+for (const width of [1024, 1280]) {
+  test(`at ${width.toString()}px who owes us and who is overdue say what their reports say`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await mockFor(page);
+    await page.goto("/review");
+    await expectLoaded(page);
+    // Each name or age is the first words of its line, with nothing around them.
+    const wordsIn = (panel: string) =>
+      region(page, panel)
+        .locator(".min-h-10 > span:first-child")
+        .evaluateAll((all) => all.map((el) => el.firstChild?.textContent ?? ""));
+    const names = await wordsIn("Who owes us");
+    const ages = await wordsIn("Who is overdue, and by how long");
+    expect(names).toContain("Unnamed driver");
+    expect(ages).toContain("61–90 days");
+
+    const column = (n: number) =>
+      page
+        .locator(`tbody td:nth-child(${n.toString()})`)
+        .evaluateAll((all) => all.map((el) => el.textContent));
+    await page.goto("/reports/receivables");
+    await expect(page.getByRole("cell", { name: "Nimal Perera" })).toBeVisible();
+    expect(names).toEqual((await column(1)).slice(0, 5));
+    await page.goto("/reports/ageing?asOfDate=2026-12-26");
+    await expect(page.getByRole("cell", { name: "Nimal Perera" })).toBeVisible();
+    // The panel lists every age, the report only those somebody is at.
+    expect(ages).toEqual(expect.arrayContaining(await column(3)));
+  });
+}
+
 test("an owner-manager has the same dashboard", async ({ page }) => {
   await page.setViewportSize(DESKTOP);
   await mockFor(page, "owner_manager");

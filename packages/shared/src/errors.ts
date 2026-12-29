@@ -16,6 +16,13 @@ export const ERROR_CODES = [
   "NOT_FOUND",
   "FORBIDDEN_CAPABILITY",
   "PERIOD_CLOSED",
+  // GAP-275: the close named a month that is not the one currently open — it
+  // has already been closed (a double-tap, or a retry after a lost reply), or
+  // it never was open. Distinct from PERIOD_CLOSED (a money write refused by
+  // `assert_period_open()`): this is the close action itself refusing to close
+  // a month other than the one the screen named, never a silent close of the
+  // successor.
+  "PERIOD_NOT_OPEN",
   "RATE_LIMITED",
   // Renamed from BUSINESS_ALREADY_EXISTS, Phase 1 (18 Aug 2026): the old
   // name asserted a single-business premise this design retires — see
