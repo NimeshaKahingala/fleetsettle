@@ -2,6 +2,8 @@
 
 **Status:** v1.1.30 — **§4: `vehicle.archived_on` and the archived-vehicle guard (GAP-264, migration `0044`, 29 Dec 2026).** The vehicle keeps the business date it was archived, and `assert_vehicle_not_archived()` refuses new work on it and late entries dated after that day (INV-53, §13, §14). It is `0031`'s archived-party guard applied to vehicles. **Declined: a `CHECK` tying `archived_on` to `lifecycle`** — production migrations are applied before the Worker that writes the column, and in that gap every archive would fail; a missing day reads as "no late entries" instead. **Declined: deriving the guarded tables from the catalogue, as `0031` does** — `obligation`, `write_off` and `odometer_reading` carry a `vehicle_id` and must stay open, so the list is written down and pinned by name in a test. **Declined: a check in the handlers as well** — two copies of one rule diverge. No fixture figure moves.
 
+**v1.1.29** — **One entry is recorded once, however many times it is sent (GAP-274, migration `0043`, 29 Dec 2026).** `payment`, `expense` and `banking_event` gain a nullable `request_key`, unique within the business (§10.2). A second request with the same key is answered with the first one's record; the same key with different details is refused, `REQUEST_KEY_REUSED`. No new table, so §13's array is unchanged; the period trigger runs before the index is checked. No golden fixture moves. **Declined: matching on party, amount and date** — two equal payments on one day are ordinary. **Declined: requiring the key** — a phone still running an older copy of the app sends none, and refusing it would stop it recording money. **Declined: a separate table of keys** — it would record that a request was seen, not that its money was written.
+
 **v1.1.28** — **§15 says when a vehicle was in the fleet: from its first recorded entry (GAP-251, owner's decision, 26 Dec 2026).** UC-70 and UC-73 listed every vehicle for every period, so one added later read Rs 0 for months before it was there. They now leave a vehicle out of a period that ends before its first entry, and mark one with no entries as having no figures. §15 gives the query and says, table by table, what counts as an entry. No schema change, no migration; no total and no golden fixture moves. **Declined: an "in fleet from" date on `vehicle`** — a field to fill in, wrong whenever it is left empty. **Declined: `vehicle.created_at`** — it says when the row was typed.
 
 **v1.1.27** — **§15's late-fact lines now add up to what the totals took (GAP-250, 25 Dec 2026).** The query listed four of the sources the UC-70 sums read, and a waived charge at its full amount while the sum took it net. It now reads every source that can be late — customer contributions and write-offs join — and a waived charge is two rows, the charge and the waiver as a minus. The insurer settlement is not listed: it is counted by `received_period_id` and `insurance_claim` has no late flag. One recorded after its month closed changes that closed month's figure, a defect filed as GAP-259. No schema change; golden fixtures unmoved.
@@ -1025,6 +1027,7 @@ CREATE TABLE expense (
   voided_by      uuid REFERENCES app_user(id),        -- migration 0007
   created_by     uuid REFERENCES app_user(id),
   created_at     timestamptz NOT NULL DEFAULT now(),
+  request_key    uuid,                                -- GAP-274, migration 0043 (§10.2)
 
   CHECK (borne_by <> 'driver'   OR borne_by_driver_id   IS NOT NULL),
   CHECK (borne_by <> 'customer' OR borne_by_customer_id IS NOT NULL),
@@ -1047,6 +1050,9 @@ CREATE TABLE expense (
 -- INV-5: only 'us' reaches profit. This index is what makes that cheap.
 CREATE INDEX expense_profit ON expense (business_id, posted_period_id, vehicle_id)
   WHERE borne_by = 'us' AND voided_at IS NULL;
+
+CREATE UNIQUE INDEX expense_request_key_key ON expense (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 ```
 
 **⚑ D-14, GAP-59, 12 Aug 2026 — a cost's `vehicle_id`, `trip_id` and `incident_id` are now enforced as one consistent claim, not three independently-valid ones.** Every one of the three was checked only against `business_id`, then discarded — an expense could name a vehicle and a trip belonging to a different one, and the resulting row would appear on both vehicles' books, one of them wrongly. `trip` and `incident` each gain `UNIQUE (id, vehicle_id)` (below and §9.1) so this table can reference the pair; `MATCH SIMPLE` is kept deliberately rather than switched to `MATCH FULL`, because UC-66's overhead expense (`vehicle_id IS NULL`) must keep saving, and the two `CHECK`s above are what closes the one hole `MATCH SIMPLE` would otherwise leave — naming a trip or incident with no vehicle at all. **`post_closure_charge` (§10.1) has the same shape** — source, party and vehicle each validated independently — but writes an `obligation` rather than owning its own table, so it cannot take a composite FK the same way; it is corrected at the handler, per CLAUDE.md's "validate at boundaries," the one place in this document a constraint is not the answer.
@@ -1211,8 +1217,12 @@ CREATE TABLE payment (
   posted_period_id uuid NOT NULL REFERENCES accounting_period(id),
   belongs_to_period_id uuid REFERENCES accounting_period(id),   -- W-35
   created_by     uuid REFERENCES app_user(id),
-  created_at     timestamptz NOT NULL DEFAULT now()
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  request_key    uuid                                -- GAP-274, migration 0043
 );
+
+CREATE UNIQUE INDEX payment_request_key_key ON payment (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 -- §6.5: oldest-first with a preview. The preview is what gets written here.
 CREATE TABLE payment_allocation (
@@ -1235,6 +1245,13 @@ CREATE UNIQUE INDEX payment_allocation_live_pair
 ```
 
 **⚑ D-11, GAP-59-adjacent, 12 Aug 2026 — this table is voided, not deleted.** It was one of the four sites converted for W-58 (§4.1's own note carries the full reasoning); undoing an allocation during a correction used to delete the row outright, leaving no trace of what had been undone.
+
+**`request_key`, GAP-274, 29 Dec 2026 — a repeat of one entry finds the first instead of recording a second.** The client makes one key when a person opens a sheet to enter money, and sends it with every try until the sheet is opened again. `payment`, `expense` (§9) and `banking_event` (§10.5) each hold it under a partial unique index on `(business_id, request_key)`.
+- **The index decides.** The write path does not look first: it inserts, and on the violation reads the row that is there. Of two requests arriving together, the second waits for the first to commit, then finds it; if the first fails, the second is recorded.
+- **The answer is the stored record's.** Details that differ from it are refused with 409 `REQUEST_KEY_REUSED`, never answered as saved.
+- **Scoped by business**, so one business's key can neither block another's write nor reveal it.
+- **`NULL` means no protection.** It is every row from before `0043`, every row the server writes for itself, and every request from an older copy of the app.
+- **Not covered:** advances, deposits, payouts, contributions, write-offs, loan payments, adjustments and incident receipts have no key. Their buttons are disabled while saving, which stops a second tap but not a second try after an answer that never came.
 
 **Overpayment and credit — the convention, GAP-5 checked against this table and found already correct here.** F-2.2 holds a surplus "as customer credit against the next due"; F-4.5 does the same for a driver. There is **no credit table and no credit balance column**. A credit is simply a payment that is not yet fully allocated:
 
@@ -1477,8 +1494,12 @@ CREATE TABLE banking_event (
   created_by            uuid REFERENCES app_user(id),
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
-  voided_by    uuid REFERENCES app_user(id)
+  voided_by    uuid REFERENCES app_user(id),
+  request_key  uuid                          -- GAP-274, migration 0043 (§10.2)
 );
+
+CREATE UNIQUE INDEX banking_event_request_key_key ON banking_event (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 -- UC-63. Never a cost of the vehicle.
 CREATE TABLE partner_payout (

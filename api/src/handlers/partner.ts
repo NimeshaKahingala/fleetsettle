@@ -414,6 +414,7 @@ export const recordBankingEventHandler: RouteHandler<typeof recordBankingEventRo
     ...(body.discrepancyBearer !== undefined ? { discrepancyBearer: body.discrepancyBearer } : {}),
     createdBy: userId,
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

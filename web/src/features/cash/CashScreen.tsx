@@ -17,6 +17,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface CashScreenProps {
   today: BusinessDate;
@@ -39,6 +40,7 @@ function BankingEventSheet({
 }) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [amountRecordedMinor, setAmountRecordedMinor] = useState<Minor | null>(null);
   const [amountCountedMinor, setAmountCountedMinor] = useState<Minor | null>(null);
   const [bankedOn, setBankedOn] = useState<BusinessDate>(today);
@@ -61,6 +63,9 @@ function BankingEventSheet({
         destination: destination.trim(),
         ...(reference.trim().length > 0 ? { reference: reference.trim() } : {}),
         ...(hasDiscrepancy ? { discrepancyBearer } : {}),
+        // GAP-274/GAP-271: same key for every Save banking of this one entry,
+        // so a double-tap or a retry after a lost reply records it once.
+        requestKey: requestKey(),
       });
     },
     onSuccess: () => {
@@ -143,7 +148,12 @@ function BankingEventSheet({
           type="submit"
           size="cta"
           disabled={
-            amountRecordedMinor === null || amountCountedMinor === null || destination.trim() === ""
+            amountRecordedMinor === null ||
+            amountCountedMinor === null ||
+            destination.trim() === "" ||
+            // GAP-274: defence in depth — no second tap while the first write
+            // is still in flight. The idempotency key is the real guard.
+            mutation.isPending
           }
         >
           Save banking

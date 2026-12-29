@@ -1,13 +1,18 @@
 import { newId, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { Tx, Writer } from "../db/client.js";
-import { isPeriodClosedViolation } from "../db/pg-error.js";
-import { PeriodClosedError } from "../errors/app-error.js";
+import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
+import { PeriodClosedError, RequestKeyReusedError } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import {
   findOutstandingObligationsForParty,
   updateObligationSettled,
 } from "../queries/obligation.js";
-import { insertPayment, insertPaymentAllocation } from "../queries/payment.js";
+import {
+  findPaymentAllocationsForPayment,
+  findPaymentByRequestKey,
+  insertPayment,
+  insertPaymentAllocation,
+} from "../queries/payment.js";
 import { computeAllocationStep } from "./obligation-status.js";
 
 export interface RecordPaymentInput {
@@ -25,6 +30,8 @@ export interface RecordPaymentInput {
   amountMinor: Minor;
   occurredOn: BusinessDate;
   userId: string;
+  /** GAP-274: a repeat with the same key returns the first payment (migration 0043). */
+  requestKey?: string;
 }
 
 export interface PaymentAllocationResult {
@@ -79,6 +86,7 @@ export async function recordPayment(
         ...(linkage.belongsToPeriodId !== null
           ? { belongsToPeriodId: linkage.belongsToPeriodId }
           : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
 
       const { allocations, remaining } = await allocateAgainstOldest(
@@ -96,8 +104,49 @@ export async function recordPayment(
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
+    if (input.requestKey !== undefined && isUniqueViolation(err, "payment_request_key_key")) {
+      const existing = await findRecordedPayment(writer, input, input.requestKey);
+      if (existing) return existing;
+    }
     throw err;
   }
+}
+
+/**
+ * GAP-274: what the first request recorded, for a repeat of it. The index only
+ * refuses the second insert once the first has committed, so the row is there
+ * to read. A repeat whose details differ is refused, never answered as saved.
+ */
+async function findRecordedPayment(
+  writer: Writer,
+  input: RecordPaymentInput,
+  requestKey: string,
+): Promise<RecordedPayment | undefined> {
+  const existing = await findPaymentByRequestKey(writer, input.businessId, requestKey);
+  if (!existing) return undefined;
+
+  const partyId = existing.partyCustomerId ?? existing.partyDriverId ?? existing.partyUserId;
+  if (
+    existing.direction !== input.direction ||
+    existing.partyType !== input.partyType ||
+    partyId !== input.partyId ||
+    existing.amountMinor !== input.amountMinor ||
+    existing.occurredOn !== input.occurredOn
+  ) {
+    throw new RequestKeyReusedError();
+  }
+
+  // Read newest first; the first answer listed them oldest first (§6.5).
+  const allocations = (await findPaymentAllocationsForPayment(writer, existing.id))
+    .reverse()
+    .map((row) => ({ obligationId: row.obligationId, amountMinor: row.amountMinor as Minor }));
+  const allocated = allocations.reduce((sum, a) => sum + a.amountMinor, 0n);
+
+  return {
+    paymentId: existing.id,
+    allocations,
+    unallocatedMinor: (existing.amountMinor - allocated) as Minor,
+  };
 }
 
 async function allocateAgainstOldest(

@@ -25,11 +25,66 @@ export interface NewExpense {
   belongsToPeriodId?: string;
   createdBy?: string;
   replacesId?: string;
+  /** GAP-274/GAP-271: the client's idempotency key, migration 0043. NULL for a void-and-replace and for a loan payment's own finance charge — only `createExpense` carries one. */
+  requestKey?: string;
 }
 
 /** DM §9. `spent_on` is a real date, not the write's timestamp — an expense entered days late is still dated when it happened. */
 export async function insertExpense(db: WriteDb, values: NewExpense): Promise<void> {
   await db.insert(expense).values(values);
+}
+
+export interface ExpenseByRequestKeyRow {
+  id: string;
+  vehicleId: string | null;
+  tripId: string | null;
+  incidentId: string | null;
+  category: string;
+  amountMinor: bigint;
+  spentOn: string;
+  borneBy: string;
+  borneByDriverId: string | null;
+  borneByCustomerId: string | null;
+  paidByUserId: string | null;
+  litres: number | null;
+  note: string | null;
+  replacesId: string | null;
+  odometerReadingId: string | null;
+  odometerReadingKm: number | null;
+  odometerSource: string | null;
+}
+
+/** GAP-274: the expense a repeated request already recorded, with what is needed to tell a repeat from a different cost. */
+export async function findExpenseByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<ExpenseByRequestKeyRow | undefined> {
+  const rows = await db
+    .select({
+      id: expense.id,
+      vehicleId: expense.vehicleId,
+      tripId: expense.tripId,
+      incidentId: expense.incidentId,
+      category: expense.category,
+      amountMinor: expense.amountMinor,
+      spentOn: expense.spentOn,
+      borneBy: expense.borneBy,
+      borneByDriverId: expense.borneByDriverId,
+      borneByCustomerId: expense.borneByCustomerId,
+      paidByUserId: expense.paidByUserId,
+      litres: expense.litres,
+      note: expense.note,
+      replacesId: expense.replacesId,
+      odometerReadingId: expense.odometerReadingId,
+      odometerReadingKm: odometerReading.readingKm,
+      odometerSource: odometerReading.source,
+    })
+    .from(expense)
+    .leftJoin(odometerReading, eq(odometerReading.id, expense.odometerReadingId))
+    .where(and(eq(expense.businessId, businessId), eq(expense.requestKey, requestKey)))
+    .limit(1);
+  return rows[0];
 }
 
 export interface ExpenseRow {

@@ -8,6 +8,7 @@ import { DateField } from "../../components/DateField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { OPEN_OBLIGATION_STATUSES } from "../../lib/obligationStatusLabel.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface CollectPaymentSheetProps {
   open: boolean;
@@ -71,6 +72,7 @@ export function CollectPaymentSheet({
   onCollected,
 }: CollectPaymentSheetProps) {
   const api = useApi();
+  const requestKey = useRequestKey(open);
   const [step, setStep] = useState<"enter" | "preview">("enter");
   const [amountMinor, setAmountMinor] = useState<Minor | null>(initialAmountMinor ?? null);
   const [occurredOn, setOccurredOn] = useState<BusinessDate>(today);
@@ -97,6 +99,9 @@ export function CollectPaymentSheet({
         partyId: customerId,
         amountMinor: toWire(value),
         occurredOn,
+        // GAP-274/GAP-271: same key for every Confirm of this one collection,
+        // so a double-tap or a retry after a lost reply collects it once.
+        requestKey: requestKey(),
       }),
     onSuccess: () => {
       onCollected();
@@ -128,6 +133,7 @@ export function CollectPaymentSheet({
             lines={buildAllocationPreview(amountMinor, dues)}
             onChangeAllocation={() => setStep("enter")}
             onConfirm={() => mutation.mutate(amountMinor)}
+            confirmPending={mutation.isPending}
           />
           {mutation.isError ? (
             <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>

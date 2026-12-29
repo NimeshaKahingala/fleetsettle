@@ -1,12 +1,15 @@
 import { asBusinessDate, parse } from "@fleetsettle/shared";
 import type { LeaseObligationRow } from "@fleetsettle/shared/schemas";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { CollectPaymentSheet } from "./CollectPaymentSheet.js";
 
 const today = asBusinessDate("2026-07-15");
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const olderDue: LeaseObligationRow = {
   id: "o1",
@@ -83,10 +86,116 @@ test("allocates oldest-first before writing, and shows any remainder as held cre
       partyId: "c1",
       amountMinor: "900000",
       occurredOn: today,
+      // GAP-274/GAP-271: a client-generated idempotency key accompanies the write.
+      requestKey: expect.stringMatching(UUID_RE) as string,
     }),
   );
   await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   expect(onCollected).toHaveBeenCalled();
+});
+
+// GAP-274/GAP-271: a retry of one collection (the first attempt was a lost
+// reply, surfaced as an error) must carry the *same* key so the server records
+// it once rather than twice.
+test("a retry after a failed Confirm reuses the same request key", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce({
+    id: "p1",
+    amountMinor: "500000",
+    occurredOn: today,
+    allocations: [],
+    unallocatedMinor: "0",
+  });
+  renderWithProviders(
+    <CollectPaymentSheet
+      open
+      onOpenChange={() => {}}
+      customerId="c1"
+      customerName="Acme Traders"
+      dues={dues}
+      today={today}
+      onCollected={() => {}}
+    />,
+    { post },
+  );
+
+  await typeAmount(user, "500000");
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  // The button re-enables after the error, so the manager taps Confirm again.
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled());
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+
+  const firstKey = (post.mock.calls[0]?.[1] as { requestKey: string }).requestKey;
+  const secondKey = (post.mock.calls[1]?.[1] as { requestKey: string }).requestKey;
+  expect(firstKey).toMatch(UUID_RE);
+  expect(secondKey).toBe(firstKey);
+});
+
+test("GAP-274: a collection after reopening the sheet carries a new key", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockRejectedValue(new Error("network"));
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen((o) => !o)}>
+          toggle
+        </button>
+        <CollectPaymentSheet
+          open={open}
+          onOpenChange={setOpen}
+          customerId="c1"
+          customerName="Acme Traders"
+          dues={dues}
+          today={today}
+          onCollected={() => {}}
+        />
+      </>
+    );
+  }
+  renderWithProviders(<Harness />, { post });
+  const toggle = screen.getByText("toggle");
+
+  await typeAmount(user, "500000");
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  // `fireEvent`: the open sheet covers the rest of the page to a real pointer.
+  fireEvent.click(toggle);
+  await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull());
+  fireEvent.click(toggle);
+  await typeAmount(user, "500000");
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+
+  const [first, second] = post.mock.calls.map((c) => (c[1] as { requestKey: string }).requestKey);
+  expect(first).toMatch(UUID_RE);
+  expect(second).toMatch(UUID_RE);
+  expect(second).not.toBe(first);
+});
+
+test("Confirm is disabled while the collection write is in flight", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockImplementation(() => new Promise(() => {}));
+  renderWithProviders(
+    <CollectPaymentSheet
+      open
+      onOpenChange={() => {}}
+      customerId="c1"
+      customerName="Acme Traders"
+      dues={dues}
+      today={today}
+      onCollected={() => {}}
+    />,
+    { post },
+  );
+
+  await typeAmount(user, "500000");
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled());
+  expect(post).toHaveBeenCalledTimes(1);
 });
 
 test("a due already settled or waived is skipped by the client-side preview", async () => {

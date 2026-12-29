@@ -24,6 +24,7 @@ import { BUSINESS_MEMBER_ROLE_LABEL } from "../../lib/businessMemberRoleLabel.js
 import { usePhotoUpload } from "../../lib/attachmentUploader.js";
 import { EXPENSE_CATEGORY_LABEL } from "../../lib/expenseCategoryLabels.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 import { VEHICLE_LIFECYCLE_LABEL } from "../../lib/vehicleLifecycle.js";
 import {
   isValidOdometerReadingKm,
@@ -103,6 +104,7 @@ export function RecordExpenseSheet({
 }: RecordExpenseSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [category, setCategory] = useState<string | null>(null);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
@@ -273,7 +275,13 @@ export function RecordExpenseSheet({
           reason: reason.trim(),
         });
       }
-      return api.post<ExpenseResponse>("/api/expense", fields);
+      // GAP-274/GAP-271: create only — same key for every Save of this one
+      // cost, so a double-tap or a retry after a lost reply books it once. An
+      // edit (the PATCH above) is void-and-replace with its own guard.
+      return api.post<ExpenseResponse>("/api/expense", {
+        ...fields,
+        requestKey: requestKey(),
+      });
     },
     onSuccess: (expense) => {
       void queryClient.invalidateQueries({ queryKey: ["expenses"] });

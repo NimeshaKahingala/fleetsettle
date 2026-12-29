@@ -9,6 +9,7 @@ import { MoneyField } from "../../components/MoneyField.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface PayDriverSheetProps {
   open: boolean;
@@ -43,6 +44,7 @@ type PayDriverWireRequest = z.input<typeof recordPaymentRequestSchema>;
 export function PayDriverSheet({ open, onOpenChange, driverId, today }: PayDriverSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const { control, handleSubmit, reset } = useForm<PayDriverFormValues>({
     resolver: zodResolver(payDriverFormSchema),
     defaultValues: { occurredOn: today },
@@ -56,6 +58,7 @@ export function PayDriverSheet({ open, onOpenChange, driverId, today }: PayDrive
         partyId: driverId,
         amountMinor: toWire(values.amountMinor),
         occurredOn: values.occurredOn,
+        requestKey: requestKey(),
       } satisfies PayDriverWireRequest),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });

@@ -23,6 +23,8 @@ vi.mock("../../lib/photo-pipeline.js", () => ({
 
 const today = asBusinessDate("2026-08-04");
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const created: ExpenseResponse = {
   id: "e1",
   vehicleId: "v1",
@@ -114,9 +116,54 @@ test("saves with amount, category and a vehicle alone — U-2's level-1 fields, 
       category: "fuel",
       amountMinor: "5",
       spentOn: today,
+      // GAP-274/GAP-271: a client-generated idempotency key accompanies the create.
+      requestKey: expect.stringMatching(UUID_RE) as string,
     }),
   );
   expect(onRecorded).toHaveBeenCalledWith(created);
+});
+
+// GAP-274/GAP-271: a retry of one cost (the first attempt was a lost reply,
+// surfaced as an error) must carry the *same* key so the server books it once.
+test("a retry after a failed Record expense reuses the same request key", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce(created);
+  renderSheet({}, { post });
+
+  await fillAmount(user);
+  await user.click(screen.getByRole("button", { name: "Choose category" }));
+  await user.click(screen.getByRole("button", { name: "Fuel" }));
+  await user.click(screen.getByRole("button", { name: "Record expense" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  // The button re-enables after the error; the manager taps Record again.
+  await vi.waitFor(() =>
+    expect(screen.getByRole("button", { name: "Record expense" })).toBeEnabled(),
+  );
+  await user.click(screen.getByRole("button", { name: "Record expense" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+
+  const firstKey = (post.mock.calls[0]?.[1] as { requestKey: string }).requestKey;
+  const secondKey = (post.mock.calls[1]?.[1] as { requestKey: string }).requestKey;
+  expect(firstKey).toMatch(UUID_RE);
+  expect(secondKey).toBe(firstKey);
+});
+
+// GAP-274: defence in depth — Record expense must not fire a second write
+// while the first is still in flight.
+test("Record expense is disabled while the create write is in flight", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockImplementation(() => new Promise(() => {}));
+  renderSheet({}, { post });
+
+  await fillAmount(user);
+  await user.click(screen.getByRole("button", { name: "Choose category" }));
+  await user.click(screen.getByRole("button", { name: "Fuel" }));
+  await user.click(screen.getByRole("button", { name: "Record expense" }));
+
+  await vi.waitFor(() =>
+    expect(screen.getByRole("button", { name: "Record expense" })).toBeDisabled(),
+  );
+  expect(post).toHaveBeenCalledTimes(1);
 });
 
 test("GAP-172: a tripId prop reaches the request alongside the vehicle, and invalidates the trip's own expense list", async () => {

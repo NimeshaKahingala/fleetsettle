@@ -4,6 +4,7 @@ import {
   businessDateSchema,
   moneyWireSchema,
   positiveMoneyWireSchema,
+  requestKeySchema,
   uuidSchema,
 } from "./common.js";
 
@@ -153,6 +154,10 @@ export const recordBankingEventRequestSchema = z
     discrepancyBearer: bankingDiscrepancyBearerSchema.optional(),
     // GAP-60/D-16/F-8.5: see recordCapitalContributionRequestSchema's own comment.
     replacesId: uuidSchema.optional(),
+    // GAP-274/GAP-271: idempotency key — one row per key, scoped by business
+    // (migration 0043). A double-tapped or retried "Save banking" returns the
+    // first banking event's own result rather than recording the deposit twice.
+    requestKey: requestKeySchema.optional(),
   })
   .refine((v) => v.amountCountedMinor <= v.amountRecordedMinor, {
     message: "amountCountedMinor cannot exceed amountRecordedMinor",

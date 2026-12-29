@@ -14,6 +14,8 @@ import { QuickAddSheet } from "./QuickAddSheet.js";
 
 const today = asBusinessDate("2026-08-04");
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const vehicles: VehicleResponse[] = [
   {
     id: "v1",
@@ -182,6 +184,8 @@ test("B15/GAP-82: Payment received picks a customer and posts a received payment
       partyId: "c1",
       amountMinor: "5",
       occurredOn: today,
+      // GAP-274/GAP-271: a client-generated idempotency key accompanies the write.
+      requestKey: expect.stringMatching(UUID_RE) as string,
     }),
   );
 });
@@ -234,6 +238,8 @@ test("B15/GAP-82: Payment made picks a driver and posts a paid payment", async (
       partyId: "d1",
       amountMinor: "7",
       occurredOn: today,
+      // GAP-274/GAP-271: a client-generated idempotency key accompanies the write.
+      requestKey: expect.stringMatching(UUID_RE) as string,
     }),
   );
 });
@@ -314,4 +320,31 @@ test("GAP-264: New trip does not offer an archived vehicle", async () => {
   await user.click(screen.getByRole("button", { name: /^New trip/ }));
   expect(await screen.findByRole("button", { name: "NC-1234" })).toBeInTheDocument();
   expect(screen.queryByText("CAB-0001")).not.toBeInTheDocument();
+});
+
+test("GAP-274: another try after no answer carries the same key, and the button waits for the first", async () => {
+  const user = userEvent.setup();
+  let fail: (err: Error) => void = () => undefined;
+  const post = vi.fn(
+    () =>
+      new Promise<never>((_resolve, reject) => {
+        fail = reject;
+      }),
+  );
+  renderWithProviders(<QuickAddSheetHarness />, { get: baseGet, post });
+
+  await user.click(screen.getByRole("button", { name: /^Payment received/ }));
+  await user.click(await screen.findByRole("button", { name: "Customer - Nimal" }));
+  await enterAmount(user, "5");
+  const save = screen.getByRole("button", { name: "Record payment" });
+  await user.click(save);
+  await waitFor(() => expect(save).toBeDisabled());
+  fail(new Error("network"));
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+
+  const calls = post.mock.calls as unknown as [string, { requestKey: string }][];
+  expect(calls[0]?.[1].requestKey).toMatch(UUID_RE);
+  expect(calls[1]?.[1].requestKey).toBe(calls[0]?.[1].requestKey);
 });
