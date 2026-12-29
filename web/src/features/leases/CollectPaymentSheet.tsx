@@ -93,7 +93,7 @@ export function CollectPaymentSheet({
   }, [open]);
 
   const mutation = useMutation({
-    mutationFn: (value: Minor) =>
+    mutationFn: ({ value, key }: { value: Minor; key: string }) =>
       api.post<PaymentResponse>("/api/payment", {
         partyType: "customer",
         partyId: customerId,
@@ -101,7 +101,7 @@ export function CollectPaymentSheet({
         occurredOn,
         // GAP-274/GAP-271: same key for every Confirm of this one collection,
         // so a double-tap or a retry after a lost reply collects it once.
-        requestKey: requestKey(),
+        requestKey: key,
       }),
     onSuccess: () => {
       onCollected();
@@ -132,7 +132,7 @@ export function CollectPaymentSheet({
             partyLabel={customerName}
             lines={buildAllocationPreview(amountMinor, dues)}
             onChangeAllocation={() => setStep("enter")}
-            onConfirm={() => mutation.mutate(amountMinor)}
+            onConfirm={() => mutation.mutate({ value: amountMinor, key: requestKey() })}
             confirmPending={mutation.isPending}
           />
           {mutation.isError ? (

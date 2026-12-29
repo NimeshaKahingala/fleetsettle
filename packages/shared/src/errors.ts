@@ -93,7 +93,8 @@ export const ERROR_CODES = [
   "REPLACES_TARGET_NOT_VOIDED",
   "REPLACES_TARGET_ALREADY_REPLACED",
   // GAP-274: a repeated money write whose details differ from the one its
-  // request key already recorded. An identical repeat is a success, not this.
+  // request key already recorded, or whose first record has since been
+  // cancelled. Any other repeat is a success, not this.
   "REQUEST_KEY_REUSED",
   // GAP-20: skippable individual daily-lease days.
   "LEASE_DAY_ALREADY_EXCEPTED",

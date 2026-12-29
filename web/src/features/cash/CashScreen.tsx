@@ -51,7 +51,7 @@ function BankingEventSheet({
   );
 
   const mutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (key: string) => {
       if (amountRecordedMinor === null || amountCountedMinor === null) {
         throw new Error("Enter both banking amounts");
       }
@@ -65,7 +65,7 @@ function BankingEventSheet({
         ...(hasDiscrepancy ? { discrepancyBearer } : {}),
         // GAP-274/GAP-271: same key for every Save banking of this one entry,
         // so a double-tap or a retry after a lost reply records it once.
-        requestKey: requestKey(),
+        requestKey: key,
       });
     },
     onSuccess: () => {
@@ -91,7 +91,7 @@ function BankingEventSheet({
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          mutation.mutate();
+          mutation.mutate(requestKey());
         }}
       >
         <MoneyField

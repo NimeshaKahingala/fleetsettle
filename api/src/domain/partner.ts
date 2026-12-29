@@ -322,6 +322,7 @@ export interface RecordBankingEventInput {
 export interface RecordedBankingEvent {
   bankingEventId: string;
   discrepancyMinor: Minor;
+  voidedAt: string | null;
 }
 
 /** GAP-274: `isSameExpense`'s counterpart (domain/expense.ts). */
@@ -403,10 +404,12 @@ export async function recordBankingEvent(
         input.requestKey,
       );
       if (existing) {
+        if (existing.voidedAt !== null) throw RequestKeyReusedError.sinceCancelled();
         if (!isSameBankingEvent(existing, input)) throw new RequestKeyReusedError();
         return {
           bankingEventId: existing.id,
           discrepancyMinor: existing.discrepancyMinor as Minor,
+          voidedAt: existing.voidedAt,
         };
       }
     }
@@ -417,6 +420,7 @@ export async function recordBankingEvent(
   return {
     bankingEventId,
     discrepancyMinor: (input.amountRecordedMinor - input.amountCountedMinor) as Minor,
+    voidedAt: null,
   };
 }
 

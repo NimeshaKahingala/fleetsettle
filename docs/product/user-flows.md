@@ -673,7 +673,7 @@ F-8.5 already said "non-money fields may be edited with the change captured in t
 · **Late** — appears on the home screen from the due date
 · **Two months together** — one receipt covering both dues, oldest first with a preview (§6.5)
 · **Overpayment** — surplus held as customer credit against the next due.
-· **Tried again** *(added v1.1.42)* — a second tap, or another try after no answer came, records nothing new and shows the first as saved. If the details were changed in between, it is refused: *"already saved, with different details"*. The same holds for F-3.1, F-3.3, F-6.1 and F-7.4. ⚑ Closing the sheet and entering the payment again is a new entry and is recorded as one.
+· **Tried again** *(added v1.1.42)* — a second tap, or another try after no answer came, records nothing new and shows the first as saved. If the details were changed in between, it is refused: *"already saved, with different details"*. If the first was cancelled or corrected away in between, it is refused too: *"saved, then changed or cancelled"*, so nobody is told it is saved when it no longer counts. The same holds for F-3.1, F-3.3, F-6.1 and F-7.4. ⚑ Closing the sheet and entering the payment again is a new entry and is recorded as one.
 **System** stops the reminder (UC-81) — INV-12.
 **Accept** · Recording payment cancels a queued reminder and logs the cancellation with its reason · a part payment leaves the due `part_paid` and the reminder armed · the receiver's held cash increases (feeds UC-75 and F-7.4). · **the receipt states any credit held** — its credit version is used only when a surplus is held (UC-82)
 

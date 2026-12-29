@@ -189,7 +189,7 @@ export const recordBankingEventRoute = createRoute({
     404: { description: "No such partner or replacesId banking event in this business" },
     409: {
       description:
-        "That accounting period is closed, replacesId names a banking event that isn't voided yet, it has already been replaced (GAP-60), or requestKey already recorded something different (GAP-274)",
+        "That accounting period is closed, replacesId names a banking event that isn't voided yet, it has already been replaced (GAP-60), or requestKey already recorded something different or since voided (GAP-274)",
     },
   },
 });

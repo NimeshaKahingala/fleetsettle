@@ -577,6 +577,13 @@ export class RequestKeyReusedError extends AppError {
   ) {
     super(409, "REQUEST_KEY_REUSED", message);
   }
+
+  /** The first record no longer counts (voided, replaced by an edit, or reversed), so "saved" would be false and a second row under the key is refused. */
+  static sinceCancelled(): RequestKeyReusedError {
+    return new RequestKeyReusedError(
+      "This was saved, then changed or cancelled. Close this and check what is recorded before entering it again.",
+    );
+  }
 }
 
 // GAP-20: skippable individual daily-lease days. Migration 0027's partial

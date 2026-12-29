@@ -64,7 +64,7 @@ export function QuickPaymentSheet({
   });
 
   const mutation = useMutation({
-    mutationFn: (values: QuickPaymentFormValues) => {
+    mutationFn: ({ values, key }: { values: QuickPaymentFormValues; key: string }) => {
       if (party === null) throw new Error("Choose who this payment is for");
       return api.post<PaymentResponse>("/api/payment", {
         direction,
@@ -74,7 +74,7 @@ export function QuickPaymentSheet({
         occurredOn: values.occurredOn,
         // GAP-274/GAP-271: same key for every retry of this one press, so a
         // double-tap or a retry after a lost reply records the payment once.
-        requestKey: requestKey(),
+        requestKey: key,
       } satisfies QuickPaymentWireRequest);
     },
     onSuccess: () => {
@@ -105,7 +105,9 @@ export function QuickPaymentSheet({
     <Sheet open={open} onOpenChange={onOpenChange} title={titleFor(direction)}>
       <form
         className="flex flex-col gap-4"
-        onSubmit={(e) => void handleSubmit((values) => mutation.mutate(values))(e)}
+        onSubmit={(e) =>
+          void handleSubmit((values) => mutation.mutate({ values, key: requestKey() }))(e)
+        }
       >
         {party !== null ? (
           <p className="text-body-sm text-ink-secondary">{party.label}</p>

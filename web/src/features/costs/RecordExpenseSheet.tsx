@@ -212,7 +212,7 @@ export function RecordExpenseSheet({
   }, [open, editing, membersQuery.data]);
 
   const mutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (key: string) => {
       if (amountMinor === null || category === null) {
         throw new Error("Amount and category are required");
       }
@@ -279,7 +279,7 @@ export function RecordExpenseSheet({
       // edit (the PATCH above) is void-and-replace with its own guard.
       return api.post<ExpenseResponse>("/api/expense", {
         ...fields,
-        requestKey: requestKey(),
+        requestKey: key,
       });
     },
     onSuccess: (expense) => {
@@ -475,7 +475,7 @@ export function RecordExpenseSheet({
         <Button
           size="cta"
           disabled={!canSave || mutation.isPending}
-          onClick={() => mutation.mutate()}
+          onClick={() => mutation.mutate(requestKey())}
         >
           {editing !== undefined ? "Save changes" : "Record expense"}
         </Button>

@@ -2,7 +2,13 @@ import { newId } from "@fleetsettle/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { bankingEvent, expense, obligation, payment } from "../../src/db/schema.js";
+import {
+  bankingEvent,
+  expense,
+  obligation,
+  odometerReading,
+  payment,
+} from "../../src/db/schema.js";
 import { mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -47,7 +53,7 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
   }
   type Setup = Awaited<ReturnType<typeof setup>>;
 
-  /** One row per money path: what to send, a detail to change, and how to count and tear down what it wrote. */
+  /** One row per money path: what to send, details to change, how to cancel it, and how to count and tear down what it wrote. */
   const PATHS = [
     {
       path: "/api/payment",
@@ -57,7 +63,18 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
         amountMinor: "70000",
         occurredOn: "2026-07-15",
       }),
-      changed: { amountMinor: "80000" },
+      changed: [{ amountMinor: "80000" }, { occurredOn: "2026-07-16" }],
+      cancel: async (ctx: TestContext, token: string, id: string) => {
+        const res = await post(`/api/payment/${id}/correct`, token, {
+          differenceMinor: "70000",
+          bearer: "back_to_arrears",
+          reason: "Entered by mistake",
+          correctedOn: "2026-07-20",
+        });
+        const corrected: unknown = await res.json();
+        ctx.trackCreatedPaymentCorrection((corrected as { correctionId: string }).correctionId);
+        return res;
+      },
       ids: (businessId: string) =>
         db.select({ id: payment.id }).from(payment).where(eq(payment.businessId, businessId)),
       track: (ctx: TestContext, id: string) => {
@@ -67,7 +84,9 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
     {
       path: "/api/expense",
       body: () => ({ category: "office", amountMinor: "50000", spentOn: "2026-07-15" }),
-      changed: { amountMinor: "60000" },
+      changed: [{ amountMinor: "60000" }, { note: "Printer paper" }],
+      cancel: (_ctx: TestContext, token: string, id: string) =>
+        post(`/api/expense/${id}/void`, token, { reason: "Entered by mistake" }),
       ids: (businessId: string) =>
         db.select({ id: expense.id }).from(expense).where(eq(expense.businessId, businessId)),
       track: (ctx: TestContext, id: string) => {
@@ -83,7 +102,9 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
         bankedOn: "2026-07-15",
         destination: "BOC",
       }),
-      changed: { amountCountedMinor: "80000" },
+      changed: [{ amountCountedMinor: "80000" }, { destination: "HNB" }],
+      cancel: (_ctx: TestContext, token: string, id: string) =>
+        post(`/api/banking-event/${id}/void`, token, { reason: "Entered by mistake" }),
       ids: (businessId: string) =>
         db
           .select({ id: bankingEvent.id })
@@ -95,7 +116,7 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
     },
   ];
 
-  describe.each(PATHS)("POST $path", ({ path, body, changed, ids, track }) => {
+  describe.each(PATHS)("POST $path", ({ path, body, changed, cancel, ids, track }) => {
     /** Tears down every row the business holds, so a failing case (two rows where one was due) still cleans up. */
     async function finish(ctx: TestContext, ...businessIds: string[]) {
       for (const businessId of businessIds) {
@@ -151,20 +172,69 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
       expect(rows).toHaveLength(4);
     });
 
-    it("409 REQUEST_KEY_REUSED — the same key with a different amount is never answered as saved", async () => {
+    it("409 REQUEST_KEY_REUSED — the same key with any detail changed is never answered as saved", async () => {
       const ctx = new TestContext(db);
       const s = await setup(ctx);
       const sent = { ...body(s), requestKey: newId() };
 
       const first = await post(path, s.token, sent);
-      const second = await post(path, s.token, { ...sent, ...changed });
-      const secondBody: unknown = await second.json();
+      const answers: unknown[] = [];
+      for (const change of changed) {
+        const res = await post(path, s.token, { ...sent, ...change });
+        answers.push({ status: res.status, body: await res.json() });
+      }
       const rows = await ids(s.businessId);
       await finish(ctx, s.businessId);
 
       expect(first.status).toBe(201);
+      const refused = { status: 409, body: { code: "REQUEST_KEY_REUSED" } };
+      expect(answers).toMatchObject(changed.map(() => refused));
+      expect(rows).toHaveLength(1);
+    });
+
+    it("409 REQUEST_KEY_REUSED — a repeat of a record since cancelled is neither saved again nor called saved", async () => {
+      const ctx = new TestContext(db);
+      const s = await setup(ctx);
+      const sent = { ...body(s), requestKey: newId() };
+
+      const first = await created(await post(path, s.token, sent));
+      // Before `cancel`, whose own row points at this one and must go first.
+      track(ctx, first.id);
+      const cancelled = await cancel(ctx, s.token, first.id);
+      const second = await post(path, s.token, sent);
+      const secondBody: unknown = await second.json();
+      const rows = await ids(s.businessId);
+      for (const row of rows) if (row.id !== first.id) track(ctx, row.id);
+      await ctx.cleanup();
+
+      expect(cancelled.status).toBe(200);
       expect(second.status).toBe(409);
-      expect(secondBody).toMatchObject({ code: "REQUEST_KEY_REUSED" });
+      expect(secondBody).toMatchObject({
+        code: "REQUEST_KEY_REUSED",
+        message: expect.stringContaining("changed or cancelled") as string,
+      });
+      expect(rows).toEqual([{ id: first.id }]);
+    });
+
+    it("a repeat after the month has closed is answered with the first record", async () => {
+      const ctx = new TestContext(db);
+      const s = await setup(ctx);
+      const sent = { ...body(s), requestKey: newId() };
+
+      const first = await post(path, s.token, sent);
+      const firstBody: unknown = await first.json();
+      await ctx.closePeriod(s.periodId);
+      await ctx.createOpenPeriod(s.businessId, {
+        periodStart: "2026-08-01",
+        periodEnd: "2026-08-31",
+      });
+      const second = await post(path, s.token, sent);
+      const secondBody: unknown = await second.json();
+      const rows = await ids(s.businessId);
+      await finish(ctx, s.businessId);
+
+      expect([first.status, second.status]).toEqual([201, 201]);
+      expect(secondBody).toEqual(firstBody);
       expect(rows).toHaveLength(1);
     });
 
@@ -240,6 +310,38 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
         [newer, 30_000n],
       ]),
     );
+  });
+
+  it("a repeated fuel fill keeps one expense and one odometer reading", async () => {
+    const ctx = new TestContext(db);
+    const s = await setup(ctx);
+    const vehicleId = await ctx.createVehicle(s.businessId);
+    const sent = {
+      vehicleId,
+      category: "fuel",
+      amountMinor: "500000",
+      spentOn: "2026-07-05",
+      litres: 20.55,
+      odometerReadingKm: 45000,
+      odometerSource: "reported",
+      requestKey: newId(),
+    };
+
+    const first = await post("/api/expense", s.token, sent);
+    const answer: unknown = await first.json();
+    const firstBody = answer as { id: string; odometerReadingId: string };
+    ctx.trackCreatedExpense(firstBody.id, firstBody.odometerReadingId);
+    const second = await post("/api/expense", s.token, sent);
+    const secondBody: unknown = await second.json();
+    const readings = await db
+      .select({ id: odometerReading.id })
+      .from(odometerReading)
+      .where(eq(odometerReading.vehicleId, vehicleId));
+    await ctx.cleanup();
+
+    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(secondBody).toEqual(firstBody);
+    expect(readings).toEqual([{ id: firstBody.odometerReadingId }]);
   });
 
   it("a repeated replacement is a repeat, not 'already replaced' — it breaks both unique indexes at once", async () => {

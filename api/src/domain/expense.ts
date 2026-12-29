@@ -297,6 +297,7 @@ export async function createExpense(
     ) {
       const existing = await findExpenseByRequestKey(writer, input.businessId, input.requestKey);
       if (existing) {
+        if (existing.voidedAt !== null) throw RequestKeyReusedError.sinceCancelled();
         if (!isSameExpense(existing, input)) throw new RequestKeyReusedError();
         return { expenseId: existing.id, odometerReadingId: existing.odometerReadingId };
       }

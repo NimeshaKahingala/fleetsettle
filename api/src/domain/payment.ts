@@ -124,6 +124,8 @@ async function findRecordedPayment(
 ): Promise<RecordedPayment | undefined> {
   const existing = await findPaymentByRequestKey(writer, input.businessId, requestKey);
   if (!existing) return undefined;
+  // A reversal keeps `amount_minor`, so the comparison below would pass.
+  if (existing.status === "reversed") throw RequestKeyReusedError.sinceCancelled();
 
   const partyId = existing.partyCustomerId ?? existing.partyDriverId ?? existing.partyUserId;
   if (

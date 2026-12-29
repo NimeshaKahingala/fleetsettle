@@ -1,15 +1,19 @@
 import { asBusinessDate, parse } from "@fleetsettle/shared";
 import type { LeaseObligationRow } from "@fleetsettle/shared/schemas";
+import { onlineManager } from "@tanstack/react-query";
 import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { expectOneKeyPerEntry, sentKeys, unansweredPost, UUID_RE } from "../../test/requestKey.js";
 import { CollectPaymentSheet } from "./CollectPaymentSheet.js";
 
 const today = asBusinessDate("2026-07-15");
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+afterEach(() => {
+  onlineManager.setOnline(true);
+});
 
 const olderDue: LeaseObligationRow = {
   id: "o1",
@@ -94,18 +98,9 @@ test("allocates oldest-first before writing, and shows any remainder as held cre
   expect(onCollected).toHaveBeenCalled();
 });
 
-// GAP-274/GAP-271: a retry of one collection (the first attempt was a lost
-// reply, surfaced as an error) must carry the *same* key so the server records
-// it once rather than twice.
-test("a retry after a failed Confirm reuses the same request key", async () => {
+test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
   const user = userEvent.setup();
-  const post = vi.fn().mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce({
-    id: "p1",
-    amountMinor: "500000",
-    occurredOn: today,
-    allocations: [],
-    unallocatedMinor: "0",
-  });
+  const unanswered = unansweredPost();
   renderWithProviders(
     <CollectPaymentSheet
       open
@@ -116,24 +111,14 @@ test("a retry after a failed Confirm reuses the same request key", async () => {
       today={today}
       onCollected={() => {}}
     />,
-    { post },
+    { post: unanswered.post },
   );
 
   await typeAmount(user, "500000");
-  await user.click(screen.getByRole("button", { name: "Confirm" }));
-  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-  // The button re-enables after the error, so the manager taps Confirm again.
-  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "Confirm" }));
-  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-
-  const firstKey = (post.mock.calls[0]?.[1] as { requestKey: string }).requestKey;
-  const secondKey = (post.mock.calls[1]?.[1] as { requestKey: string }).requestKey;
-  expect(firstKey).toMatch(UUID_RE);
-  expect(secondKey).toBe(firstKey);
+  await expectOneKeyPerEntry(user, "Confirm", unanswered);
 });
 
-test("GAP-274: a collection after reopening the sheet carries a new key", async () => {
+test("GAP-274: a collection tapped offline keeps its own key when the sheet is reopened before it is sent", async () => {
   const user = userEvent.setup();
   const post = vi.fn().mockRejectedValue(new Error("network"));
   function Harness() {
@@ -159,43 +144,23 @@ test("GAP-274: a collection after reopening the sheet carries a new key", async 
   const toggle = screen.getByText("toggle");
 
   await typeAmount(user, "500000");
+  onlineManager.setOnline(false);
   await user.click(screen.getByRole("button", { name: "Confirm" }));
-  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   // `fireEvent`: the open sheet covers the rest of the page to a real pointer.
   fireEvent.click(toggle);
   await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull());
   fireEvent.click(toggle);
   await typeAmount(user, "500000");
+  onlineManager.setOnline(true);
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Confirm" }));
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 
-  const [first, second] = post.mock.calls.map((c) => (c[1] as { requestKey: string }).requestKey);
+  const [first, second] = sentKeys(post);
   expect(first).toMatch(UUID_RE);
   expect(second).toMatch(UUID_RE);
   expect(second).not.toBe(first);
-});
-
-test("Confirm is disabled while the collection write is in flight", async () => {
-  const user = userEvent.setup();
-  const post = vi.fn().mockImplementation(() => new Promise(() => {}));
-  renderWithProviders(
-    <CollectPaymentSheet
-      open
-      onOpenChange={() => {}}
-      customerId="c1"
-      customerName="Acme Traders"
-      dues={dues}
-      today={today}
-      onCollected={() => {}}
-    />,
-    { post },
-  );
-
-  await typeAmount(user, "500000");
-  await user.click(screen.getByRole("button", { name: "Confirm" }));
-
-  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled());
-  expect(post).toHaveBeenCalledTimes(1);
 });
 
 test("a due already settled or waived is skipped by the client-side preview", async () => {
