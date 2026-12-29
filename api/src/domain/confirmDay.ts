@@ -7,12 +7,13 @@ import {
   confirmOpenDayRecord,
   findDayRecordByLeaseAndDate,
   insertDayRecord,
-  listOpenDayRecordsForLeaseBeforeDate,
+  listDayRecordsForLeaseOnDates,
   type DayRecordRow,
 } from "../queries/day-record.js";
 import { findDriverSettlementConfig, type DriverSettlementConfig } from "../queries/driver.js";
 import { findDayRecordObligation, insertObligation } from "../queries/obligation.js";
 import { insertPayment, insertPaymentAllocation } from "../queries/payment.js";
+import { namedDays, planBulkConfirm } from "./bulk-confirm-plan.js";
 import { applyCreditForward } from "./credit-forward.js";
 import { computeObligationStatus } from "./obligation-status.js";
 import type { LostReason } from "@fleetsettle/shared/schemas";
@@ -380,6 +381,9 @@ export interface ConfirmDaysBulkInput {
   dailyLeaseId: string;
   vehicleId: string;
   driverId: string;
+  /** GAP-262: the days the person saw and tapped "Confirm all" over. No other day is recorded. */
+  dates: BusinessDate[];
+  /** The business timezone's today. Only ever refuses a named day; never adds one. */
   today: BusinessDate;
   userId: string;
 }
@@ -390,36 +394,31 @@ export interface ConfirmDaysBulkResult {
 
 /**
  * F-4.6/UC-38/GAP-2, one transaction: "the stack shows every open day,
- * oldest first … Confirm all — one action." Every currently-open,
- * unconfirmed day strictly before `today` on this lease is confirmed at its
- * own already-current `expected_minor` (§6.5's `paid_in_full` — the one-tap
- * case, here applied per day rather than once) via `confirmDayInTx`, oldest
- * first, sharing this one outer transaction as a Postgres savepoint each —
- * a partial failure rolls every day in the batch back, not just the one
- * that failed. **Days already adjusted are not overwritten**: an already-
- * confirmed day is no longer `state = 'open'`, so `listOpenDayRecordsForLeaseBeforeDate`
- * never offers it here in the first place — the same no-op branch
- * `confirmDayInTx` gives a second tap on any single day covers this for
- * free. **A `did_not_run` day cannot be bulk-confirmed** (W-4): this never
- * calls that action, so a day needing a reason simply stays open and is
- * left for F-4.4 to handle individually.
+ * oldest first … Confirm all — one action." Each named day still open is
+ * confirmed at its own expected amount (§6.5's `paid_in_full`, applied per
+ * day) via `confirmDayInTx`, oldest first, sharing this one outer
+ * transaction — a failure on any day rolls every day in the batch back.
+ *
+ * **GAP-262: only the days named.** This used to record every open day before
+ * the server's today, so a request sent before midnight and handled after it
+ * recorded a day the person had not seen. `planBulkConfirm` is the rule.
+ *
+ * **A `did_not_run` day cannot be bulk-confirmed** (W-4): this never calls
+ * that action, so a day needing a reason simply stays open and is left for
+ * F-4.4 to handle individually.
  */
 export async function confirmDaysBulk(
   writer: Writer,
   input: ConfirmDaysBulkInput,
 ): Promise<ConfirmDaysBulkResult> {
+  const named = namedDays(input.dates, input.today);
   try {
     return await writer.transaction(async (tx) => {
       const settlement = await resolveDriverSettlementConfig(tx, input.driverId);
-
-      const openDays = await listOpenDayRecordsForLeaseBeforeDate(
-        tx,
-        input.dailyLeaseId,
-        input.today,
-      );
+      const cards = await listDayRecordsForLeaseOnDates(tx, input.dailyLeaseId, named);
 
       const confirmed: ConfirmDayResult[] = [];
-      for (const day of openDays) {
+      for (const day of planBulkConfirm(named, cards)) {
         confirmed.push(
           await confirmDayInTx(
             tx,
@@ -428,8 +427,8 @@ export async function confirmDaysBulk(
               dailyLeaseId: input.dailyLeaseId,
               vehicleId: input.vehicleId,
               driverId: input.driverId,
-              businessDate: day.businessDate as BusinessDate,
-              expectedMinor: day.expectedMinor as Minor,
+              businessDate: day.businessDate,
+              expectedMinor: day.expectedMinor,
               userId: input.userId,
               action: { kind: "paid_in_full" },
             },

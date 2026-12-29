@@ -36,7 +36,7 @@ export type EarlierCard =
       kind: "group";
       key: string;
       days: UnconfirmedDayRecordRow[];
-      /** A day of the same lease, on its own card and not yet saved, which "Confirm all" would record too. */
+      /** A day of the same lease, on its own card and not yet saved. "Confirm all" waits for it (M-50). */
       waitsFor: string | null;
     }
   | {
@@ -106,7 +106,8 @@ export function earlierCards(
   const kept = releaseWaitingAgain(held, rows);
   const sending = kept.filter((h) => h.status === "sending");
   const ownCard = new Set(kept.flatMap((h) => h.days.map(dayKey)));
-  // "Confirm all" records the lease's every waiting day, including one that has just arrived.
+  // A day of the same lease that arrives meanwhile was not sent. It waits for the
+  // answer, because a second "Confirm all" here would take up the first one's write.
   const sentLeases = new Set(
     sending.filter((h) => h.days.length > 1).flatMap((h) => h.days.map((day) => day.dailyLeaseId)),
   );
@@ -130,8 +131,8 @@ export function earlierCards(
 
 /**
  * By lease, a day the server still has to be told about from its own card.
- * "Confirm all" sends no dates: the server records every waiting day of the
- * lease, so sent now it could record this one as paid in full first.
+ * "Confirm all" holds back until then (M-50). It names its days (GAP-262), so
+ * it could not record this one; the hold keeps the lease to one write at a time.
  */
 function unsavedDays(held: HeldCard[], rows: UnconfirmedDayRecordRow[]): Map<string, string> {
   const waiting = new Set(rows.map(dayKey));

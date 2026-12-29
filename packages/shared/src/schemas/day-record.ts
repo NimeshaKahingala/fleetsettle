@@ -116,11 +116,22 @@ export const unconfirmedDayRecordsResponseSchema = z.array(unconfirmedDayRecordR
 export type UnconfirmedDayRecordsResponse = z.infer<typeof unconfirmedDayRecordsResponseSchema>;
 
 /**
- * F-4.6/UC-38/GAP-2: "Confirm all" — one action, every currently-open day on
- * this lease strictly before today, oldest first, each at its own already-
- * current expected amount (§6.5's `paid_in_full`, applied per day). The
- * preview list itself reuses `unconfirmedDayRecordsResponseSchema` (filtered
- * client-side to one `dailyLeaseId`) rather than a second read endpoint.
+ * F-4.6/GAP-262: "Confirm all" names the days the person saw, and the server
+ * records no other. A list, not a "through" date: a day inside the span that
+ * was not on screen (paused for a trip then, waiting again now) must not be
+ * recorded either. No amounts: each day's expected amount is the server's.
+ */
+export const confirmDaysBulkRequestSchema = z.object({
+  dates: z.array(businessDateSchema).min(1).max(366),
+});
+export type ConfirmDaysBulkRequest = z.infer<typeof confirmDaysBulkRequestSchema>;
+
+/**
+ * F-4.6/UC-38/GAP-2: the named days that were still waiting, oldest first,
+ * each at its own expected amount (§6.5's `paid_in_full`, applied per day). A
+ * named day already dealt with is left alone and is not in the answer, unless
+ * another request confirmed it while this one ran: it is then as that request
+ * recorded it.
  */
 export const confirmDaysBulkResponseSchema = z.object({
   confirmed: z.array(dayRecordResponseSchema),

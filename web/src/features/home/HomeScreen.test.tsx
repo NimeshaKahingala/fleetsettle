@@ -334,7 +334,11 @@ test("F-4.6/GAP-2: two or more waiting days on one lease collapse into a single 
 
   await user.click(screen.getByRole("button", { name: "Confirm all 2 at expected amount" }));
 
-  expect(post).toHaveBeenCalledWith("/api/day-record/dl1/confirm-week", {});
+  // GAP-262: the request names the exact dates the stack showed, so a stale
+  // Home cannot record a day the person never saw.
+  expect(post).toHaveBeenCalledWith("/api/day-record/dl1/confirm-week", {
+    dates: [addDays(today, -3), addDays(today, -1)],
+  });
 });
 
 test("rent due shows only customer obligations, never a driver's arrears (that's the driver's own two-balance screen)", async () => {
