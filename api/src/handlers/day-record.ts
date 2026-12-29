@@ -122,7 +122,9 @@ export const confirmDaysBulkHandler: RouteHandler<typeof confirmDaysBulkRoute, E
 
   const result = await confirmDaysBulk(c.get("writer"), {
     businessId,
-    lease,
+    dailyLeaseId,
+    vehicleId: lease.vehicleId,
+    driverId: lease.driverId,
     dates,
     today: businessToday(requireBusinessTimezone(c)),
     userId,

@@ -4,11 +4,6 @@ import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
 import { DayRecordVoidedError, PeriodClosedError } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import {
-  listDailyLeaseRatesForLease,
-  listLiveExceptionDatesForLease,
-  type DailyLeaseRow,
-} from "../queries/dailyLease.js";
-import {
   confirmOpenDayRecord,
   findDayRecordByLeaseAndDate,
   insertDayRecord,
@@ -18,7 +13,7 @@ import {
 import { findDriverSettlementConfig, type DriverSettlementConfig } from "../queries/driver.js";
 import { findDayRecordObligation, insertObligation } from "../queries/obligation.js";
 import { insertPayment, insertPaymentAllocation } from "../queries/payment.js";
-import { namedDays, planBulkConfirm, type UncardedDayFacts } from "./bulk-confirm-plan.js";
+import { namedDays, planBulkConfirm } from "./bulk-confirm-plan.js";
 import { applyCreditForward } from "./credit-forward.js";
 import { computeObligationStatus } from "./obligation-status.js";
 import type { LostReason } from "@fleetsettle/shared/schemas";
@@ -383,7 +378,9 @@ export async function confirmDay(
 
 export interface ConfirmDaysBulkInput {
   businessId: string;
-  lease: DailyLeaseRow;
+  dailyLeaseId: string;
+  vehicleId: string;
+  driverId: string;
   /** GAP-262: the days the person saw and tapped "Confirm all" over. No other day is recorded. */
   dates: BusinessDate[];
   /** The business timezone's today. Only ever refuses a named day; never adds one. */
@@ -414,24 +411,22 @@ export async function confirmDaysBulk(
   writer: Writer,
   input: ConfirmDaysBulkInput,
 ): Promise<ConfirmDaysBulkResult> {
-  const { lease } = input;
   const named = namedDays(input.dates, input.today);
   try {
     return await writer.transaction(async (tx) => {
-      const settlement = await resolveDriverSettlementConfig(tx, lease.driverId);
-      const cards = await listDayRecordsForLeaseOnDates(tx, lease.id, named);
-      const uncarded = await readUncardedDayFacts(tx, lease.id, named, cards);
+      const settlement = await resolveDriverSettlementConfig(tx, input.driverId);
+      const cards = await listDayRecordsForLeaseOnDates(tx, input.dailyLeaseId, named);
 
       const confirmed: ConfirmDayResult[] = [];
-      for (const day of planBulkConfirm(named, cards, lease, uncarded)) {
+      for (const day of planBulkConfirm(named, cards)) {
         confirmed.push(
           await confirmDayInTx(
             tx,
             {
               businessId: input.businessId,
-              dailyLeaseId: lease.id,
-              vehicleId: lease.vehicleId,
-              driverId: lease.driverId,
+              dailyLeaseId: input.dailyLeaseId,
+              vehicleId: input.vehicleId,
+              driverId: input.driverId,
               businessDate: day.businessDate,
               expectedMinor: day.expectedMinor,
               userId: input.userId,
@@ -447,22 +442,4 @@ export async function confirmDaysBulk(
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
     throw err;
   }
-}
-
-/** Two reads for the whole batch, and none in the ordinary case where every named day has its card. */
-async function readUncardedDayFacts(
-  tx: Tx,
-  dailyLeaseId: string,
-  named: BusinessDate[],
-  cards: DayRecordRow[],
-): Promise<UncardedDayFacts> {
-  const first = named[0];
-  const last = named.at(-1);
-  if (first === undefined || last === undefined || cards.length === named.length) {
-    return { excepted: new Set(), rates: [] };
-  }
-  return {
-    excepted: await listLiveExceptionDatesForLease(tx, dailyLeaseId, first, last),
-    rates: await listDailyLeaseRatesForLease(tx, dailyLeaseId),
-  };
 }

@@ -129,7 +129,9 @@ export type ConfirmDaysBulkRequest = z.infer<typeof confirmDaysBulkRequestSchema
 /**
  * F-4.6/UC-38/GAP-2: the named days that were still waiting, oldest first,
  * each at its own expected amount (§6.5's `paid_in_full`, applied per day). A
- * named day already dealt with is left alone and is not in the answer.
+ * named day already dealt with is left alone and is not in the answer, unless
+ * another request confirmed it while this one ran: it is then as that request
+ * recorded it.
  */
 export const confirmDaysBulkResponseSchema = z.object({
   confirmed: z.array(dayRecordResponseSchema),

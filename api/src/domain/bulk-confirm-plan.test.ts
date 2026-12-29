@@ -1,7 +1,6 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import { describe, expect, it } from "vitest";
 import { DayNotYetEligibleError, ValidationError } from "../errors/app-error.js";
-import type { DailyLeaseRow } from "../queries/dailyLease.js";
 import type { DayRecordRow } from "../queries/day-record.js";
 import { namedDays, planBulkConfirm } from "./bulk-confirm-plan.js";
 
@@ -10,15 +9,6 @@ const d23 = asBusinessDate("2026-12-23");
 const d24 = asBusinessDate("2026-12-24");
 const d25 = asBusinessDate("2026-12-25");
 
-const lease: DailyLeaseRow = {
-  id: "dl",
-  vehicleId: "v",
-  driverId: "d",
-  patternType: "every_day",
-  patternWeekdays: null,
-  effectiveFrom: "2026-12-01",
-  effectiveTo: null,
-};
 const card = (businessDate: string, over: Partial<DayRecordRow> = {}): DayRecordRow => ({
   id: businessDate,
   dailyLeaseId: "dl",
@@ -33,11 +23,6 @@ const card = (businessDate: string, over: Partial<DayRecordRow> = {}): DayRecord
   voidedAt: null,
   ...over,
 });
-const none = { excepted: new Set<string>(), rates: [] };
-const rates = [
-  { dailyLeaseAmountMinor: 400000n, effectiveFrom: "2026-12-01", effectiveTo: "2026-12-22" },
-  { dailyLeaseAmountMinor: 600000n, effectiveFrom: "2026-12-23", effectiveTo: null },
-];
 
 describe("namedDays (GAP-262)", () => {
   it("each date once, oldest first", () => {
@@ -66,15 +51,12 @@ describe("namedDays (GAP-262)", () => {
 describe("planBulkConfirm (GAP-262)", () => {
   it("never plans a day that was not named, even one waiting between two that were", () => {
     const cards = [card(d22), card(d23), card(d24)];
-    expect(planBulkConfirm([d22, d24], cards, lease, none).map((d) => d.businessDate)).toEqual([
-      d22,
-      d24,
-    ]);
+    expect(planBulkConfirm([d22, d24], cards).map((d) => d.businessDate)).toEqual([d22, d24]);
   });
 
   it("records each day at its own card's amount", () => {
     const cards = [card(d23, { expectedMinor: 700000n }), card(d22)];
-    expect(planBulkConfirm([d22, d23], cards, lease, none)).toEqual([
+    expect(planBulkConfirm([d22, d23], cards)).toEqual([
       { businessDate: d22, expectedMinor: 500000n },
       { businessDate: d23, expectedMinor: 700000n },
     ]);
@@ -86,30 +68,20 @@ describe("planBulkConfirm (GAP-262)", () => {
     { what: "paused for a trip", over: { state: "paused_for_trip" } as const },
     { what: "voided while still open", over: { voidedAt: "2026-12-20" } },
   ])("a day $what is left alone", ({ over }) => {
-    expect(planBulkConfirm([d22, d23], [card(d22, over), card(d23)], lease, none)).toEqual([
+    expect(planBulkConfirm([d22, d23], [card(d22, over), card(d23)])).toEqual([
       { businessDate: d23, expectedMinor: 500000n },
     ]);
   });
 
-  it("a day with no card is recorded at the rate in force that day", () => {
-    const facts = { excepted: new Set<string>(), rates };
-    expect(planBulkConfirm([d22, d23], [], lease, facts)).toEqual([
-      { businessDate: d22, expectedMinor: 400000n },
-      { businessDate: d23, expectedMinor: 600000n },
-    ]);
-  });
-
-  it.each([
-    { what: "skipped", over: {}, facts: { excepted: new Set(["2026-12-23"]), rates } },
-    {
-      what: "after the lease ended",
-      over: { effectiveTo: "2026-12-22" },
-      facts: { excepted: new Set<string>(), rates },
-    },
-    { what: "with no rate in force", over: {}, facts: none },
-  ])("a day with no card that is $what refuses the batch", ({ over, facts }) => {
-    expect(() => planBulkConfirm([d22, d23], [card(d22)], { ...lease, ...over }, facts)).toThrow(
-      ValidationError,
-    );
+  it("a day with no card refuses the whole batch, open days and all, and is named", () => {
+    let thrown: unknown;
+    try {
+      planBulkConfirm([d22, d23, d24], [card(d22), card(d24)]);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(ValidationError);
+    expect(thrown).toMatchObject({ status: 400, details: { dates: [d23] } });
+    expect((thrown as Error).message).toContain(d23);
   });
 });

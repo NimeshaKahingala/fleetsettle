@@ -85,17 +85,18 @@ export const confirmDaysBulkRoute = createRoute({
   responses: {
     200: {
       content: { "application/json": { schema: confirmDaysBulkResponseSchema } },
-      description: "The named days that were still waiting, now confirmed",
+      description:
+        "The named days that were still waiting, now confirmed. A day another request confirmed at the same moment can be among them, as that request recorded it",
     },
     400: {
-      description: "No days named, or a named day this daily lease does not operate on",
+      description: "No days named, or a named day that has no card — nothing was recorded",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot confirm a day" },
     404: { description: "No such daily lease in this business" },
     409: {
       description:
-        "That accounting period is closed (PERIOD_CLOSED), or a named day has not ended yet (DAY_NOT_YET_ELIGIBLE) — nothing was recorded",
+        "No accounting period is open to take a named day (PERIOD_CLOSED), a named day has not ended yet (DAY_NOT_YET_ELIGIBLE), or one was voided while this ran (DAY_RECORD_VOIDED) — nothing was recorded",
     },
   },
 });
