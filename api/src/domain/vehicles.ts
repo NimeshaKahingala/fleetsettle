@@ -283,9 +283,15 @@ export async function archiveVehicle(
         "This vehicle has a rental that is not closed yet — close the rental first, then archive it",
       );
     }
-    if (await findRunningDailyLeaseForVehicle(tx, vehicleId, today)) {
+    const dailyLease = await findRunningDailyLeaseForVehicle(tx, vehicleId, today);
+    if (dailyLease) {
+      // F-4.8 ends a lease on its first day at the earliest, so one that has
+      // not started cannot be got out of the way today.
       throw new VehicleHasRunningLeaseError(
-        "This vehicle has a daily lease with days still to run — end the daily lease first, then archive it",
+        dailyLease.effectiveFrom > today
+          ? "This vehicle has a daily lease that has not started yet, so it cannot be archived today — " +
+              "end the daily lease with its first day as the last day, then archive the vehicle on that day"
+          : "This vehicle has a daily lease with days still to run — end the daily lease first, then archive it",
       );
     }
     if (await hasUnclosedTripForVehicle(tx, vehicleId)) throw new VehicleHasOpenTripError();

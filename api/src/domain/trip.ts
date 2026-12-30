@@ -1078,7 +1078,7 @@ export async function cancelTrip(writer: Writer, input: CancelTripInput): Promis
         voidedBy: input.userId,
       });
 
-      await resumeDayRecordsForTrip(tx, trip.id);
+      await resumeDayRecordsForTrip(tx, trip.id, input.userId);
       await deleteAllocationDaysForTrip(tx, trip.id, input.userId);
 
       // GAP-119/GAP-146: restore whatever daily-lease occupancy bookTrip

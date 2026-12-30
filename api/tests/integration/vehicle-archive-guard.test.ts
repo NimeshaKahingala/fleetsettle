@@ -456,6 +456,16 @@ describe("what was already recorded keeps working", () => {
     await ctx.cleanup();
   });
 
+  it("a retry whose first record was voided since is never answered as saved", async () => {
+    const { ctx, vehicleId, token } = await setup();
+    const body = { ...fuel(vehicleId, "2026-07-15"), requestKey: crypto.randomUUID() };
+    const first = await recorded(ctx, token, body);
+    await post(token, `/api/expense/${first}/void`, { reason: "Entered twice" });
+    await archiveOn(vehicleId, ARCHIVED_ON);
+    await expectRefused(await post(token, "/api/expense", body), "REQUEST_KEY_REUSED");
+    await ctx.cleanup();
+  });
+
   it("the interest half of a loan payment is not a new cost", async () => {
     const { ctx, businessId, periodId, vehicleId } = await setup();
     await archiveOn(vehicleId, ARCHIVED_ON);
@@ -563,6 +573,27 @@ describe("archiving a vehicle that is still out", () => {
     const ended = await post(token, `/api/daily-lease/${dailyLeaseId}/end`, { effectiveTo: today });
     expect(ended.status).toBe(200);
     expect((await post(token, `/api/vehicle/${vehicleId}/archive`)).status).toBe(200);
+    await ctx.cleanup();
+  });
+
+  it("a daily lease that has not started says so; one running today is named first", async () => {
+    const { ctx, businessId, vehicleId, token } = await setup();
+    const driverId = await ctx.createDriver(businessId);
+    const refusal = async () => {
+      const res = await post(token, `/api/vehicle/${vehicleId}/archive`);
+      expect(res.status).toBe(409);
+      const body: { error: string } = await res.json();
+      return body.error;
+    };
+    await ctx.createDailyLease(businessId, vehicleId, driverId, {
+      effectiveFrom: addDays(today, 3),
+    });
+    expect(await refusal()).toMatch(/has not started yet/);
+    await ctx.createDailyLease(businessId, vehicleId, driverId, {
+      effectiveFrom: addDays(today, -5),
+      effectiveTo: addDays(today, 2),
+    });
+    expect(await refusal()).toMatch(/end the daily lease first/);
     await ctx.cleanup();
   });
 

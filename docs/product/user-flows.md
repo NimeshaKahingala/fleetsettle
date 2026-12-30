@@ -238,7 +238,7 @@ draft ──► active ──► disposed
 | A rental, a daily lease, a trip | **Refused**, whatever date it carries. Unarchive first |
 | ⚑ A new driver on a daily lease (it starts a new one, F-4.7); a hold; confirming a hold | **Refused**, as new work |
 | A cost (fuel included), an incident, a daily-lease day with no card yet | **Allowed when dated on or before the day it was archived**, refused after it. Both are business dates (§1), never a device's or a server's |
-| ⚑ A cost recorded against an incident that happened on or before that day | **Allowed whatever its date** — an incident's bills arrive over the following weeks (F-3.4). The incident must be this vehicle's own. An ordinary cost gets no such allowance, and nor does a trip's |
+| ⚑ A cost recorded against an incident that happened on or before that day | **Allowed whatever its date** — an incident's bills arrive over the following weeks (F-3.4). The incident must be this vehicle's own. An ordinary cost gets no such allowance, and nor does a trip's. **What this lets in, for the owner to weigh:** an incident already closed still counts; so does one entered after the archive but dated before it; and the cost may be of any category, not only a repair |
 | ⚑ Correcting a cost already recorded | Allowed, provided the correction does not move it to a date later than both the archive and the original |
 | Payments, waivers and write-offs on money already owed; closing or cancelling a trip; ending a daily lease; confirming a card already made; the later steps of an incident already open; voids | **Unchanged.** None of it is new work |
 | ⚑ The interest part of a loan payment | **Unchanged**, whatever its date: a payment on a loan that already exists |
@@ -249,7 +249,7 @@ draft ──► active ──► disposed
 | | |
 |---|---|
 | A rental that is running | Refused. ⚑ One in `closing` counts as running |
-| A daily lease with days still to come | Refused. End it first, sooner than agreed if it has a last day (F-4.8). ⚑ One whose last day is today does not count |
+| A daily lease with days still to come | Refused. End it first (F-4.8) — ⚑ sooner than agreed, if it has a last day. ⚑ One whose last day is today does not count. **A limit:** one that has not started can end on its first day at the earliest, so the vehicle cannot be archived before then; the refusal says so |
 | ⚑ A trip that is booked or in progress, whatever its dates | Refused. Close or cancel it first: its later costs would be refused, so it would close with costs missing and its profit too high |
 | ⚑ A hold | Does not stand in the way. It holds no money and expires by itself (ST-5) |
 | An open loan | Refused, as before (F-12) |
@@ -911,7 +911,8 @@ F-4 has run F-4.1 through F-4.7 with no closure flow at all — arrangement A ha
 **Writes** `DailyLease.effective_to` — and, in the same transaction, voids (W-58) every future `VehicleDayAllocation` and open `DayRecord` this assignment had already generated past that date. This is the identical GAP-118 write F-4.7 already makes on its own close-and-reopen; F-4.8 is that same write with nothing reopening behind it.
 **Accept**
 · **INV-37** — ending an assignment never refuses on an open driver balance. Past days, their figures, and whatever the driver still owes or is owed stay exactly where they were, on his own page and in every report that already includes him
-· **A daily lease agreed with a last day can be ended sooner while that day is still to come** *(added v1.1.43, GAP-264)* — never moved later, and never before a day already recorded as run or not run. One whose last day has passed has ended
+· ⚑ **A daily lease agreed with a last day can be ended sooner, until that day has passed** *(added v1.1.43, GAP-264; awaiting the owner's confirmation)* — on the last day itself too, never moved later, and never before a day already recorded as run or not run. One whose last day has passed has ended
+· **A last day is never before the first day.** So a lease that has not started cannot be cancelled outright: the earliest it can end is its first day
 · A future card or occupancy day already generated for a date past the end date is voided, never left standing to render a day that will now never happen
 · The driver's deposit (F-6.7), if any, is untouched — it belongs to him independent of any one assignment, and is settled on its own terms whenever that comes up separately.
 
@@ -964,7 +965,7 @@ Advance at booking, balance at the end, or the whole thing afterwards. Partial p
 
 #### F-5.5 Cancel a trip
 *Actor:* Manager · *Source:* UC-45 · *Phase:* 1
-**Accept** · Daily cards for those dates **come back automatically** · **if the vehicle was on daily lease before the trip, its allocation for those dates is re-materialised in the same transaction, not only the day records** (GAP-119) — the lease resumes owning the days, not merely showing them as no longer paused · any advance is refunded or retained as income (a choice, recorded) · a cancelled trip's costs already incurred remain as vehicle costs.
+**Accept** · Daily cards for those dates **come back automatically**, up to the daily lease's last day; if the lease has ended since, the cards after it are voided, never reopened *(GAP-264, v1.1.43)* · **if the vehicle was on daily lease before the trip, its allocation for those dates is re-materialised in the same transaction, not only the day records** (GAP-119) — the lease resumes owning the days, not merely showing them as no longer paused · any advance is refunded or retained as income (a choice, recorded) · a cancelled trip's costs already incurred remain as vehicle costs.
 
 > **OQ-4** — a trip spanning a month end (28 Jul – 3 Aug): does its income and profit belong to July, August, or split by days? §6.12 sets a recognition rule for rent and is silent on trips. **Blocks monthly reporting.** Recommendation: recognise on the **closing date**, with the trip's own P&L unaffected — simplest, and matches "the trip shows its own profit".
 

@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
-import { dayRecord, driver, obligation, vehicle } from "../db/schema.js";
+import { dailyLease, dayRecord, driver, obligation, vehicle } from "../db/schema.js";
 
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
@@ -170,18 +170,58 @@ export async function pauseDayRecordsForTrip(
     );
 }
 
-/** F-5.5/UC-45: "the daily arrangement resumes" — only the rows this trip itself paused come back, never a day some other cause already touched. `voided_at IS NULL` for the same reason as `pauseDayRecordsForTrip` above, though a row this function paused can only have been voided afterward by a driver/arrangement change nothing in this codebase performs on a vehicle mid-trip. */
-export async function resumeDayRecordsForTrip(db: WriteDb, tripId: string): Promise<void> {
+/**
+ * F-5.5/UC-45: "the daily arrangement resumes" — only the rows this trip itself
+ * paused come back, never a day some other cause already touched.
+ *
+ * GAP-264: and only up to their own lease's last day. A lease can end while the
+ * trip is still booked (F-4.8, F-4.7), and that close voids `open` cards alone,
+ * so a card reopened past it was a day nobody drove that "Confirm all" would
+ * record as paid. Those are voided here instead. In a closed month a void is
+ * refused (0008), so such a card just stays paused: not live, and no reason to
+ * block the cancellation.
+ */
+export async function resumeDayRecordsForTrip(
+  db: WriteDb,
+  tripId: string,
+  voidedBy: string,
+): Promise<void> {
+  const paused = and(
+    eq(dayRecord.tripId, tripId),
+    eq(dayRecord.state, "paused_for_trip"),
+    isNull(dayRecord.voidedAt),
+  );
+  // Locked, so a lease being ended at the same moment is seen ended, or waits.
+  await db
+    .select({ id: dailyLease.id })
+    .from(dailyLease)
+    .where(
+      inArray(
+        dailyLease.id,
+        db.select({ id: dayRecord.dailyLeaseId }).from(dayRecord).where(paused),
+      ),
+    )
+    .for("share");
+
+  const pastLastDay = sql`EXISTS (
+    SELECT 1 FROM daily_lease dl
+     WHERE dl.id = ${dayRecord.dailyLeaseId} AND dl.effective_to < ${dayRecord.businessDate})`;
+  await db
+    .update(dayRecord)
+    .set({ voidedAt: sql`now()`, voidedReason: "Daily lease ended before this day", voidedBy })
+    .where(
+      and(
+        paused,
+        pastLastDay,
+        sql`NOT EXISTS (
+          SELECT 1 FROM accounting_period ap
+           WHERE ap.id = ${dayRecord.postedPeriodId} AND ap.status = 'closed')`,
+      ),
+    );
   await db
     .update(dayRecord)
     .set({ state: "open", tripId: null })
-    .where(
-      and(
-        eq(dayRecord.tripId, tripId),
-        eq(dayRecord.state, "paused_for_trip"),
-        isNull(dayRecord.voidedAt),
-      ),
-    );
+    .where(and(paused, sql`NOT ${pastLastDay}`));
 }
 
 /** F-4.8 (GAP-264): whether a day after `afterDate` already says what happened — confirmed, or did not run. A card still open, or paused for a trip, does not. */

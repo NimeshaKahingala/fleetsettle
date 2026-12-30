@@ -309,9 +309,9 @@ export async function findRunningDailyLeaseForVehicle(
   db: ReadDb,
   vehicleId: string,
   today: string,
-): Promise<{ id: string; effectiveTo: string | null } | undefined> {
+): Promise<{ id: string; effectiveFrom: string } | undefined> {
   const rows = await db
-    .select({ id: dailyLease.id, effectiveTo: dailyLease.effectiveTo })
+    .select({ id: dailyLease.id, effectiveFrom: dailyLease.effectiveFrom })
     .from(dailyLease)
     .where(
       and(
@@ -319,7 +319,7 @@ export async function findRunningDailyLeaseForVehicle(
         or(isNull(dailyLease.effectiveTo), gt(dailyLease.effectiveTo, today)),
       ),
     )
-    .orderBy(desc(sql`${dailyLease.effectiveTo} IS NULL`))
+    .orderBy(asc(dailyLease.effectiveFrom))
     .limit(1);
   return rows[0];
 }
