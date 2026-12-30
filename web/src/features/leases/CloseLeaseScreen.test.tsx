@@ -241,6 +241,7 @@ test("the closure summary lists unpaid dues and any open incident", async () => 
           amountMinor: "150000",
           settledMinor: "0",
           waivedMinor: "0",
+          writtenOffMinor: "0",
         },
       ],
       totalUnpaidMinor: "150000",
@@ -271,6 +272,7 @@ test("GAP-140: an unpaid due's row shows what's still outstanding, not the origi
           amountMinor: "56990",
           settledMinor: "145",
           waivedMinor: "0",
+          writtenOffMinor: "0",
         },
       ],
       totalUnpaidMinor: "56845",
@@ -288,6 +290,34 @@ test("GAP-140: an unpaid due's row shows what's still outstanding, not the origi
   // both net settledMinor, neither shows the gross Rs 569.90 amountMinor.
   expect(screen.getAllByText("Rs 568.45")).toHaveLength(2);
   expect(screen.queryByText("Rs 569.90")).not.toBeInTheDocument();
+});
+
+test("GAP-263: a part-written-off due shows what is still owed, so the dues add up to the total above them", async () => {
+  const user = userEvent.setup();
+  const get = baseGet({
+    "/api/lease/l1/closure-summary": {
+      unpaidObligations: [
+        {
+          id: "o4",
+          kind: "rent",
+          dueOn: "2026-06-12",
+          amountMinor: "7000000",
+          settledMinor: "0",
+          waivedMinor: "0",
+          writtenOffMinor: "4000000",
+        },
+      ],
+      totalUnpaidMinor: "3000000",
+      openIncidents: [],
+    } satisfies LeaseClosureSummaryResponse,
+  });
+  renderCloseLease(get, vi.fn().mockResolvedValue({ finalPeriod }));
+
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+
+  expect(await screen.findByText("Unpaid dues · 1")).toBeInTheDocument();
+  expect(screen.getAllByText("Rs 30,000")).toHaveLength(2);
+  expect(screen.queryByText("Rs 70,000")).not.toBeInTheDocument();
 });
 
 test("GAP-101: a failed closure-summary read shows a failure notice, never an eternal spinner", async () => {

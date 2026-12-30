@@ -24,6 +24,7 @@ import {
   sumDepositMovementsBulk,
 } from "../queries/driver-money.js";
 import { findOutstandingObligationsForParty } from "../queries/obligation.js";
+import { stillOwed } from "./obligation-status.js";
 
 type OpenMoneyKind = OpenMoneyItem["kind"];
 
@@ -59,7 +60,7 @@ export async function findOpenMoneyForParty(
   const dueMinor = owedToUs.reduce(
     // GAP-203/H-1/D2: a written-off portion is never collectible, so it is
     // never "open money" a party is still holding against.
-    (sum, o) => sum + (o.amountMinor - o.settledMinor - o.waivedMinor - o.writtenOffMinor),
+    (sum, o) => sum + stillOwed(o),
     0n,
   );
   if (dueMinor > 0n) items.push({ kind: "due", amountMinor: dueMinor });
@@ -74,7 +75,7 @@ export async function findOpenMoneyForParty(
   const payableMinor = owedByUs.reduce(
     // GAP-203/H-1/D2: a written-off portion is never collectible, so it is
     // never "open money" a party is still holding against.
-    (sum, o) => sum + (o.amountMinor - o.settledMinor - o.waivedMinor - o.writtenOffMinor),
+    (sum, o) => sum + stillOwed(o),
     0n,
   );
   if (payableMinor > 0n) items.push({ kind: "payable", amountMinor: payableMinor });

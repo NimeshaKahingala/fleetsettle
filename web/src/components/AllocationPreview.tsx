@@ -1,5 +1,5 @@
 import { add, isZero, subtract, ZERO, type Minor } from "@fleetsettle/shared";
-import { Check } from "lucide-react";
+import { Check, CircleDashed } from "lucide-react";
 import { Button } from "../design/primitives/Button.js";
 import { Card } from "../design/primitives/Card.js";
 import { Money } from "./Money.js";
@@ -8,6 +8,8 @@ export interface AllocationLine {
   key: string;
   dateLabel: string;
   amountMinor: Minor;
+  /** False when something is still owed on this due afterwards: it reads "part paid", not "settled" (GAP-263). */
+  clears: boolean;
 }
 
 export interface AllocationPreviewProps {
@@ -24,6 +26,8 @@ export interface AllocationPreviewProps {
    * for the previews that only display an allocation and never write.
    */
   confirmPending?: boolean;
+  /** GAP-290: Confirm waits, but going back does not — the dues shown are being read again. */
+  confirmDisabled?: boolean;
 }
 
 /**
@@ -41,6 +45,7 @@ export function AllocationPreview({
   onChangeAllocation,
   onConfirm,
   confirmPending = false,
+  confirmDisabled = false,
 }: AllocationPreviewProps) {
   const allocatedMinor = lines.reduce((acc, line) => add(acc, line.amountMinor), ZERO);
   const remainingMinor = subtract(totalMinor, allocatedMinor);
@@ -55,14 +60,25 @@ export function AllocationPreview({
 
       <ul className="flex flex-col divide-y divide-line-hairline">
         {lines.map((line) => (
-          <li key={line.key} className="flex items-center justify-between gap-4 px-4 py-3">
+          <li
+            key={line.key}
+            // A long name puts the amount on a line of its own, never past the edge.
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3"
+          >
             <span className="text-body text-ink-secondary">{line.dateLabel}</span>
-            <span className="flex items-center gap-2">
+            <span className="ml-auto flex flex-wrap items-center justify-end gap-x-2 whitespace-nowrap">
               <Money value={line.amountMinor} />
-              <span className="flex items-center gap-1 text-body-sm text-good-ink">
-                <Check className="size-4" aria-hidden />
-                settled
-              </span>
+              {line.clears ? (
+                <span className="flex items-center gap-1 text-body-sm text-good-ink">
+                  <Check className="size-4" aria-hidden />
+                  settled
+                </span>
+              ) : (
+                <span className="flex items-center gap-1 text-body-sm text-ink-secondary">
+                  <CircleDashed className="size-4" aria-hidden />
+                  part paid
+                </span>
+              )}
             </span>
           </li>
         ))}
@@ -89,7 +105,11 @@ export function AllocationPreview({
           >
             Change allocation
           </Button>
-          <Button className="flex-1" onClick={onConfirm} disabled={confirmPending}>
+          <Button
+            className="flex-1"
+            onClick={onConfirm}
+            disabled={confirmPending || confirmDisabled}
+          >
             Confirm
           </Button>
         </div>
