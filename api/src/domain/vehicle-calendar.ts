@@ -13,8 +13,10 @@ export interface VehicleCalendarDay extends VehicleOccupiedDayRow {
 }
 
 /**
- * F-1.5: one state for each day, from who has it reserved and what was recorded
- * on it. Pure, so the rule is tested without a database.
+ * F-1.5: what each day shows, from who has it reserved and what was recorded
+ * on it. Pure, so the rule is tested without a database. A hold shares its day
+ * with whoever has it (ST-5), and comes before them: the client keeps the last
+ * row of a date.
  *
  * - A rental's or a trip's day is its own, whatever a daily lease recorded.
  * - A day the vehicle ran is shown under the daily lease it was recorded on,
@@ -23,7 +25,8 @@ export interface VehicleCalendarDay extends VehicleOccupiedDayRow {
  *   lease's own card. "Did not run" for the driver before leaves the day
  *   waiting for this one, as Home does (F-4.7).
  * - A recorded day nobody has reserved is still shown: the next driver's lease
- *   may not operate on it, and it was not a free day.
+ *   may not operate on it, and it was not a free day. A hold is nobody: placing
+ *   one takes the daily lease's reservation away, but not what was recorded.
  */
 export function planVehicleCalendar(
   occupied: readonly VehicleOccupiedDayRow[],
@@ -45,7 +48,7 @@ export function planVehicleCalendar(
     };
   });
 
-  const reserved = new Set(occupied.map((day) => day.businessDate));
+  const reserved = new Set(occupied.filter((day) => !day.isHold).map((day) => day.businessDate));
   for (const [businessDate, here] of cardsOn) {
     const card = cardThatRan(here) ?? here.find(isRecorded);
     if (reserved.has(businessDate) || card === undefined) continue;
@@ -58,7 +61,14 @@ export function planVehicleCalendar(
       dayRecordState: card.state,
     });
   }
-  return days.sort((a, b) => (a.businessDate < b.businessDate ? -1 : 1));
+  return days.sort(byDateHoldFirst);
+}
+
+/** Two rows alike in both keep the order they came in: `sort` is stable. */
+function byDateHoldFirst(a: VehicleCalendarDay, b: VehicleCalendarDay): number {
+  if (a.businessDate !== b.businessDate) return a.businessDate < b.businessDate ? -1 : 1;
+  if (a.isHold === b.isHold) return 0;
+  return a.isHold ? -1 : 1;
 }
 
 export async function readVehicleCalendar(

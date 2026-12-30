@@ -51,6 +51,37 @@ describe("planVehicleCalendar (GAP-314)", () => {
     expect(shown([trip], [card("first", "ran_paid_full")])).toEqual([[ON, "trip", null]]);
   });
 
+  // The client keeps the last row of a date, so the last one has to be who
+  // really has the vehicle. A hold only asks for the day (ST-5).
+  describe("a hold on the same day comes first", () => {
+    const hold = reserved("hold", { arrangement: "C", sourceType: "trip", isHold: true });
+
+    it("the rental is last, whichever order they were read in", () => {
+      const rental = reserved("rental", { arrangement: "A", sourceType: "lease" });
+      const expected = [
+        [ON, "hold", null],
+        [ON, "rental", null],
+      ];
+      expect(shown([hold, rental], [])).toEqual(expected);
+      expect(shown([rental, hold], [])).toEqual(expected);
+    });
+
+    it("the daily-lease day that ran is last, whether or not it is still reserved", () => {
+      const cards = [card("first", "ran_paid_full")];
+      const expected = [
+        [ON, "hold", null],
+        [ON, "first", "ran_paid_full"],
+      ];
+      expect(shown([hold, reserved("next")], cards)).toEqual(expected);
+      // Placing a hold takes the daily lease's reservation away.
+      expect(shown([hold], cards)).toEqual(expected);
+    });
+
+    it("an unrecorded day shows the hold alone", () => {
+      expect(shown([hold], [card("next", "open")])).toEqual([[ON, "hold", null]]);
+    });
+  });
+
   it("a day nobody has reserved is shown in its place once recorded, and not before", () => {
     const cards = [
       card("first", "did_not_run", "2026-12-08"),

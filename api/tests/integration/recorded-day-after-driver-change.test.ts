@@ -185,6 +185,32 @@ describe.concurrent("GAP-314(b): the vehicle's calendar", SLOW, () => {
     await ctx.cleanup();
   });
 
+  it("a hold placed over the day does not hide what was recorded", async () => {
+    const { ctx, f, first } = await changedBackOver();
+    const held = await post("/api/trip", f.token, {
+      vehicleId: f.vehicleId,
+      startDate: day(-2),
+      endDate: day(-1),
+      agreedAmountMinor: "0",
+      driverFeeMinor: "0",
+      asHold: true,
+    });
+    expect(held.status).toBe(201);
+    const hold = await idOf(held);
+    ctx.trackCreatedTrip(hold);
+    const res = await get(calendarPath(f.vehicleId), f.token);
+    const days: VehicleCalendarDay[] = await res.json();
+    // The client keeps the last row of a date.
+    const on = (date: BusinessDate) =>
+      days.filter((d) => d.businessDate === date).map((d) => [d.sourceId, d.dayRecordState]);
+    expect(on(day(-2))).toEqual([
+      [hold, null],
+      [first, "ran_paid_full"],
+    ]);
+    expect(on(day(-1))).toEqual([[hold, null]]);
+    await ctx.cleanup();
+  });
+
   it("a trip booked over the day has it", async () => {
     const { ctx, f } = await changedBackOver();
     const booked = await post("/api/trip", f.token, {
