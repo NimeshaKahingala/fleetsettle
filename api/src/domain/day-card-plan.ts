@@ -62,10 +62,11 @@ export interface LeaseDayPlan {
  *   *hold* does not: it reserves the calendar without suppressing the daily
  *   cards (ST-5). A rental is asked itself as well as the calendar, which
  *   shows its days only from the night the job first saw it.
- * - The vehicle's day already recorded under another daily lease is answered
- *   (F-4.7): a second card would ask for the same day's money twice. A card of
- *   that lease nobody has recorded does not count. Two daily leases never
- *   cover the same day, so it is left over from before that lease ended.
+ * - A day the vehicle already ran under another daily lease is answered
+ *   (F-4.7): a second card would ask for the same day's money twice. "Did not
+ *   run" there does not count, because the driver after may have run it. Nor
+ *   does a card of that lease nobody recorded: two daily leases never cover the
+ *   same day, so it is left over from before that lease ended.
  */
 export function planLeaseDays(
   dailyLease: LeasePattern & Pick<ActiveDailyLeaseForCalendar, "id" | "vehicleId">,
@@ -86,7 +87,7 @@ export function planLeaseDays(
   for (const card of facts.cards) {
     if (card.vehicleId !== dailyLease.vehicleId) continue;
     const own = card.dailyLeaseId === dailyLease.id;
-    if (!card.voided && (own || card.recorded)) liveCard.add(card.businessDate);
+    if (!card.voided && (own || card.ran)) liveCard.add(card.businessDate);
     else if (card.voided && own) ownVoidedCard.add(card.businessDate);
   }
   const rentals = facts.rentals.filter((r) => r.vehicleId === dailyLease.vehicleId);

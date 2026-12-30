@@ -124,7 +124,7 @@ async function asNoOpResult(
  *
  * The calendar is not the only word on it. A rental's days are reserved only
  * from the night the job first sees it, a lease can have ended before the day,
- * and the vehicle's day can already be recorded for the driver before (F-4.7).
+ * and the vehicle can already have run that day for the driver before (F-4.7).
  */
 async function claimDayForLease(tx: Tx, input: ConfirmDayInput, hasCard: boolean): Promise<void> {
   if (!hasCard) {
@@ -142,7 +142,7 @@ async function claimDayForLease(tx: Tx, input: ConfirmDayInput, hasCard: boolean
   }
   const [holder] = await lockDayHolders(tx, input.vehicleId, [input.businessDate]);
   const conflicts = await readDayConflicts(tx, input);
-  if (conflicts.recordedUnderAnotherLease) throw new DayAlreadyRecordedError(input.businessDate);
+  if (conflicts.ranUnderAnotherLease) throw new DayAlreadyRecordedError(input.businessDate);
   if (conflicts.outsideItsLease) throw new DayRecordVoidedError();
   if (conflicts.onARental) throw new DayHeldByBookingError(input.businessDate);
   if (holder && !holder.isHold && holder.sourceId !== input.dailyLeaseId) {

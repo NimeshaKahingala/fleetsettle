@@ -20,7 +20,6 @@ import {
   findDayRecordByLeaseAndDate,
   repriceFutureOpenDayRecords,
   hasRecordedDayAfter,
-  voidFutureOpenDayRecordsForLease,
   voidOpenDayRecordForDate,
 } from "../queries/day-record.js";
 import {
@@ -33,12 +32,12 @@ import {
   insertDailyLeaseRate,
   insertLeaseDayException,
   listDailyLeaseRatesForLease,
-  releaseDailyLeaseAllocationsAfter,
   voidAllocationForDailyLeaseDate,
   voidLeaseDayExceptionRow,
   type LeaseDayExceptionRow,
 } from "../queries/dailyLease.js";
 import { releaseExpiredHolds } from "../queries/trip.js";
+import { freeLeaseDaysAfter } from "./lease-closeout.js";
 import {
   logUnrestorableDailyLeaseDates,
   restoreDailyLeaseOccupancy,
@@ -213,14 +212,7 @@ export async function changeDailyLeaseDriver(
       // GAP-118: the old lease's future occupancy and cards, freed before the
       // new lease's own materialisation below — a day the old lease still has
       // reserved is not the new lease's, and it would skip every one of them.
-      await releaseDailyLeaseAllocationsAfter(
-        tx,
-        input.dailyLeaseId,
-        closesOn,
-        "Daily lease driver changed",
-        input.userId,
-      );
-      await voidFutureOpenDayRecordsForLease(
+      await freeLeaseDaysAfter(
         tx,
         input.dailyLeaseId,
         closesOn,
@@ -352,14 +344,7 @@ export async function endDailyLease(
     // close-and-reopen, here with nothing reopening behind it — an idle
     // vehicle's own future occupancy and cards must not stand for a lease
     // that no longer runs.
-    await releaseDailyLeaseAllocationsAfter(
-      tx,
-      input.dailyLeaseId,
-      input.effectiveTo,
-      "Daily lease ended",
-      input.userId,
-    );
-    await voidFutureOpenDayRecordsForLease(
+    await freeLeaseDaysAfter(
       tx,
       input.dailyLeaseId,
       input.effectiveTo,

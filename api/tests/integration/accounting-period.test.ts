@@ -358,14 +358,16 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
-    // GAP-275: both name the *same*, still-open period, so both pass the name
-    // check and race closePeriodRow's conditional UPDATE — the loser matches
-    // zero rows and 404s. The name check never turns this into a 409, because
-    // neither request named a stale month; that is the sequential-retry case
-    // tested separately below.
+    // GAP-275: both name the *same* period. A loser that read it while still
+    // open races closePeriodRow's conditional UPDATE, matches zero rows and
+    // 404s. One that read a moment later finds the winner has already closed
+    // it, and is refused by name with a 409, as a retry is (below). Which of
+    // the two it meets is timing (GAP-276: a close first makes its missing day
+    // cards, so the two can drift apart). Exactly one close is the guarantee.
     const [r1, r2] = await Promise.all([postClose(token, periodId), postClose(token, periodId)]);
     const statuses = [r1.status, r2.status].sort();
-    expect(statuses).toEqual([200, 404]);
+    expect(statuses[0]).toBe(200);
+    expect([404, 409]).toContain(statuses[1]);
 
     const winner = r1.status === 200 ? r1 : r2;
     const winnerBody: ClosedPeriodBody = await winner.json();

@@ -17,9 +17,9 @@ import {
 import { newId, type Minor } from "@fleetsettle/shared";
 import type * as DayRecordQueries from "../../src/queries/day-record.js";
 import type * as ScheduledQueries from "../../src/queries/scheduled.js";
-import { post } from "../support/client.js";
 import {
   AROUND_TODAY,
+  closeMonth,
   confirmPaid,
   day,
   daysBetween,
@@ -116,15 +116,6 @@ const cardDates = async (dailyLeaseId: string) =>
 const errorsOf = async (dailyLeaseId: string) =>
   (await generateDayCards(db, day(0), 10)).errors.filter((e) => e.sourceId === dailyLeaseId);
 
-async function closeMonth(ctx: TestContext, f: Fleet) {
-  const res = await post("/api/accounting-period/close", f.token, { periodId: f.periodId });
-  expect(res.status).toBe(200);
-  const body: { newPeriod: { id: string }; checklist: { unconfirmedDays: number } } =
-    await res.json();
-  ctx.trackCreatedPeriod(body.newPeriod.id);
-  return body;
-}
-
 describe("the close makes its own cards, with no job run at all", SLOW, () => {
   it("the closing month's before it is counted, and the new month's once it is open", async () => {
     const ctx = new TestContext(db);
@@ -165,7 +156,7 @@ describe("cards that cannot be made", SLOW, () => {
     return { f, failing, working, logged };
   }
 
-  it("Home still answers, with the other vehicle's days, and the failure is logged", async () => {
+  it("Home still answers, with the other vehicle's days; the checklist counts the days that got no card; each failure is logged", async () => {
     const ctx = new TestContext(db);
     const { f, failing, working, logged } = await oneOfTwoFails(ctx);
     const listed = await earlierDays(f);
@@ -174,14 +165,9 @@ describe("cards that cannot be made", SLOW, () => {
     );
     expect(logged()).toHaveLength(1);
     expect(logged()[0]).toContain(failing);
-    await ctx.cleanup();
-  });
 
-  it("the checklist still answers, and counts the days that got no card", async () => {
-    const ctx = new TestContext(db);
-    const { f, logged } = await oneOfTwoFails(ctx);
     expect(await unconfirmedAtClose(f)).toBe(8);
-    expect(logged()).toHaveLength(1);
+    expect(logged()).toHaveLength(2);
     await ctx.cleanup();
   });
 

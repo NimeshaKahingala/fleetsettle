@@ -400,8 +400,9 @@ export class DayHeldByBookingError extends AppError {
   }
 }
 
-// F-4.7: the vehicle's day was recorded, then the driver was changed from that
-// same day. Recording it for the new driver too would ask twice for one day.
+// F-4.7: the vehicle ran that day and it was recorded, then the driver was
+// changed from that same day. Recording it for the new driver too would ask
+// twice for one day. A day recorded as "did not run" is not refused.
 export class DayAlreadyRecordedError extends AppError {
   constructor(businessDate: string) {
     super(

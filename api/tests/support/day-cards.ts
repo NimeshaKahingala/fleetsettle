@@ -141,6 +141,15 @@ export async function unconfirmedAtClose(f: Fleet) {
   return body.checklist.unconfirmedDays;
 }
 
+export async function closeMonth(ctx: TestContext, f: Fleet) {
+  const res = await post("/api/accounting-period/close", f.token, { periodId: f.periodId });
+  if (res.status !== 200) throw new Error(`the close answered ${res.status.toString()}`);
+  const body: { newPeriod: { id: string }; checklist: { unconfirmedDays: number } } =
+    await res.json();
+  ctx.trackCreatedPeriod(body.newPeriod.id);
+  return body;
+}
+
 const today = businessToday();
 /** Days counted from the business's today. */
 export const day = (offset: number): BusinessDate => addDays(today, offset);

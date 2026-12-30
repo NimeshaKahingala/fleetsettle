@@ -157,13 +157,13 @@ export interface LeaseDayFacts {
   /** The rentals themselves: their days are only reserved from the night the job first sees them. */
   rentals: { vehicleId: string; startDate: string; endDate: string | null }[];
   skipped: { dailyLeaseId: string; businessDate: string }[];
-  /** Voided cards included, except one whose skip was undone (GAP-281). `recorded`: the day was answered. */
+  /** Voided cards included, except one whose skip was undone (GAP-281). `ran`: the vehicle worked that day. */
   cards: {
     dailyLeaseId: string;
     vehicleId: string;
     businessDate: string;
     voided: boolean;
-    recorded: boolean;
+    ran: boolean;
   }[];
 }
 
@@ -246,7 +246,7 @@ export async function readLeaseDayFacts(
     cards: cards.map(({ voidedAt, state, ...card }) => ({
       ...card,
       voided: voidedAt !== null,
-      recorded: state !== "open" && state !== "paused_for_trip",
+      ran: state.startsWith("ran_"),
     })),
   };
 }

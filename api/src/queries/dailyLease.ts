@@ -455,8 +455,9 @@ export interface ActiveDailyLeaseRow {
  * frontend elevates the first row of a stable order rather than faking
  * recency, recorded as a real, deliberate gap rather than a silent one.
  *
- * A vehicle whose `today` is already recorded for the driver before is left
- * out: the day is answered, and a confirm would refuse it (F-4.7).
+ * A vehicle that already ran `today` for the driver before is left out: a
+ * confirm would refuse it (F-4.7). One recorded as "did not run" for that
+ * driver is still offered, and can be recorded for this one.
  */
 export async function listActiveDailyLeasesForBusiness(
   db: ReadDb,
@@ -485,7 +486,7 @@ export async function listActiveDailyLeasesForBusiness(
           SELECT 1 FROM day_record o
            WHERE o.vehicle_id = ${dailyLease.vehicleId} AND o.business_date = ${today}::date
              AND o.daily_lease_id <> ${dailyLease.id}
-             AND o.voided_at IS NULL AND o.state NOT IN ('open', 'paused_for_trip'))`,
+             AND o.voided_at IS NULL AND o.state LIKE 'ran_%')`,
       ),
     )
     .orderBy(asc(vehicle.registration));

@@ -1,11 +1,14 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { dayRecord, driver } from "../../src/db/schema.js";
+import { dailyLease, dayRecord, driver } from "../../src/db/schema.js";
+import { listDayRecordsForLeaseOnDates } from "../../src/queries/day-record.js";
+import { listLostDays } from "../../src/queries/reports.js";
 import { get, post } from "../support/client.js";
 import {
   AROUND_TODAY,
   changeDriver,
+  closeMonth,
   confirmPaid,
   day,
   daysBetween,
@@ -28,11 +31,18 @@ import { TestContext } from "../support/factories.js";
  * GAP-276 made cards for days already gone, so whatever changed about those
  * days since has to be right on them: the amount, the driver, a skip undone, a
  * trip cancelled, a rental that had the vehicle.
+ *
+ * The tests run side by side, because a request takes seconds in CI. Each has
+ * a business of its own, and none runs the job, which would make cards in the
+ * others'.
  */
 const db = writer(TEST_DATABASE_URL);
 afterAll(async () => {
   await db.$client.end();
 });
+
+/** A month that ended four days ago, for a test to close with days unrecorded. */
+const CLOSED_LATE = { periodStart: day(-15), periodEnd: day(-4) };
 
 const changeAmount = (f: Fleet, dailyLeaseId: string, to: string, from: string) =>
   post(`/api/daily-lease/${dailyLeaseId}/rate`, f.token, {
@@ -73,7 +83,7 @@ async function skipThenUndo(ctx: TestContext, f: Fleet, dailyLeaseId: string, da
   return { undo };
 }
 
-describe("a card carries the daily lease amount in force on its own day", SLOW, () => {
+describe.concurrent("a card carries the daily lease amount in force on its own day", SLOW, () => {
   it("a driver change dated before the last amount change keeps each day at its own amount", async () => {
     const ctx = new TestContext(db);
     const f = await fleet(db, ctx, AROUND_TODAY);
@@ -112,9 +122,30 @@ describe("a card carries the daily lease amount in force on its own day", SLOW, 
     ]);
     await ctx.cleanup();
   });
+
+  it("the same in a month since closed: Confirm all and one day by itself record the same amount", async () => {
+    const ctx = new TestContext(db);
+    const f = await fleet(db, ctx, CLOSED_LATE);
+    const dailyLeaseId = await startLease(db, ctx, f, day(-7), day(0));
+    const tripId = await bookTrip(ctx, f, day(-6), day(-5));
+    await closeMonth(ctx, f);
+    expect((await changeAmount(f, dailyLeaseId, "600000", day(-6))).status).toBe(201);
+    expect((await post(`/api/trip/${tripId}/cancel`, f.token, {})).status).toBe(200);
+
+    expect((await earlierDays(f)).map((r) => [r.businessDate, r.expectedMinor])).toEqual([
+      [day(-7), "500000"],
+      ...daysBetween(day(-6), day(-1)).map((date) => [date, "600000"]),
+    ]);
+    await trackCards(ctx, dailyLeaseId);
+    expect((await confirmAll(f, dailyLeaseId, [day(-6)])).status).toBe(200);
+    expect((await confirmPaid(f, dailyLeaseId, day(-5))).status).toBe(201);
+    const each = [6_000_00n, 6_000_00n];
+    expect(await moneyOf(db, f.businessId)).toEqual({ owed: each, paid: each });
+    await ctx.cleanup();
+  });
 });
 
-describe("GAP-281 — a skip that is undone gives the day back", SLOW, () => {
+describe.concurrent("GAP-281 — a skip that is undone gives the day back", SLOW, () => {
   it("the day is waiting again, is recorded once, and the first card stays voided beside it", async () => {
     const ctx = new TestContext(db);
     const f = await fleet(db, ctx, AROUND_TODAY);
@@ -124,8 +155,13 @@ describe("GAP-281 — a skip that is undone gives the day back", SLOW, () => {
     expect((await undo()).status).toBe(200);
 
     expect((await earlierDays(f)).map((r) => r.businessDate)).toEqual([day(-3), day(-2), day(-1)]);
+    const live = (await liveCards(db, dailyLeaseId)).find((c) => c.businessDate === day(-2));
+    // The voided card would hide the live one, and "Confirm all" would leave
+    // the day out while answering that all is well.
+    const read = await listDayRecordsForLeaseOnDates(db, dailyLeaseId, [day(-2)]);
+    expect(read.map((c) => c.id)).toEqual([live?.id]);
     await trackCards(ctx, dailyLeaseId);
-    expect((await confirmPaid(f, dailyLeaseId, day(-2))).status).toBe(201);
+    expect((await confirmAll(f, dailyLeaseId, [day(-2)])).status).toBe(200);
     expect((await confirmPaid(f, dailyLeaseId, day(-2))).status).toBe(200);
     expect(await moneyOf(db, f.businessId)).toEqual({ owed: [5_000_00n], paid: [5_000_00n] });
 
@@ -160,26 +196,42 @@ describe("GAP-281 — a skip that is undone gives the day back", SLOW, () => {
     await ctx.cleanup();
   });
 
-  it("a card voided for any other reason gets no other, even on a day whose skip was undone", async () => {
+  it("a card voided for any other reason, before the skip or after it, gets no other; a live card beside one is the day's", async () => {
     const ctx = new TestContext(db);
     const f = await fleet(db, ctx, AROUND_TODAY);
-    const dailyLeaseId = await leaseWithNoCards(ctx, f, day(-1), day(-1));
-    const { undo } = await skipThenUndo(ctx, f, dailyLeaseId, day(-1));
-    expect((await undo()).status).toBe(200);
-    // After the undo, so the skip did not void it.
+    const dailyLeaseId = await leaseWithNoCards(ctx, f, day(-3), day(-1));
     const args = [f.businessId, f.periodId, dailyLeaseId, f.vehicleId, f.driverId] as const;
+    const voidedBefore = await ctx.createDayRecord(...args, day(-2), { voided: true });
+    await db
+      .update(dayRecord)
+      .set({ voidedAt: sql`now() - interval '1 hour'` })
+      .where(eq(dayRecord.id, voidedBefore));
+    for (const date of [day(-2), day(-1)]) {
+      const { undo } = await skipThenUndo(ctx, f, dailyLeaseId, date);
+      expect((await undo()).status).toBe(200);
+    }
+    // After the undo, so the skip did not void it.
     await ctx.createDayRecord(...args, day(-1), { voided: true });
+    await ctx.createDayRecord(...args, day(-3), { voided: true });
+    const live = await ctx.createDayRecord(...args, day(-3));
 
-    expect(await earlierDays(f)).toEqual([]);
-    const res = await confirmPaid(f, dailyLeaseId, day(-1));
-    expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "DAY_RECORD_VOIDED" });
+    expect((await earlierDays(f)).map((r) => r.id)).toEqual([live]);
+    for (const date of [day(-2), day(-1)]) {
+      const res = await confirmPaid(f, dailyLeaseId, date);
+      expect(res.status, date).toBe(409);
+      expect(await res.json()).toMatchObject({ code: "DAY_RECORD_VOIDED" });
+    }
     expect(await moneyOf(db, f.businessId)).toEqual(nothing);
+
+    ctx.trackCreatedDayRecord(live);
+    const res = await confirmPaid(f, dailyLeaseId, day(-3));
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ id: live });
     await ctx.cleanup();
   });
 });
 
-describe("a day is asked for under one daily lease only", SLOW, () => {
+describe.concurrent("a day is asked for under one daily lease only", SLOW, () => {
   it("a trip cancelled after the driver changed gives its days to whoever has the vehicle now", async () => {
     const ctx = new TestContext(db);
     const f = await fleet(db, ctx, AROUND_TODAY);
@@ -229,7 +281,7 @@ describe("a day is asked for under one daily lease only", SLOW, () => {
     await ctx.cleanup();
   });
 
-  it("a day recorded before the driver changed is not recorded again for the next one, nor offered", async () => {
+  it("a day the vehicle ran before the driver changed is not recorded again for the next one, nor offered", async () => {
     const ctx = new TestContext(db);
     const f = await fleet(db, ctx, AROUND_TODAY);
     const before = await startLease(db, ctx, f, day(-1), day(0));
@@ -250,7 +302,81 @@ describe("a day is asked for under one daily lease only", SLOW, () => {
   });
 });
 
-describe("a rental's days are the rental's", SLOW, () => {
+describe.concurrent("a day the driver before did not run (F-4.7)", SLOW, () => {
+  it("is offered for the next driver and recorded once; the report then has one lost day and one that ran", async () => {
+    const ctx = new TestContext(db);
+    const f = await fleet(db, ctx, AROUND_TODAY);
+    const before = await startLease(db, ctx, f, day(-2), day(0));
+    for (const businessDate of [day(-1), day(0)]) {
+      const res = await post("/api/day-record/confirm", f.token, {
+        dailyLeaseId: before,
+        businessDate,
+        action: "did_not_run",
+        lostReason: "breakdown",
+      });
+      expect(res.status).toBe(201);
+      ctx.trackCreatedDayRecord(await idOf(res));
+    }
+    const after = await changeDriver(ctx, f, before, day(-1));
+
+    expect((await earlierDays(f)).map((r) => [r.dailyLeaseId, r.businessDate])).toEqual([
+      [before, day(-2)],
+      [after, day(-1)],
+    ]);
+    const home = await get("/api/daily-lease", f.token);
+    expect(await home.json()).toMatchObject([{ id: after }]);
+    // The day before, unrecorded, and the next driver's two.
+    expect(await unconfirmedAtClose(f)).toBe(3);
+
+    await trackCards(ctx, after);
+    expect((await confirmAll(f, after, [day(-1)])).status).toBe(200);
+    expect((await confirmPaid(f, after, day(0))).status).toBe(201);
+    const each = [5_000_00n, 5_000_00n];
+    expect(await moneyOf(db, f.businessId)).toEqual({ owed: each, paid: each });
+
+    // One vehicle, two days: counted as lost for one driver and as ran for the other.
+    const report = await listLostDays(db, f.businessId, day(-1), day(0));
+    const total = (key: "lost" | "ran") => report.reduce((sum, row) => sum + row[key], 0);
+    expect([total("lost"), total("ran")]).toEqual([2, 2]);
+    await ctx.cleanup();
+  });
+});
+
+describe.concurrent(
+  "a change dated inside a closed month that still has unrecorded days",
+  SLOW,
+  () => {
+    it("409 PERIOD_CLOSED for a driver change, an end and an arrangement change, with nothing changed; from the open month it goes through", async () => {
+      const ctx = new TestContext(db);
+      const f = await fleet(db, ctx, CLOSED_LATE);
+      const dailyLeaseId = await startLease(db, ctx, f, day(-7), day(0));
+      await closeMonth(ctx, f);
+      const cards = await liveCards(db, dailyLeaseId);
+      const driverId = await ctx.createDriver(f.businessId, { name: "Next Driver" });
+
+      for (const [path, body] of [
+        [`daily-lease/${dailyLeaseId}/change-driver`, { driverId, effectiveFrom: day(-6) }],
+        [`daily-lease/${dailyLeaseId}/end`, { effectiveTo: day(-6) }],
+        [`vehicle/${f.vehicleId}/arrangement`, { arrangement: "C", effectiveFrom: day(-6) }],
+      ] as const) {
+        const res = await post(`/api/${path}`, f.token, body);
+        expect(res.status, path).toBe(409);
+        expect(await res.json(), path).toMatchObject({ code: "PERIOD_CLOSED" });
+        expect(await liveCards(db, dailyLeaseId), path).toEqual(cards);
+      }
+      const [lease] = await db
+        .select({ effectiveTo: dailyLease.effectiveTo })
+        .from(dailyLease)
+        .where(eq(dailyLease.id, dailyLeaseId));
+      expect(lease).toEqual({ effectiveTo: null });
+
+      await changeDriver(ctx, f, dailyLeaseId, day(-3));
+      await ctx.cleanup();
+    });
+  },
+);
+
+describe.concurrent("a rental's days are the rental's", SLOW, () => {
   it.each(["closed", "active"] as const)(
     "a daily lease dated over a %s rental's last days gets no card or money for them",
     async (status) => {
@@ -294,7 +420,7 @@ describe("a rental's days are the rental's", SLOW, () => {
   });
 });
 
-it(
+it.concurrent(
   "409 DAY_HELD_BY_BOOKING on a card paused for a trip: nothing is recorded, so it does not answer 200",
   async () => {
     const ctx = new TestContext(db);
@@ -310,7 +436,7 @@ it(
   SLOW.timeout,
 );
 
-it(
+it.concurrent(
   "the close counts an archived driver's unrecorded days, up to the day the driver was archived",
   async () => {
     const ctx = new TestContext(db);

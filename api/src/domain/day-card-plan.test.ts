@@ -25,7 +25,7 @@ const card = (day: number, over: Partial<LeaseDayFacts["cards"][number]> = {}) =
   vehicleId: "van",
   businessDate: d(day),
   voided: false,
-  recorded: false,
+  ran: false,
   ...over,
 });
 const plan = (facts: Partial<LeaseDayFacts>, over: Partial<typeof lease> = {}) =>
@@ -91,16 +91,16 @@ describe("planLeaseDays (GAP-276)", () => {
     });
   });
 
-  it("a day already recorded for the driver before is not asked for again (F-4.7)", () => {
+  it("a day the vehicle already ran for the driver before is not asked for again (F-4.7)", () => {
     const cards = [
-      card(1, { dailyLeaseId: "before", recorded: true }),
+      card(1, { dailyLeaseId: "before", ran: true }),
       // Voided when the driver changed: the day is the new driver's to answer for.
       card(2, { dailyLeaseId: "before", voided: true }),
     ];
     expect(plan({ cards }).needsCard).toEqual([d(2), d(3)]);
   });
 
-  it("a card the lease before left unrecorded does not stand in this one's way", () => {
+  it("a card of the lease before for a day the vehicle did not run does not stand in this one's way", () => {
     const cards = [card(1, { dailyLeaseId: "before" })];
     expect(plan({ cards }).needsCard).toEqual([d(1), d(2), d(3)]);
   });
@@ -121,7 +121,7 @@ describe("planLeaseDays (GAP-276)", () => {
     const facts = {
       rentals: [{ vehicleId: "car", startDate: d(1), endDate: null }],
       holders: [holder(1, { vehicleId: "car", sourceId: "trip" })],
-      cards: [card(2, { vehicleId: "car", dailyLeaseId: "other", recorded: true })],
+      cards: [card(2, { vehicleId: "car", dailyLeaseId: "other", ran: true })],
     };
     expect(plan(facts).needsCard).toEqual([d(1), d(2), d(3)]);
   });

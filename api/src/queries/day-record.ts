@@ -1,18 +1,4 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  gt,
-  gte,
-  inArray,
-  isNull,
-  lt,
-  lte,
-  or,
-  sql,
-  type SQL,
-} from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, sql, type SQL } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import { dailyLease, dayRecord, driver, obligation, vehicle } from "../db/schema.js";
 import { IS_A_RENTAL_WITH_DAYS } from "./lease.js";
@@ -86,12 +72,16 @@ const onARental = (k: DayKey) => sql`EXISTS (
    WHERE lease.vehicle_id = ${k.vehicleId} AND ${IS_A_RENTAL_WITH_DAYS}
      AND ${k.businessDate} >= lease.start_date
      AND (lease.end_date IS NULL OR ${k.businessDate} <= lease.end_date))`;
-/** The same vehicle's day, already answered under another daily lease (F-4.7). */
-const recordedUnderAnotherLease = (k: DayKey) => sql`EXISTS (
+/**
+ * The vehicle ran that day under another daily lease (F-4.7), so its money is
+ * already recorded. "Did not run" there says only that the other driver did
+ * not take it out: the day can still be recorded for this one.
+ */
+const ranUnderAnotherLease = (k: DayKey) => sql`EXISTS (
   SELECT 1 FROM day_record o
    WHERE o.vehicle_id = ${k.vehicleId} AND o.business_date = ${k.businessDate}
      AND o.daily_lease_id <> ${k.dailyLeaseId}
-     AND o.voided_at IS NULL AND o.state NOT IN ('open', 'paused_for_trip'))`;
+     AND o.voided_at IS NULL AND o.state LIKE 'ran_%')`;
 
 const CARD: DayKey = {
   dailyLeaseId: sql`day_record.daily_lease_id`,
@@ -100,7 +90,7 @@ const CARD: DayKey = {
 };
 /** An open card a confirm would accept: neither Home nor the close asks about any other. */
 export const CARD_IS_ITS_LEASES_OWN = sql`NOT (
-  ${outsideItsLease(CARD)} OR ${onARental(CARD)} OR ${recordedUnderAnotherLease(CARD)}
+  ${outsideItsLease(CARD)} OR ${onARental(CARD)} OR ${ranUnderAnotherLease(CARD)}
   OR EXISTS (
     SELECT 1 FROM vehicle_day_allocation a
      WHERE a.vehicle_id = day_record.vehicle_id AND a.business_date = day_record.business_date
@@ -109,7 +99,7 @@ export const CARD_IS_ITS_LEASES_OWN = sql`NOT (
 export interface DayConflicts {
   outsideItsLease: boolean;
   onARental: boolean;
-  recordedUnderAnotherLease: boolean;
+  ranUnderAnotherLease: boolean;
 }
 
 /** One round trip for all three, read by a confirm once it holds the day (`claimDayForLease`). */
@@ -122,15 +112,15 @@ export async function readDayConflicts(
     vehicleId: sql`${day.vehicleId}::uuid`,
     businessDate: sql`${day.businessDate}::date`,
   };
-  const result = await tx.execute<{ outside: boolean; rental: boolean; recorded: boolean }>(sql`
+  const result = await tx.execute<{ outside: boolean; rental: boolean; ran: boolean }>(sql`
     SELECT ${outsideItsLease(key)} AS outside, ${onARental(key)} AS rental,
-           ${recordedUnderAnotherLease(key)} AS recorded`);
+           ${ranUnderAnotherLease(key)} AS ran`);
   const row = result.rows[0];
   if (row === undefined) throw new Error("a SELECT of three facts returned no row");
   return {
     outsideItsLease: row.outside,
     onARental: row.rental,
-    recordedUnderAnotherLease: row.recorded,
+    ranUnderAnotherLease: row.ran,
   };
 }
 
@@ -391,7 +381,9 @@ export async function voidFutureOpenDayRecordsForLease(
  * write and the change taking effect was never at risk either way). `gte`,
  * not `gt`: `effectiveFrom` is the first date the new rate is actually in
  * force. A card paused for a trip is re-priced too: cancelling the trip reopens
- * it, and "Confirm all" records what the card says.
+ * it, and "Confirm all" records what the card says. In a closed month too, for
+ * both: the card is unrecorded, the day will be recorded late (W-35), and one
+ * day by itself is recorded at the amount in force whatever the card says.
  */
 export async function repriceFutureOpenDayRecords(
   db: WriteDb,
@@ -406,13 +398,7 @@ export async function repriceFutureOpenDayRecords(
       and(
         eq(dayRecord.dailyLeaseId, dailyLeaseId),
         gte(dayRecord.businessDate, effectiveFrom),
-        or(
-          eq(dayRecord.state, "open"),
-          and(
-            eq(dayRecord.state, "paused_for_trip"),
-            sql`NOT EXISTS (SELECT 1 FROM accounting_period ap WHERE ap.id = day_record.posted_period_id AND ap.status = 'closed')`,
-          ),
-        ),
+        inArray(dayRecord.state, ["open", "paused_for_trip"]),
         isNull(dayRecord.voidedAt),
       ),
     );
