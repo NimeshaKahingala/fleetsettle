@@ -340,7 +340,10 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
         {leaseState.kind === "error" ? (
           <QueryStateFailure error={leaseState.error} retry={leaseState.retry} of="this lease" />
         ) : (
-          <p className="text-body-sm text-ink-muted">Loading…</p>
+          // The form is on its way: `UpdatePrompt` would otherwise come and go with it.
+          <p className="text-body-sm text-ink-muted" data-entry-field>
+            Loading…
+          </p>
         )}
       </Screen>
     );
@@ -352,7 +355,8 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
       onBack={onBack}
       primaryAction={primaryAction}
     >
-      <div className="flex flex-col gap-4">
+      {/* An entry on every step: a lease already being closed opens on one with no field. */}
+      <div className="flex flex-col gap-4" data-entry-field>
         <div className="flex flex-col gap-1">
           <p className="text-caption text-ink-muted">
             Step {step + 1} of {STEP_LABELS.length} · {STEP_LABELS[step]}

@@ -67,6 +67,7 @@ export function MoneyField({
       <Label>{label}</Label>
       <button
         type="button"
+        data-entry-field
         onClick={() => setOpen(true)}
         className="min-h-tap w-full rounded-sm border border-transparent bg-surface-sunken px-3 text-left text-body"
       >
