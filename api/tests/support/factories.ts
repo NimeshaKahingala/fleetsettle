@@ -1022,6 +1022,7 @@ export class TestContext {
         await this.#db.delete(deposit).where(inArray(deposit.id, depositIds));
       }
 
+      await this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, leaseId));
       await this.#db.delete(lease).where(eq(lease.id, leaseId));
     });
   }

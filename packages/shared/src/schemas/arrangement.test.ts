@@ -53,6 +53,16 @@ describe("startLeaseRequestSchema — F-2.1 step 4, odometer at handover (INV-19
   });
 });
 
+describe("startLeaseRequestSchema — GAP-278, a rental has at least one day", () => {
+  it.each([
+    ["2026-01-11", false],
+    ["2026-01-12", true],
+    ["2026-02-11", true],
+  ])("a rental from 12 January with the end date %s: %s", (endDate, ok) => {
+    expect(startLeaseRequestSchema.safeParse({ ...base, endDate }).success).toBe(ok);
+  });
+});
+
 describe("startLeaseRequestSchema — GAP-177, rent is a real amount", () => {
   it("rejects a zero rent: a mileage-only lease is not a real arrangement (owner, 23 Aug 2026)", () => {
     expect(startLeaseRequestSchema.safeParse({ ...base, rentAmountMinor: "0" }).success).toBe(

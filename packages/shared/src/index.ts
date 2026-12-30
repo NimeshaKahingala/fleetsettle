@@ -6,4 +6,5 @@ export * from "./csv.js";
 export * from "./dates.js";
 export * from "./errors.js";
 export * from "./id.js";
+export * from "./rental.js";
 export * from "./schemas/index.js";

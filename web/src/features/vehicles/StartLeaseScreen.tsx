@@ -1,4 +1,9 @@
-import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
+import {
+  toWire,
+  type BusinessDate,
+  type LeaseOverlapsDetails,
+  type Minor,
+} from "@fleetsettle/shared";
 import type {
   startLeaseRequestSchema,
   CustomerResponse,
@@ -19,12 +24,14 @@ import { AlertStrip } from "../../components/AlertStrip.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { usePhotoUpload } from "../../lib/attachmentUploader.js";
 import { CONDITION_PHOTO_SLOTS } from "../leases/conditionPhotoSlots.js";
+import { Button } from "../../design/primitives/Button.js";
 import { Field } from "../../design/primitives/Field.js";
 import { Input } from "../../design/primitives/Input.js";
 import { Label } from "../../design/primitives/Label.js";
 import { Screen } from "../../design/primitives/Screen.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { ARRANGEMENT_LABEL } from "../../lib/arrangementLabel.js";
+import { ApiError } from "../../lib/api.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
@@ -43,6 +50,9 @@ export interface StartLeaseScreenProps {
   onBack: () => void;
   onCreated: (leaseId: string) => void;
 }
+
+/** The refusals that mean the vehicle has another booking on those dates. */
+const DATES_TAKEN: ReadonlySet<string> = new Set(["LEASE_OVERLAPS", "VEHICLE_DOUBLE_BOOKED"]);
 
 const STEP_LABELS = ["Customer", "Money", "Term", "Mileage", "Reminders", "Condition", "Confirm"];
 
@@ -169,8 +179,18 @@ export function StartLeaseScreen({
 
   const canConfirm = customer !== null && rentAmountMinor !== null;
 
+  // GAP-278: what a refusal is an answer to.
+  const [photosTaken, setPhotosTaken] = useState(0);
+  const asked = JSON.stringify([
+    vehicleId,
+    customer?.id,
+    startDate,
+    hasEndDate ? endDate : null,
+    photosTaken,
+  ]);
+
   const mutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (_asked: string) => {
       if (customer === null || rentAmountMinor === null) {
         throw new Error("customer and monthly amount are required");
       }
@@ -202,7 +222,32 @@ export function StartLeaseScreen({
       handoverPhotos.flush(lease.id);
       onCreated(lease.id);
     },
+    // GAP-278: a refusal for the dates says something was recorded that this
+    // app has not read, perhaps by an earlier press whose answer was lost. Not
+    // the session: if that read failed, FirstRunGate would replace this screen.
+    onError: (error) => {
+      if (!(error instanceof ApiError) || !DATES_TAKEN.has(error.code)) return;
+      void queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== "session",
+      });
+    },
   });
+  // Once any of that has changed, the refusal is about something else, and so
+  // is the rental it offers to open: one customer's photos must not go to
+  // another's.
+  const refusal = mutation.variables === asked ? mutation.error : null;
+  // Absent when the server could not read which rental it is.
+  const rentalOnThoseDates =
+    refusal instanceof ApiError && refusal.code === "LEASE_OVERLAPS"
+      ? (refusal.details as LeaseOverlapsDetails | undefined)
+      : undefined;
+
+  function openRentalOnThoseDates({ leaseId, alreadyStarted }: LeaseOverlapsDetails): void {
+    // The first press saved the rental and lost its answer, so the photos
+    // taken for it are still waiting here.
+    if (alreadyStarted) handoverPhotos.flush(leaseId);
+    onCreated(leaseId);
+  }
 
   function goBack(): void {
     if (step === 0) onBack();
@@ -264,7 +309,7 @@ export function StartLeaseScreen({
       : step === 6
         ? {
             label: "Start rental",
-            onClick: () => mutation.mutate(),
+            onClick: () => mutation.mutate(asked),
             disabled: !canConfirm || mutation.isPending,
           }
         : {
@@ -503,7 +548,10 @@ export function StartLeaseScreen({
             </p>
             <PhotoCapture
               slots={CONDITION_PHOTO_SLOTS}
-              onCapture={handoverPhotos.onCapture}
+              onCapture={(key, photo) => {
+                setPhotosTaken((n) => n + 1);
+                handoverPhotos.onCapture(key, photo);
+              }}
               uploadStatus={handoverPhotos.uploadStatus}
               onRetryUpload={handoverPhotos.onRetryUpload}
             />
@@ -533,8 +581,15 @@ export function StartLeaseScreen({
             <p className="text-body text-ink-secondary">
               Ready to start this rental for {customer?.label ?? "—"} from {startDate}.
             </p>
-            {mutation.isError ? (
-              <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
+            {refusal !== null ? (
+              <p role="alert" className="text-body-sm text-critical-ink">
+                {refusal.message}
+              </p>
+            ) : null}
+            {rentalOnThoseDates !== undefined ? (
+              <Button variant="outline" onClick={() => openRentalOnThoseDates(rentalOnThoseDates)}>
+                Open that rental
+              </Button>
             ) : null}
           </div>
         ) : null}

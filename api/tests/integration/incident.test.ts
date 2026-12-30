@@ -410,6 +410,32 @@ describe("incident (P8, F-3.4/UC-12)", () => {
       await ctx.cleanup();
     });
 
+    it("400 — GAP-278: 'extend' on a rental that is closed or being closed; its days are no longer its own", async () => {
+      const ctx = new TestContext(db);
+      const { leaseId, incidentId, token } = await setupExtendIncident(ctx, db);
+      const body = {
+        offRoadFrom: "2026-07-08",
+        offRoadTo: "2026-07-19",
+        rentTreatment: "extend",
+      };
+      for (const status of ["closing", "closed"] as const) {
+        await db.update(leaseTable).set({ status }).where(eq(leaseTable.id, leaseId));
+        const res = await post(`/api/incident/${incidentId}/off-road`, token, body);
+        expect(res.status).toBe(400);
+        expect(await res.text()).toContain("cannot be extended. Credit the days instead");
+      }
+      const [row] = await db.select().from(leaseTable).where(eq(leaseTable.id, leaseId));
+      expect(row?.endDate).toBe("2026-12-31");
+      // Nothing of the refused attempt was kept, so another treatment still goes in.
+      const other = await post(`/api/incident/${incidentId}/off-road`, token, {
+        ...body,
+        rentTreatment: "continue",
+      });
+      expect(other.status).toBe(200);
+
+      await ctx.cleanup();
+    });
+
     it("400 — 'extend' on a lease with no end date to push", async () => {
       const ctx = new TestContext(db);
       const businessId = await ctx.createBusiness();

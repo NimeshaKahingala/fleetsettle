@@ -1,6 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { zodValidationHook } from "../errors/openapi-hook.js";
 import {
+  cancelLeaseHandler,
   closeLeaseHandler,
   closeOutLeaseHandler,
   generateBillingPeriodHandler,
@@ -14,6 +15,7 @@ import {
   startLeaseHandler,
 } from "../handlers/lease.js";
 import {
+  cancelLeaseRoute,
   closeLeaseRoute,
   closeOutLeaseRoute,
   generateBillingPeriodRoute,
@@ -40,4 +42,5 @@ export const lease = new OpenAPIHono<Env>({ defaultHook: zodValidationHook })
   .openapi(getLeaseClosureSummaryRoute, getLeaseClosureSummaryHandler)
   .openapi(getLeaseDepositRoute, getLeaseDepositHandler)
   .openapi(settleLeaseDepositRoute, settleLeaseDepositHandler)
-  .openapi(closeOutLeaseRoute, closeOutLeaseHandler);
+  .openapi(closeOutLeaseRoute, closeOutLeaseHandler)
+  .openapi(cancelLeaseRoute, cancelLeaseHandler);

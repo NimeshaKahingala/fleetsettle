@@ -6,6 +6,7 @@ import {
   requireCapability,
   requireUserId,
 } from "../auth/context.js";
+import { assertRentalNotCancelled } from "../domain/cancelled-rental.js";
 import {
   closeIncident,
   computeIncidentBottomLine,
@@ -161,6 +162,7 @@ export const openIncidentHandler: RouteHandler<typeof openIncidentRoute, Env> = 
   if (body.leaseId !== undefined) {
     const lease = await findLeaseForBusiness(reader, businessId, body.leaseId);
     if (!lease) throw new NotFoundError("No such lease in this business");
+    assertRentalNotCancelled(lease);
   }
 
   assertNotFutureBusinessDate(c, asBusinessDate(body.occurredOn), "occurredOn");
