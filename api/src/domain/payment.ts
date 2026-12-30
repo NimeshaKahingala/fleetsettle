@@ -14,7 +14,7 @@ import {
   insertPaymentAllocation,
 } from "../queries/payment.js";
 import { splitAcrossDues } from "./obligation-status.js";
-import { noChecks, saveOnce } from "./request-key.js";
+import { assertSameEntry, noChecks, saveOnce } from "./request-key.js";
 
 export interface RecordPaymentInput {
   businessId: string;
@@ -132,19 +132,22 @@ async function findRecordedPayment(
 ): Promise<RecordedPayment | undefined> {
   const existing = await findPaymentByRequestKey(writer, input.businessId, requestKey);
   if (!existing) return undefined;
-  // A reversal keeps `amount_minor`, so the comparison below would pass.
-  if (existing.status === "reversed") throw RequestKeyReusedError.sinceCancelled();
+  if (existing.status !== "active") throw RequestKeyReusedError.sinceCancelled();
 
-  const partyId = existing.partyCustomerId ?? existing.partyDriverId ?? existing.partyUserId;
-  if (
-    existing.direction !== input.direction ||
-    existing.partyType !== input.partyType ||
-    partyId !== input.partyId ||
-    existing.amountMinor !== input.amountMinor ||
-    existing.occurredOn !== input.occurredOn
-  ) {
-    throw new RequestKeyReusedError();
-  }
+  assertSameEntry(
+    {
+      ...existing,
+      voidedAt: null, // `status` says it for a payment, above
+      partyId: existing.partyCustomerId ?? existing.partyDriverId ?? existing.partyUserId,
+    },
+    {
+      direction: input.direction,
+      partyType: input.partyType,
+      partyId: input.partyId,
+      amountMinor: input.amountMinor,
+      occurredOn: input.occurredOn,
+    },
+  );
 
   // Read newest first; the first answer listed them oldest first (§6.5).
   const allocations = (await findPaymentAllocationsForPayment(writer, existing.id))

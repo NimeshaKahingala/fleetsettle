@@ -134,6 +134,14 @@ export function isUniqueViolation(err: unknown, constraintName: string): boolean
   return pgError?.code === UNIQUE_VIOLATION && pgError.constraint === constraintName;
 }
 
+/** GAP-279: true if `err` is a violation of any table's request-key index — every one is named `<table>_request_key_key` (migrations 0043, 0049). */
+export function isRequestKeyTakenViolation(err: unknown): boolean {
+  const pgError = pgErrorOf(err);
+  return (
+    pgError?.code === UNIQUE_VIOLATION && pgError.constraint?.endsWith("_request_key_key") === true
+  );
+}
+
 /** True if `err` (or the query error wrapping it) is a violation of the named `EXCLUDE` constraint (e.g. `daily_lease_vehicle_id_daterange_excl`). */
 export function isExclusionViolation(err: unknown, constraintName: string): boolean {
   const pgError = pgErrorOf(err);

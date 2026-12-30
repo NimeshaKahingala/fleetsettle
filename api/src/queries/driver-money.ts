@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   accountingPeriod,
@@ -555,6 +555,11 @@ export async function findDepositForLease(
   return rows[0] as DepositRow | undefined;
 }
 
+/** GAP-279: which request made a movement. They share the table, and one's key must not answer another's. */
+export interface DepositRequestDetails {
+  via: "movement" | "release" | "settle-deposit";
+}
+
 export interface NewDepositMovement {
   id: string;
   businessId: string;
@@ -570,6 +575,9 @@ export interface NewDepositMovement {
   replacesId?: string;
   /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
   requestKey?: string;
+  requestDetails?: DepositRequestDetails;
+  /** GAP-279: the first movement of the apply this one belongs to; absent on the first itself. */
+  appliedWithId?: string;
 }
 
 export async function insertDepositMovement(
@@ -664,6 +672,7 @@ export interface DepositMovementByRequestKeyRow extends DepositMovementRow {
   occurredOn: string;
   reason: string | null;
   replacesId: string | null;
+  requestDetails: DepositRequestDetails | null;
 }
 
 /** GAP-279: the movement a repeated request already recorded, with what is needed to tell a repeat from a different one. */
@@ -683,6 +692,7 @@ export async function findDepositMovementByRequestKey(
       reason: depositMovement.reason,
       voidedAt: depositMovement.voidedAt,
       replacesId: depositMovement.replacesId,
+      requestDetails: depositMovement.requestDetails,
     })
     .from(depositMovement)
     .where(
@@ -690,6 +700,16 @@ export async function findDepositMovementByRequestKey(
     )
     .limit(1);
   return rows[0] as DepositMovementByRequestKeyRow | undefined;
+}
+
+/** GAP-279: whether any later movement of the apply that `movementId` began has been undone. */
+export async function hasUndoneAppliedWith(db: ReadDb, movementId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: depositMovement.id })
+    .from(depositMovement)
+    .where(and(eq(depositMovement.appliedWithId, movementId), isNotNull(depositMovement.voidedAt)))
+    .limit(1);
+  return rows.length > 0;
 }
 
 /** GAP-12/W-61/INV-36 §3.3: void, never delete — the `voidExpense` shape, `WHERE … voided_at IS NULL` so a losing race is a no-op rather than a clobber. */

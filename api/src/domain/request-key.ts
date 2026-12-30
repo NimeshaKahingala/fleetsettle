@@ -1,3 +1,4 @@
+import { isRequestKeyTakenViolation } from "../db/pg-error.js";
 import { RequestKeyReusedError } from "../errors/app-error.js";
 
 /** What must hold before a first save. Never asked of a repeat: the first save, or the time since, may have changed the answer. */
@@ -18,7 +19,8 @@ export const noChecks: SaveChecks = () => Promise.resolve();
  * answer. `save` has already rolled back when it runs.
  *
  * `findSaved` throws `RequestKeyReusedError` when the entry it finds is not
- * the one asked for (`assertSameEntry`).
+ * the one asked for (`assertSameEntry`). When it finds nothing and the index
+ * still refused, another kind of entry in the same table has the key.
  */
 export async function saveOnce<T>(
   requestKey: string | undefined,
@@ -34,15 +36,26 @@ export async function saveOnce<T>(
   } catch (err) {
     const savedMeanwhile = await findSaved(requestKey);
     if (savedMeanwhile !== undefined) return savedMeanwhile;
+    if (isRequestKeyTakenViolation(err)) throw new RequestKeyReusedError();
     throw err;
   }
 }
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** An id is the same id in capitals; the database gives it back in small letters. */
+const plain = (value: unknown): unknown =>
+  typeof value === "string" && UUID.test(value) ? value.toLowerCase() : (value ?? null);
 
 /**
  * Refuses a repeat of an entry that no longer counts, or that differs from it
  * in any detail listed in `asked`: answering either as saved would report
  * figures the record does not hold. A detail given as `undefined` was left
  * out of the request, so the record must not have one either.
+ *
+ * Every comparison goes through here, each detail under its own name: the
+ * integration suite reads the names off this call and fails for any that it
+ * has no changed repeat for (`idempotency-details.test.ts`).
  */
 export function assertSameEntry<T extends { voidedAt: string | null }>(
   saved: T,
@@ -50,6 +63,6 @@ export function assertSameEntry<T extends { voidedAt: string | null }>(
 ): void {
   if (saved.voidedAt !== null) throw RequestKeyReusedError.sinceCancelled();
   for (const detail of Object.keys(asked) as (keyof T)[]) {
-    if (saved[detail] !== (asked[detail] ?? null)) throw new RequestKeyReusedError();
+    if (plain(saved[detail]) !== plain(asked[detail])) throw new RequestKeyReusedError();
   }
 }

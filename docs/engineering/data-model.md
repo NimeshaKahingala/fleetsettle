@@ -2,7 +2,7 @@
 
 **Status:** v1.1.41 — **§6: what keeps a month from being billed early, and the lock it takes (GAP-350), 30 Dec 2026.** `UNIQUE (lease_id, seq)` stops one period being written twice and not the next one being written too soon. No migration. **Declined: a constraint or trigger for it** — the rule turns on the business's today, which the database is never asked for (§13.2 takes a date from the application for the same reason). Versions 1.1.39 and 1.1.40 belong to changes made alongside this one.
 
-**v1.1.39** — **§10.2: every money entry a person saves by hand is recorded once, however many times it is sent (GAP-279, GAP-288, migration `0049`, 30 Dec 2026).** `0043`'s `request_key` goes on the thirteen other tables those entries are saved in, each under the same partial unique index. ⚑ The server now reads the key **before** it writes as well as after a refusal. `0043` relied on the index alone, and the index is looked at last: a first save that used up the advance, the deposit or the loan made its own repeat be refused for the limit, and a month closed or a party archived since refused it too. No new table, so §13's array is unchanged. No golden fixture moves. **Declined: a table of keys, again** — a repeat is answered from the record, and a second table would need every one of these tables' ids. **Declined: a key on a deposit put on hold, on closing a rental, a loan or a month, and on confirming a day** — each is refused the second time by the state it leaves, and records no money twice. **Declined: `business_id` on `vehicle_loan`** — §4.4 leaves it out on purpose, and the vehicle stands in for it. **Declined: comparing the note on a late charge** — it is accepted and stored nowhere, so there is nothing to compare it with. Versions 1.1.36 to 1.1.38 belong to changes made alongside this one.
+**v1.1.39** — **§10.2: every money entry a person saves by hand is recorded once, however many times it is sent (GAP-279, GAP-288, migration `0049`, 30 Dec 2026).** `0043`'s `request_key` goes on the thirteen other tables those entries are saved in, each under the same partial unique index. Five tables also gain `request_details`, for what a request said that its row does not keep, and `deposit_movement` gains `applied_with_id`, joining the movements of one apply. ⚑ The server now reads the key **before** it writes as well as after a refusal. `0043` relied on the index alone, and the index is looked at last: a first save that used up the advance, the deposit or the loan made its own repeat be refused for the limit, and a month closed or a party archived since refused it too. No new table, so §13's array is unchanged. No golden fixture moves. **Declined: a table of keys, again** — a repeat is answered from the record, and a second table would need every one of these tables' ids. **Declined: a key on a deposit put on hold, on closing a rental, a loan or a month, and on confirming a day** — each is refused the second time by the state it leaves, and records no money twice. **Declined: `business_id` on `vehicle_loan`** — §4.4 leaves it out on purpose, and the vehicle stands in for it. **Declined: comparing the note on a late charge** — it is accepted and stored nowhere, so there is nothing to compare it with. **Declined: one fingerprint of the whole request in place of comparing details** — it could not say an ignored detail is ignored, and it would turn away a repeat from a newer copy of the app that sends one detail more. Versions 1.1.36 to 1.1.38 belong to changes made alongside this one.
 
 **v1.1.38** — **§4.1, §7: a driver change does not copy a skip of a day the vehicle ran (GAP-341), and what Home's list asks (GAP-340), 30 Dec 2026.** No migration. **Declined: a constraint that refuses a skip on such a day** — it would have to look across daily leases, so it could only be a trigger, and the lock on the lease already leaves no race to close (§7). Version 1.1.37 belongs to a change made alongside this one.
 
@@ -633,6 +633,7 @@ CREATE TABLE vehicle_loan (
   started_on             date NOT NULL,
   closed_on              date,
   request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
+  request_details jsonb,                     -- GAP-279, migration 0049: as sent (§10.2)
   CHECK (total_repayable_minor >= principal_minor),
   -- A down payment names exactly one funder, or neither is set (W-52, UC-106).
   CHECK ((down_payment_minor IS NULL) = (down_payment_by_user_id IS NULL))
@@ -1087,6 +1088,7 @@ CREATE TABLE expense (
   created_by     uuid REFERENCES app_user(id),
   created_at     timestamptz NOT NULL DEFAULT now(),
   request_key    uuid,                                -- GAP-274, migration 0043 (§10.2)
+  request_details jsonb,                     -- GAP-279, migration 0049: as sent (§10.2)
 
   CHECK (borne_by <> 'driver'   OR borne_by_driver_id   IS NOT NULL),
   CHECK (borne_by <> 'customer' OR borne_by_customer_id IS NOT NULL),
@@ -1242,6 +1244,7 @@ CREATE TABLE obligation (
        + (party_driver_id   IS NOT NULL)::int
        + (party_user_id     IS NOT NULL)::int = 1),
   request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
+  request_details jsonb,                     -- GAP-279, migration 0049: as sent (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
@@ -1326,9 +1329,22 @@ CREATE UNIQUE INDEX payment_allocation_live_pair
 
 - **The index decides.** Of two requests arriving together, the second waits for the first to commit and is then refused; if the first fails, the second is recorded.
 - **The key is read before the write, and again after any refusal** *(GAP-279, GAP-288)*. Before, because the first save may have used up the very limit its repeat would be measured against, and the period and archive triggers run ahead of the index, so a month closed or a party archived since would refuse the repeat of something already saved. A partner who has left, or a rental cancelled since, is not asked about either. After, because a repeat sent before the first had finished finds nothing the first time, and is then refused by whichever check it meets, not only by the index. The failed transaction has rolled back by then. One helper does both (`domain/request-key.ts`); what the person may do is still checked first, every time.
-- **The answer is the stored record's.** Details that differ from it are refused with 409 `REQUEST_KEY_REUSED`, never answered as saved. ⚑ Where an answer also carries a running figure (what is still held on the deposit, what is left of the advance, the due's status), a repeat gives it **as it stands now**. ⚑ A detail the server worked out is not compared: how much a refund came to, or the date of an adjustment sent without one, which would differ after midnight.
+- **The answer is the stored record's.** Details that differ from it are refused with 409 `REQUEST_KEY_REUSED`, never answered as saved. ⚑ Where an answer also carries a running figure (what is still held on the deposit, what is left of the advance, the due's status), a repeat gives it **as it stands now**. 
+- **What was sent is compared, not what the record has become** *(GAP-279)*. Every detail of a request is compared, and one left out has to be left out again. A detail whose absence means one fixed thing (a payment is received, a cost is paid by the person signed in, nothing is taken from the driver's fee) is the same said or unsaid. Ids match whatever their case. Five tables keep, in `request_details`, what a request said that its row does not hold in the same form, because a later entry moves the figure or the server filled it in:
+
+| `request_details` on | Holds | Because the row |
+|---|---|---|
+| `obligation` (charge after closing) | the amount, and whether to take it from the driver's fee | has its amount changed by a later late fee; shows no deduction when his credit covered the charge |
+| `vehicle_loan` | the vehicle's price, when given | leaves it on the vehicle, where it can be edited |
+| `adjustment` | the date, when given | always has one, and a repeat after midnight would be given another |
+| `expense` | whether who bears it was left to the server | holds the answer worked out then; the vehicle's arrangement may since have changed |
+| `deposit_movement` | which of the three requests made it: a movement, a release, a rental's closing | looks the same from any of them |
+
+- **Sent and ignored.** An amount or a reason sent when refunding or applying a whole deposit (release or a rental's closing), and the note on a late charge, are never used and never stored, the first time or after. A repeat that differs only there is the same entry. ⚑ Everything else that differs is refused.
+- **One key is one entry in its table.** The same key on another kind of entry in that table is refused with the same 409: any two of the three deposit requests, a contribution and a loan with a down payment, an offset and a charge taken from a driver's fee. Kinds that share no table do not meet, so the client makes a key for each entry, not one for a session.
 - **A first record that no longer counts is not "saved".** Once it is voided, replaced by an edit, or fully reversed, a repeat gets the same 409, saying it was saved, then changed or cancelled. A second row under the key is never written; entering it again from a newly opened sheet is a new key.
 - **Scoped by business**, so one business's key can neither block another's write nor reveal it.
+- **An entry changed or cancelled since is refused, not answered as saved** (F-2.2). That takes in a payment corrected in part, a loan whose down payment was undone, a charge whose deduction was undone, and a deposit applied to several dues when any one of its movements was undone: each movement after the first names the first in `applied_with_id`. ⚑ A late fee or a waiver on a charge is an entry of its own and leaves the charge as it was sent.
 - **`NULL` means no protection.** It is every row from before `0043` or `0049`, every row the server writes for itself, and every request from an older copy of the app.
 - **Not covered, because a repeat is refused by what the first one left:** the first deposit from a driver, a deposit put on hold, closing a rental, settling a loan, confirming a day, closing a month. An amount received on an incident replaces the figure before it, so a repeat changes nothing. Starting a rental is GAP-278's. The repeat records nothing more, but it is told why it was refused, not that it was saved.
 
@@ -1399,6 +1415,7 @@ CREATE TABLE adjustment (
   created_by      uuid REFERENCES app_user(id),
   created_at      timestamptz NOT NULL DEFAULT now(),
   request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
+  request_details jsonb,                     -- GAP-279, migration 0049: as sent (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
@@ -1526,6 +1543,8 @@ CREATE TABLE deposit_movement (
   belongs_to_period_id uuid REFERENCES accounting_period(id),   -- W-35
   created_by    uuid REFERENCES app_user(id),
   request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
+  request_details jsonb,                     -- GAP-279, migration 0049: as sent (§10.2)
+  applied_with_id uuid REFERENCES deposit_movement(id), -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)

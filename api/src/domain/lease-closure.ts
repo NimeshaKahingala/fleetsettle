@@ -1,7 +1,7 @@
 import { addDays, inclusiveDays, split, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { OdometerSource } from "@fleetsettle/shared/schemas";
 import type { Reader, Writer } from "../db/client.js";
-import { NotFoundError, RequestKeyReusedError, ValidationError } from "../errors/app-error.js";
+import { NotFoundError, ValidationError } from "../errors/app-error.js";
 import {
   findBillingPeriodCoveringDate,
   truncateBillingPeriodForClosure,
@@ -328,9 +328,9 @@ export async function settleLeaseDeposit(
   return saveOnce(
     input.requestKey,
     async (requestKey) => {
-      const saved = await findRecordedDisposal(writer, input, requestKey);
+      const of = { via: "settle-deposit", leaseId: input.leaseId } as const;
+      const saved = await findRecordedDisposal(writer, { ...input, of }, requestKey);
       if (!saved) return undefined;
-      if (saved.deposit.leaseId !== input.leaseId) throw new RequestKeyReusedError();
       return {
         depositId: saved.deposit.id,
         status: saved.deposit.status,
@@ -409,6 +409,7 @@ async function disposeOfLeaseDeposit(
         amountMinor: heldBefore as Minor,
         occurredOn: input.occurredOn,
         userId: input.userId,
+        via: "settle-deposit",
         ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
     });
@@ -450,6 +451,7 @@ async function disposeOfLeaseDeposit(
       );
 
       let remaining = heldBefore;
+      let firstId: string | undefined;
       let last: Awaited<ReturnType<typeof recordDepositMovementTx>> | undefined;
       for (const ob of unpaidObligations) {
         if (remaining <= 0n) break;
@@ -458,7 +460,7 @@ async function disposeOfLeaseDeposit(
         if (outstanding <= 0n) continue;
 
         const take = (remaining < outstanding ? remaining : outstanding) as Minor;
-        last = await recordDepositMovementTx(tx, {
+        const movement = await recordDepositMovementTx(tx, {
           businessId: input.businessId,
           depositId: dep.id,
           movementType: "applied",
@@ -466,10 +468,14 @@ async function disposeOfLeaseDeposit(
           occurredOn: input.occurredOn,
           obligationId: ob.id,
           userId: input.userId,
-          ...(last === undefined && input.requestKey !== undefined
+          via: "settle-deposit",
+          ...(firstId !== undefined ? { appliedWithId: firstId } : {}),
+          ...(firstId === undefined && input.requestKey !== undefined
             ? { requestKey: input.requestKey }
             : {}),
         });
+        firstId ??= movement.movementId;
+        last = movement;
         remaining -= take;
       }
       return last;
@@ -498,6 +504,7 @@ async function disposeOfLeaseDeposit(
     occurredOn: input.occurredOn,
     ...(input.reason !== undefined ? { reason: input.reason } : {}),
     userId: input.userId,
+    via: "settle-deposit",
     ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
   };
   const result = await writer.transaction((tx) => recordDepositMovementTx(tx, retained));

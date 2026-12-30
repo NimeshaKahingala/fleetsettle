@@ -88,7 +88,6 @@ async function findRecordedWriteOff(
   if (!saved) return undefined;
   assertSameEntry(saved, {
     obligationId: input.obligationId,
-    partyType: input.partyType,
     partyCustomerId: input.partyCustomerId,
     partyDriverId: input.partyDriverId,
     vehicleId: input.vehicleId,

@@ -24,7 +24,6 @@ import {
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
-  RequestKeyReusedError,
   ValidationError,
   VoidBlockedError,
 } from "../errors/app-error.js";
@@ -105,6 +104,8 @@ export interface CreateExpenseInput {
   borneBy: BorneBy;
   borneByDriverId?: string;
   borneByCustomerId?: string;
+  /** The person did not say who bears it and the three above are the server's answer. A repeat has to leave it out too; what the answer would be by then is not compared. */
+  borneByAssumed?: true;
   paidByUserId: string;
   /**
    * GAP-207/NM-5: the real authenticated actor, and a third fact distinct
@@ -130,6 +131,10 @@ export interface CreateExpenseInput {
 export interface CreatedExpense {
   expenseId: string;
   odometerReadingId: string | null;
+  /** As saved, which for a repeat need not be what would be worked out now. */
+  borneBy: BorneBy;
+  borneByDriverId: string | null;
+  borneByCustomerId: string | null;
 }
 
 /**
@@ -222,30 +227,49 @@ async function findCreatedExpense(
 ): Promise<CreatedExpense | undefined> {
   const saved = await findExpenseByRequestKey(writer, input.businessId, requestKey);
   if (!saved) return undefined;
-  assertSameEntry(saved, {
-    vehicleId: input.vehicleId,
-    tripId: input.tripId,
-    incidentId: input.incidentId,
-    category: input.category,
-    amountMinor: input.amountMinor,
-    spentOn: input.spentOn,
-    borneBy: input.borneBy,
-    borneByDriverId: input.borneByDriverId,
-    borneByCustomerId: input.borneByCustomerId,
-    paidByUserId: input.paidByUserId,
-    note: input.note,
-    replacesId: input.replacesId,
-    odometerReadingKm: input.odometerReadingKm,
-    odometerSource: input.odometerSource,
-  });
   // `litres` is stored to two decimals, so it is compared to that precision.
   const sameLitres =
     saved.litres === null || input.litres === undefined
       ? saved.litres === (input.litres ?? null)
       : // eslint-disable-next-line no-restricted-syntax -- litres of fuel, not money
         Math.abs(saved.litres - input.litres) < 0.006;
-  if (!sameLitres) throw new RequestKeyReusedError();
-  return { expenseId: saved.id, odometerReadingId: saved.odometerReadingId };
+  // Who bears it is compared as it was sent, when the row says what that was:
+  // a cost with a key from before migration 0049 does not.
+  const sentWithout = saved.requestDetails?.borneByAssumed;
+  const leftOut = sentWithout !== undefined && input.borneByAssumed === true;
+  assertSameEntry(
+    {
+      ...saved,
+      litres: sameLitres ? (input.litres ?? null) : saved.litres,
+      ...(sentWithout === true
+        ? { borneBy: null, borneByDriverId: null, borneByCustomerId: null }
+        : {}),
+    },
+    {
+      vehicleId: input.vehicleId,
+      tripId: input.tripId,
+      incidentId: input.incidentId,
+      category: input.category,
+      amountMinor: input.amountMinor,
+      spentOn: input.spentOn,
+      borneBy: leftOut ? null : input.borneBy,
+      borneByDriverId: leftOut ? null : input.borneByDriverId,
+      borneByCustomerId: leftOut ? null : input.borneByCustomerId,
+      paidByUserId: input.paidByUserId,
+      note: input.note,
+      replacesId: input.replacesId,
+      odometerReadingKm: input.odometerReadingKm,
+      odometerSource: input.odometerSource,
+      litres: input.litres,
+    },
+  );
+  return {
+    expenseId: saved.id,
+    odometerReadingId: saved.odometerReadingId,
+    borneBy: saved.borneBy,
+    borneByDriverId: saved.borneByDriverId,
+    borneByCustomerId: saved.borneByCustomerId,
+  };
 }
 
 export async function createExpense(
@@ -305,9 +329,8 @@ async function insertNewExpense(
         });
       }
 
-      await insertExpense(
-        tx,
-        buildNewExpenseValues(
+      await insertExpense(tx, {
+        ...buildNewExpenseValues(
           expenseId,
           input,
           linkage,
@@ -315,7 +338,10 @@ async function insertNewExpense(
           input.replacesId,
           input.requestKey,
         ),
-      );
+        ...(input.requestKey !== undefined
+          ? { requestDetails: { borneByAssumed: input.borneByAssumed === true } }
+          : {}),
+      });
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
@@ -325,7 +351,13 @@ async function insertNewExpense(
     throw err;
   }
 
-  return { expenseId, odometerReadingId: odometerReadingId ?? null };
+  return {
+    expenseId,
+    odometerReadingId: odometerReadingId ?? null,
+    borneBy: input.borneBy,
+    borneByDriverId: input.borneByDriverId ?? null,
+    borneByCustomerId: input.borneByCustomerId ?? null,
+  };
 }
 
 export interface VoidExpenseInput {

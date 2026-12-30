@@ -18,7 +18,6 @@ import {
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
-  RequestKeyReusedError,
   ValidationError,
   VoidBlockedError,
 } from "../errors/app-error.js";
@@ -32,7 +31,7 @@ import {
   voidPartnerPayoutRow,
   type NewPartnerPayout,
 } from "../queries/partner.js";
-import { findVehicleForBusiness, setVehiclePurchaseCost } from "../queries/vehicle.js";
+import { setVehiclePurchaseCost } from "../queries/vehicle.js";
 import {
   findLoanPaymentByRequestKey,
   findLoanPaymentForBusiness,
@@ -110,7 +109,11 @@ async function findRecordedLoan(
       ? await findCapitalContributionByRequestKey(writer, input.businessId, requestKey)
       : undefined;
   assertSameEntry(
-    { ...saved, voidedAt: contribution?.voidedAt ?? null },
+    {
+      ...saved,
+      voidedAt: contribution?.voidedAt ?? null,
+      purchaseCostMinor: saved.requestDetails?.purchaseCostMinor ?? null,
+    },
     {
       vehicleId: input.vehicleId,
       lender: input.lender,
@@ -123,16 +126,9 @@ async function findRecordedLoan(
       downPaymentMinor: input.downPaymentMinor,
       downPaymentByUserId: input.downPaymentByUserId,
       startedOn: input.startedOn,
+      purchaseCostMinor: input.purchaseCostMinor?.toString(),
     },
   );
-  // Kept on the vehicle, not the loan: a price that is not the one there now
-  // was never saved, or has been changed since.
-  if (input.purchaseCostMinor !== undefined) {
-    const vehicleRow = await findVehicleForBusiness(writer, input.businessId, input.vehicleId);
-    if (vehicleRow?.purchaseCostMinor !== input.purchaseCostMinor) {
-      throw new RequestKeyReusedError();
-    }
-  }
   return { loanId: saved.id };
 }
 
@@ -164,7 +160,15 @@ async function insertNewLoan(
           ? { downPaymentByUserId: input.downPaymentByUserId }
           : {}),
         startedOn: input.startedOn,
-        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
+        ...(input.requestKey !== undefined
+          ? {
+              requestKey: input.requestKey,
+              requestDetails:
+                input.purchaseCostMinor !== undefined
+                  ? { purchaseCostMinor: input.purchaseCostMinor.toString() }
+                  : {},
+            }
+          : {}),
       });
 
       if (input.purchaseCostMinor !== undefined) {

@@ -20,6 +20,7 @@ import {
   findDepositForBusiness,
   findDepositMovementByRequestKey,
   findDepositMovementForBusiness,
+  hasUndoneAppliedWith,
   findHeldDepositForDriver,
   findNewestLiveDrawMovement,
   insertDeposit,
@@ -29,6 +30,7 @@ import {
   updateDepositStatus,
   voidDepositMovementRow,
   type DepositMovementByRequestKeyRow,
+  type DepositRequestDetails,
   type DepositRow,
 } from "../queries/driver-money.js";
 import {
@@ -111,6 +113,10 @@ export interface RecordDepositMovementInput {
   obligationId?: string;
   /** GAP-279: a repeat with the same key returns the first movement (migration 0049). */
   requestKey?: string;
+  /** Which request this movement comes from; `"movement"` when absent. */
+  via?: DepositRequestDetails["via"];
+  /** The first movement of the apply this one belongs to. */
+  appliedWithId?: string;
 }
 
 export interface RecordedDepositMovement {
@@ -322,7 +328,10 @@ export async function recordDepositMovementTx(
         : {}),
       createdBy: input.userId,
       ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
-      ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
+      ...(input.requestKey !== undefined
+        ? { requestKey: input.requestKey, requestDetails: { via: input.via ?? "movement" } }
+        : {}),
+      ...(input.appliedWithId !== undefined ? { appliedWithId: input.appliedWithId } : {}),
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
@@ -378,6 +387,7 @@ export async function recordDepositMovement(
     input.requestKey,
     (requestKey) =>
       findRecordedMovement(writer, input.businessId, requestKey, {
+        via: "movement",
         depositId: input.depositId,
         movementType: input.movementType,
         amountMinor: input.amountMinor,
@@ -390,18 +400,27 @@ export async function recordDepositMovement(
   );
 }
 
+type SavedMovement = DepositMovementByRequestKeyRow & {
+  leaseId: string | null;
+  via: DepositRequestDetails["via"] | null;
+};
+
 /** GAP-279: what the first request recorded, for a repeat of it — the deposit as it stands now, which that movement may have emptied. */
 async function findRecordedMovement(
   writer: Writer,
   businessId: string,
   requestKey: string,
-  asked: Parameters<typeof assertSameEntry<DepositMovementByRequestKeyRow>>[1],
+  asked: Parameters<typeof assertSameEntry<SavedMovement>>[1],
 ): Promise<RecordedDepositMovement | undefined> {
   const saved = await findDepositMovementByRequestKey(writer, businessId, requestKey);
   if (!saved) return undefined;
-  assertSameEntry(saved, asked);
   const dep = await findDepositForBusiness(writer, businessId, saved.depositId);
   if (!dep) throw new NotFoundError("No such deposit in this business");
+  assertSameEntry(
+    { ...saved, leaseId: dep.leaseId, via: saved.requestDetails?.via ?? null },
+    asked,
+  );
+  if (await hasUndoneAppliedWith(writer, saved.id)) throw RequestKeyReusedError.sinceCancelled();
   return {
     movementId: saved.id,
     deposit: dep,
@@ -420,13 +439,15 @@ const DISPOSAL_MOVEMENT = {
  * GAP-279: `findRecordedMovement` for a deposit handed back, kept or applied
  * in one tap, here or at a rental's closing. Only what the person chose is
  * compared: how much a refund came to, and which dues an apply settled, were
- * worked out at the time. An apply can write several movements; the first
- * carries the key.
+ * worked out at the time, and an amount or a reason sent with either is
+ * ignored then as it is now. An apply can write several movements; the first
+ * carries the key, and undoing any of them is undoing part of the entry.
  */
 export async function findRecordedDisposal(
   writer: Writer,
   input: {
     businessId: string;
+    of: { via: "release"; depositId: string } | { via: "settle-deposit"; leaseId: string };
     action: keyof typeof DISPOSAL_MOVEMENT;
     amountMinor?: Minor;
     reason?: string;
@@ -435,6 +456,7 @@ export async function findRecordedDisposal(
   requestKey: string,
 ): Promise<RecordedDepositMovement | undefined> {
   return findRecordedMovement(writer, input.businessId, requestKey, {
+    ...input.of,
     movementType: DISPOSAL_MOVEMENT[input.action],
     occurredOn: input.occurredOn,
     ...(input.action === "retain" ? { amountMinor: input.amountMinor, reason: input.reason } : {}),
@@ -775,9 +797,9 @@ export async function releaseHeldDeposit(
   return saveOnce(
     input.requestKey,
     async (requestKey) => {
-      const saved = await findRecordedDisposal(writer, input, requestKey);
+      const of = { via: "release", depositId: input.depositId } as const;
+      const saved = await findRecordedDisposal(writer, { ...input, of }, requestKey);
       if (!saved) return undefined;
-      if (saved.deposit.id !== input.depositId) throw new RequestKeyReusedError();
       return {
         depositId: saved.deposit.id,
         status: saved.deposit.status,
@@ -804,6 +826,7 @@ async function disposeOfHeldDeposit(
       occurredOn: input.occurredOn,
       ...(input.reason !== undefined ? { reason: input.reason } : {}),
       userId: input.userId,
+      via: "release",
       ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
     };
     const result = await writer.transaction((tx) =>
@@ -844,6 +867,7 @@ async function disposeOfHeldDeposit(
           amountMinor: heldBefore as Minor,
           occurredOn: input.occurredOn,
           userId: input.userId,
+          via: "release",
           ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
         },
         ["hold_window"],
@@ -893,6 +917,7 @@ async function disposeOfHeldDeposit(
     );
 
     let remaining = heldBefore;
+    let firstId: string | undefined;
     let last: Awaited<ReturnType<typeof recordDepositMovementTx>> | undefined;
     for (const ob of unpaidObligations) {
       if (remaining <= 0n) break;
@@ -901,7 +926,7 @@ async function disposeOfHeldDeposit(
       if (outstanding <= 0n) continue;
 
       const take = (remaining < outstanding ? remaining : outstanding) as Minor;
-      last = await recordDepositMovementTx(
+      const movement = await recordDepositMovementTx(
         tx,
         {
           businessId: input.businessId,
@@ -911,12 +936,16 @@ async function disposeOfHeldDeposit(
           occurredOn: input.occurredOn,
           obligationId: ob.id,
           userId: input.userId,
-          ...(last === undefined && input.requestKey !== undefined
+          via: "release",
+          ...(firstId !== undefined ? { appliedWithId: firstId } : {}),
+          ...(firstId === undefined && input.requestKey !== undefined
             ? { requestKey: input.requestKey }
             : {}),
         },
         ["hold_window"],
       );
+      firstId ??= movement.movementId;
+      last = movement;
       remaining -= take;
     }
     return last;

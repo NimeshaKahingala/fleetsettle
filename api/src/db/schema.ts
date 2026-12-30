@@ -486,6 +486,7 @@ export const obligation = pgTable("obligation", {
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
   requestKey: uuid("request_key"), // GAP-279, migration 0049
+  requestDetails: jsonb("request_details"), // GAP-279, migration 0049
 });
 
 export const payment = pgTable("payment", {
@@ -547,6 +548,7 @@ export const expense = pgTable("expense", {
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
   requestKey: uuid("request_key"), // GAP-274/GAP-271, migration 0043
+  requestDetails: jsonb("request_details"), // GAP-279, migration 0049
 });
 
 export const adjustment = pgTable("adjustment", {
@@ -567,6 +569,7 @@ export const adjustment = pgTable("adjustment", {
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
   requestKey: uuid("request_key"), // GAP-279, migration 0049
+  requestDetails: jsonb("request_details"), // GAP-279, migration 0049
 });
 
 export const offsetRecord = pgTable("offset_record", {
@@ -629,6 +632,8 @@ export const depositMovement = pgTable("deposit_movement", {
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
   requestKey: uuid("request_key"), // GAP-279, migration 0049
+  requestDetails: jsonb("request_details"), // GAP-279, migration 0049
+  appliedWithId: uuid("applied_with_id"), // GAP-279, migration 0049
 });
 
 export const advance = pgTable("advance", {
@@ -762,6 +767,7 @@ export const vehicleLoan = pgTable("vehicle_loan", {
   startedOn: date("started_on", { mode: "string" }).notNull(),
   closedOn: date("closed_on", { mode: "string" }),
   requestKey: uuid("request_key"), // GAP-279, migration 0049
+  requestDetails: jsonb("request_details"), // GAP-279, migration 0049
 });
 
 /** GAP-185/F-12.2/INV-43..45: a money table (DM §10's conventions apply). `waivedMinor` is W-69's lender forgiveness — a fact about the loan, never a money record of its own. */

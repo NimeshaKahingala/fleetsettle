@@ -16,6 +16,7 @@ import {
   findAdjustmentForBusiness,
   insertAdjustment,
   voidAdjustmentRow,
+  type AdjustmentRequestDetails,
 } from "../queries/adjustment.js";
 import {
   findPaymentAllocationsForObligation,
@@ -42,7 +43,7 @@ export interface ApplyAdjustmentInput {
   sign: -1 | 1;
   reason?: string;
   occurredOn: BusinessDate;
-  /** The person gave no date and `occurredOn` is today's. Not compared on a repeat, which may arrive after midnight. */
+  /** The person gave no date and `occurredOn` is today's. A repeat then has to have none either; the day it arrives is not compared. */
   dateAssumed?: boolean;
   userId: string;
   replacesId?: string;
@@ -138,7 +139,9 @@ export async function applyAdjustmentTx(
         : {}),
       createdBy: input.userId,
       ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
-      ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
+      ...(input.requestKey !== undefined
+        ? { requestKey: input.requestKey, requestDetails: sentDetails(input) }
+        : {}),
     });
     await applyAdjustmentToObligation(tx, input.businessId, input.obligationId, {
       amountMinor: newAmountMinor,
@@ -179,6 +182,9 @@ export async function applyAdjustment(
   );
 }
 
+const sentDetails = (input: ApplyAdjustmentInput): AdjustmentRequestDetails =>
+  input.dateAssumed === true ? {} : { occurredOn: input.occurredOn };
+
 /** GAP-279: what the first request recorded, for a repeat of it — the due as it stands now, which that adjustment may have cleared. */
 async function findAppliedAdjustment(
   writer: Writer,
@@ -187,15 +193,18 @@ async function findAppliedAdjustment(
 ): Promise<AppliedAdjustment | undefined> {
   const saved = await findAdjustmentByRequestKey(writer, input.businessId, requestKey);
   if (!saved) return undefined;
-  assertSameEntry(saved, {
-    obligationId: input.obligationId,
-    adjustmentType: input.adjustmentType,
-    amountMinor: input.amountMinor,
-    sign: input.sign,
-    reason: input.reason,
-    replacesId: input.replacesId,
-    ...(input.dateAssumed === true ? {} : { occurredOn: input.occurredOn }),
-  });
+  assertSameEntry(
+    { ...saved, occurredOn: saved.requestDetails?.occurredOn ?? null },
+    {
+      obligationId: input.obligationId,
+      adjustmentType: input.adjustmentType,
+      amountMinor: input.amountMinor,
+      sign: input.sign,
+      reason: input.reason,
+      replacesId: input.replacesId,
+      occurredOn: sentDetails(input).occurredOn,
+    },
+  );
   const ob = await findObligationForBusiness(writer, input.businessId, saved.obligationId);
   if (!ob) throw new NotFoundError("No such obligation in this business");
   return { adjustmentId: saved.id, obligation: ob };

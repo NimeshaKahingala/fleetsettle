@@ -38,6 +38,17 @@ describe("saveOnce (GAP-279)", () => {
       saveOnce(KEY, lookup(undefined, undefined), () => Promise.reject(refused)),
     ).rejects.toBe(refused);
   });
+
+  // Two kinds of entry kept in one table: the lookup is for this kind only.
+  it("a key the table already has, on an entry this is not, is refused as reused", async () => {
+    const taken = Object.assign(new Error("duplicate key value"), {
+      code: "23505",
+      constraint: "offset_record_request_key_key",
+    });
+    await expect(
+      saveOnce(KEY, lookup(undefined, undefined), () => Promise.reject(taken)),
+    ).rejects.toThrow(RequestKeyReusedError);
+  });
 });
 
 describe("assertSameEntry (GAP-279)", () => {
@@ -56,6 +67,16 @@ describe("assertSameEntry (GAP-279)", () => {
   it.each([{ amountMinor: 50_001n }, { note: "Tyres" }])("refuses %o", (asked) => {
     expect(() => {
       assertSameEntry(saved, asked);
+    }).toThrow(RequestKeyReusedError);
+  });
+
+  it("matches an id whatever its case, and nothing else that way", () => {
+    const withId = { ...saved, driverId: KEY.replace("0001", "00ab") };
+    expect(() => {
+      assertSameEntry(withId, { driverId: withId.driverId.toUpperCase() });
+    }).not.toThrow();
+    expect(() => {
+      assertSameEntry({ ...saved, note: "Tyres" }, { note: "TYRES" });
     }).toThrow(RequestKeyReusedError);
   });
 

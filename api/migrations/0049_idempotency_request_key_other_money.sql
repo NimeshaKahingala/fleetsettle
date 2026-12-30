@@ -46,3 +46,25 @@ CREATE UNIQUE INDEX loan_payment_request_key_key         ON loan_payment (busine
 -- vehicle stands in for the business here, and one business's key still never
 -- blocks another's.
 CREATE UNIQUE INDEX vehicle_loan_request_key_key         ON vehicle_loan (vehicle_id, request_key)          WHERE request_key IS NOT NULL;
+
+-- What the person sent that the row above does not keep as it was sent, so a
+-- repeat can be told from a different entry (data-model.md §10.2). Written
+-- beside request_key and read only when that key comes again: never a figure
+-- for a report. Money is held as a string of minor units, as on the wire.
+--   obligation        a late charge: its amount, which a late fee then changes,
+--                     and whether it was to be taken from the driver's fee
+--   vehicle_loan      the vehicle's price, kept on the vehicle and editable there
+--   adjustment        its date, when one was given
+--   deposit_movement  which of the three deposit requests made it
+--   expense           whether it was left to the server to say who bears it,
+--                     which it answers from the vehicle's arrangement
+ALTER TABLE obligation           ADD COLUMN request_details jsonb;
+ALTER TABLE vehicle_loan         ADD COLUMN request_details jsonb;
+ALTER TABLE adjustment           ADD COLUMN request_details jsonb;
+ALTER TABLE deposit_movement     ADD COLUMN request_details jsonb;
+ALTER TABLE expense              ADD COLUMN request_details jsonb;
+
+-- Applying a deposit writes one movement for each due it reaches. Each after
+-- the first names the first, which carries the key, so undoing any one of them
+-- shows that the entry no longer stands as it was saved.
+ALTER TABLE deposit_movement     ADD COLUMN applied_with_id uuid REFERENCES deposit_movement(id);

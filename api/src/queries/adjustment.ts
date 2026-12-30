@@ -5,6 +5,11 @@ import { adjustment } from "../db/schema.js";
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
 
+/** GAP-279: the date an adjustment was sent with, if it was; the row always has one. */
+export interface AdjustmentRequestDetails {
+  occurredOn?: string;
+}
+
 export interface NewAdjustment {
   id: string;
   businessId: string;
@@ -20,6 +25,7 @@ export interface NewAdjustment {
   replacesId?: string;
   /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
   requestKey?: string;
+  requestDetails?: AdjustmentRequestDetails;
 }
 
 /** DM §10.3. Never a deletion — a waiver is a recorded adjustment (UC-15). */
@@ -72,13 +78,14 @@ export async function findAdjustmentByRequestKey(
   db: ReadDb,
   businessId: string,
   requestKey: string,
-): Promise<AdjustmentRow | undefined> {
+): Promise<(AdjustmentRow & { requestDetails: AdjustmentRequestDetails | null }) | undefined> {
   const rows = await db
-    .select(ADJUSTMENT_COLUMNS)
+    .select({ ...ADJUSTMENT_COLUMNS, requestDetails: adjustment.requestDetails })
     .from(adjustment)
     .where(and(eq(adjustment.businessId, businessId), eq(adjustment.requestKey, requestKey)))
     .limit(1);
-  return rows[0] as AdjustmentRow | undefined;
+  return rows[0] as
+    (AdjustmentRow & { requestDetails: AdjustmentRequestDetails | null }) | undefined;
 }
 
 /** GAP-147: every adjustment ever recorded against one obligation, newest first — the read a manager needs to find one to void, `dailyOperations` matching `voidAdjustmentHandler` (the same gate regardless of adjustment type, including an above-threshold waiver — void never re-escalates the way create does). */

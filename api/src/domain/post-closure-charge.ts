@@ -17,6 +17,7 @@ import {
   findObligationByRequestKey,
   findObligationPartyForReplacesCheck,
   insertObligation,
+  type ChargeRequestDetails,
 } from "../queries/obligation.js";
 import { assertSameEntry, noChecks, saveOnce } from "./request-key.js";
 
@@ -75,6 +76,11 @@ export async function recordPostClosureCharge(
   );
 }
 
+const sentDetails = (input: RecordPostClosureChargeInput): ChargeRequestDetails => ({
+  amountMinor: input.amountMinor.toString(),
+  deductFromFee: input.deductFromFee === true,
+});
+
 /** GAP-279: what the first request recorded, for a repeat of it — with its status as it stands now. */
 async function findRecordedCharge(
   writer: Writer,
@@ -83,28 +89,29 @@ async function findRecordedCharge(
 ): Promise<RecordedPostClosureCharge | undefined> {
   const saved = await findObligationByRequestKey(writer, input.businessId, requestKey);
   if (!saved) return undefined;
-  assertSameEntry(saved, {
-    partyType: input.partyType,
-    partyCustomerId: input.partyCustomerId,
-    partyDriverId: input.partyDriverId,
-    vehicleId: input.vehicleId,
-    sourceType: input.sourceType,
-    sourceId: input.sourceId,
-    amountMinor: input.amountMinor,
-    dueOn: input.dueOn,
-    replacesId: input.replacesId,
-  });
+  const sent = saved.requestDetails;
+  assertSameEntry(
+    {
+      ...saved,
+      amountMinor: sent?.amountMinor ?? null,
+      deductFromFee: sent?.deductFromFee ?? null,
+    },
+    {
+      partyCustomerId: input.partyCustomerId,
+      partyDriverId: input.partyDriverId,
+      vehicleId: input.vehicleId,
+      sourceType: input.sourceType,
+      sourceId: input.sourceId,
+      dueOn: input.dueOn,
+      replacesId: input.replacesId,
+      ...sentDetails(input),
+    },
+  );
 
   const deduction = await findOffsetByRequestKey(writer, input.businessId, requestKey);
   if (deduction !== undefined && deduction.voidedAt !== null) {
     throw RequestKeyReusedError.sinceCancelled();
   }
-  // Asked for and absent is still the same request when his credit covered the
-  // whole charge: nothing was left to deduct, and the charge reads paid.
-  const askedToDeduct = input.deductFromFee === true;
-  const sameDeduction =
-    deduction !== undefined ? askedToDeduct : !askedToDeduct || saved.status === "paid";
-  if (!sameDeduction) throw new RequestKeyReusedError();
 
   return {
     obligationId: saved.id,
@@ -166,7 +173,9 @@ async function insertNewCharge(
           ? { belongsToPeriodId: linkage.belongsToPeriodId }
           : {}),
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
-        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
+        ...(input.requestKey !== undefined
+          ? { requestKey: input.requestKey, requestDetails: sentDetails(input) }
+          : {}),
       });
 
       // GAP-5b: a fine or toll landing on a party who already carries

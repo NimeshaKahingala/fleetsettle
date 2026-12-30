@@ -1476,6 +1476,7 @@ export class TestContext {
       ]) {
         await db.delete(table).where(eq(table.businessId, businessId));
       }
+      await db.delete(odometerReading).where(inArray(odometerReading.vehicleId, vehicles));
     });
   }
 
