@@ -5,17 +5,21 @@ import { HTTPException } from "hono/http-exception";
 import {
   isDatedAfterVehicleArchivedViolation,
   isInvalidDateViolation,
+  isLeaseDaysTakenViolation,
   isNumericOutOfRangeViolation,
   isPartyArchivedViolation,
+  isUniqueViolation,
   isUnstorableTextViolation,
   isVehicleArchivedViolation,
 } from "../db/pg-error.js";
 import {
   AppError,
   DatedAfterVehicleArchivedError,
+  LeaseOverlapsError,
   PartyArchivedError,
   ValidationError,
   VehicleArchivedForNewWorkError,
+  VehicleDoubleBookedError,
 } from "./app-error.js";
 
 /**
@@ -53,6 +57,10 @@ export const errorHandler: ErrorHandler<Env> = (err, c) => {
   // mapping should too.
   //
   // GAP-264: migration 0044's vehicle guard is mapped here for the same reason.
+  //
+  // GAP-278: so is migration 0047's, which an extension or a closing date can
+  // also meet, and the calendar's one-booking-a-day rule, which confirming a
+  // hold can meet now that a rental reserves its days when it starts.
   //
   // `assert_period_open` stays per-site: a caller sometimes wants to handle
   // PERIOD_CLOSED rather than return it, and several do.
@@ -94,19 +102,23 @@ export const errorHandler: ErrorHandler<Env> = (err, c) => {
       ? new VehicleArchivedForNewWorkError()
       : isDatedAfterVehicleArchivedViolation(err)
         ? new DatedAfterVehicleArchivedError()
-        : isInvalidDateViolation(err)
-          ? new ValidationError("Not a valid calendar date")
-          : err instanceof WireFormatError
-            ? new ValidationError(err.message)
-            : carriesInput && isUnstorableTextViolation(err)
-              ? new ValidationError(
-                  "Some text contains a character that cannot be saved — remove it and try again",
-                )
-              : carriesInput && isNumericOutOfRangeViolation(err)
-                ? new ValidationError("A number is too large to save")
-                : isMalformedBody(err)
-                  ? new ValidationError("The request body is not valid JSON")
-                  : err;
+        : isLeaseDaysTakenViolation(err)
+          ? new LeaseOverlapsError()
+          : isUniqueViolation(err, "one_arrangement_per_vehicle_day")
+            ? new VehicleDoubleBookedError()
+            : isInvalidDateViolation(err)
+              ? new ValidationError("Not a valid calendar date")
+              : err instanceof WireFormatError
+                ? new ValidationError(err.message)
+                : carriesInput && isUnstorableTextViolation(err)
+                  ? new ValidationError(
+                      "Some text contains a character that cannot be saved — remove it and try again",
+                    )
+                  : carriesInput && isNumericOutOfRangeViolation(err)
+                    ? new ValidationError("A number is too large to save")
+                    : isMalformedBody(err)
+                      ? new ValidationError("The request body is not valid JSON")
+                      : err;
   const appError = mapped instanceof AppError ? mapped : undefined;
   const status = appError?.status ?? 500;
   const level = status >= 500 ? "error" : "warn";

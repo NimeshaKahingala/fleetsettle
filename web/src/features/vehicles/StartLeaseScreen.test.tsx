@@ -1,4 +1,4 @@
-import { asBusinessDate } from "@fleetsettle/shared";
+import { asBusinessDate, type ErrorCode, type LeaseOverlapsDetails } from "@fleetsettle/shared";
 import type {
   CustomerResponse,
   MileagePackageResponse,
@@ -434,4 +434,77 @@ test("GAP-84 — a vehicle with no current arrangement also refuses (never treat
       "This vehicle has no current arrangement, so a rental can't be started on it yet.",
     ),
   ).toBeInTheDocument();
+});
+
+/** GAP-278: takes a photo at the condition step, presses Start, and is refused. */
+async function startAndBeRefused(code: ErrorCode, message: string, details?: unknown) {
+  const user = userEvent.setup();
+  const get = baseGet();
+  const post = vi.fn().mockRejectedValue(new ApiError(409, code, message, "req-1", details));
+  const postBinary = vi.fn().mockResolvedValue({ id: "att-1" });
+  const onCreated = vi.fn();
+  renderWithProviders(
+    <StartLeaseScreen vehicleId="v1" today={today} onBack={() => {}} onCreated={onCreated} />,
+    { get, post, postBinary },
+  );
+  await pickExistingCustomer(user);
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  await enterMoneyField(user, "500000");
+  for (let i = 0; i < 4; i++) {
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+  }
+  await user.upload(
+    screen.getByLabelText("Front file input"),
+    new File(["fake"], "front.jpg", { type: "image/jpeg" }),
+  );
+  await screen.findByRole("button", { name: "Retake front photo" });
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  const readsOfTheVehicle = () => get.mock.calls.filter(([p]) => p === "/api/vehicle/v1").length;
+  const before = readsOfTheVehicle();
+  await user.click(await screen.findByRole("button", { name: "Start rental" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  return { user, onCreated, postBinary, readAgain: () => readsOfTheVehicle() > before };
+}
+
+const overlap: LeaseOverlapsDetails = {
+  leaseId: "l9",
+  customerName: "Nimal Perera",
+  startDate: today,
+  endDate: null,
+  alreadyStarted: true,
+};
+
+test("GAP-278: pressed again after a lost answer, it opens the rental the first press saved and sends its photos there", async () => {
+  const t = await startAndBeRefused("LEASE_OVERLAPS", "This rental is already started", overlap);
+  await vi.waitFor(() => expect(t.readAgain()).toBe(true));
+  expect(t.onCreated).not.toHaveBeenCalled();
+  expect(t.postBinary).not.toHaveBeenCalled();
+
+  await t.user.click(screen.getByRole("button", { name: "Open that rental" }));
+  expect(t.onCreated).toHaveBeenCalledWith("l9");
+  await vi.waitFor(() => expect(t.postBinary).toHaveBeenCalled());
+  expect(t.postBinary.mock.calls[0]?.[0]).toContain("subjectId=l9");
+});
+
+test("GAP-278: another customer's rental can be opened, and never gets these photos", async () => {
+  const t = await startAndBeRefused("LEASE_OVERLAPS", "This vehicle is already rented", {
+    ...overlap,
+    alreadyStarted: false,
+  });
+  await t.user.click(screen.getByRole("button", { name: "Open that rental" }));
+  expect(t.onCreated).toHaveBeenCalledWith("l9");
+  expect(t.postBinary).not.toHaveBeenCalled();
+});
+
+test("GAP-278: a trip on those dates is said in the server's words and read again, with no rental to open", async () => {
+  const t = await startAndBeRefused("VEHICLE_DOUBLE_BOOKED", "This vehicle has a trip", {
+    conflict: { sourceType: "trip" },
+  });
+  await vi.waitFor(() => expect(t.readAgain()).toBe(true));
+  expect(screen.queryByRole("button", { name: "Open that rental" })).not.toBeInTheDocument();
+});
+
+test("GAP-278: any other refusal reads nothing again", async () => {
+  const t = await startAndBeRefused("PERIOD_CLOSED", "That accounting period is closed");
+  expect(t.readAgain()).toBe(false);
 });

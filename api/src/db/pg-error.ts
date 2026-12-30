@@ -51,6 +51,8 @@ const PARTY_ARCHIVED = "FS001";
 /** GAP-264, migration 0044: new work on an archived vehicle, and a late entry dated after it was archived. */
 const VEHICLE_ARCHIVED = "FS002";
 const DATED_AFTER_VEHICLE_ARCHIVED = "FS003";
+/** GAP-278, migration 0047: a rental over days another rental of the vehicle has. */
+const LEASE_DAYS_TAKEN = "FS004";
 
 interface PostgresError {
   code?: string;
@@ -93,6 +95,11 @@ export function isVehicleArchivedViolation(err: unknown): boolean {
 /** GAP-264: true if `err` is the same guard refusing a cost, incident or daily-lease day dated after the vehicle was archived. */
 export function isDatedAfterVehicleArchivedViolation(err: unknown): boolean {
   return pgErrorOf(err)?.code === DATED_AFTER_VEHICLE_ARCHIVED;
+}
+
+/** GAP-278/INV-29: true if `err` is migration 0047's guard refusing a rental days that another rental has. */
+export function isLeaseDaysTakenViolation(err: unknown): boolean {
+  return pgErrorOf(err)?.code === LEASE_DAYS_TAKEN;
 }
 
 /** NL-1: true if `err` is Postgres rejecting a calendar-invalid date. Mapped globally, the same reasoning `isPartyArchivedViolation`'s own comment gives — a write path added next year should not have to remember this catch, since `asBusinessDate` already covers every date reaching this point through the normal wire schema. */

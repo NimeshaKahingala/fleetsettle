@@ -10,8 +10,8 @@ import { errorHandler } from "./handler.js";
  * code is a server-computed value overflowing — a real bug, which must stay
  * a 500 and be logged at `error` with its stack, never dressed as a typo.
  */
-function appThrowing(code: string) {
-  const pgError = Object.assign(new Error("pg"), { code });
+function appThrowing(code: string, more: Record<string, string> = {}) {
+  const pgError = Object.assign(new Error("pg"), { ...more, code });
   const fail = () => {
     throw new Error("Failed query", { cause: pgError });
   };
@@ -63,5 +63,33 @@ describe("the archived-vehicle guard maps to a 409 that says what to do", () => 
     const body: { code: string; error: string } = await res.json();
     expect(body.code).toBe(code);
     expect(body.error).toMatch(words);
+  });
+});
+
+/** GAP-278: an extension or a closing date can meet migration 0047's guard, and confirming a hold the calendar's own rule. Neither has a catch of its own. */
+describe("a day another booking has is a 409 in words, never a 500", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  test.each([
+    [{ code: "FS004" }, "LEASE_OVERLAPS", /Another rental.*nothing was recorded/],
+    [
+      { code: "23505", constraint: "one_arrangement_per_vehicle_day" },
+      "VEHICLE_DOUBLE_BOOKED",
+      /already allocated/,
+    ],
+  ])("%o is %s", async (pgError: Record<string, string>, code, words) => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const res = await appThrowing(pgError["code"] ?? "", pgError).request("/x", { method: "POST" });
+    expect(res.status).toBe(409);
+    const body: { code: string; error: string } = await res.json();
+    expect(body.code).toBe(code);
+    expect(body.error).toMatch(words);
+  });
+
+  test("another unique rule's violation is still a 500", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const other = { code: "23505", constraint: "something_else" };
+    const res = await appThrowing(other.code, other).request("/x", { method: "POST" });
+    expect(res.status).toBe(500);
   });
 });

@@ -1,4 +1,18 @@
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, max, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  max,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   accountingPeriod,
@@ -48,7 +62,9 @@ export async function listActiveLeasesForCalendar(db: ReadDb): Promise<ActiveLea
       endDate: lease.endDate,
     })
     .from(lease)
-    .where(eq(lease.status, "active"));
+    .where(eq(lease.status, "active"))
+    // The incoming rental first, so a changeover day goes to it (W-46).
+    .orderBy(desc(lease.startDate));
   return rows;
 }
 
@@ -327,6 +343,9 @@ export async function lockDayHolders(
  *
  * Rentals (arrangement A) only. A daily lease has to know *who* has a day, not
  * just that somebody does (GAP-276): `readLeaseDayFacts` above.
+ *
+ * A day only on hold is not claimed (ST-5): the rental reserves it, and a hold
+ * confirmed afterwards is refused.
  */
 export async function listAllocatedDatesForVehicles(
   db: ReadDb,
@@ -348,6 +367,7 @@ export async function listAllocatedDatesForVehicles(
         inArray(vehicleDayAllocation.vehicleId, [...new Set(vehicleIds)]),
         gte(vehicleDayAllocation.businessDate, from),
         lte(vehicleDayAllocation.businessDate, to),
+        eq(vehicleDayAllocation.isHold, false),
         isNull(vehicleDayAllocation.voidedAt), // D-11/W-58 — a voided day is a freed day (GAP-118)
       ),
     );

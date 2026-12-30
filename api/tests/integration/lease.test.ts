@@ -55,9 +55,7 @@ async function getLeaseDeposit(token: string, id: string) {
  * handover odometer reading (when a mileage limit is set) and generates the
  * first billing period, raising its rent due — domain/lease.ts — so it now
  * requires an open accounting period the way every other money write does.
- * DM §4.1 still attributes arrangement A's vehicle_day_allocation calendar
- * to a rolling-horizon cron (P13), so there is no INV-1 case here yet (see
- * route-defs/lease.ts).
+ * The days a rental takes, and what refuses it, are in lease-overlap.test.ts.
  */
 describe("start a lease (P2, F-2.1/UC-10)", () => {
   const db = writer(TEST_DATABASE_URL);
