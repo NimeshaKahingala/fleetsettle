@@ -326,16 +326,11 @@ describe("renew a lease (P5, F-2.5/UC-17)", () => {
 });
 
 /**
- * F-2.1's invisible step, made callable — one call advances the schedule by
- * exactly one period (this endpoint has no notion of "today"; deciding
- * *when* to call it is P13's cron's job once it exists, not this domain
- * function's). The idempotency `generateNextBillingPeriodTx` actually
- * provides is DB-level: two *concurrent* calls racing for the same next
- * `seq` collide on `billing_period_lease_id_seq_key`, and the loser reads
- * back the winner's row rather than erroring — not re-tested here, since
- * forcing a real race deterministically through the HTTP layer is not
- * reliable; confirmDay's identical pattern (P3) already exercises the same
- * catch-and-replay mechanics against a natural key.
+ * F-2.1's invisible step, made callable — on a lease that is behind, one call
+ * advances the schedule by exactly one period. That a call adds nothing once
+ * the latest period covers today is in rent-never-billed-early.test.ts
+ * (GAP-350), and two calls at the same moment are in
+ * gap-billing-period-seq-concurrency.test.ts.
  */
 describe("generate the next billing period (P5)", () => {
   const db = writer(TEST_DATABASE_URL);

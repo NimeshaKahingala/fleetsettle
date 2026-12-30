@@ -1,8 +1,8 @@
 import { Pool } from "@neondatabase/serverless";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/neon-serverless";
 import { afterAll, describe, expect, it } from "vitest";
-import { writer, type Tx, type Writer } from "../../src/db/client.js";
+import { writer, type Writer } from "../../src/db/client.js";
 import * as schema from "../../src/db/schema.js";
 import { fillDayCardsForBusiness } from "../../src/domain/day-card-generation.js";
 import {
@@ -11,7 +11,7 @@ import {
   voidLeaseDayException,
 } from "../../src/domain/dailyLease.js";
 import { post } from "../support/client.js";
-import { outcome } from "../support/concurrency.js";
+import { outcome, somebodyWaits } from "../support/concurrency.js";
 import {
   changeDriver,
   day,
@@ -210,17 +210,6 @@ describe.concurrent(
   "GAP-337: at the same moment as a driver change (two connections)",
   SLOW,
   () => {
-    /** Until somebody is waiting for this transaction. Nobody can be on one connection, so not for ever. */
-    async function somebodyWaits(tx: Tx) {
-      for (let tries = 0; tries < 20; tries += 1) {
-        const { rows } = await tx.execute(
-          sql`SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
-        );
-        if (rows.length > 0) return;
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-    }
-
     /** Changes the driver, and has `other` begin before that is finished. */
     async function duringDriverChange<T>(
       ctx: TestContext,

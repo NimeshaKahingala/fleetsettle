@@ -1,3 +1,4 @@
+import { asBusinessDate } from "@fleetsettle/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
@@ -20,6 +21,10 @@ import { TestContext } from "../support/factories.js";
  * `INSERT` ever ran) out to the catch, rather than re-deriving a new one
  * that may already have moved on.
  *
+ * GAP-350, 30 Dec 2026: the second call now waits for the first on the lease
+ * row and answers with the period that covers `today`, so it no longer reaches
+ * that recovery. What is asserted here is unchanged.
+ *
  * Two real connections, not two awaits on one — see
  * gap-178-concurrency.test.ts's own note: a single client would serialize
  * the two for free and prove nothing.
@@ -28,6 +33,8 @@ import { TestContext } from "../support/factories.js";
 const db = writer(TEST_DATABASE_URL);
 const other = writer(TEST_DATABASE_URL);
 const ctx = new TestContext(db);
+/** Inside the second period, 12 Feb to 11 Mar: the first has ended and no third is due. */
+const today = asBusinessDate("2026-02-15");
 
 afterAll(async () => {
   await ctx.cleanup();
@@ -48,7 +55,7 @@ describe("M-2 — two concurrent calls generating the same lease's next billing 
     // below are genuinely both attempting seq 2, not each independently
     // computing seq 1 against an empty table (which the unique index would
     // not even distinguish from a legitimate first call).
-    const firstPeriod = await generateNextBillingPeriod(db, { businessId, leaseId });
+    const firstPeriod = await generateNextBillingPeriod(db, { businessId, leaseId, today });
     expect(firstPeriod.billingPeriod.seq).toBe(1);
     // Created outside any ctx.create* helper, so tracked by hand — deletes
     // run LIFO, and both were registered after createLease/createVehicle/
@@ -61,8 +68,8 @@ describe("M-2 — two concurrent calls generating the same lease's next billing 
     });
 
     const [a, b] = await Promise.all([
-      outcome(() => generateNextBillingPeriod(db, { businessId, leaseId })),
-      outcome(() => generateNextBillingPeriod(other, { businessId, leaseId })),
+      outcome(() => generateNextBillingPeriod(db, { businessId, leaseId, today })),
+      outcome(() => generateNextBillingPeriod(other, { businessId, leaseId, today })),
     ]);
 
     // Before this fix, the losing side of the race threw a raw 500
