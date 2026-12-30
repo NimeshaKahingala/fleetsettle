@@ -167,6 +167,7 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
             <Button
               type="button"
               size="cta"
+              aria-haspopup="dialog"
               onClick={() => setConfirmOpen(true)}
               disabled={checklistQuery.data === undefined || closeMutation.isPending}
             >
