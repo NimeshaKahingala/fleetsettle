@@ -1,8 +1,9 @@
-import { and, asc, eq, gte, inArray, isNull, lte, max, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, max, ne, or, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   accountingPeriod,
   billingPeriod,
+  business,
   customer,
   dailyLease,
   dayRecord,
@@ -12,6 +13,8 @@ import {
   vehicle,
   vehicleDayAllocation,
 } from "../db/schema.js";
+import { VOIDED_BY_A_SKIP_SINCE_UNDONE } from "./day-record.js";
+import { IS_A_RENTAL_WITH_DAYS } from "./lease.js";
 import type { NewAllocationDay } from "./trip.js";
 
 type ReadDb = Reader | Writer | Tx;
@@ -106,25 +109,74 @@ export async function listActiveDailyLeasesForCalendar(
   return rows as ActiveDailyLeaseForCalendar[];
 }
 
+/**
+ * F-9.1: daily leases the job no longer serves because the driver or the
+ * vehicle is archived, each ending no later than the day that happened. No
+ * card can be made for their unrecorded days, but a close must still count
+ * them: they are days nobody has answered. An archived vehicle with no day
+ * recorded (before 0044) says nothing about which days, so it is left out.
+ */
+export async function listArchivedDailyLeasesForCount(
+  db: ReadDb,
+  businessId: string,
+  from: string,
+): Promise<ActiveDailyLeaseForCalendar[]> {
+  const driverArchivedOn = sql`(${driver.voidedAt} AT TIME ZONE ${business.timezone})::date`;
+  // LEAST passes over nulls, so this is the first of whichever have happened.
+  const lastDay = sql<string>`LEAST(${dailyLease.effectiveTo}, ${driverArchivedOn}, ${vehicle.archivedOn})`;
+  const rows = await db
+    .select({
+      id: dailyLease.id,
+      businessId: dailyLease.businessId,
+      vehicleId: dailyLease.vehicleId,
+      driverId: dailyLease.driverId,
+      patternType: dailyLease.patternType,
+      patternWeekdays: dailyLease.patternWeekdays,
+      effectiveFrom: dailyLease.effectiveFrom,
+      effectiveTo: sql<string>`${lastDay}::text`,
+    })
+    .from(dailyLease)
+    .innerJoin(driver, eq(driver.id, dailyLease.driverId))
+    .innerJoin(vehicle, eq(vehicle.id, dailyLease.vehicleId))
+    .innerJoin(business, eq(business.id, dailyLease.businessId))
+    .where(
+      and(
+        eq(dailyLease.businessId, businessId),
+        or(isNotNull(driver.voidedAt), ne(vehicle.lifecycle, "active")),
+        or(eq(vehicle.lifecycle, "active"), isNotNull(vehicle.archivedOn)),
+        sql`${lastDay} >= ${from}::date`,
+      ),
+    );
+  return rows as ActiveDailyLeaseForCalendar[];
+}
+
 /** GAP-276: what `planLeaseDays` needs to know about a set of daily leases over a range of days. */
 export interface LeaseDayFacts {
   /** Who has each vehicle-day reserved. `one_arrangement_per_vehicle_day` allows one live row a day. */
   holders: { vehicleId: string; businessDate: string; sourceId: string; isHold: boolean }[];
+  /** The rentals themselves: their days are only reserved from the night the job first sees them. */
+  rentals: { vehicleId: string; startDate: string; endDate: string | null }[];
   skipped: { dailyLeaseId: string; businessDate: string }[];
-  /** Voided cards included: the `(daily_lease_id, business_date)` index still counts them. */
-  cards: { dailyLeaseId: string; vehicleId: string; businessDate: string; voided: boolean }[];
+  /** Voided cards included, except one whose skip was undone (GAP-281). `recorded`: the day was answered. */
+  cards: {
+    dailyLeaseId: string;
+    vehicleId: string;
+    businessDate: string;
+    voided: boolean;
+    recorded: boolean;
+  }[];
 }
 
-/** Three bulk reads whatever the number of leases (IG §2). Ids come from rows already scoped by the caller. */
+/** Four bulk reads whatever the number of leases (IG §2). Ids come from rows already scoped by the caller. */
 export async function readLeaseDayFacts(
   db: ReadDb,
   leases: readonly { id: string; vehicleId: string }[],
   from: string,
   to: string,
 ): Promise<LeaseDayFacts> {
-  if (leases.length === 0) return { holders: [], skipped: [], cards: [] };
+  if (leases.length === 0) return { holders: [], rentals: [], skipped: [], cards: [] };
   const vehicleIds = [...new Set(leases.map((l) => l.vehicleId))];
-  const [holders, skipped, cards] = await Promise.all([
+  const [holders, rentals, skipped, cards] = await Promise.all([
     db
       .select({
         vehicleId: vehicleDayAllocation.vehicleId,
@@ -139,6 +191,17 @@ export async function readLeaseDayFacts(
           gte(vehicleDayAllocation.businessDate, from),
           lte(vehicleDayAllocation.businessDate, to),
           isNull(vehicleDayAllocation.voidedAt), // D-11/W-58 — a voided day is a freed day (GAP-118)
+        ),
+      ),
+    db
+      .select({ vehicleId: lease.vehicleId, startDate: lease.startDate, endDate: lease.endDate })
+      .from(lease)
+      .where(
+        and(
+          inArray(lease.vehicleId, vehicleIds),
+          IS_A_RENTAL_WITH_DAYS,
+          lte(lease.startDate, to),
+          or(isNull(lease.endDate), gte(lease.endDate, from)),
         ),
       ),
     db
@@ -163,6 +226,7 @@ export async function readLeaseDayFacts(
         dailyLeaseId: dayRecord.dailyLeaseId,
         vehicleId: dayRecord.vehicleId,
         businessDate: dayRecord.businessDate,
+        state: dayRecord.state,
         voidedAt: dayRecord.voidedAt,
       })
       .from(dayRecord)
@@ -171,13 +235,19 @@ export async function readLeaseDayFacts(
           inArray(dayRecord.vehicleId, vehicleIds),
           gte(dayRecord.businessDate, from),
           lte(dayRecord.businessDate, to),
+          sql`NOT ${VOIDED_BY_A_SKIP_SINCE_UNDONE}`,
         ),
       ),
   ]);
   return {
     holders,
+    rentals,
     skipped,
-    cards: cards.map(({ voidedAt, ...card }) => ({ ...card, voided: voidedAt !== null })),
+    cards: cards.map(({ voidedAt, state, ...card }) => ({
+      ...card,
+      voided: voidedAt !== null,
+      recorded: state !== "open" && state !== "paused_for_trip",
+    })),
   };
 }
 
@@ -200,6 +270,7 @@ export async function lockDailyLeaseEnd(
 
 export interface DayHolderRow {
   businessDate: string;
+  sourceType: string;
   sourceId: string;
   isHold: boolean;
 }
@@ -221,6 +292,7 @@ export async function lockDayHolders(
   return tx
     .select({
       businessDate: vehicleDayAllocation.businessDate,
+      sourceType: vehicleDayAllocation.sourceType,
       sourceId: vehicleDayAllocation.sourceId,
       isHold: vehicleDayAllocation.isHold,
     })

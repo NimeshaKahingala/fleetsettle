@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gte, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import { accountingPeriod, advance, dayRecord, incident, obligation, trip } from "../db/schema.js";
+import { CARD_IS_ITS_LEASES_OWN } from "./day-record.js";
 
 type ReadDb = Reader | Writer | Tx;
 type WriteDb = Writer | Tx;
@@ -190,6 +191,7 @@ export async function buildCloseChecklist(
           eq(dayRecord.postedPeriodId, periodId),
           eq(dayRecord.state, "open"),
           isNull(dayRecord.voidedAt),
+          CARD_IS_ITS_LEASES_OWN,
         ),
       ),
     db

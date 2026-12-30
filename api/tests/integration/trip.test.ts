@@ -11,10 +11,7 @@ import {
   vehicleDayAllocation,
 } from "../../src/db/schema.js";
 import { materializeDailyLeaseHorizon } from "../../src/domain/day-card-generation.js";
-import {
-  findDailyLeaseForBusiness,
-  listDailyLeaseRatesForLease,
-} from "../../src/queries/dailyLease.js";
+import { findDailyLeaseForBusiness } from "../../src/queries/dailyLease.js";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -534,7 +531,6 @@ describe("book a trip (P2, F-5.1/UC-20)", () => {
 
     const fullLease = await findDailyLeaseForBusiness(db, businessId, leaseBody.id);
     if (!fullLease) throw new Error("daily lease not found immediately after creating it");
-    const rates = await listDailyLeaseRatesForLease(db, leaseBody.id);
 
     // startDailyLease already materialised today..horizon synchronously
     // (D-9/GAP-88), so this call's own `from` is the only genuinely new
@@ -544,7 +540,6 @@ describe("book a trip (P2, F-5.1/UC-20)", () => {
     const result = await materializeDailyLeaseHorizon(
       db,
       { ...fullLease, businessId },
-      rates,
       null,
       today,
       undefined,

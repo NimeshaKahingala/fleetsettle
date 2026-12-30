@@ -1,6 +1,21 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import { dailyLease, dayRecord, driver, obligation, vehicle } from "../db/schema.js";
+import { IS_A_RENTAL_WITH_DAYS } from "./lease.js";
 
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
@@ -36,19 +51,96 @@ const COLUMNS = {
 };
 
 /**
- * DM §7's `UNIQUE (daily_lease_id, business_date)` — the natural key a confirm
- * is idempotent on.
+ * GAP-281: a card a skip voided, when that skip has since been undone. It is
+ * history, not an answer about the day, so the day is free to have a new card
+ * beside it. Told from the skip itself, not from the wording of the reason: a
+ * card voided for any other cause was not voided while the day was skipped.
  *
- * Deliberately NOT filtered on `voided_at` — this table's own unique index
- * (migration 0022's header) stayed table-wide, not partial, unlike
- * `vehicle_day_allocation`'s: GAP-118's voiding only ever touches a
- * *superseded* lease's own future rows, never the id a live confirm is
- * addressed to, so this lookup can never legitimately return a voided row for
- * the key it's given. Filtering it anyway would silently turn a genuine
- * conflict (an INSERT racing this exact unique index, `confirmDay.ts:277`'s
- * own `isUniqueViolation` recovery path) into a row this function claims does
- * not exist — the recovery would then find nothing and fall through to a
- * confusing 500 instead of the clean idempotent read it exists to provide.
+ * Names its columns in full because drizzle drops the table name inside a
+ * one-table select, where `voided_at` would then mean the skip's own.
+ */
+export const VOIDED_BY_A_SKIP_SINCE_UNDONE = sql`EXISTS (
+  SELECT 1 FROM lease_day_exception e
+   WHERE e.daily_lease_id = day_record.daily_lease_id
+     AND e.exception_date = day_record.business_date
+     AND day_record.voided_at >= e.created_at AND day_record.voided_at < e.voided_at)`;
+
+/**
+ * GAP-277/F-5.1: what can make a day not its lease's own, whatever the
+ * calendar's reservation says. Written once and used twice, so Home offers
+ * exactly the days a confirm accepts.
+ */
+interface DayKey {
+  dailyLeaseId: SQL;
+  vehicleId: SQL;
+  businessDate: SQL;
+}
+/** The lease had ended, or not begun: the day belongs to whoever came after or before. */
+const outsideItsLease = (k: DayKey) => sql`EXISTS (
+  SELECT 1 FROM daily_lease dl
+   WHERE dl.id = ${k.dailyLeaseId}
+     AND (${k.businessDate} < dl.effective_from OR ${k.businessDate} > dl.effective_to))`;
+/** The rental itself, because its days are only reserved from the night the job first sees it. */
+const onARental = (k: DayKey) => sql`EXISTS (
+  SELECT 1 FROM lease
+   WHERE lease.vehicle_id = ${k.vehicleId} AND ${IS_A_RENTAL_WITH_DAYS}
+     AND ${k.businessDate} >= lease.start_date
+     AND (lease.end_date IS NULL OR ${k.businessDate} <= lease.end_date))`;
+/** The same vehicle's day, already answered under another daily lease (F-4.7). */
+const recordedUnderAnotherLease = (k: DayKey) => sql`EXISTS (
+  SELECT 1 FROM day_record o
+   WHERE o.vehicle_id = ${k.vehicleId} AND o.business_date = ${k.businessDate}
+     AND o.daily_lease_id <> ${k.dailyLeaseId}
+     AND o.voided_at IS NULL AND o.state NOT IN ('open', 'paused_for_trip'))`;
+
+const CARD: DayKey = {
+  dailyLeaseId: sql`day_record.daily_lease_id`,
+  vehicleId: sql`day_record.vehicle_id`,
+  businessDate: sql`day_record.business_date`,
+};
+/** An open card a confirm would accept: neither Home nor the close asks about any other. */
+export const CARD_IS_ITS_LEASES_OWN = sql`NOT (
+  ${outsideItsLease(CARD)} OR ${onARental(CARD)} OR ${recordedUnderAnotherLease(CARD)}
+  OR EXISTS (
+    SELECT 1 FROM vehicle_day_allocation a
+     WHERE a.vehicle_id = day_record.vehicle_id AND a.business_date = day_record.business_date
+       AND a.voided_at IS NULL AND NOT a.is_hold AND a.source_id <> day_record.daily_lease_id))`;
+
+export interface DayConflicts {
+  outsideItsLease: boolean;
+  onARental: boolean;
+  recordedUnderAnotherLease: boolean;
+}
+
+/** One round trip for all three, read by a confirm once it holds the day (`claimDayForLease`). */
+export async function readDayConflicts(
+  tx: Tx,
+  day: { dailyLeaseId: string; vehicleId: string; businessDate: string },
+): Promise<DayConflicts> {
+  const key: DayKey = {
+    dailyLeaseId: sql`${day.dailyLeaseId}::uuid`,
+    vehicleId: sql`${day.vehicleId}::uuid`,
+    businessDate: sql`${day.businessDate}::date`,
+  };
+  const result = await tx.execute<{ outside: boolean; rental: boolean; recorded: boolean }>(sql`
+    SELECT ${outsideItsLease(key)} AS outside, ${onARental(key)} AS rental,
+           ${recordedUnderAnotherLease(key)} AS recorded`);
+  const row = result.rows[0];
+  if (row === undefined) throw new Error("a SELECT of three facts returned no row");
+  return {
+    outsideItsLease: row.outside,
+    onARental: row.rental,
+    recordedUnderAnotherLease: row.recorded,
+  };
+}
+
+/**
+ * The day's card: the live one, or the voided one that still stands as the
+ * day's answer (skipped now, or its lease ended). One live card for a lease
+ * and day is DM §7's index, the natural key a confirm is idempotent on.
+ *
+ * Deliberately NOT filtered on `voided_at`: the caller has to tell "voided"
+ * from "never had a card". A card whose skip was undone is left out (GAP-281).
  */
 export async function findDayRecordByLeaseAndDate(
   db: ReadDb,
@@ -58,7 +150,14 @@ export async function findDayRecordByLeaseAndDate(
   const rows = await db
     .select(COLUMNS)
     .from(dayRecord)
-    .where(and(eq(dayRecord.dailyLeaseId, dailyLeaseId), eq(dayRecord.businessDate, businessDate)))
+    .where(
+      and(
+        eq(dayRecord.dailyLeaseId, dailyLeaseId),
+        eq(dayRecord.businessDate, businessDate),
+        sql`NOT ${VOIDED_BY_A_SKIP_SINCE_UNDONE}`,
+      ),
+    )
+    .orderBy(sql`${dayRecord.voidedAt} IS NOT NULL`)
     .limit(1);
   return rows[0] as DayRecordRow | undefined;
 }
@@ -291,7 +390,8 @@ export async function voidFutureOpenDayRecordsForLease(
  * in force at confirm time regardless, so a card confirmed between this
  * write and the change taking effect was never at risk either way). `gte`,
  * not `gt`: `effectiveFrom` is the first date the new rate is actually in
- * force.
+ * force. A card paused for a trip is re-priced too: cancelling the trip reopens
+ * it, and "Confirm all" records what the card says.
  */
 export async function repriceFutureOpenDayRecords(
   db: WriteDb,
@@ -306,7 +406,13 @@ export async function repriceFutureOpenDayRecords(
       and(
         eq(dayRecord.dailyLeaseId, dailyLeaseId),
         gte(dayRecord.businessDate, effectiveFrom),
-        eq(dayRecord.state, "open"),
+        or(
+          eq(dayRecord.state, "open"),
+          and(
+            eq(dayRecord.state, "paused_for_trip"),
+            sql`NOT EXISTS (SELECT 1 FROM accounting_period ap WHERE ap.id = day_record.posted_period_id AND ap.status = 'closed')`,
+          ),
+        ),
         isNull(dayRecord.voidedAt),
       ),
     );
@@ -468,6 +574,7 @@ export async function listUnconfirmedDayRecordsForBusiness(
         eq(dayRecord.state, "open"),
         lt(dayRecord.businessDate, today),
         isNull(dayRecord.voidedAt),
+        CARD_IS_ITS_LEASES_OWN,
       ),
     )
     .orderBy(asc(dayRecord.businessDate));
@@ -488,7 +595,13 @@ export async function listDayRecordsForLeaseOnDates(
   const rows = await db
     .select(COLUMNS)
     .from(dayRecord)
-    .where(and(eq(dayRecord.dailyLeaseId, dailyLeaseId), inArray(dayRecord.businessDate, dates)));
+    .where(
+      and(
+        eq(dayRecord.dailyLeaseId, dailyLeaseId),
+        inArray(dayRecord.businessDate, dates),
+        sql`NOT ${VOIDED_BY_A_SKIP_SINCE_UNDONE}`,
+      ),
+    );
   return rows as DayRecordRow[];
 }
 
@@ -520,6 +633,7 @@ export async function findVehicleWithOldestUnconfirmedDay(
         eq(dayRecord.state, "open"),
         lt(dayRecord.businessDate, today),
         isNull(dayRecord.voidedAt),
+        CARD_IS_ITS_LEASES_OWN,
         eq(vehicle.lifecycle, "active"),
       ),
     )

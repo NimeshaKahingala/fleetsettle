@@ -269,7 +269,11 @@ export const listActiveDailyLeasesHandler: RouteHandler<
   requireCapability(c, "leaseAndTripLifecycle");
   const businessId = requireBusinessId(c);
 
-  const rows = await listActiveDailyLeasesForBusiness(c.get("reader"), businessId);
+  const rows = await listActiveDailyLeasesForBusiness(
+    c.get("reader"),
+    businessId,
+    businessToday(requireBusinessTimezone(c)),
+  );
 
   return c.json(
     rows.map((r) => ({

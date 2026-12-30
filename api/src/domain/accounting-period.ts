@@ -26,8 +26,9 @@ export interface AccountingPeriodSummary {
 /**
  * GAP-276: the checklist, with "days not yet confirmed" counting the days that
  * have no card as well as the open cards. Cards are made before this is read,
- * so what is added here is only what no card can be made for (GAP-281's voided
- * card, or a day no rate covers): never nothing waiting when something is (W-56).
+ * so what is added here is only what none was made for: making it failed, its
+ * card stays voided, no amount covers it, or its driver or vehicle is archived.
+ * Never nothing waiting when something is (W-56).
  */
 async function readCloseChecklist(
   db: ReadDb,
@@ -37,7 +38,7 @@ async function readCloseChecklist(
 ): Promise<CloseChecklist> {
   const [checklist, without] = await Promise.all([
     buildCloseChecklist(db, businessId, open.id, open.periodEnd),
-    countDaysWithoutCard(db, businessId, open, today),
+    countDaysWithoutCard(db, businessId, open, today, { withArchived: true }),
   ]);
   return {
     ...checklist,
@@ -93,8 +94,27 @@ export interface ClosedAccountingPeriod {
  * "cannot close while an earlier period is open" falls out of
  * `one_open_period`'s unique index, since there is only ever one open period
  * to begin with.
+ *
+ * GAP-276: day cards are made on either side of that transaction, never inside
+ * it. The closing month's go first, because once it is closed they could no
+ * longer be written into it (INV-10); the new month's follow, having had no
+ * open month to post to until now. A card that cannot be made does not stop or
+ * undo the close: it is logged, and the checklist counts its day.
  */
 export async function closeAccountingPeriod(
+  writer: Writer,
+  input: CloseAccountingPeriodInput,
+): Promise<ClosedAccountingPeriod> {
+  const closing = await findOpenPeriodRow(writer, input.businessId);
+  if (closing?.id === input.periodId) {
+    await fillDayCardsForBusiness(writer, input.businessId, closing, input.today);
+  }
+  const closed = await closePeriodAndOpenNext(writer, input);
+  await fillDayCardsForBusiness(writer, input.businessId, closed.newPeriod, input.today);
+  return closed;
+}
+
+async function closePeriodAndOpenNext(
   writer: Writer,
   input: CloseAccountingPeriodInput,
 ): Promise<ClosedAccountingPeriod> {
@@ -117,9 +137,6 @@ export async function closeAccountingPeriod(
       throw new PeriodNotOpenError();
     }
 
-    // GAP-276: the closing month's missing cards, before anything is counted.
-    // After the close they could no longer be written into it (INV-10).
-    await fillDayCardsForBusiness(tx, input.businessId, open, input.today);
     const checklist = await readCloseChecklist(tx, input.businessId, open, input.today);
 
     const closed = await closePeriodRow(tx, open.id, input.userId);
@@ -144,15 +161,6 @@ export async function closeAccountingPeriod(
       periodId: newPeriodId,
       periodStart: newPeriodStart,
     });
-
-    // GAP-276: and the new month's cards, which had no open month to post to
-    // until now. It is often days old by the time the last one is closed.
-    await fillDayCardsForBusiness(
-      tx,
-      input.businessId,
-      { id: newPeriodId, periodStart: newPeriodStart, periodEnd: newPeriodEnd },
-      input.today,
-    );
 
     return {
       closedPeriod: { id: open.id, periodStart: open.periodStart, periodEnd: closed.periodEnd },

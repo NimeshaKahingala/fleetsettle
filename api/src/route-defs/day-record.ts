@@ -57,7 +57,7 @@ export const confirmDayRoute = createRoute({
     // INV-10: the trigger is the truth — no application pre-check (CLAUDE.md → Writes).
     409: {
       description:
-        "That accounting period is closed; this day was voided or skipped, or its driver changed (DAY_RECORD_VOIDED, GAP-118); the vehicle is on a trip or a rental that day (DAY_HELD_BY_BOOKING, GAP-277); the day has not come yet (DAY_NOT_YET_ELIGIBLE); or it falls after its vehicle was archived (DATED_AFTER_VEHICLE_ARCHIVED). Nothing was recorded",
+        "That accounting period is closed; this day was voided or skipped, or its driver changed (DAY_RECORD_VOIDED, GAP-118); the vehicle is on a trip or a rental that day, its card paused for the trip included (DAY_HELD_BY_BOOKING, GAP-277); the vehicle's day is already recorded for the driver before (DAY_ALREADY_RECORDED, F-4.7); the day has not come yet (DAY_NOT_YET_ELIGIBLE); or it falls after its vehicle was archived (DATED_AFTER_VEHICLE_ARCHIVED). Nothing was recorded",
     },
   },
 });

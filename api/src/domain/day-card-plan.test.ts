@@ -25,12 +25,13 @@ const card = (day: number, over: Partial<LeaseDayFacts["cards"][number]> = {}) =
   vehicleId: "van",
   businessDate: d(day),
   voided: false,
+  recorded: false,
   ...over,
 });
 const plan = (facts: Partial<LeaseDayFacts>, over: Partial<typeof lease> = {}) =>
   planLeaseDays(
     { ...lease, ...over },
-    { holders: [], skipped: [], cards: [], ...facts },
+    { holders: [], rentals: [], skipped: [], cards: [], ...facts },
     d(1),
     d(3),
   );
@@ -83,7 +84,7 @@ describe("planLeaseDays (GAP-276)", () => {
     expect(isPatternDay(d(3), { ...lease, patternType: "alternate" })).toBe(true);
   });
 
-  it("a voided card is reported, not made again: the index would refuse a second", () => {
+  it("a card that stays voided is reported, not made again", () => {
     expect(plan({ cards: [card(1, { voided: true }), card(2), card(3)] })).toMatchObject({
       needsCard: [],
       voidedCardOnly: [d(1)],
@@ -92,17 +93,35 @@ describe("planLeaseDays (GAP-276)", () => {
 
   it("a day already recorded for the driver before is not asked for again (F-4.7)", () => {
     const cards = [
-      card(1, { dailyLeaseId: "before" }),
+      card(1, { dailyLeaseId: "before", recorded: true }),
       // Voided when the driver changed: the day is the new driver's to answer for.
       card(2, { dailyLeaseId: "before", voided: true }),
     ];
     expect(plan({ cards }).needsCard).toEqual([d(2), d(3)]);
   });
 
+  it("a card the lease before left unrecorded does not stand in this one's way", () => {
+    const cards = [card(1, { dailyLeaseId: "before" })];
+    expect(plan({ cards }).needsCard).toEqual([d(1), d(2), d(3)]);
+  });
+
+  it("a rental's days are the rental's, whether or not the calendar shows them", () => {
+    const rental = (startDate: string, endDate: string | null) => ({
+      rentals: [{ vehicleId: "van", startDate, endDate }],
+    });
+    const lastDayOnly = { toReserve: [d(3)], needsCard: [d(3)] };
+    expect(plan(rental("2026-11-20", d(2)))).toMatchObject(lastDayOnly);
+    expect(plan({ ...rental("2026-11-20", d(2)), holders: [holder(1)] })).toMatchObject(
+      lastDayOnly,
+    );
+    expect(plan(rental(d(2), null)).needsCard).toEqual([d(1)]);
+  });
+
   it("another vehicle's days say nothing about this one", () => {
     const facts = {
+      rentals: [{ vehicleId: "car", startDate: d(1), endDate: null }],
       holders: [holder(1, { vehicleId: "car", sourceId: "trip" })],
-      cards: [card(2, { vehicleId: "car", dailyLeaseId: "other" })],
+      cards: [card(2, { vehicleId: "car", dailyLeaseId: "other", recorded: true })],
     };
     expect(plan(facts).needsCard).toEqual([d(1), d(2), d(3)]);
   });

@@ -14,6 +14,7 @@ import {
   listActiveDailyLeasesForCalendar,
   listActiveLeasesForCalendar,
   listAllocatedDatesForVehicles,
+  listArchivedDailyLeasesForCount,
   lockDailyLeaseEnd,
   lockDayHolders,
   readLeaseDayFacts,
@@ -112,7 +113,6 @@ function openMonthStart(openPeriod: OpenPeriod | null, today: BusinessDate): Bus
 export async function materializeDailyLeaseHorizon(
   writer: Writer | Tx,
   listed: ActiveDailyLeaseForCalendar,
-  rates: DailyLeaseRateRow[],
   openPeriod: OpenPeriod | null,
   today: BusinessDate,
   horizonDays: number = HORIZON_DAYS,
@@ -125,7 +125,8 @@ export async function materializeDailyLeaseHorizon(
     // The earlier of the two ends: the lease may have been ended since it was
     // listed, and a caller may ask for less than all of it (GAP-264 stops at
     // the day the vehicle was archived).
-    const storedEnd = (await lockDailyLeaseEnd(tx, listed.id))?.effectiveTo ?? null;
+    const stored = await lockDailyLeaseEnd(tx, listed.id);
+    const storedEnd = stored?.effectiveTo ?? null;
     const effectiveTo =
       storedEnd === null || (listed.effectiveTo !== null && listed.effectiveTo < storedEnd)
         ? listed.effectiveTo
@@ -133,7 +134,7 @@ export async function materializeDailyLeaseHorizon(
     const dailyLease = { ...listed, effectiveTo };
     const rangeEnd =
       effectiveTo !== null && effectiveTo < horizonEnd ? (effectiveTo as BusinessDate) : horizonEnd;
-    if (rangeEnd < from) {
+    if (stored === undefined || rangeEnd < from) {
       return {
         allocationsCreated: 0,
         dayRecordsCreated: 0,
@@ -142,6 +143,9 @@ export async function materializeDailyLeaseHorizon(
       };
     }
 
+    // Read under the lock an amount change waits for, so a card is never made
+    // at an amount that has just been changed.
+    const rates = await listDailyLeaseRatesForLease(tx, dailyLease.id);
     const facts = await readLeaseDayFacts(tx, [dailyLease], from, rangeEnd);
     const plan = planLeaseDays(dailyLease, facts, from, rangeEnd);
 
@@ -225,16 +229,8 @@ async function bringLeaseUpToDate(
   MaterializeDailyLeaseHorizonResult,
   "allocationsCreated" | "dayRecordsCreated" | "pastDayRecordsCreated"
 > | null> {
-  const rates = await listDailyLeaseRatesForLease(writer, dailyLease.id);
   try {
-    return await materializeDailyLeaseHorizon(
-      writer,
-      dailyLease,
-      rates,
-      openPeriod,
-      today,
-      horizonDays,
-    );
+    return await materializeDailyLeaseHorizon(writer, dailyLease, openPeriod, today, horizonDays);
   } catch (err) {
     if (
       isPartyArchivedViolation(err) ||
@@ -248,15 +244,44 @@ async function bringLeaseUpToDate(
   }
 }
 
-/** Every daily lease of one business, up to date: called inside the close (F-9.1), for the month closing and the month it opens. */
+/** A card not made is a gap the close checklist counts, so it is logged here and never fails what the person asked for. */
+function logCardsNotMade(businessId: string, err: unknown, dailyLeaseId?: string): void {
+  // eslint-disable-next-line no-console -- IG §3.4's sanctioned exception, the same shape logUnrestorableDailyLeaseDates (trip.ts) carries: a structured operational fact, never a request body.
+  console.log(
+    JSON.stringify({
+      level: "error",
+      event: "day_cards_not_made",
+      businessId,
+      ...(dailyLeaseId !== undefined ? { dailyLeaseId } : {}),
+      error: err instanceof Error ? err.message : String(err),
+    }),
+  );
+}
+
+/**
+ * Every daily lease of one business, up to date, for the paths a person takes
+ * (F-4.2, F-9.1). **Never throws**: each lease has its own transaction, so one
+ * that fails is logged and hides neither the others nor the answer the person
+ * is waiting for. That is why it takes a `Writer` and not a `Tx`.
+ */
 export async function fillDayCardsForBusiness(
-  writer: Writer | Tx,
+  writer: Writer,
   businessId: string,
   openPeriod: OpenPeriod,
   today: BusinessDate,
 ): Promise<void> {
-  for (const dailyLease of await listActiveDailyLeasesForCalendar(writer, today, businessId)) {
-    await bringLeaseUpToDate(writer, dailyLease, openPeriod, today, HORIZON_DAYS);
+  let dailyLeases: ActiveDailyLeaseForCalendar[] = [];
+  try {
+    dailyLeases = await listActiveDailyLeasesForCalendar(writer, today, businessId);
+  } catch (err) {
+    logCardsNotMade(businessId, err);
+  }
+  for (const dailyLease of dailyLeases) {
+    try {
+      await bringLeaseUpToDate(writer, dailyLease, openPeriod, today, HORIZON_DAYS);
+    } catch (err) {
+      logCardsNotMade(businessId, err, dailyLease.id);
+    }
   }
 }
 
@@ -265,18 +290,24 @@ export interface DaysWithoutCard {
   voidedCardOnly: number;
 }
 
-/** GAP-276: days of the open month, up to today, that a daily lease operated on and that have no live card. */
+/**
+ * GAP-276: days of the open month, up to today, that a daily lease operated on
+ * and that have no live card. `withArchived` adds those of an archived driver
+ * or vehicle, which can have no card made but are still unanswered (F-9.1).
+ */
 export async function countDaysWithoutCard(
   db: Reader | Writer | Tx,
   businessId: string,
   openPeriod: OpenPeriod,
   today: BusinessDate,
+  { withArchived = false } = {},
 ): Promise<DaysWithoutCard> {
   const from = openPeriod.periodStart as BusinessDate;
   const to = openPeriod.periodEnd < today ? (openPeriod.periodEnd as BusinessDate) : today;
   const none = { needsCard: 0, voidedCardOnly: 0 };
   if (to < from) return none;
   const leases = await listActiveDailyLeasesForCalendar(db, today, businessId);
+  if (withArchived) leases.push(...(await listArchivedDailyLeasesForCount(db, businessId, from)));
   const facts = await readLeaseDayFacts(db, leases, from, to);
   return leases.reduce((sum, dailyLease) => {
     const plan = planLeaseDays(dailyLease, facts, from, to);
@@ -291,7 +322,8 @@ export async function countDaysWithoutCard(
  * F-4.2: "a week of missing cards is generated on demand when the week is
  * opened". What a person is about to read as "nothing waiting" is made true
  * first, so a night the job failed is invisible to them (CLAUDE.md → Writes).
- * Reads only, unless something is missing.
+ * Reads only, unless something is missing. **Never throws**: this is tidying up
+ * ahead of a read, and the read must still answer with what there is.
  */
 export async function fillMissingDayCards(
   reader: Reader,
@@ -299,10 +331,14 @@ export async function fillMissingDayCards(
   businessId: string,
   today: BusinessDate,
 ): Promise<void> {
-  const openPeriod = await findOpenPeriodRow(reader, businessId);
-  if (!openPeriod) return;
-  const { needsCard } = await countDaysWithoutCard(reader, businessId, openPeriod, today);
-  if (needsCard > 0) await fillDayCardsForBusiness(writer, businessId, openPeriod, today);
+  try {
+    const openPeriod = await findOpenPeriodRow(reader, businessId);
+    if (!openPeriod) return;
+    const { needsCard } = await countDaysWithoutCard(reader, businessId, openPeriod, today);
+    if (needsCard > 0) await fillDayCardsForBusiness(writer, businessId, openPeriod, today);
+  } catch (err) {
+    logCardsNotMade(businessId, err);
+  }
 }
 
 /**

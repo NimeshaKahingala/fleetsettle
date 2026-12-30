@@ -2,6 +2,7 @@ import { newId, nextOccurrenceOfWeekday, type BusinessDate, type Minor } from "@
 import type { Tx, Writer } from "../db/client.js";
 import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
 import {
+  DayAlreadyRecordedError,
   DayHeldByBookingError,
   DayNotYetEligibleError,
   DayRecordVoidedError,
@@ -13,6 +14,7 @@ import {
   findDayRecordByLeaseAndDate,
   insertDayRecord,
   listDayRecordsForLeaseOnDates,
+  readDayConflicts,
   type DayRecordRow,
 } from "../queries/day-record.js";
 import { listLiveExceptionDatesForLease } from "../queries/dailyLease.js";
@@ -100,6 +102,7 @@ async function asNoOpResult(
   // GAP-282: lost to a void, not to another confirm. Its `state` still reads
   // `open`, so answering with it would call an unrecorded day recorded.
   if (row.voidedAt) throw new DayRecordVoidedError();
+  if (row.state === "paused_for_trip") throw new DayHeldByBookingError(businessDate);
   const obligationRow = await findDayRecordObligation(tx, row.id);
   return {
     dayRecord: row,
@@ -118,6 +121,10 @@ async function asNoOpResult(
  * to lock: `one_arrangement_per_vehicle_day` makes a booking arriving at the
  * same moment either finish first and be seen here, or wait for this. The skip
  * is read again for the same reason; the handler's own read was earlier.
+ *
+ * The calendar is not the only word on it. A rental's days are reserved only
+ * from the night the job first sees it, a lease can have ended before the day,
+ * and the vehicle's day can already be recorded for the driver before (F-4.7).
  */
 async function claimDayForLease(tx: Tx, input: ConfirmDayInput, hasCard: boolean): Promise<void> {
   if (!hasCard) {
@@ -134,7 +141,13 @@ async function claimDayForLease(tx: Tx, input: ConfirmDayInput, hasCard: boolean
     ]);
   }
   const [holder] = await lockDayHolders(tx, input.vehicleId, [input.businessDate]);
+  const conflicts = await readDayConflicts(tx, input);
+  if (conflicts.recordedUnderAnotherLease) throw new DayAlreadyRecordedError(input.businessDate);
+  if (conflicts.outsideItsLease) throw new DayRecordVoidedError();
+  if (conflicts.onARental) throw new DayHeldByBookingError(input.businessDate);
   if (holder && !holder.isHold && holder.sourceId !== input.dailyLeaseId) {
+    // Another daily lease's day is not a booking, and must not be called one.
+    if (holder.sourceType === "daily_lease") throw new DayRecordVoidedError();
     throw new DayHeldByBookingError(input.businessDate);
   }
   if (!hasCard) {
@@ -197,6 +210,11 @@ async function confirmDayInTx(
   // ordinary already-confirmed no-op and this fact would never surface.
   if (existing?.voidedAt) {
     throw new DayRecordVoidedError();
+  }
+
+  // Excused for the trip, not recorded. Answering 200 would say it was.
+  if (existing?.state === "paused_for_trip") {
+    throw new DayHeldByBookingError(input.businessDate);
   }
 
   if (existing && existing.state !== "open") {

@@ -400,6 +400,19 @@ export class DayHeldByBookingError extends AppError {
   }
 }
 
+// F-4.7: the vehicle's day was recorded, then the driver was changed from that
+// same day. Recording it for the new driver too would ask twice for one day.
+export class DayAlreadyRecordedError extends AppError {
+  constructor(businessDate: string) {
+    super(
+      409,
+      "DAY_ALREADY_RECORDED",
+      "This vehicle's day is already recorded for another driver. Nothing more was recorded",
+      { businessDate },
+    );
+  }
+}
+
 // INV-35/W-60/UC-100: a receivable (or a driver's unpaid fee) must never
 // leave a report because someone archived the party it belongs to — refused,
 // not merely warned, and every open figure is named separately (INV-3: a

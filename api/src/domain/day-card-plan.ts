@@ -44,9 +44,9 @@ export interface LeaseDayPlan {
   /** Operating days with no card, and nothing in the way of making one. */
   needsCard: BusinessDate[];
   /**
-   * GAP-281: operating days whose only card was voided, which a skip later
-   * undone leaves behind. The one-card-per-lease-and-date index refuses a
-   * second, so no card can be made; they are counted, never called done.
+   * Operating days whose card was voided and stays voided. They get no other
+   * card, and are counted, never called done. One voided by a skip that was
+   * later undone is not among them: that day needs a card again (GAP-281).
    */
   voidedCardOnly: BusinessDate[];
 }
@@ -60,10 +60,12 @@ export interface LeaseDayPlan {
  *   that would hold the card opens.
  * - A trip or a rental holding the day takes it from the lease (F-5.1). A
  *   *hold* does not: it reserves the calendar without suppressing the daily
- *   cards (ST-5).
- * - A live card for the vehicle under another daily lease means the day is
- *   already asked about, or recorded, for that driver (F-4.7). A second one
- *   would ask for the same day's money twice.
+ *   cards (ST-5). A rental is asked itself as well as the calendar, which
+ *   shows its days only from the night the job first saw it.
+ * - The vehicle's day already recorded under another daily lease is answered
+ *   (F-4.7): a second card would ask for the same day's money twice. A card of
+ *   that lease nobody has recorded does not count. Two daily leases never
+ *   cover the same day, so it is left over from before that lease ended.
  */
 export function planLeaseDays(
   dailyLease: LeasePattern & Pick<ActiveDailyLeaseForCalendar, "id" | "vehicleId">,
@@ -83,13 +85,17 @@ export function planLeaseDays(
   const ownVoidedCard = new Set<string>();
   for (const card of facts.cards) {
     if (card.vehicleId !== dailyLease.vehicleId) continue;
-    if (!card.voided) liveCard.add(card.businessDate);
-    else if (card.dailyLeaseId === dailyLease.id) ownVoidedCard.add(card.businessDate);
+    const own = card.dailyLeaseId === dailyLease.id;
+    if (!card.voided && (own || card.recorded)) liveCard.add(card.businessDate);
+    else if (card.voided && own) ownVoidedCard.add(card.businessDate);
   }
+  const rentals = facts.rentals.filter((r) => r.vehicleId === dailyLease.vehicleId);
+  const onRental = (date: string) =>
+    rentals.some((r) => date >= r.startDate && (r.endDate === null || date <= r.endDate));
 
   const plan: LeaseDayPlan = { toReserve: [], needsCard: [], voidedCardOnly: [] };
   for (let date = from; date <= to; date = addDays(date, 1)) {
-    if (!isPatternDay(date, dailyLease) || skipped.has(date)) continue;
+    if (!isPatternDay(date, dailyLease) || skipped.has(date) || onRental(date)) continue;
     const holder = holderOn.get(date);
     if (holder === undefined) plan.toReserve.push(date);
     else if (!holder.isHold && holder.sourceId !== dailyLease.id) continue;

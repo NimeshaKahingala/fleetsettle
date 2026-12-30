@@ -32,6 +32,7 @@ export interface NewDailyLeaseRate {
   dailyLeaseId: string;
   dailyLeaseAmountMinor: bigint;
   effectiveFrom: string;
+  effectiveTo?: string | null;
 }
 
 export async function insertDailyLeaseRate(db: WriteDb, values: NewDailyLeaseRate): Promise<void> {
@@ -324,7 +325,15 @@ export async function findRunningDailyLeaseForVehicle(
   return rows[0];
 }
 
-/** Scoped by `businessId` — the same shape every P2+ read gets (CLAUDE.md → Tenancy). */
+/**
+ * Scoped by `businessId` — the same shape every P2+ read gets (CLAUDE.md → Tenancy).
+ *
+ * `forUpdate` makes two people changing one lease take turns, and makes them
+ * and the day-card job take turns (`lockDailyLeaseEnd`). `NO KEY`, because a
+ * confirm holds the day's reservation while it inserts a card that references
+ * this row: a full `FOR UPDATE` would block that insert while itself waiting
+ * for the reservation, and the two would deadlock.
+ */
 export async function findDailyLeaseForBusiness(
   db: ReadDb,
   businessId: string,
@@ -336,7 +345,7 @@ export async function findDailyLeaseForBusiness(
     .from(dailyLease)
     .where(and(eq(dailyLease.id, dailyLeaseId), eq(dailyLease.businessId, businessId)))
     .limit(1);
-  const rows = await (forUpdate ? query.for("update") : query);
+  const rows = await (forUpdate ? query.for("no key update") : query);
   return rows[0] as DailyLeaseRow | undefined;
 }
 
@@ -445,10 +454,14 @@ export interface ActiveDailyLeaseRow {
  * vehicles): nothing in this schema tracks last-used-at yet, so the
  * frontend elevates the first row of a stable order rather than faking
  * recency, recorded as a real, deliberate gap rather than a silent one.
+ *
+ * A vehicle whose `today` is already recorded for the driver before is left
+ * out: the day is answered, and a confirm would refuse it (F-4.7).
  */
 export async function listActiveDailyLeasesForBusiness(
   db: ReadDb,
   businessId: string,
+  today: string,
 ): Promise<ActiveDailyLeaseRow[]> {
   const rows = await db
     .select({
@@ -464,7 +477,17 @@ export async function listActiveDailyLeasesForBusiness(
     .innerJoin(vehicle, eq(vehicle.id, dailyLease.vehicleId))
     .innerJoin(driver, eq(driver.id, dailyLease.driverId))
     .innerJoin(dailyLeaseRate, CURRENT_RATE)
-    .where(and(eq(dailyLease.businessId, businessId), isNull(dailyLease.effectiveTo)))
+    .where(
+      and(
+        eq(dailyLease.businessId, businessId),
+        isNull(dailyLease.effectiveTo),
+        sql`NOT EXISTS (
+          SELECT 1 FROM day_record o
+           WHERE o.vehicle_id = ${dailyLease.vehicleId} AND o.business_date = ${today}::date
+             AND o.daily_lease_id <> ${dailyLease.id}
+             AND o.voided_at IS NULL AND o.state NOT IN ('open', 'paused_for_trip'))`,
+      ),
+    )
     .orderBy(asc(vehicle.registration));
   return rows;
 }
