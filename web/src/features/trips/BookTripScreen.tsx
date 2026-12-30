@@ -188,7 +188,8 @@ export function BookTripScreen({
     (day) => day.arrangement === "B",
   ).length;
   const currentDailyLease = (dailyLeaseHistoryQuery.data ?? []).find(
-    (row) => row.effectiveTo === null,
+    (row) =>
+      row.effectiveFrom <= endDate && (row.effectiveTo === null || row.effectiveTo >= startDate),
   );
 
   const mutation = useMutation({

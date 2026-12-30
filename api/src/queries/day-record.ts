@@ -315,6 +315,14 @@ export async function resumeDayRecordsForTrip(
     .where(and(paused, sql`NOT ${pastLastDay}`));
 }
 
+/** What a card says once somebody has answered for the day: it ran, or it did not. */
+const RECORDED: DayRecordRow["state"][] = [
+  "ran_paid_full",
+  "ran_paid_short",
+  "ran_unpaid",
+  "did_not_run",
+];
+
 /** F-4.8 (GAP-264): whether a day after `afterDate` already says what happened — confirmed, or did not run. A card still open, or paused for a trip, does not. */
 export async function hasRecordedDayAfter(
   db: ReadDb,
@@ -328,7 +336,35 @@ export async function hasRecordedDayAfter(
       and(
         eq(dayRecord.dailyLeaseId, dailyLeaseId),
         gt(dayRecord.businessDate, afterDate),
-        inArray(dayRecord.state, ["ran_paid_full", "ran_paid_short", "ran_unpaid", "did_not_run"]),
+        inArray(dayRecord.state, RECORDED),
+        isNull(dayRecord.voidedAt),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * F-1.2 (GAP-292): the same question of the vehicle, whichever daily lease the
+ * day was recorded under. A driver change dated back leaves a recorded day with
+ * the driver before, whose lease then ends sooner than that day (F-4.7), so no
+ * lease's own dates can be asked.
+ */
+export async function hasRecordedDayOnVehicleFrom(
+  db: ReadDb,
+  businessId: string,
+  vehicleId: string,
+  from: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: dayRecord.id })
+    .from(dayRecord)
+    .where(
+      and(
+        eq(dayRecord.businessId, businessId),
+        eq(dayRecord.vehicleId, vehicleId),
+        gte(dayRecord.businessDate, from),
+        inArray(dayRecord.state, RECORDED),
         isNull(dayRecord.voidedAt),
       ),
     )

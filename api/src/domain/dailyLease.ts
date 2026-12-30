@@ -34,6 +34,7 @@ import {
   listDailyLeaseRatesForLease,
   voidAllocationForDailyLeaseDate,
   voidLeaseDayExceptionRow,
+  type DailyLeaseRow,
   type LeaseDayExceptionRow,
 } from "../queries/dailyLease.js";
 import { releaseExpiredHolds } from "../queries/trip.js";
@@ -150,6 +151,22 @@ export async function startDailyLease(
   }
 }
 
+/** GAP-293: a last day agreed ahead is not an end. The lease has ended once that day has passed. */
+function refuseIfEnded(lease: DailyLeaseRow, today: BusinessDate): void {
+  if (lease.effectiveTo !== null && lease.effectiveTo < today) {
+    throw new ValidationError("This daily lease has already ended");
+  }
+}
+
+/** A change dated past the agreed last day would apply to no day at all. */
+function refuseAfterLastDay(lease: DailyLeaseRow, date: BusinessDate): void {
+  if (lease.effectiveTo !== null && date > lease.effectiveTo) {
+    throw new ValidationError(
+      "That date is after this daily lease's last day — choose a date on or before it",
+    );
+  }
+}
+
 export interface ChangeDailyLeaseDriverInput {
   businessId: string;
   dailyLeaseId: string;
@@ -177,7 +194,8 @@ export interface ChangedDailyLeaseDriver {
  * assignment ends." The row is never overwritten (CLAUDE.md → Writes) — the
  * current row's `effective_to` is closed the day before, and a fresh
  * `daily_lease` opens on `effectiveFrom`, carrying the pattern and the dated
- * amounts forward unchanged (F-4.7 names only the driver and the date). History stays attached to whoever was actually driving:
+ * amounts forward unchanged (F-4.7 names only the driver and the date), and
+ * the agreed last day if there is one (GAP-293). History stays attached to whoever was actually driving:
  * `day_record` carries its own `driver_id`, so nothing here needs to touch
  * past rows. The close must land before the new row's `INSERT` — the
  * exclusion constraint is not deferred, so the old range has to stop
@@ -196,12 +214,11 @@ export async function changeDailyLeaseDriver(
         true,
       );
       if (!current) throw new NotFoundError("No such daily lease in this business");
-      if (current.effectiveTo !== null) {
-        throw new ValidationError("This daily lease has already ended");
-      }
+      refuseIfEnded(current, input.today);
       if (input.effectiveFrom <= current.effectiveFrom) {
         throw new ValidationError("effectiveFrom must be after this assignment's own start date");
       }
+      refuseAfterLastDay(current, input.effectiveFrom);
 
       const rate = await findCurrentDailyLeaseRate(tx, input.dailyLeaseId);
       if (!rate) throw new NotFoundError("No current rate for this daily lease");
@@ -229,6 +246,7 @@ export async function changeDailyLeaseDriver(
         patternType: current.patternType,
         ...(current.patternWeekdays !== null ? { patternWeekdays: current.patternWeekdays } : {}),
         effectiveFrom: input.effectiveFrom,
+        ...(current.effectiveTo !== null ? { effectiveTo: current.effectiveTo } : {}),
       });
       // Each amount for the days it was agreed for. The change can be dated
       // before the last amount change, and one amount from `effectiveFrom` on
@@ -256,7 +274,7 @@ export async function changeDailyLeaseDriver(
           patternType: current.patternType,
           patternWeekdays: current.patternWeekdays,
           effectiveFrom: input.effectiveFrom,
-          effectiveTo: null,
+          effectiveTo: current.effectiveTo,
         },
         openPeriod,
         input.today,
@@ -269,7 +287,7 @@ export async function changeDailyLeaseDriver(
         patternType: current.patternType,
         patternWeekdays: current.patternWeekdays,
         effectiveFrom: input.effectiveFrom,
-        effectiveTo: null,
+        effectiveTo: current.effectiveTo,
         dailyLeaseAmountMinor: rate.dailyLeaseAmountMinor,
       };
     });
@@ -316,18 +334,11 @@ export async function endDailyLease(
     // Locked, so of two people ending it at once the second reads the first's date.
     const current = await findDailyLeaseForBusiness(tx, input.businessId, input.dailyLeaseId, true);
     if (!current) throw new NotFoundError("No such daily lease in this business");
+    refuseIfEnded(current, input.today);
     if (current.effectiveTo !== null) {
-      if (current.effectiveTo < input.today) {
-        throw new ValidationError("This daily lease has already ended");
-      }
       if (input.effectiveTo >= current.effectiveTo) {
         throw new ValidationError(
           "This daily lease already has a last day — it can only be moved to an earlier one",
-        );
-      }
-      if (await hasRecordedDayAfter(tx, input.dailyLeaseId, input.effectiveTo)) {
-        throw new ValidationError(
-          "A day after that one is already recorded on this daily lease — choose a later last day",
         );
       }
     }
@@ -351,6 +362,14 @@ export async function endDailyLease(
       "Daily lease ended",
       input.userId,
     );
+    // With or without a last day agreed: the recorded day would be left outside
+    // its own lease. After the freeing, which waits for a day being confirmed
+    // at this moment (GAP-292).
+    if (await hasRecordedDayAfter(tx, input.dailyLeaseId, input.effectiveTo)) {
+      throw new ValidationError(
+        "A day after that one is already recorded on this daily lease — choose a later last day",
+      );
+    }
 
     return {
       id: current.id,
@@ -371,6 +390,8 @@ export interface ChangeDailyLeaseRateInput {
   dailyLeaseAmountMinor: Minor;
   /** UC-32: editable, not defaulted to today — a catch-up week's own rate change usually took effect days ago. */
   effectiveFrom: BusinessDate;
+  /** Injected — `businessToday()` belongs to the handler (IG §4.5). Decides whether an agreed last day has passed. */
+  today: BusinessDate;
 }
 
 export interface ChangedDailyLeaseRate {
@@ -400,9 +421,8 @@ export async function changeDailyLeaseRate(
   return await writer.transaction(async (tx) => {
     const lease = await findDailyLeaseForBusiness(tx, input.businessId, input.dailyLeaseId, true);
     if (!lease) throw new NotFoundError("No such daily lease in this business");
-    if (lease.effectiveTo !== null) {
-      throw new ValidationError("This daily lease has already ended");
-    }
+    refuseIfEnded(lease, input.today);
+    refuseAfterLastDay(lease, input.effectiveFrom);
 
     const currentRate = await findCurrentDailyLeaseRate(tx, input.dailyLeaseId);
     if (!currentRate) throw new NotFoundError("No current rate for this daily lease");
@@ -467,6 +487,8 @@ export async function createLeaseDayException(
 ): Promise<LeaseDayExceptionRow> {
   const lease = await findDailyLeaseForBusiness(writer, input.businessId, input.dailyLeaseId);
   if (!lease) throw new NotFoundError("No such daily lease in this business");
+  // Saved, it would skip nothing: the day is another lease's, or nobody's.
+  refuseAfterLastDay(lease, input.exceptionDate);
 
   const id = newId();
   try {

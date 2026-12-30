@@ -178,6 +178,7 @@ export const changeDailyLeaseRateHandler: RouteHandler<
     dailyLeaseId: id,
     dailyLeaseAmountMinor: body.dailyLeaseAmountMinor,
     effectiveFrom: body.effectiveFrom,
+    today: businessToday(requireBusinessTimezone(c)),
   });
 
   return c.json(

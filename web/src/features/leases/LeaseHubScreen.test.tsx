@@ -4,10 +4,11 @@ import type {
   LeaseObligationRow,
   LeaseResponse,
 } from "@fleetsettle/shared/schemas";
-import { screen } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import { duesServer, expectOneRequest } from "../../test/duesServer.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { LeaseHubScreen } from "./LeaseHubScreen.js";
 
@@ -52,30 +53,31 @@ const billingPeriods: BillingPeriodResponse[] = [
   },
 ];
 
-const dues: LeaseObligationRow[] = [
-  {
-    id: "o1",
-    kind: "rent",
-    dueOn: "2026-01-12",
-    effectiveDueOn: "2026-01-12",
-    amountMinor: "7000000",
-    settledMinor: "0",
-    waivedMinor: "0",
-    writtenOffMinor: "0",
-    status: "pending",
-  },
-  {
-    id: "o2",
-    kind: "mileage_excess",
-    dueOn: "2026-02-11",
-    effectiveDueOn: "2026-02-11",
-    amountMinor: "50000",
-    settledMinor: "50000",
-    waivedMinor: "0",
-    writtenOffMinor: "0",
-    status: "paid",
-  },
-];
+const rentDue: LeaseObligationRow = {
+  id: "o1",
+  kind: "rent",
+  dueOn: "2026-01-12",
+  effectiveDueOn: "2026-01-12",
+  amountMinor: "7000000",
+  settledMinor: "0",
+  waivedMinor: "0",
+  writtenOffMinor: "0",
+  status: "pending",
+};
+
+const paidExcess: LeaseObligationRow = {
+  id: "o2",
+  kind: "mileage_excess",
+  dueOn: "2026-02-11",
+  effectiveDueOn: "2026-02-11",
+  amountMinor: "50000",
+  settledMinor: "50000",
+  waivedMinor: "0",
+  writtenOffMinor: "0",
+  status: "paid",
+};
+
+const dues: LeaseObligationRow[] = [rentDue, paidExcess];
 
 /** Every scoped read this screen fetches defaults to empty/undefined-safe, the same `baseGet` convention `VehicleOverviewScreen.test.tsx` already established. */
 function baseGet(overrides: Record<string, unknown> = {}) {
@@ -84,6 +86,13 @@ function baseGet(overrides: Record<string, unknown> = {}) {
     if (path in overrides) return Promise.resolve(overrides[path]);
     if (path === "/api/lease/l1") return Promise.resolve(lease);
     if (path === "/api/customer/c1") return Promise.resolve(customer);
+    // Collect payment reads the customer's open dues itself (GAP-263).
+    if (path === "/api/customer/c1/obligation") {
+      const rows = (overrides["/api/lease/l1/obligation"] ?? []) as LeaseObligationRow[];
+      return Promise.resolve(
+        rows.filter((r) => r.status === "pending" || r.status === "part_paid"),
+      );
+    }
     return Promise.resolve([]);
   });
   return get;
@@ -173,7 +182,9 @@ test("collect payment from an action sheet opens the amount step, pre-filled fro
   await user.click(screen.getByRole("button", { name: "Collect payment" }));
 
   expect(await screen.findByText("Amount received")).toBeInTheDocument();
-  expect(screen.getByRole("textbox", { name: "Amount received" })).toHaveTextContent("Rs 70,000");
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Amount received" })).toHaveTextContent("Rs 70,000"),
+  );
 });
 
 test("GAP-144: collecting payment here invalidates Home's own receivables read, not just this lease's own obligation list", async () => {
@@ -194,7 +205,9 @@ test("GAP-144: collecting payment here invalidates Home's own receivables read, 
 
   await user.click(await screen.findByText("Rent"));
   await user.click(screen.getByRole("button", { name: "Collect payment" }));
-  await screen.findByText("Amount received");
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Amount received" })).toHaveTextContent("Rs 70,000"),
+  );
   await user.click(screen.getByRole("button", { name: "Save" }));
   await user.click(await screen.findByRole("button", { name: "Confirm" }));
 
@@ -499,4 +512,76 @@ describe("GAP-278: a rental that has not started", () => {
     expect(screen.queryByText("Billing periods")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Lease actions" })).not.toBeInTheDocument();
   });
+});
+
+test("GAP-290: on the lease screen, a due just collected cannot be collected again before the dues reload", async () => {
+  const user = userEvent.setup();
+  const server = duesServer(baseGet(), ["/api/lease/l1/obligation"]);
+  renderWithProviders(
+    <LeaseHubScreen leaseId="l1" onBack={() => {}} onCloseLease={() => {}} />,
+    server.api,
+  );
+  const openFromJuly = async () => {
+    await user.click(await screen.findByText(/^12 Jul 2026/));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: "This due" })).getByRole("button", {
+        name: "Collect payment",
+      }),
+    );
+  };
+  await openFromJuly();
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Amount received" })).toHaveTextContent(/^Rs 7$/),
+  );
+  await expectOneRequest(user, server, openFromJuly);
+});
+
+test("GAP-263: from a lease, the preview shows the customer's older due on another lease or trip", async () => {
+  const user = userEvent.setup();
+  const own: LeaseObligationRow = { ...rentDue, dueOn: "2026-02-12" };
+  const elsewhere: LeaseObligationRow = {
+    ...own,
+    id: "t9",
+    kind: "trip_fare",
+    dueOn: "2026-01-05",
+    amountMinor: "2000000",
+  };
+  const get = baseGet({
+    "/api/lease/l1/obligation": [own],
+    "/api/customer/c1/obligation": [elsewhere, own],
+  });
+  renderWithProviders(<LeaseHubScreen leaseId="l1" onBack={() => {}} onCloseLease={() => {}} />, {
+    get,
+  });
+
+  await user.click(await screen.findByText("Rent"));
+  await user.click(screen.getByRole("button", { name: "Collect payment" }));
+  await screen.findByRole("textbox", { name: "Amount received" });
+  await waitFor(() =>
+    expect(screen.getByRole("textbox", { name: "Amount received" })).toHaveTextContent("Rs 70,000"),
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  const lines = within(await screen.findByRole("dialog"))
+    .getAllByRole("listitem")
+    .map((el) => el.textContent);
+  expect(lines).toEqual(["Trip fare · 5 JanRs 20,000settled", "Rent · 12 FebRs 50,000part paid"]);
+});
+
+test("GAP-263: a part-paid due shows what is still owed, out of what it was", async () => {
+  const partPaid: LeaseObligationRow = {
+    ...rentDue,
+    settledMinor: "1000000",
+    writtenOffMinor: "4000000",
+    status: "part_paid",
+  };
+  const get = baseGet({ "/api/lease/l1/obligation": [partPaid, paidExcess] });
+  renderWithProviders(<LeaseHubScreen leaseId="l1" onBack={() => {}} onCloseLease={() => {}} />, {
+    get,
+  });
+
+  const row = (await screen.findByText("Rent")).closest("button");
+  expect(row).toHaveTextContent("Rs 20,000still owed of Rs 70,000");
+  // A finished due keeps its amount: Rs 0 would say nothing about it.
+  expect(screen.getByText("Rs 500")).toBeInTheDocument();
 });

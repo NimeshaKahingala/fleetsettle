@@ -75,6 +75,7 @@ export async function startLease(
   f: Fleet,
   effectiveFrom: BusinessDate,
   today: BusinessDate = effectiveFrom,
+  effectiveTo?: BusinessDate,
 ) {
   const { dailyLeaseId } = await startDailyLease(db, {
     businessId: f.businessId,
@@ -82,6 +83,7 @@ export async function startLease(
     driverId: f.driverId,
     patternType: "every_day",
     effectiveFrom,
+    ...(effectiveTo !== undefined ? { effectiveTo } : {}),
     dailyLeaseAmountMinor: 5_000_00n as Minor,
     today,
     userId: f.userId,

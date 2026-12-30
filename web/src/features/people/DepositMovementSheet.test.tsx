@@ -43,6 +43,23 @@ test("shows the arrears option in Rs, not raw minor units", async () => {
   expect(screen.queryByText(/6000000/)).not.toBeInTheDocument();
 });
 
+test("GAP-263: the arrears option shows what is still owed after a part was written off", async () => {
+  const user = userEvent.setup();
+  renderWithProviders(
+    <DepositMovementSheet
+      open
+      onOpenChange={vi.fn()}
+      party={{ type: "driver", id: "d1" }}
+      depositId="dep1"
+      obligations={[{ ...obligation, writtenOffMinor: "4000000", status: "part_paid" }]}
+      today={today}
+    />,
+  );
+
+  await user.selectOptions(screen.getByLabelText("Movement"), "applied");
+  expect(screen.getByText("Rent due 2026-08-01 - Rs 20,000")).toBeInTheDocument();
+});
+
 test("every arrears kind this screen can actually show renders its plain-English label, never the raw snake_case kind", async () => {
   const user = userEvent.setup();
   // GAP-159 review: `obligations` here is a driver's own `owedToUsObligations`
