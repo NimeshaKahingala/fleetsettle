@@ -20,7 +20,7 @@ Starting from the 24 December handoff, everything below is merged to `develop` a
 - The queued pull requests #194 to #200, then GAP-242 (migration `0042`) and the desktop shell GAP-243.
 - Desktop layout slices GAP-244 to GAP-248; the owner dashboard GAP-261; report downloads (CSV and print) GAP-260.
 - Gap fixes GAP-249 to GAP-258, GAP-262, GAP-263, GAP-264, GAP-265, GAP-266, GAP-270, GAP-274, GAP-275, GAP-276, GAP-277, GAP-278, GAP-281, GAP-282, GAP-290, GAP-292, GAP-293, GAP-309, GAP-312.
-- Merged on 30 December: #229, #227, #231, #233, #234, #232. `develop` was at `eb52b1d` (the #232 merge) when this was written.
+- Merged on 30 December: #229, #227, #231, #233, #234, #232, #235, #236. `develop` was at `98e1c65` (the #236 merge, which also brought in #235) when this was last updated.
 
 Every fix was built by one subagent, reviewed by a different one that ran the change instead of reading it, and merged only on green checks and a clear review. About sixty new defects found by those reviews are filed as tracker rows up to **GAP-347**.
 
@@ -32,19 +32,18 @@ All target `develop`. "Review clear" means an independent reviewer found no must
 
 | PR | Gap | Branch | Head | Review | Contains |
 |---|---|---|---|---|---|
-| #230 | GAP-271 date past midnight | `fix/gap-271-date-past-midnight` | `13daf29` | **Clear** (two re-checks) | develop |
-| #235 | GAP-336, GAP-337 skipped days | `fix/gap-336-337-skipped-days` | `23f8ed9` | **Clear** | develop |
-| #236 | GAP-314 recorded day after a driver change | `fix/gap-314-recorded-day-after-driver-change` | `6194a38` | **Clear** (one re-check) | #235 |
-| #237 | GAP-334 trip over a closed rental's days (high) | `fix/gap-334-trip-over-closed-rental` | `7d81aba` | **Needs a short re-check** of commit `c99ed35` | #236, #235 |
-| #238 | GAP-340, GAP-341 daily-lease days | `fix/gap-340-341-daily-lease-days` | `254f00b` | **Not reviewed** | #236, #235 |
+| #230 | GAP-271 date past midnight | `fix/gap-271-date-past-midnight` | `0245ac8` | **Clear** (two re-checks); a local watcher merges it when gate, browser and SonarCloud pass | develop, up to date |
+| #237 | GAP-334 trip over a closed rental's days (high) | `fix/gap-334-trip-over-closed-rental` | `7d81aba` | **Needs a short re-check** of commit `c99ed35` | develop as of #236 |
+| #238 | GAP-340, GAP-341 daily-lease days | `fix/gap-340-341-daily-lease-days` | `254f00b` | **Not reviewed** | develop as of #236 |
 | #239 | GAP-280 offline save keeps its entry (high) | `fix/gap-280-offline-save-keeps-entry` | `1ccfe0f` | **Not reviewed** — 82 files | #230 |
 
 ### Merge order
 
-1. **#230 and #235**, in either order. Each inserts a tracker row after GAP-339 (#230 adds GAP-343, #235 adds GAP-340), so the second one to merge needs `develop` merged into it first; keep the rows in number order. That merge brings no `api/` or `packages/` change into #235, and none at all that matters into #230.
-2. **#236**, after #235. It should need no update unless #230 merged in between (same tracker conflict).
-3. **#237 and #238** are siblings on top of #236. Whichever merges second needs its document Status lines reconciled (section 3) and a tracker conflict resolved (both edit rows GAP-340 to GAP-346).
-4. **#239** after #230. It adds tracker row GAP-347 after GAP-343, so expect the same tracker conflict as the others.
+1. **#230** first; it is reviewed, up to date with `develop`, and changes no `api/` or `packages/` file, so gate, browser and SonarCloud are enough for it.
+2. **#237 and #238** are siblings cut from the same commit. Whichever merges second needs its document Status lines reconciled (section 3) and a tracker conflict resolved (both edit rows GAP-340 to GAP-346). Each also needs `develop` merged in once #230 is in, because #230 adds tracker row GAP-343 between rows they touch; keep the rows in number order.
+3. **#239** after #230. It adds tracker row GAP-347 after GAP-343, so expect the same tracker conflict.
+
+`verify` took over an hour for two of these on 30 December because the runner landed far from the test database. #235 was merged by merging #236, which contained it and had passed all four checks; that is a legitimate way out when a contained branch's own run is stuck.
 
 ### What #237's re-check must cover
 
@@ -64,13 +63,11 @@ Home's list (`listActiveDailyLeasesForBusiness`, `dayIsItsLeasesOwn` in `api/src
 
 Every document's `**Status:** vX` line must match its row in `docs/README.md`; `npm run guard` checks it. The highest version holds the Status line and older ones sit below it as `**vX** — …` in descending order. Several branches were cut before others merged, so the numbers below were reserved by hand.
 
-**On `develop` at `eb52b1d`:** `user-flows.md` v1.1.51, `data-model.md` v1.1.35, `ui-ux-guidelines.md` v1.29 (decisions to M-60), `tech-stack.md` v1.7, `implementation-guidelines.md` v1.11. Latest migration `0047`.
+**On `develop` at `98e1c65`:** `user-flows.md` v1.1.53, `data-model.md` v1.1.36, `ui-ux-guidelines.md` v1.29 (decisions to M-60), `tech-stack.md` v1.7, `implementation-guidelines.md` v1.11. Latest migration `0048`.
 
 | Branch | user-flows | data-model | ui-ux | Migration | Tracker rows it adds |
 |---|---|---|---|---|---|
 | #230 | v1.1.48 (sits below v1.1.49) | — | v1.27, M-58 (sits below v1.29) | — | GAP-343 |
-| #235 | v1.1.52 | v1.1.36 | — | `0048` | GAP-340 |
-| #236 | v1.1.53 | — | — | — | GAP-341, GAP-342 |
 | #237 | v1.1.54 | v1.1.37 | — | — | GAP-344, GAP-345, GAP-346 |
 | #238 | v1.1.56 | v1.1.38 | — | — | none (closes GAP-340, GAP-341) |
 | #239 | v1.1.55 | — | v1.30, M-61 | — | GAP-347 |
@@ -88,7 +85,7 @@ When resolving a Status-line conflict: keep the higher version as the Status lin
 ### Only the owner account can do these
 
 - **Rotate the test database password in Neon** and update the `TEST_DATABASE_URL` repository secret. An early agent in this session printed it into a local log. It is the disposable test branch, not QA or production.
-- **Run the production migrations by hand** at the next `develop` → `main` release, with the `migrate-production` workflow: `0041`, `0042`, `0043`, `0044`, `0045`, `0047`, and `0048` once #235 has merged. Three must be applied **before** the Worker that uses them: `0044` (reads `archived_on`), `0047` (calls `lease_claimed_days`), `0048` (reads `copied_from_id`). Merging to `main` deploys production automatically and nothing pauses afterwards.
+- **Run the production migrations by hand** at the next `develop` → `main` release, with the `migrate-production` workflow: `0041`, `0042`, `0043`, `0044`, `0045`, `0047`, `0048`. Three must be applied **before** the Worker that uses them: `0044` (reads `archived_on`), `0047` (calls `lease_claimed_days`), `0048` (reads `copied_from_id`). Merging to `main` deploys production automatically and nothing pauses afterwards.
 - **Make `checks / browser` a required check** on `develop` and `main`. It blocks deploys when red but is not a required gate.
 - **The repository is public** (GAP-268), while several documents reason from it being private.
 - **The `claude-review` check fails on every pull request** (GAP-285); its token needs refreshing. It does not block merging.
