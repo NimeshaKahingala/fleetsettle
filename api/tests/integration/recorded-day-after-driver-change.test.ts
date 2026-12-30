@@ -119,6 +119,25 @@ describe.concurrent("GAP-314(a): who pays a cost on the recorded day", SLOW, () 
     await ctx.cleanup();
   });
 
+  it("a day he paid short for is still his", async () => {
+    const { ctx, f } = await setUp();
+    const first = await startLease(db, ctx, f, day(-5), day(0));
+    const short = await post("/api/day-record/confirm", f.token, {
+      dailyLeaseId: first,
+      businessDate: day(-2),
+      action: "something_else",
+      earnedMinor: "500000",
+      receivedMinor: "200000",
+    });
+    expect(short.status).toBe(201);
+    const body: { id: string; state: string } = await short.json();
+    ctx.trackCreatedDayRecord(body.id);
+    expect(body.state).toBe("ran_paid_short");
+    await changeDriver(ctx, f, first, day(-4));
+    expect(await suggestedDriver(f, day(-2))).toBe(f.driverId);
+    await ctx.cleanup();
+  });
+
   it("a day the first driver did not run is the next driver's, before and after he records it", async () => {
     const { ctx, f, next, nextDriverId } = await changedBackOver(false);
     expect(await suggestedDriver(f, day(-2))).toBe(nextDriverId);
@@ -276,6 +295,76 @@ describe.concurrent("GAP-314(c): a second tap on the recorded day", SLOW, () => 
     const before = (await liveCards(db, first)).length;
     expect((await confirmPaid(f, first, day(-1))).status).toBe(400);
     expect(await liveCards(db, first)).toHaveLength(before);
+    await ctx.cleanup();
+  });
+});
+
+/**
+ * Rows no part of the app writes: only an open or paused card is ever voided,
+ * and a card always has its vehicle's own business. The lookups still must not
+ * believe them, so the rows are put in by hand.
+ */
+describe.concurrent("GAP-314: records that must not answer for the day", SLOW, () => {
+  const RAN = { state: "ran_paid_full", earnedMinor: 5_000_00n } as const;
+  /** The first driver until day -4, the next one since, and no cards. */
+  async function twoLeases() {
+    const { ctx, f } = await setUp();
+    const nextDriverId = await ctx.createDriver(f.businessId, { name: "Next Driver" });
+    const first = await ctx.createDailyLease(f.businessId, f.vehicleId, f.driverId, {
+      effectiveFrom: day(-10),
+      effectiveTo: day(-4),
+    });
+    await ctx.createDailyLease(f.businessId, f.vehicleId, nextDriverId, {
+      effectiveFrom: day(-3),
+    });
+    return { ctx, f, first, nextDriverId };
+  }
+
+  it("a voided record: not for a cost, not on the calendar, and a tap is not told it is saved", async () => {
+    const { ctx, f, first, nextDriverId } = await twoLeases();
+    const voided = { ...RAN, voided: true };
+    for (const date of [day(-2), day(-5)]) {
+      await ctx.createDayRecord(
+        f.businessId,
+        f.periodId,
+        first,
+        f.vehicleId,
+        f.driverId,
+        date,
+        voided,
+      );
+    }
+    expect(await suggestedDriver(f, day(-2))).toBe(nextDriverId);
+    expect((await calendar(f)).has(day(-2))).toBe(false);
+
+    const tap = await confirmPaid(f, first, day(-5));
+    expect(tap.status).toBe(409);
+    expect(await tap.json()).toMatchObject({ code: "DAY_RECORD_VOIDED" });
+    expect(await moneyOf(db, f.businessId)).toEqual({ owed: [], paid: [] });
+    await ctx.cleanup();
+  });
+
+  it("another business's record naming this vehicle", async () => {
+    const { ctx, f, nextDriverId } = await twoLeases();
+    const other = await setUp();
+    const theirs = await other.ctx.createDailyLease(
+      other.f.businessId,
+      other.f.vehicleId,
+      other.f.driverId,
+      { effectiveFrom: day(-10) },
+    );
+    await other.ctx.createDayRecord(
+      other.f.businessId,
+      other.f.periodId,
+      theirs,
+      f.vehicleId,
+      other.f.driverId,
+      day(-2),
+      RAN,
+    );
+    expect(await suggestedDriver(f, day(-2))).toBe(nextDriverId);
+    expect((await calendar(f)).has(day(-2))).toBe(false);
+    await other.ctx.cleanup();
     await ctx.cleanup();
   });
 });
