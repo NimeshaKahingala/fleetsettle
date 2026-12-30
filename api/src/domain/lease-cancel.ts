@@ -1,4 +1,4 @@
-import { addDays, neverRan, type BusinessDate, type Minor } from "@fleetsettle/shared";
+import { addDays, neverRan, type BusinessDate } from "@fleetsettle/shared";
 import type { Tx, Writer } from "../db/client.js";
 import { NotFoundError, ValidationError } from "../errors/app-error.js";
 import { findBillingPeriodsForLease } from "../queries/billing-period.js";
@@ -14,11 +14,7 @@ import {
   updateLeaseStatus,
   type LeaseRow,
 } from "../queries/lease.js";
-import {
-  findBillingPeriodRentObligation,
-  findObligationForBusiness,
-} from "../queries/obligation.js";
-import { applyAdjustmentTx } from "./adjustment.js";
+import { takeRentDueToNothing } from "./rent-not-owed.js";
 
 export interface CancelLeaseInput {
   businessId: string;
@@ -28,6 +24,15 @@ export interface CancelLeaseInput {
 }
 
 const REASON = "The rental was cancelled before it started";
+
+const PAID =
+  "Money has been recorded against this rental, so it was not cancelled. Correct the " +
+  "payment it came from by that amount, then cancel. If the customer really paid it, " +
+  "record it again afterwards and it will go towards what they owe next";
+
+const WRITTEN_OFF =
+  "Part of this rental's amount has been written off, so it was not cancelled. " +
+  "Undo the write-off first";
 
 const NOT_ACTIVE = {
   draft: "This rental was never started, so there is nothing to cancel",
@@ -61,7 +66,15 @@ export async function cancelLeaseBeforeItStarts(
       throw new ValidationError("This rental has already started. Close it instead");
     }
 
-    await takeRentDueToNothing(tx, input);
+    await takeRentDueToNothing(tx, {
+      businessId: input.businessId,
+      periods: await findBillingPeriodsForLease(tx, l.id),
+      reason: REASON,
+      today: input.today,
+      userId: input.userId,
+      whenPaid: () => PAID,
+      whenWrittenOff: WRITTEN_OFF,
+    });
 
     const endDate = addDays(l.startDate as BusinessDate, -1);
     await updateLeaseStatus(tx, l.id, "closed", endDate);
@@ -69,47 +82,6 @@ export async function cancelLeaseBeforeItStarts(
     await putDepositUpForRelease(tx, input);
     return { ...l, status: "closed", endDate };
   });
-}
-
-/**
- * The rent due stays, reduced to what was already waived on it, by an entry in
- * the open month that says why. Not voided: a rental is often entered months
- * ahead, the month its due was entered in is closed by then, and a void there
- * is refused for good (0008). An `agreed_discount` and not a waiver: a waiver is
- * a goodwill figure (UC-77), and nobody was let off money that never fell due.
- */
-async function takeRentDueToNothing(tx: Tx, input: CancelLeaseInput): Promise<void> {
-  for (const period of await findBillingPeriodsForLease(tx, input.leaseId)) {
-    const rent = await findBillingPeriodRentObligation(tx, period.id);
-    if (rent === undefined) continue;
-    const due = await findObligationForBusiness(tx, input.businessId, rent.id, true);
-    if (due === undefined) continue;
-    if (due.settledMinor > 0n) {
-      throw new ValidationError(
-        "Money has been recorded against this rental, so it was not cancelled. Correct the " +
-          "payment it came from by that amount, then cancel. If the customer really paid it, " +
-          "record it again afterwards and it will go towards what they owe next",
-      );
-    }
-    if (due.writtenOffMinor > 0n) {
-      throw new ValidationError(
-        "Part of this rental's amount has been written off, so it was not cancelled. " +
-          "Undo the write-off first",
-      );
-    }
-    const owed = due.amountMinor - due.waivedMinor;
-    if (owed === 0n) continue;
-    await applyAdjustmentTx(tx, {
-      businessId: input.businessId,
-      obligationId: due.id,
-      adjustmentType: "agreed_discount",
-      amountMinor: owed as Minor,
-      sign: -1,
-      reason: REASON,
-      occurredOn: input.today,
-      userId: input.userId,
-    });
-  }
 }
 
 /** Still money held (INV-4). On hold with today as its release date, so Home lists it as due and the screens that give a deposit back can (F-2.7). */

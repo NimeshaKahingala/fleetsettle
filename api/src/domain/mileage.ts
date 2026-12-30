@@ -1,4 +1,10 @@
-import { newId, splitInteger, type BusinessDate, type Minor } from "@fleetsettle/shared";
+import {
+  isAfterRentalEnded,
+  newId,
+  splitInteger,
+  type BusinessDate,
+  type Minor,
+} from "@fleetsettle/shared";
 import type { Tx, Writer } from "../db/client.js";
 import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
 import { NotFoundError, PeriodClosedError, ValidationError } from "../errors/app-error.js";
@@ -106,12 +112,11 @@ export async function assessMileage(
         throw new ValidationError("This reading is lower than the last one recorded");
       }
 
-      const periods = await findBillingPeriodsInRange(
-        tx,
-        input.leaseId,
-        previous.readOn,
-        input.readOn,
-      );
+      // GAP-310: no allowance for a period the rental ended before. A reading
+      // entered after a late close would otherwise be given whole months of it.
+      const periods = (
+        await findBillingPeriodsInRange(tx, input.leaseId, previous.readOn, input.readOn)
+      ).filter((p) => !isAfterRentalEnded(lease, p.periodStart));
       if (periods.length === 0) {
         throw new ValidationError("This reading does not close out any billing period yet");
       }

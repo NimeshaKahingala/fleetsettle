@@ -259,7 +259,7 @@ export const closeLeaseHandler: RouteHandler<typeof closeLeaseRoute, Env> = asyn
 
   assertNotFutureBusinessDate(c, body.closingDate, "closingDate");
 
-  const { finalPeriod } = await closeLease(c.get("writer"), {
+  const { finalPeriod, laterRent } = await closeLease(c.get("writer"), {
     businessId,
     leaseId: id,
     closingDate: body.closingDate,
@@ -282,6 +282,14 @@ export const closeLeaseHandler: RouteHandler<typeof closeLeaseRoute, Env> = asyn
         allowanceKm: finalPeriod.allowanceKm,
         amountMinor: toWire(finalPeriod.amountMinor),
       },
+      ...(laterRent.periodCount > 0
+        ? {
+            laterRentNotOwed: {
+              periodCount: laterRent.periodCount,
+              amountMinor: toWire(laterRent.amountMinor),
+            },
+          }
+        : {}),
     },
     200,
   );

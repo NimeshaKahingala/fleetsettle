@@ -1,9 +1,17 @@
-import { addDays, inclusiveDays, split, type BusinessDate, type Minor } from "@fleetsettle/shared";
+import {
+  addDays,
+  format,
+  inclusiveDays,
+  split,
+  type BusinessDate,
+  type Minor,
+} from "@fleetsettle/shared";
 import type { OdometerSource } from "@fleetsettle/shared/schemas";
 import type { Reader, Writer } from "../db/client.js";
 import { NotFoundError, ValidationError } from "../errors/app-error.js";
 import {
   findBillingPeriodCoveringDate,
+  findBillingPeriodsForLease,
   truncateBillingPeriodForClosure,
 } from "../queries/billing-period.js";
 import { findBusinessSettings } from "../queries/business.js";
@@ -30,6 +38,7 @@ import { takeAddedLeaseDays } from "./lease-days.js";
 import { assessMileage } from "./mileage.js";
 import { stillOwed } from "./obligation-status.js";
 import { recordDepositMovement, recordDepositMovementTx } from "./deposit.js";
+import { takeRentDueToNothing, type RentTakenOff } from "./rent-not-owed.js";
 
 /**
  * F-2.6/UC-16 "Close the lease" — a wizard with a running order (W-26), so
@@ -80,6 +89,8 @@ export interface ClosedLeaseFinalPeriod {
 
 export interface ClosedLease {
   finalPeriod: ClosedLeaseFinalPeriod;
+  /** Rent already raised for periods after the closing date, now owed by nobody. Nothing, most of the time. */
+  laterRent: RentTakenOff;
 }
 
 /**
@@ -96,6 +107,11 @@ export interface ClosedLease {
  * period's natural end, so mileage measured against a truncated period
  * cannot draw on days that were never used.
  *
+ * GAP-310: every period that begins after the closing date is one the customer
+ * never had, so its rent due is taken to nothing, whatever the final period is
+ * charged at. The night a period ends, the next one's rent is already raised, so
+ * an ordinary next-morning close has one.
+ *
  * GAP-346: a closing date after the agreed last day gives the rental more days,
  * so `takeAddedLeaseDays` refuses it over a booked trip. The rental is read
  * under a lock because that answer depends on the last day it had.
@@ -110,7 +126,7 @@ export interface ClosedLease {
  * `assessMileage`'s own tx-core for no correctness gain.
  */
 export async function closeLease(writer: Writer, input: CloseLeaseInput): Promise<ClosedLease> {
-  const finalPeriod = await writer.transaction(async (tx) => {
+  const closed = await writer.transaction(async (tx) => {
     const l = await findLeaseForBusiness(tx, input.businessId, input.leaseId, true);
     if (!l) throw new NotFoundError("No such lease in this business");
     if (l.status !== "active") {
@@ -192,6 +208,24 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
       // "full" mode: the obligation stays exactly as originally raised.
     }
 
+    const laterRent = await takeRentDueToNothing(tx, {
+      businessId: input.businessId,
+      periods: (await findBillingPeriodsForLease(tx, l.id)).filter(
+        (p) => p.periodStart > input.closingDate,
+      ),
+      reason: `The rental ended on ${input.closingDate}, before this month of it began`,
+      today: input.today,
+      userId: input.userId,
+      whenPaid: (paidMinor) =>
+        `Rs ${format(paidMinor)} has been recorded against rent for after ${input.closingDate}, ` +
+        "so the rental was not closed. Correct the payment it came from by that amount, then " +
+        "close. If the customer really paid it, record it again afterwards and it will go " +
+        "towards what they owe next",
+      whenWrittenOff:
+        `Rent for after ${input.closingDate} has been written off, so the rental was not ` +
+        "closed. Undo the write-off first",
+    });
+
     await updateLeaseStatus(
       tx,
       input.leaseId,
@@ -211,12 +245,15 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
     });
 
     return {
-      billingPeriodId: period.id,
-      obligationId: obligationRow?.id ?? null,
-      periodEnd: isEarlyClosure ? input.closingDate : period.periodEnd,
-      daysCount: newDaysCount,
-      allowanceKm: newAllowanceKm ?? null,
-      amountMinor: finalAmountMinor,
+      finalPeriod: {
+        billingPeriodId: period.id,
+        obligationId: obligationRow?.id ?? null,
+        periodEnd: isEarlyClosure ? input.closingDate : period.periodEnd,
+        daysCount: newDaysCount,
+        allowanceKm: newAllowanceKm ?? null,
+        amountMinor: finalAmountMinor,
+      },
+      laterRent,
     };
   });
 
@@ -231,7 +268,7 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
     });
   }
 
-  return { finalPeriod };
+  return closed;
 }
 
 export interface LeaseClosureSummary {

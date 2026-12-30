@@ -154,9 +154,15 @@ export const closeLeaseRoute = createRoute({
   responses: {
     200: {
       content: { "application/json": { schema: closeLeaseResponseSchema } },
-      description: "The final period's own figures, after the chosen treatment",
+      description:
+        "The final period's own figures, after the chosen treatment, and any rent already raised " +
+        "for periods after the closing date, which is no longer owed",
     },
-    400: { description: "This lease is not active, or no billing period covers the closing date" },
+    400: {
+      description:
+        "This lease is not active, no billing period covers the closing date, or money or a " +
+        "write-off is recorded against rent for after it",
+    },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot close a lease" },
     404: { description: "No such lease in this business" },
