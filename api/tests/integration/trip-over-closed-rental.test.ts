@@ -12,7 +12,8 @@ import { rentals, type RentalSetup } from "../support/rentals.js";
 
 /**
  * GAP-334: a closed rental's rent stands, so a trip over its days bills them
- * twice. Its last day is the handover day, which the next thing takes (W-46).
+ * twice. Its last day is the handover day, which the next thing takes (W-46),
+ * unless it is its only day.
  *
  * `setup` opens the month on day(-20). A rental started before that has no days
  * on the calendar for the earlier month, so only its own dates can refuse there.
@@ -24,7 +25,10 @@ afterAll(async () => {
   await db.$client.end();
 }, 120_000);
 
-const { bookTrip, closeOn, daysOf, holderOn, refused, rentalOf, setup } = rentals(db, ctx);
+const { bookTrip, closeOn, daysOf, holderOn, refused, rentalOf, setup, tryStart } = rentals(
+  db,
+  ctx,
+);
 
 /** Billed from its own first day, so its first month covers every closing date used here. */
 async function startRental(f: RentalSetup, from: BusinessDate, to?: BusinessDate) {
@@ -137,6 +141,85 @@ describe("a trip over a closed rental's days", SLOW, () => {
     await refused(await tryTrip(f, day(from + 1), day(from + 1)));
     await bookTrip(f, day(from + 2), day(last));
     expect((await tripsOf(f)).trips).toEqual(["booked"]);
+  });
+
+  // ⚑ That day is all the rent was for, so nothing is handed over.
+  it.each([
+    ["in the open month", -10, -10],
+    ["in the open month, agreed for longer", -10, -7],
+    ["before the open month", -25, -25],
+    ["before the open month, agreed for longer", -25, -22],
+  ])("a rental that ran for one day keeps it, %s", async (_n, on, agreed) => {
+    const f = await setup();
+    const rental = await closedRental(f, day(on), day(on), day(agreed));
+    const before = await daysOf(f, rental);
+    const isRefused = async (res: Response, nextFreeFrom: string | null) => {
+      const body = await refused(res);
+      expect(body.code).toBe("VEHICLE_DOUBLE_BOOKED");
+      expect(body.details).toMatchObject({
+        conflict: { sourceType: "lease", to: day(on), holderLabel: "Nimal Perera" },
+        nextFreeFrom,
+      });
+    };
+
+    const free = before.length > 0 ? day(on + 1) : null;
+    await isRefused(await tryTrip(f, day(on), day(agreed)), free);
+    await isRefused(await tryTrip(f, day(on - 1), day(on + 1)), free);
+    const held = await bookTrip(f, day(on - 1), day(on), true);
+    await isRefused(await confirm(f, held), null);
+    expect(await tripsOf(f)).toEqual({ trips: ["hold"], fares: [] });
+    expect(await daysOf(f, rental)).toEqual(before);
+    // The day after it is free, and the next rental may still start on it (GAP-278).
+    await bookTrip(f, day(on + 1), day(on + 1));
+    const next = await tryStart(f, f.kamala, day(on), day(on));
+    expect(next.status).toBe(201);
+    ctx.trackCreatedLease(await idOf(next));
+  });
+
+  it("a trip takes only the handover day on its own dates and vehicle", async () => {
+    const [f, stranger] = [await setup(), await setup()];
+    const otherVehicle = await ctx.createVehicle(f.businessId, { registration: "OTHER-1" });
+    await ctx.setVehicleArrangement(otherVehicle, "A", { effectiveFrom: "2025-01-01" });
+    const others: [RentalSetup, string][] = [];
+    const rentalOn = async (s: RentalSetup, from: number, to: number) => {
+      const id = await closedRental(s, day(from), day(to));
+      return [s, id] as [RentalSetup, string];
+    };
+    const [, taken] = await rentalOn(f, -15, -10);
+    others.push(
+      await rentalOn(f, -19, -17),
+      await rentalOn(f, -8, -5),
+      await rentalOn({ ...f, vehicleId: otherVehicle }, -15, -10),
+      await rentalOn(stranger, -15, -10),
+    );
+    const days = () => Promise.all(others.map(([s, id]) => daysOf(s, id)));
+    const before = await days();
+    expect(before.map((d) => d.length)).toEqual([3, 4, 6, 6]);
+
+    await bookTrip(f, day(-10), day(-9));
+    expect(await daysOf(f, taken)).toHaveLength(5);
+    expect(await days()).toEqual(before);
+  });
+
+  it.each([
+    ["closed, before the open month", -30, -25, -31],
+    ["running, past the days reserved ahead", 85, 200, 84],
+  ])("no date is suggested on a rental's days, %s", async (name, from, last, asked) => {
+    const f = await setup();
+    if (name.startsWith("closed")) await closedRental(f, day(from), day(last));
+    else {
+      await ctx.createLease(f.businessId, f.vehicleId, f.nimal, {
+        startDate: day(from),
+        endDate: day(last),
+        status: "active",
+      });
+    }
+    await bookTrip(f, day(asked), day(asked));
+    const body = await refused(await tryTrip(f, day(asked), day(asked)));
+    expect(body.details).toMatchObject({
+      conflict: { sourceType: "trip", from: day(asked) },
+      nextFreeFrom: null,
+    });
   });
 
   it("a refusal names what is in the way, not the rental whose handover day it shares", async () => {

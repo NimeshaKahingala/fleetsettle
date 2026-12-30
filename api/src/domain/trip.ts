@@ -330,9 +330,13 @@ async function buildDoubleBookedErrorDetails(
   const scanUntil = addDays(lookaheadTo, -(requestedLength - 1));
   let nextFreeFrom: string | null = null;
   for (const candidate of dateRange(startDate, scanUntil)) {
-    const window = dateRange(candidate, addDays(candidate, requestedLength - 1));
-    if (window.every((d) => !occupiedByDate.has(d))) {
-      nextFreeFrom = candidate;
+    const last = addDays(candidate, requestedLength - 1);
+    if (dateRange(candidate, last).every((d) => !occupiedByDate.has(d))) {
+      // GAP-334: a rental can have days the calendar does not hold, and booking
+      // them is refused. Past the first of those the scan cannot know, so it
+      // offers nothing.
+      const rental = await findLeaseOverlappingRange(writer, vehicleId, candidate, last, true);
+      nextFreeFrom = rental === undefined ? candidate : null;
       break;
     }
   }

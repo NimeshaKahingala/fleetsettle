@@ -1,4 +1,4 @@
-import { addDays, businessToday } from "@fleetsettle/shared";
+import { addDays, asBusinessDate, businessToday } from "@fleetsettle/shared";
 import { and, eq, gte, isNull, lte } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
@@ -745,7 +745,9 @@ describe("book a trip (P2, F-5.1/UC-20)", () => {
       endDate: "2026-06-10",
       status: "active",
     });
-    await ctx.createVehicleDayAllocation(businessId, vehicleId, "2026-06-05", "A", leaseId);
+    for (let d = asBusinessDate("2026-06-01"); d <= "2026-06-10"; d = addDays(d, 1)) {
+      await ctx.createVehicleDayAllocation(businessId, vehicleId, d, "A", leaseId);
+    }
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
@@ -777,10 +779,8 @@ describe("book a trip (P2, F-5.1/UC-20)", () => {
         holderLabel: "Test Customer",
         destination: null,
       },
-      // Only 2026-06-05 is actually occupied — the requested length is 4
-      // days (06-03..06-06), and 06-06..06-09 is the first such window with
-      // no occupied date in it.
-      nextFreeFrom: "2026-06-06",
+      // The first four days in a row with no occupied date in them.
+      nextFreeFrom: "2026-06-11",
     });
 
     await ctx.cleanup();
