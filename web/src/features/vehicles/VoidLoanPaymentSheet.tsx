@@ -3,18 +3,15 @@ import type {
   VehicleLoanResponse,
   VoidedResponse,
 } from "@fleetsettle/shared/schemas";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "../../design/primitives/Button.js";
 import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
-import { useApi } from "../../lib/ApiContext.js";
 import { useLastNonNull } from "../../lib/useLastNonNull.js";
-import { isStaleLoanRefusal, loanRefusalMessage } from "./loanErrors.js";
+import { loanRefusalMessage } from "./loanErrors.js";
 import { LoanClosedNotice } from "./LoanClosedNotice.js";
-import { invalidateAfterLoanWrite } from "./loanQueries.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
-import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useLoanEntry } from "./useLoanEntry.js";
 
 /** `voidRequestSchema`'s own `reason` ceiling — checked here so the person sees why, not "Request failed validation". */
 const REASON_MAX = 500;
@@ -72,24 +69,15 @@ export function VoidLoanPaymentSheet({
   payment: paymentProp,
   liabilityOwnerName,
 }: VoidLoanPaymentSheetProps) {
-  const api = useApi();
-  const queryClient = useQueryClient();
   // Held through the close animation, so the text never flips as it slides away.
   const loan = useLastNonNull(loanProp);
   const payment = useLastNonNull(paymentProp);
   const [reason, setReason] = useState("");
 
-  const mutation = useEntryMutation(open, {
-    entry: "void-loan-payment",
-    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedResponse>(path, body),
-    onSuccess: (_saved, _request, onScreen) => {
-      invalidateAfterLoanWrite(queryClient, vehicleId);
-      if (onScreen) onOpenChange(false);
-    },
-    onError: (error) => {
-      if (isStaleLoanRefusal(error)) invalidateAfterLoanWrite(queryClient, vehicleId);
-    },
-  });
+  const mutation = useLoanEntry<VoidedResponse>(
+    { open, onOpenChange, vehicleId },
+    "void-loan-payment",
+  );
 
   // M-61: the whole request is fixed here, at the tap.
   function save() {

@@ -9,7 +9,7 @@ import type {
   SessionResponse,
   VoidedResponse,
 } from "@fleetsettle/shared/schemas";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { HandCoins, Landmark } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
@@ -72,6 +72,24 @@ function SummaryRow({ label, amountMinor }: { label: string; amountMinor: string
   );
 }
 
+/** `useEntryMutation` (M-61) for this screen's own sheets: once saved, reads again what it `changes`. */
+function usePartnerEntry<TData>(
+  { open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void },
+  entry: string,
+  changes: readonly QueryKey[],
+) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useEntryMutation(open, {
+    entry,
+    mutationFn: ({ path, body }: HeldRequest) => api.post<TData>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      for (const queryKey of changes) void queryClient.invalidateQueries({ queryKey });
+      if (onScreen) onOpenChange(false);
+    },
+  });
+}
+
 function CapitalContributionSheet({
   open,
   onOpenChange,
@@ -84,8 +102,6 @@ function CapitalContributionSheet({
   today: BusinessDate;
 }) {
   const today = useDateAtOpening(open, todayNow);
-  const api = useApi();
-  const queryClient = useQueryClient();
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [contributedOn, setContributedOn] = useState<BusinessDate>(today);
   const [note, setNote] = useState("");
@@ -101,15 +117,14 @@ function CapitalContributionSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
-  const mutation = useEntryMutation(open, {
-    entry: "capital-contribution",
-    mutationFn: ({ path, body }: HeldRequest) => api.post<CapitalContributionResponse>(path, body),
-    onSuccess: (_saved, _request, onScreen) => {
-      void queryClient.invalidateQueries({ queryKey: ["partner", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["capital-contribution", userId] });
-      if (onScreen) onOpenChange(false);
-    },
-  });
+  const mutation = usePartnerEntry<CapitalContributionResponse>(
+    { open, onOpenChange },
+    "capital-contribution",
+    [
+      ["partner", userId],
+      ["capital-contribution", userId],
+    ],
+  );
 
   // M-61: the whole request is fixed here, at the tap.
   function save() {
@@ -166,8 +181,6 @@ function PartnerPayoutSheet({
   today: BusinessDate;
 }) {
   const today = useDateAtOpening(open, todayNow);
-  const api = useApi();
-  const queryClient = useQueryClient();
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [occurredOn, setOccurredOn] = useState<BusinessDate>(today);
   const [kind, setKind] = useState<"payout" | "partner_settlement">("payout");
@@ -183,15 +196,14 @@ function PartnerPayoutSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
-  const mutation = useEntryMutation(open, {
-    entry: "partner-payout",
-    mutationFn: ({ path, body }: HeldRequest) => api.post<PartnerPayoutResponse>(path, body),
-    onSuccess: (_saved, _request, onScreen) => {
-      void queryClient.invalidateQueries({ queryKey: ["partner", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["partner-payout", userId] });
-      if (onScreen) onOpenChange(false);
-    },
-  });
+  const mutation = usePartnerEntry<PartnerPayoutResponse>(
+    { open, onOpenChange },
+    "partner-payout",
+    [
+      ["partner", userId],
+      ["partner-payout", userId],
+    ],
+  );
 
   // M-61: the whole request is fixed here, at the tap.
   function save() {
@@ -256,42 +268,42 @@ interface VoidTarget {
   id: string;
 }
 
-/** GAP-147/W-61: void a capital contribution — the `voidOffset` shape, same gate as recording one (`managePartnerCapital`). */
-function VoidCapitalContributionSheet({
+/** GAP-147/W-61: void one row of this screen — the `voidOffset` shape, same gate as recording it. */
+function VoidPartnerRowSheet({
   open,
   onOpenChange,
-  userId,
   target,
+  title,
+  explanation,
+  entry,
+  path,
+  changes,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  userId: string;
   target: VoidTarget | null;
+  /** Also the words on the button. */
+  title: string;
+  explanation: string;
+  entry: string;
+  /** The rows' own route, which `/{id}/void` follows. */
+  path: string;
+  /** The reads the void changes. */
+  changes: readonly QueryKey[];
 }) {
-  const api = useApi();
-  const queryClient = useQueryClient();
   const [reason, setReason] = useState("");
 
   useEffect(() => {
     if (open) setReason("");
   }, [open]);
 
-  const mutation = useEntryMutation(open, {
-    entry: "void-capital-contribution",
-    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedResponse>(path, body),
-    onSuccess: (_saved, _request, onScreen) => {
-      void queryClient.invalidateQueries({ queryKey: ["partner", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["capital-contribution", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["reports"] });
-      if (onScreen) onOpenChange(false);
-    },
-  });
+  const mutation = usePartnerEntry<VoidedResponse>({ open, onOpenChange }, entry, changes);
 
   // M-61: the whole request is fixed here, at the tap.
   function save() {
     if (target === null) return;
     mutation.mutate({
-      path: `/api/capital-contribution/${target.id}/void`,
+      path: `${path}/${target.id}/void`,
       body: {
         reason: reason.trim(),
       },
@@ -299,12 +311,10 @@ function VoidCapitalContributionSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Void contribution">
+    <Sheet open={open} onOpenChange={onOpenChange} title={title}>
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
-        <p className="text-body-sm text-ink-secondary">
-          This corrects a contribution entered by mistake. The row stays visible with your reason.
-        </p>
+        <p className="text-body-sm text-ink-secondary">{explanation}</p>
         <NoteField label="Reason" value={reason} onChange={setReason} />
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
@@ -315,140 +325,7 @@ function VoidCapitalContributionSheet({
           disabled={reason.trim() === "" || mutation.isPending}
           onClick={save}
         >
-          Void contribution
-        </Button>
-      </div>
-    </Sheet>
-  );
-}
-
-/** GAP-147/W-61: void a payout or settlement — same gate as recording one (`managePartnerCapital`). */
-function VoidPartnerPayoutSheet({
-  open,
-  onOpenChange,
-  userId,
-  target,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  userId: string;
-  target: VoidTarget | null;
-}) {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  const [reason, setReason] = useState("");
-
-  useEffect(() => {
-    if (open) setReason("");
-  }, [open]);
-
-  const mutation = useEntryMutation(open, {
-    entry: "void-partner-payout",
-    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedResponse>(path, body),
-    onSuccess: (_saved, _request, onScreen) => {
-      void queryClient.invalidateQueries({ queryKey: ["partner", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["partner-payout", userId] });
-      void queryClient.invalidateQueries({ queryKey: ["reports"] });
-      if (onScreen) onOpenChange(false);
-    },
-  });
-
-  // M-61: the whole request is fixed here, at the tap.
-  function save() {
-    if (target === null) return;
-    mutation.mutate({
-      path: `/api/partner-payout/${target.id}/void`,
-      body: {
-        reason: reason.trim(),
-      },
-    });
-  }
-
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Void payout">
-      <div className="flex flex-col gap-4">
-        <LastEntryNote mutation={mutation} />
-        <p className="text-body-sm text-ink-secondary">
-          This corrects a payout or settlement entered by mistake. The row stays visible with your
-          reason.
-        </p>
-        <NoteField label="Reason" value={reason} onChange={setReason} />
-        {mutation.isError ? (
-          <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
-        ) : null}
-        <Button
-          size="cta"
-          variant="destructive"
-          disabled={reason.trim() === "" || mutation.isPending}
-          onClick={save}
-        >
-          Void payout
-        </Button>
-      </div>
-    </Sheet>
-  );
-}
-
-/** GAP-147/W-61/INV-23: void a banking event — same gate as recording one (`dailyOperations`). Removes the whole event, its shortfall included (no child rows to unwind). */
-function VoidBankingEventSheet({
-  open,
-  onOpenChange,
-  userId,
-  target,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  userId: string;
-  target: VoidTarget | null;
-}) {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  const [reason, setReason] = useState("");
-
-  useEffect(() => {
-    if (open) setReason("");
-  }, [open]);
-
-  const mutation = useEntryMutation(open, {
-    entry: "void-banking",
-    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedResponse>(path, body),
-    onSuccess: (_saved, _request, onScreen) => {
-      void queryClient.invalidateQueries({ queryKey: ["reports", "cash-position"] });
-      void queryClient.invalidateQueries({ queryKey: ["banking-event", userId] });
-      if (onScreen) onOpenChange(false);
-    },
-  });
-
-  // M-61: the whole request is fixed here, at the tap.
-  function save() {
-    if (target === null) return;
-    mutation.mutate({
-      path: `/api/banking-event/${target.id}/void`,
-      body: {
-        reason: reason.trim(),
-      },
-    });
-  }
-
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Void banking">
-      <div className="flex flex-col gap-4">
-        <LastEntryNote mutation={mutation} />
-        <p className="text-body-sm text-ink-secondary">
-          This corrects a banking event entered by mistake, shortfall included. The row stays
-          visible with your reason.
-        </p>
-        <NoteField label="Reason" value={reason} onChange={setReason} />
-        {mutation.isError ? (
-          <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
-        ) : null}
-        <Button
-          size="cta"
-          variant="destructive"
-          disabled={reason.trim() === "" || mutation.isPending}
-          onClick={save}
-        >
-          Void banking
+          {title}
         </Button>
       </div>
     </Sheet>
@@ -717,29 +594,45 @@ export function PartnerDetailScreen({ userId, today, onBack }: PartnerDetailScre
         userId={userId}
         today={today}
       />
-      <VoidCapitalContributionSheet
+      <VoidPartnerRowSheet
         open={voidContributionTarget !== null}
         onOpenChange={(open) => {
           if (!open) setVoidContributionTarget(null);
         }}
-        userId={userId}
         target={voidContributionTarget}
+        title="Void contribution"
+        explanation="This corrects a contribution entered by mistake. The row stays visible with your reason."
+        entry="void-capital-contribution"
+        path="/api/capital-contribution"
+        changes={[["partner", userId], ["capital-contribution", userId], ["reports"]]}
       />
-      <VoidPartnerPayoutSheet
+      <VoidPartnerRowSheet
         open={voidPayoutTarget !== null}
         onOpenChange={(open) => {
           if (!open) setVoidPayoutTarget(null);
         }}
-        userId={userId}
         target={voidPayoutTarget}
+        title="Void payout"
+        explanation="This corrects a payout or settlement entered by mistake. The row stays visible with your reason."
+        entry="void-partner-payout"
+        path="/api/partner-payout"
+        changes={[["partner", userId], ["partner-payout", userId], ["reports"]]}
       />
-      <VoidBankingEventSheet
+      {/* INV-23: removes the whole event, its shortfall included (no child rows to unwind). */}
+      <VoidPartnerRowSheet
         open={voidBankingTarget !== null}
         onOpenChange={(open) => {
           if (!open) setVoidBankingTarget(null);
         }}
-        userId={userId}
         target={voidBankingTarget}
+        title="Void banking"
+        explanation="This corrects a banking event entered by mistake, shortfall included. The row stays visible with your reason."
+        entry="void-banking"
+        path="/api/banking-event"
+        changes={[
+          ["reports", "cash-position"],
+          ["banking-event", userId],
+        ]}
       />
     </Screen>
   );

@@ -1,7 +1,6 @@
 import type { BusinessDate, Minor } from "@fleetsettle/shared";
 import { parse, toWire } from "@fleetsettle/shared";
 import type { LoanPaymentResponse, VehicleLoanResponse } from "@fleetsettle/shared/schemas";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
@@ -9,19 +8,16 @@ import { MoneyField } from "../../components/MoneyField.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Checkbox } from "../../design/primitives/Checkbox.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
-import { useApi } from "../../lib/ApiContext.js";
 import { useLastNonNull } from "../../lib/useLastNonNull.js";
 import {
   exceedsRemainingFigure,
-  isStaleLoanRefusal,
   loanRefusalMessage,
   remainingChangedFigure,
 } from "./loanErrors.js";
 import { LoanClosedNotice } from "./LoanClosedNotice.js";
-import { invalidateAfterLoanWrite } from "./loanQueries.js";
 import { useDateAtOpening, useTodayNow } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
-import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useLoanEntry } from "./useLoanEntry.js";
 
 export interface SettleVehicleLoanSheetProps {
   open: boolean;
@@ -54,24 +50,15 @@ export function SettleVehicleLoanSheet({
 }: SettleVehicleLoanSheetProps) {
   const today = useDateAtOpening(open, todayNow);
   const latest = useTodayNow(todayNow);
-  const api = useApi();
-  const queryClient = useQueryClient();
   const loan = useLastNonNull(loanProp);
   const [settlementMinor, setSettlementMinor] = useState<Minor | null>(null);
   const [settledOn, setSettledOn] = useState<BusinessDate>(today);
   const [confirmFullForgiveness, setConfirmFullForgiveness] = useState(false);
 
-  const mutation = useEntryMutation(open, {
-    entry: "settle-vehicle-loan",
-    mutationFn: ({ path, body }: HeldRequest) => api.post<LoanPaymentResponse>(path, body),
-    onSuccess: (_saved, _request, onScreen) => {
-      invalidateAfterLoanWrite(queryClient, vehicleId);
-      if (onScreen) onOpenChange(false);
-    },
-    onError: (error) => {
-      if (isStaleLoanRefusal(error)) invalidateAfterLoanWrite(queryClient, vehicleId);
-    },
-  });
+  const mutation = useLoanEntry<LoanPaymentResponse>(
+    { open, onOpenChange, vehicleId },
+    "settle-vehicle-loan",
+  );
 
   // M-61: the whole request is fixed here, at the tap.
   function save(amount: Minor) {
