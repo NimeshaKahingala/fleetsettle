@@ -14,6 +14,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { invalidateIdentityReads } from "../../lib/invalidateIdentityReads.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface EditDriverSheetProps {
   open: boolean;
@@ -106,7 +107,13 @@ function RemovableFee({
  * because the first question a manager asks after changing one is whether
  * last month moved.
  */
-export function EditDriverSheet({ open, onOpenChange, driver, today }: EditDriverSheetProps) {
+export function EditDriverSheet({
+  open,
+  onOpenChange,
+  driver,
+  today: todayNow,
+}: EditDriverSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [nothingChanged, setNothingChanged] = useState(false);

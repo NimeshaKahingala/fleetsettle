@@ -12,6 +12,7 @@ import {
   VEHICLE_UNAVAILABILITY_REASON_LABEL,
   type VehicleUnavailabilityReason,
 } from "../../lib/vehicleUnavailabilityReasonLabel.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface MarkVehicleUnavailableSheetProps {
   open: boolean;
@@ -25,8 +26,9 @@ export function MarkVehicleUnavailableSheet({
   open,
   onOpenChange,
   vehicleId,
-  today,
+  today: todayNow,
 }: MarkVehicleUnavailableSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState<VehicleUnavailabilityReason>("service");

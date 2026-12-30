@@ -8,6 +8,7 @@ import { Button } from "../../design/primitives/Button.js";
 import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface CustomerContributionSheetProps {
   open: boolean;
@@ -30,9 +31,10 @@ export function CustomerContributionSheet({
   open,
   onOpenChange,
   incidentId,
-  today,
+  today: todayNow,
   onRecorded,
 }: CustomerContributionSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [agreedAmountMinor, setAgreedAmountMinor] = useState<Minor | null>(null);

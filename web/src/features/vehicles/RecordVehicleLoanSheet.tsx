@@ -23,6 +23,7 @@ import { useQueryState } from "../../lib/useQueryState.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { loanRefusalMessage } from "./loanErrors.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
+import { useDateAtOpening, useTodayNow } from "../../lib/useBusinessToday.js";
 
 export interface RecordVehicleLoanSheetProps {
   open: boolean;
@@ -61,8 +62,10 @@ export function RecordVehicleLoanSheet({
   open,
   onOpenChange,
   vehicleId,
-  today,
+  today: todayNow,
 }: RecordVehicleLoanSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
+  const latest = useTodayNow(todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [lender, setLender] = useState("");
@@ -100,7 +103,7 @@ export function RecordVehicleLoanSheet({
   const hasDownPayment = downPaymentMinor !== null && downPaymentMinor > 0n;
   const downPaymentNeedsFunder = hasDownPayment && downPaymentByUserId === "";
   const downPaymentNeedsAmount = !hasDownPayment && downPaymentByUserId !== "";
-  const startedInFuture = startedOn > today;
+  const startedInFuture = startedOn > latest;
   const level2Invalid = paymentDayInvalid || downPaymentNeedsFunder || downPaymentNeedsAmount;
 
   const canSave =

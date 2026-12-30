@@ -11,6 +11,7 @@ import { ReleaseDepositSheet } from "../home/ReleaseDepositSheet.js";
 import { DepositCard } from "./DepositCard.js";
 import { DepositMovementSheet } from "./DepositMovementSheet.js";
 import { VoidDepositMovementSheet } from "./VoidDepositMovementSheet.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface CustomerDepositsSectionProps {
   customerId: string;
@@ -109,6 +110,7 @@ export function CustomerDepositsSection({
   } | null>(null);
   const [settleTarget, setSettleTarget] = useState<CustomerDeposit | null>(null);
   const [topUpTarget, setTopUpTarget] = useState<string | null>(null);
+  const topUpDate = useDateAtOpening(topUpTarget !== null, today);
 
   if (deposits.length === 0) {
     return (
@@ -211,7 +213,7 @@ export function CustomerDepositsSection({
         party={party}
         depositId={topUpTarget}
         obligations={[]}
-        today={today}
+        today={topUpDate}
         movementTypes={["topped_up"]}
       />
     </>

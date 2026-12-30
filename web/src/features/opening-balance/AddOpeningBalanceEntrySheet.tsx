@@ -19,6 +19,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import type { OpeningBalanceEntryDraft } from "./OpeningBalanceScreen.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export type OpeningBalanceEntryKind =
   | "customer_due"
@@ -93,9 +94,10 @@ export interface AddOpeningBalanceEntrySheetProps {
 export function AddOpeningBalanceEntrySheet({
   open,
   onOpenChange,
-  today,
+  today: todayNow,
   onAdd,
 }: AddOpeningBalanceEntrySheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const [kind, setKind] = useState<OpeningBalanceEntryKind | null>(null);
   const [party, setParty] = useState<EntityOption | null>(null);

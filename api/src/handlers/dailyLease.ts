@@ -14,6 +14,7 @@ import {
   startDailyLease,
   voidLeaseDayException,
 } from "../domain/dailyLease.js";
+import { isPatternDay } from "../domain/day-card-plan.js";
 import { NotFoundError, VehicleArrangementMismatchError } from "../errors/app-error.js";
 import {
   findCurrentDailyLeaseRate,
@@ -262,30 +263,29 @@ export const voidLeaseDayExceptionHandler: RouteHandler<
   return c.json({ id: exceptionId, voidedAt: voided.voidedAt }, 200);
 };
 
-/** Home item 3 (UI §3.2). Same `leaseAndTripLifecycle` gate as this resource's other endpoints. */
+/** Home item 3 (UI §3.2): the days a confirm would accept, its pattern check included (GAP-340). Same `leaseAndTripLifecycle` gate as this resource's other endpoints. */
 export const listActiveDailyLeasesHandler: RouteHandler<
   typeof listActiveDailyLeasesRoute,
   Env
 > = async (c) => {
   requireCapability(c, "leaseAndTripLifecycle");
   const businessId = requireBusinessId(c);
+  const today = businessToday(requireBusinessTimezone(c));
 
-  const rows = await listActiveDailyLeasesForBusiness(
-    c.get("reader"),
-    businessId,
-    businessToday(requireBusinessTimezone(c)),
-  );
+  const rows = await listActiveDailyLeasesForBusiness(c.get("reader"), businessId, today);
 
   return c.json(
-    rows.map((r) => ({
-      id: r.id,
-      vehicleId: r.vehicleId,
-      vehicleRegistration: r.vehicleRegistration,
-      vehicleType: r.vehicleType,
-      driverId: r.driverId,
-      driverName: r.driverName,
-      dailyLeaseAmountMinor: toWire(r.dailyLeaseAmountMinor as Minor),
-    })),
+    rows
+      .filter((r) => isPatternDay(today, r))
+      .map((r) => ({
+        id: r.id,
+        vehicleId: r.vehicleId,
+        vehicleRegistration: r.vehicleRegistration,
+        vehicleType: r.vehicleType,
+        driverId: r.driverId,
+        driverName: r.driverName,
+        dailyLeaseAmountMinor: toWire(r.dailyLeaseAmountMinor as Minor),
+      })),
     200,
   );
 };

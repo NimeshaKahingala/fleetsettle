@@ -19,6 +19,7 @@ import {
 } from "./loanErrors.js";
 import { LoanClosedNotice } from "./LoanClosedNotice.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
+import { useDateAtOpening, useTodayNow } from "../../lib/useBusinessToday.js";
 
 export interface SettleVehicleLoanSheetProps {
   open: boolean;
@@ -47,8 +48,10 @@ export function SettleVehicleLoanSheet({
   onOpenChange,
   vehicleId,
   loan: loanProp,
-  today,
+  today: todayNow,
 }: SettleVehicleLoanSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
+  const latest = useTodayNow(todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const loan = useLastNonNull(loanProp);
@@ -93,7 +96,7 @@ export function SettleVehicleLoanSheet({
   const fullyPaid = loan !== null && !alreadyClosed && parse(loan.remainingToPayMinor) === 0n;
   const amountToSend: Minor | null = fullyPaid ? (0n as Minor) : settlementMinor;
   const isZero = !fullyPaid && settlementMinor === 0n;
-  const dateInFuture = settledOn > today;
+  const dateInFuture = settledOn > latest;
   const canSave = amountToSend !== null && (!isZero || confirmFullForgiveness) && !dateInFuture;
   const exceedsFigure = exceedsRemainingFigure(mutation.error);
   const changedFigure = remainingChangedFigure(mutation.error);

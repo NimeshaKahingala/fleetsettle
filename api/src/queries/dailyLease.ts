@@ -8,6 +8,7 @@ import {
   vehicle,
   vehicleDayAllocation,
 } from "../db/schema.js";
+import { dayIsItsLeasesOwn, dayIsRecorded, type DayKey } from "./day-record.js";
 
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
@@ -465,12 +466,9 @@ const CURRENT_RATE = and(
   isNull(dailyLeaseRate.effectiveTo),
 );
 
-export interface ActiveDailyLeaseRow {
-  id: string;
-  vehicleId: string;
+export interface ActiveDailyLeaseRow extends DailyLeaseRow {
   vehicleRegistration: string;
   vehicleType: string;
-  driverId: string;
   driverName: string;
   dailyLeaseAmountMinor: bigint;
 }
@@ -487,23 +485,30 @@ export interface ActiveDailyLeaseRow {
  * frontend elevates the first row of a stable order rather than faking
  * recency, recorded as a real, deliberate gap rather than a silent one.
  *
- * A vehicle that already ran `today` for the driver before is left out: a
- * confirm would refuse it (F-4.7). One recorded as "did not run" for that
- * driver is still offered, and can be recorded for this one. A day skipped is
- * left out too (GAP-336): Home adds these amounts up as today's expected.
+ * Home adds these amounts up as today's expected, so a day a confirm would
+ * refuse is left out: one a trip or a rental has, one the vehicle already ran
+ * for the driver before (F-4.7), and one skipped (GAP-336, GAP-340). The first
+ * two are the confirm's own rule, `dayIsItsLeasesOwn`. A day already recorded
+ * stays, whatever was booked over it since: a second tap gives back its record.
+ *
+ * **The pattern is not asked here.** `isPatternDay` is the one place that knows
+ * it, and the handler asks it, as it does for a confirm.
  */
 export async function listActiveDailyLeasesForBusiness(
   db: ReadDb,
   businessId: string,
   today: string,
 ): Promise<ActiveDailyLeaseRow[]> {
+  const day: DayKey = {
+    dailyLeaseId: sql`${dailyLease.id}`,
+    vehicleId: sql`${dailyLease.vehicleId}`,
+    businessDate: sql`${today}::date`,
+  };
   const rows = await db
     .select({
-      id: dailyLease.id,
-      vehicleId: dailyLease.vehicleId,
+      ...COLUMNS,
       vehicleRegistration: vehicle.registration,
       vehicleType: vehicle.vehicleType,
-      driverId: dailyLease.driverId,
       driverName: driver.name,
       dailyLeaseAmountMinor: dailyLeaseRate.dailyLeaseAmountMinor,
     })
@@ -522,19 +527,14 @@ export async function listActiveDailyLeasesForBusiness(
       and(
         eq(dailyLease.businessId, businessId),
         isRunningOn(today),
-        sql`NOT EXISTS (
-          SELECT 1 FROM day_record o
-           WHERE o.vehicle_id = ${dailyLease.vehicleId} AND o.business_date = ${today}::date
-             AND o.daily_lease_id <> ${dailyLease.id}
-             AND o.voided_at IS NULL AND o.state LIKE 'ran_%')`,
-        sql`NOT EXISTS (
+        sql`(${dayIsRecorded(day)} OR (${dayIsItsLeasesOwn(day)} AND NOT EXISTS (
           SELECT 1 FROM lease_day_exception e
            WHERE e.daily_lease_id = ${dailyLease.id} AND e.exception_date = ${today}::date
-             AND e.voided_at IS NULL)`,
+             AND e.voided_at IS NULL)))`,
       ),
     )
     .orderBy(asc(vehicle.registration));
-  return rows;
+  return rows as ActiveDailyLeaseRow[];
 }
 
 export interface VehicleDailyLeaseHistoryRow {
