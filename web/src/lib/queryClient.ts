@@ -45,23 +45,22 @@ export function createAppQueryClient(): QueryClient {
         void markReportsStale(queryClient);
         noteSave(false, sentOn.get(mutation));
       },
-      // GAP-266: a refused body may mean this tab is older than the server.
-      // Not a claim that it is: it only looks for a new version now rather
-      // than at the next hourly check.
       onError: (err, _variables, _result, mutation) => {
-        if (!(err instanceof ApiError) || err.status !== 400) return;
-        noteSave(true, sentOn.get(mutation));
-        checkForUpdate();
-      },
-      // GAP-274: this refusal sends the person to look at what was recorded,
-      // and everything read since is missing it. Not the session: if that read
-      // failed, FirstRunGate would replace the app, and this message with it.
-      onError: (err) => {
-        if (err instanceof ApiError && err.code === "REQUEST_KEY_REUSED") {
+        if (!(err instanceof ApiError)) return;
+        // GAP-274: this refusal sends the person to look at what was recorded,
+        // and everything read since is missing it. Not the session: if that read
+        // failed, FirstRunGate would replace the app, and this message with it.
+        if (err.code === "REQUEST_KEY_REUSED") {
           void queryClient.invalidateQueries({
             predicate: (query) => query.queryKey[0] !== "session",
           });
         }
+        // GAP-266: a refused body may mean this tab is older than the server.
+        // Not a claim that it is: it only looks for a new version now rather
+        // than at the next hourly check.
+        if (err.status !== 400) return;
+        noteSave(true, sentOn.get(mutation));
+        checkForUpdate();
       },
     }),
     queryCache: new QueryCache({
