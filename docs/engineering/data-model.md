@@ -2,6 +2,8 @@
 
 **Status:** v1.1.41 — **§6: what keeps a month from being billed early, and the lock it takes (GAP-350), 30 Dec 2026.** `UNIQUE (lease_id, seq)` stops one period being written twice and not the next one being written too soon. No migration. **Declined: a constraint or trigger for it** — the rule turns on the business's today, which the database is never asked for (§13.2 takes a date from the application for the same reason). Versions 1.1.39 and 1.1.40 belong to changes made alongside this one.
 
+**v1.1.39** — **§10.2: every money entry a person saves by hand is recorded once, however many times it is sent (GAP-279, GAP-288, migration `0049`, 30 Dec 2026).** `0043`'s `request_key` goes on the thirteen other tables those entries are saved in, each under the same partial unique index. ⚑ The server now reads the key **before** it writes as well as after a refusal. `0043` relied on the index alone, and the index is looked at last: a first save that used up the advance, the deposit or the loan made its own repeat be refused for the limit, and a month closed or a party archived since refused it too. No new table, so §13's array is unchanged. No golden fixture moves. **Declined: a table of keys, again** — a repeat is answered from the record, and a second table would need every one of these tables' ids. **Declined: a key on a deposit put on hold, on closing a rental, a loan or a month, and on confirming a day** — each is refused the second time by the state it leaves, and records no money twice. **Declined: `business_id` on `vehicle_loan`** — §4.4 leaves it out on purpose, and the vehicle stands in for it. **Declined: comparing the note on a late charge** — it is accepted and stored nowhere, so there is nothing to compare it with. Versions 1.1.36 to 1.1.38 belong to changes made alongside this one.
+
 **v1.1.38** — **§4.1, §7: a driver change does not copy a skip of a day the vehicle ran (GAP-341), and what Home's list asks (GAP-340), 30 Dec 2026.** No migration. **Declined: a constraint that refuses a skip on such a day** — it would have to look across daily leases, so it could only be a trigger, and the lock on the lease already leaves no race to close (§7). Version 1.1.37 belongs to a change made alongside this one.
 
 **v1.1.37** — **§4.1, §13.3: a trip reads `lease_claimed_days` too (GAP-334, 30 Dec 2026).** `findLeaseOverlappingRange` left closed rentals out, so a trip could be booked over days whose rent stands. It now asks the function §13.3 defines, and frees a closed rental's row for its last day, unless that is its only day. No migration. **Declined: giving a one-day rental its day inside `lease_claimed_days`** — another rental may start on that day (GAP-278), and the trigger reads the same function. **Declined: a second function or a trigger on `trip` for this** — a rule written twice drifts, and a trip still has the application's check at any distance (§13.3). **Declined: dropping the row for a rental's last day when it is closed out** — the calendar would show the day free while the rental was charged for it and nothing had followed. §13.3 also said confirming a hold beyond the horizon over a running rental is refused by nothing; GAP-309 had already changed that.
@@ -469,10 +471,13 @@ CREATE TABLE capital_contribution (
   note            text,
   posted_period_id uuid NOT NULL REFERENCES accounting_period(id),
   belongs_to_period_id uuid REFERENCES accounting_period(id),  -- W-35
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
 );
+CREATE UNIQUE INDEX capital_contribution_request_key_key ON capital_contribution (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 ```
 
 ### 4.1 The allocation calendar — where INV-1 lives
@@ -627,10 +632,14 @@ CREATE TABLE vehicle_loan (
   down_payment_by_user_id uuid REFERENCES app_user(id),
   started_on             date NOT NULL,
   closed_on              date,
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   CHECK (total_repayable_minor >= principal_minor),
   -- A down payment names exactly one funder, or neither is set (W-52, UC-106).
   CHECK ((down_payment_minor IS NULL) = (down_payment_by_user_id IS NULL))
 );
+-- By vehicle, which belongs to one business: this table has no business_id.
+CREATE UNIQUE INDEX vehicle_loan_request_key_key ON vehicle_loan (vehicle_id, request_key)
+  WHERE request_key IS NOT NULL;
 CREATE INDEX vehicle_loan_vehicle ON vehicle_loan (vehicle_id) WHERE closed_on IS NULL;
 
 -- A money table. Everything in §10's conventions applies.
@@ -663,8 +672,11 @@ CREATE TABLE loan_payment (
   -- guess" convention write_off_recovery.payment_id already established.
   expense_id        uuid REFERENCES expense(id),
   partner_payout_id uuid REFERENCES partner_payout(id),
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   CHECK (expense_id IS NULL OR partner_payout_id IS NULL)
 );
+CREATE UNIQUE INDEX loan_payment_request_key_key ON loan_payment (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 CREATE INDEX loan_payment_loan ON loan_payment (loan_id, paid_on) WHERE voided_at IS NULL;
 -- GAP-190/N4: every other W-50 table got this same partial unique index in
 -- migration 0025; loan_payment didn't exist yet and was missed. Without it,
@@ -1229,10 +1241,13 @@ CREATE TABLE obligation (
   CHECK ((party_customer_id IS NOT NULL)::int
        + (party_driver_id   IS NOT NULL)::int
        + (party_user_id     IS NOT NULL)::int = 1),
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
 );
+CREATE UNIQUE INDEX obligation_request_key_key ON obligation (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 CREATE INDEX obligation_outstanding ON obligation
   (business_id, direction, effective_due_on)
@@ -1293,13 +1308,29 @@ CREATE UNIQUE INDEX payment_allocation_live_pair
 
 **⚑ D-11, GAP-59-adjacent, 12 Aug 2026 — this table is voided, not deleted.** It was one of the four sites converted for W-58 (§4.1's own note carries the full reasoning); undoing an allocation during a correction used to delete the row outright, leaving no trace of what had been undone.
 
-**`request_key`, GAP-274, 29 Dec 2026 — a repeat of one entry finds the first instead of recording a second.** The client makes one key when a person opens a sheet to enter money, and sends it with every try until the sheet is opened again. The whole request, key and details, is fixed when Save is tapped, so an entry held back while offline is sent as it was, whatever the sheet holds by then. `payment`, `expense` (§9) and `banking_event` (§10.5) each hold it under a partial unique index on `(business_id, request_key)`.
-- **The index decides.** The write path does not look first: it inserts, and on the violation reads the row that is there. Of two requests arriving together, the second waits for the first to commit, then finds it; if the first fails, the second is recorded.
-- **The answer is the stored record's.** Details that differ from it are refused with 409 `REQUEST_KEY_REUSED`, never answered as saved.
+**`request_key`, GAP-274, 29 Dec 2026, widened by GAP-279, 30 Dec 2026 — a repeat of one entry finds the first instead of recording a second.** The client makes one key when a person opens a sheet to enter money, and sends it with every try until the sheet is opened again. The whole request, key and details, is fixed when Save is tapped, so an entry held back while offline is sent as it was, whatever the sheet holds by then. These hold it, each under a partial unique index on `(business_id, request_key)`:
+
+| Entry | Held on |
+|---|---|
+| Payment, cost, banking (`0043`) | `payment`, `expense` (§9), `banking_event` (§10.5) |
+| Advance, and settling one | `advance`, `advance_settlement` |
+| Deposit topped up or drawn on; released, kept or applied, from the release list or a rental's closing | `deposit_movement`. ⚑ Applying writes one movement for each due; the first carries the key |
+| Offset | `offset_record` |
+| Contribution, payout | `capital_contribution`, `partner_payout` |
+| Write-off, and money recovered from one | `write_off`, `write_off_recovery` (not the payment it makes) |
+| Waiver, late fee or other adjustment | `adjustment` |
+| Charge after closing | `obligation`, and the `offset_record` when it is taken from the driver's fee in the same step |
+| Correcting a payment | `payment_correction` |
+| Vehicle loan | `vehicle_loan`, by `(vehicle_id, request_key)` because it has no `business_id` (§4.4), and the `capital_contribution` its down payment makes: the two are answered as the one entry they were |
+| Loan payment | `loan_payment` (not the cost or payout it makes) |
+
+- **The index decides.** Of two requests arriving together, the second waits for the first to commit and is then refused; if the first fails, the second is recorded.
+- **The key is read before the write, and again after any refusal** *(GAP-279, GAP-288)*. Before, because the first save may have used up the very limit its repeat would be measured against, and the period and archive triggers run ahead of the index, so a month closed or a party archived since would refuse the repeat of something already saved. A partner who has left, or a rental cancelled since, is not asked about either. After, because a repeat sent before the first had finished finds nothing the first time, and is then refused by whichever check it meets, not only by the index. The failed transaction has rolled back by then. One helper does both (`domain/request-key.ts`); what the person may do is still checked first, every time.
+- **The answer is the stored record's.** Details that differ from it are refused with 409 `REQUEST_KEY_REUSED`, never answered as saved. ⚑ Where an answer also carries a running figure (what is still held on the deposit, what is left of the advance, the due's status), a repeat gives it **as it stands now**. ⚑ A detail the server worked out is not compared: how much a refund came to, or the date of an adjustment sent without one, which would differ after midnight.
 - **A first record that no longer counts is not "saved".** Once it is voided, replaced by an edit, or fully reversed, a repeat gets the same 409, saying it was saved, then changed or cancelled. A second row under the key is never written; entering it again from a newly opened sheet is a new key.
 - **Scoped by business**, so one business's key can neither block another's write nor reveal it.
-- **`NULL` means no protection.** It is every row from before `0043`, every row the server writes for itself, and every request from an older copy of the app.
-- **Not covered:** advances, deposits, payouts, contributions, offsets, write-offs, loan payments, adjustments and incident receipts have no key. Their buttons are disabled while saving, which stops a second tap but not a second try after an answer that never came.
+- **`NULL` means no protection.** It is every row from before `0043` or `0049`, every row the server writes for itself, and every request from an older copy of the app.
+- **Not covered, because a repeat is refused by what the first one left:** the first deposit from a driver, a deposit put on hold, closing a rental, settling a loan, confirming a day, closing a month. An amount received on an incident replaces the figure before it, so a repeat changes nothing. Starting a rental is GAP-278's. The repeat records nothing more, but it is told why it was refused, not that it was saved.
 
 **Overpayment and credit — the convention, GAP-5 checked against this table and found already correct here.** F-2.2 holds a surplus "as customer credit against the next due"; F-4.5 does the same for a driver. There is **no credit table and no credit balance column**. A credit is simply a payment that is not yet fully allocated:
 
@@ -1342,8 +1373,11 @@ CREATE TABLE payment_correction (
   corrected_on      date NOT NULL,
   posted_period_id uuid NOT NULL REFERENCES accounting_period(id),
   belongs_to_period_id uuid REFERENCES accounting_period(id),   -- W-35
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   created_by        uuid REFERENCES app_user(id)
 );
+CREATE UNIQUE INDEX payment_correction_request_key_key ON payment_correction (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 ```
 
 ### 10.3 Adjustments, write-offs, offsets
@@ -1364,10 +1398,13 @@ CREATE TABLE adjustment (
   belongs_to_period_id uuid REFERENCES accounting_period(id),   -- W-35
   created_by      uuid REFERENCES app_user(id),
   created_at      timestamptz NOT NULL DEFAULT now(),
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
 );
+CREATE UNIQUE INDEX adjustment_request_key_key ON adjustment (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 -- W-28 / INV-14. A SEPARATE TABLE, not an adjustment_type. They must never
 -- share a bucket, and the surest way to guarantee that is to not share a table.
@@ -1389,10 +1426,13 @@ CREATE TABLE write_off (
   posted_period_id uuid NOT NULL REFERENCES accounting_period(id),
   belongs_to_period_id uuid REFERENCES accounting_period(id),   -- W-35
   created_by    uuid REFERENCES app_user(id),
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
 );
+CREATE UNIQUE INDEX write_off_request_key_key ON write_off (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 -- INV-15. A later payment is a RECOVERY against the write-off, not fresh income.
 CREATE TABLE write_off_recovery (
@@ -1402,10 +1442,13 @@ CREATE TABLE write_off_recovery (
   amount_minor  bigint NOT NULL CHECK (amount_minor > 0),
   posted_period_id uuid NOT NULL REFERENCES accounting_period(id),
   belongs_to_period_id uuid REFERENCES accounting_period(id),  -- W-35
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
 );
+CREATE UNIQUE INDEX write_off_recovery_request_key_key ON write_off_recovery (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 -- W-2 / UC-56. The ONLY thing that moves both driver balances.
 CREATE TABLE offset_record (
@@ -1419,10 +1462,13 @@ CREATE TABLE offset_record (
   belongs_to_period_id uuid REFERENCES accounting_period(id),   -- W-35
   created_by   uuid NOT NULL REFERENCES app_user(id),   -- an agreement between two people
   created_at   timestamptz NOT NULL DEFAULT now(),
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
 );
+CREATE UNIQUE INDEX offset_record_request_key_key ON offset_record (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 CREATE TABLE offset_allocation (
   id            uuid PRIMARY KEY,
@@ -1479,10 +1525,13 @@ CREATE TABLE deposit_movement (
   posted_period_id uuid NOT NULL REFERENCES accounting_period(id),
   belongs_to_period_id uuid REFERENCES accounting_period(id),   -- W-35
   created_by    uuid REFERENCES app_user(id),
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
 );
+CREATE UNIQUE INDEX deposit_movement_request_key_key ON deposit_movement (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 -- UC-53. Not a cost. Reconciled to zero, and INV-17 blocks trip closure until it is.
 CREATE TABLE advance (
@@ -1499,10 +1548,13 @@ CREATE TABLE advance (
                  CHECK (status IN ('open','part_settled','settled')),
   posted_period_id uuid NOT NULL REFERENCES accounting_period(id),
   belongs_to_period_id uuid REFERENCES accounting_period(id),  -- W-35
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
 );
+CREATE UNIQUE INDEX advance_request_key_key ON advance (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 CREATE TABLE advance_settlement (
   id            uuid PRIMARY KEY,
@@ -1513,10 +1565,13 @@ CREATE TABLE advance_settlement (
   expense_id    uuid REFERENCES expense(id),
   posted_period_id uuid NOT NULL REFERENCES accounting_period(id),
   belongs_to_period_id uuid REFERENCES accounting_period(id),   -- W-35
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
 );
+CREATE UNIQUE INDEX advance_settlement_request_key_key ON advance_settlement (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 ```
 
 ### 10.5 Cash movement and partner money
@@ -1559,10 +1614,13 @@ CREATE TABLE partner_payout (
   occurred_on  date NOT NULL,
   posted_period_id uuid NOT NULL REFERENCES accounting_period(id),
   belongs_to_period_id uuid REFERENCES accounting_period(id),  -- W-35
+  request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
 );
+CREATE UNIQUE INDEX partner_payout_request_key_key ON partner_payout (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 -- UC-03, W-53. A vehicle operating cost to the owner; income to the manager.
 CREATE TABLE management_fee_agreement (
