@@ -61,6 +61,19 @@ describe("splitAcrossDues", () => {
     });
   });
 
+  it("covers the first due given before the next, and says what could not be placed", () => {
+    // An offset refuses to save unless this is 0 (GAP-178/B11).
+    expect(taken(120n, [due("first", 70n), due("second", 40n)])).toEqual({
+      shares: [
+        ["first", 70n, "paid"],
+        ["second", 40n, "paid"],
+      ],
+      leftMinor: 10n,
+    });
+    expect(taken(80n, [due("first", 70n), due("second", 40n)]).leftMinor).toBe(0n);
+    expect(taken(80n, [])).toEqual({ shares: [], leftMinor: 80n });
+  });
+
   it("the shares and what is left always add back to the amount", () => {
     const dues = [due("a", 333n, { settledMinor: 1n }), due("b", 101n, { writtenOffMinor: 7n })];
     for (let amount = 0n; amount <= 500n; amount += 1n) {

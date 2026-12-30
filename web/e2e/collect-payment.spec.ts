@@ -192,3 +192,119 @@ test("a part-paid trip fare and the closing summary show what is still owed", as
   await expect(page.getByText("Rs 30,000")).toHaveCount(2);
   await expectNoHorizontalScrollAt360And320(page);
 });
+
+/** The lease screen for a customer whose dues are read when the test says. */
+async function mockSlowDues(page: Page, current: () => LeaseObligationRow[]) {
+  await mockCustomer(page);
+  const reads: (() => void)[] = [];
+  const sent: { amountMinor: string }[] = [];
+  await page.route("**/api/lease/l1/obligation", (route) => route.fulfill({ json: current() }));
+  await page.route("**/api/customer/c1/obligation", async (route) => {
+    const json = current();
+    await new Promise<void>((resolve) => reads.push(resolve));
+    // A read the page no longer waits for may be gone by now.
+    await route.fulfill({ json }).catch(() => undefined);
+  });
+  await page.route("**/api/payment", async (route) => {
+    sent.push(route.request().postDataJSON() as { amountMinor: string });
+    await route.fulfill({ status: 201, json: { id: "p1" } });
+  });
+  return { reads, sent };
+}
+
+const collectFrom = async (page: Page, date: RegExp) => {
+  await page.getByRole("button", { name: date }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Collect payment" }).click();
+  await expect(page.getByRole("textbox", { name: "Amount received" })).toBeVisible();
+};
+
+test("a due closed before the dues were read does not fill in the next one opened", async ({
+  page,
+}) => {
+  const own = [due({}), { ...august, amountMinor: "3000000" }];
+  const { reads, sent } = await mockSlowDues(page, () => own);
+  await page.goto("/leases/l1");
+  await collectFrom(page, /12 Jul 2026/);
+  await expect(page.getByText("Checking what is owed…")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  for (const answer of reads.splice(0)) answer();
+
+  await collectFrom(page, /12 Aug 2026/);
+  const amount = page.getByRole("textbox", { name: "Amount received" });
+  await expect.poll(() => reads.length).toBe(1);
+  await expect(amount).toHaveText("Rs 0");
+  for (const answer of reads.splice(0)) answer();
+  await expect(amount).toHaveText("Rs 30,000");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect.poll(() => sent.map((body) => body.amountMinor)).toEqual(["3000000"]);
+});
+
+test("dues first asked for before a write-off never fill in the amount after it", async ({
+  page,
+}) => {
+  let writtenOff = false;
+  const { reads, sent } = await mockSlowDues(page, () => [writtenOff ? july : due({}), august]);
+  await page.route("**/api/write-off", async (route) => {
+    writtenOff = true;
+    await route.fulfill({ status: 201, json: { id: "w1" } });
+  });
+  await page.goto("/leases/l1");
+  await expect.poll(() => reads.length).toBe(1);
+  await page.getByRole("button", { name: /12 Jul 2026/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Write off" }).click();
+  await page.getByLabel("Reason").fill("Agreed");
+  await page.getByRole("dialog").getByRole("button", { name: "Write off" }).click();
+  await expect(page.getByRole("button", { name: /12 Jul 2026/ })).toContainText("Rs 30,000");
+  await expect(page.getByRole("dialog")).toBeHidden();
+
+  await collectFrom(page, /12 Jul 2026/);
+  const amount = page.getByRole("textbox", { name: "Amount received" });
+  reads.shift()?.();
+  await expect(page.getByText("Checking what is owed…")).toBeVisible();
+  await expect(amount).toHaveText("Rs 0");
+  for (const answer of reads.splice(0)) answer();
+  await expect(amount).toHaveText("Rs 30,000");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog").getByRole("listitem")).toHaveText([
+    /Rent · 12 Jul\s*Rs 30,000\s*settled/,
+  ]);
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect.poll(() => sent.map((body) => body.amountMinor)).toEqual(["3000000"]);
+});
+
+for (const width of [360, 320]) {
+  test(`the longest due name and a large amount stay inside their row (${width.toString()}px)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 640 });
+    await mockCustomer(page);
+    const large = { kind: "customer_contribution", amountMinor: "999999999999999" };
+    await mockJson(page, "**/api/lease/l1/obligation", 200, [due(large)]);
+    await mockJson(page, "**/api/customer/c1/obligation", 200, [
+      due({ kind: "customer_contribution", amountMinor: "4000650" }),
+      due({ id: "o2", dueOn: "2026-08-12", ...large }),
+    ]);
+    await page.goto("/leases/l1");
+    await page.getByRole("button", { name: "Collect payment" }).click();
+    // Every digit the pad takes: the largest amount there is.
+    for (const key of "999999999999999") {
+      await page.getByRole("button", { name: key, exact: true }).click();
+    }
+    await page.getByRole("button", { name: "Save" }).click();
+    const rows = page.getByRole("dialog").getByRole("listitem");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(1)).toContainText("part paid");
+    const past = await rows.evaluateAll((items) =>
+      items.map((item) => {
+        const row = item.getBoundingClientRect();
+        const inner = [...item.querySelectorAll("span, svg")].map(
+          (el) => el.getBoundingClientRect().right,
+        );
+        return Math.max(item.scrollWidth - item.clientWidth, ...inner.map((r) => r - row.right));
+      }),
+    );
+    for (const pixels of past) expect(pixels).toBeLessThanOrEqual(0);
+  });
+}

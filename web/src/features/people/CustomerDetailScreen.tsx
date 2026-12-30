@@ -481,7 +481,9 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
             customerName={customer.name}
             today={today}
             onCollected={() => {
-              // The dues are the sheet's own to read again.
+              void queryClient.invalidateQueries({
+                queryKey: ["customer", customerId, "obligation"],
+              });
               void queryClient.invalidateQueries({ queryKey: ["customer", customerId, "payment"] });
               void queryClient.invalidateQueries({ queryKey: ["payment"] });
               void queryClient.invalidateQueries({ queryKey: ["home"] });

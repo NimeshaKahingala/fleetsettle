@@ -62,6 +62,143 @@ function previewLines(amountMinor: Minor, dues: LeaseObligationRow[]): Allocatio
   }));
 }
 
+/** What became of an entry from an earlier opening, once its answer came. */
+interface EarlierAnswer {
+  saved: boolean;
+}
+
+interface PaymentEntryProps {
+  customerName: string;
+  today: BusinessDate;
+  /** From a read that started after this opening; `undefined` until there is one (`useCustomerDues`). */
+  dues: LeaseObligationRow[] | undefined;
+  /** False while the sheet is closing, or while the failed read is explained above. */
+  sayChecking: boolean;
+  /** The due this opening was for. */
+  dueToFill: string | undefined;
+  /** The last payment was saved and no list read since it has come back. */
+  lastPaymentUnread: boolean;
+  earlierAnswer: EarlierAnswer | null;
+  saving: boolean;
+  onCollect: (amountMinor: Minor, occurredOn: BusinessDate) => void;
+}
+
+/** The dues are read afresh each time, so two lists are the same when their content is. */
+const sameDues = (a: LeaseObligationRow[], b: LeaseObligationRow[]) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * One opening of the sheet, from its amount to Confirm. Everything a person
+ * enters lives here, and `CollectPaymentSheet` gives each opening its own copy,
+ * so nothing an earlier one was waiting for can land in this one.
+ */
+function PaymentEntry({
+  customerName,
+  today,
+  dues,
+  sayChecking,
+  dueToFill,
+  lastPaymentUnread,
+  earlierAnswer,
+  saving,
+  onCollect,
+}: PaymentEntryProps) {
+  const [step, setStep] = useState<"enter" | "preview">("enter");
+  const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
+  const [occurredOn, setOccurredOn] = useState<BusinessDate>(today);
+  /** The dues the preview was made from: it never follows a newer list in place (GAP-290). */
+  const [previewedDues, setPreviewedDues] = useState<LeaseObligationRow[] | null>(null);
+  // Not filled in while the last entry is unanswered: its answer may settle
+  // this very due, and the same amount would then go to the next one.
+  const [fillFrom, setFillFrom] = useState(saving ? undefined : dueToFill);
+  /** A change in the dues is the last payment, not somebody else's work. */
+  const [settling, setSettling] = useState(lastPaymentUnread);
+  const [duesMoved, setDuesMoved] = useState(false);
+
+  function backToAmount(cleared: boolean) {
+    setStep("enter");
+    setPreviewedDues(null);
+    if (cleared) setAmountMinor(null);
+  }
+
+  // GAP-274: the answer to an earlier entry never leaves the next one on its
+  // preview. It can settle the due that preview names, and Confirm, which was
+  // waiting for it, would go live under the thumb pointing at another due.
+  useEffect(() => {
+    if (earlierAnswer === null) return;
+    if (earlierAnswer.saved) setSettling(true);
+    if (step === "preview") backToAmount(earlierAnswer.saved);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- acts once, on the answer
+  }, [earlierAnswer]);
+
+  useEffect(() => {
+    if (dues === undefined) return;
+    if (fillFrom !== undefined) {
+      const due = dues.find((row) => row.id === fillFrom);
+      setAmountMinor(due !== undefined ? stillOwedOnWire(due) : null);
+      setDuesMoved(due === undefined && !settling);
+      setFillFrom(undefined);
+    } else if (step === "preview") {
+      if (previewedDues === null && !settling) {
+        setPreviewedDues(dues);
+      } else if (previewedDues === null || !sameDues(dues, previewedDues)) {
+        backToAmount(settling);
+        setDuesMoved(!settling);
+      }
+    }
+    // From here on, a change is somebody else's.
+    setSettling(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- acts on a list arriving, or on Save
+  }, [dues, step]);
+
+  const current = dues !== undefined && previewedDues !== null && sameDues(dues, previewedDues);
+
+  return (
+    <>
+      {sayChecking && dues === undefined && (step === "preview" || fillFrom !== undefined) ? (
+        <p role="status" className="text-body-sm text-ink-secondary">
+          Checking what is owed…
+        </p>
+      ) : null}
+      {duesMoved ? (
+        <p role="status" className="text-body-sm text-ink-secondary">
+          What is owed has changed. Check the amount.
+        </p>
+      ) : null}
+      {step === "enter" ? (
+        <>
+          <DateField label="Date" value={occurredOn} onChange={setOccurredOn} today={today} />
+          {/* Waits for the due's amount, so it never lands over typed digits. */}
+          <fieldset disabled={fillFrom !== undefined} className="min-w-0">
+            <AmountPad
+              key={fillFrom === undefined ? "ready" : "waiting"}
+              title="Amount received"
+              {...(amountMinor !== null ? { initialValueMinor: amountMinor } : {})}
+              onSave={(value) => {
+                if (value > 0n) {
+                  setAmountMinor(value);
+                  setDuesMoved(false);
+                  setStep("preview");
+                }
+              }}
+            />
+          </fieldset>
+        </>
+      ) : amountMinor !== null && previewedDues !== null ? (
+        <AllocationPreview
+          totalMinor={amountMinor}
+          partyLabel={customerName}
+          lines={previewLines(amountMinor, previewedDues)}
+          onChangeAllocation={() => backToAmount(false)}
+          onConfirm={() => onCollect(amountMinor, occurredOn)}
+          confirmPending={saving}
+          confirmDisabled={!current}
+        />
+      ) : null}
+    </>
+  );
+}
+
 /**
  * F-2.2/UC-11: amount + date, then the oldest-first `AllocationPreview`
  * before anything writes (the add-screen skill's own rule: "any write that
@@ -85,107 +222,34 @@ export function CollectPaymentSheet({
 }: CollectPaymentSheetProps) {
   const api = useApi();
   const requestKey = useRequestKey(open);
-  const [step, setStep] = useState<"enter" | "preview">("enter");
-  const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
-  const [occurredOn, setOccurredOn] = useState<BusinessDate>(today);
-  const {
-    state: duesState,
-    reading: duesReading,
-    outOfDate: duesOutOfDate,
-    dues,
-    current: duesCurrent,
-    readAgain,
-  } = useCustomerDues(customerId, open);
-  /** The dues the preview was made from: it never follows a newer list in place (GAP-290). */
-  const [previewedDues, setPreviewedDues] = useState<LeaseObligationRow[] | null>(null);
-  /** The due whose amount goes in once the dues have been read. */
-  const [dueToFill, setDueToFill] = useState<string | null>(null);
-  const [duesMoved, setDuesMoved] = useState(false);
-  /** Opened before the last payment showed in the dues: a change to them is that payment. */
-  const [settling, setSettling] = useState(false);
+  const { dues, failure, opening, tick, readAt } = useCustomerDues(customerId, open);
+  /** When a payment from this sheet was last saved, on `useCustomerDues`'s clock. */
+  const [savedAt, setSavedAt] = useState(0);
+  const [earlier, setEarlier] = useState<{ opening: number; answer: EarlierAnswer } | null>(null);
 
-  // GAP-274: the answer to an earlier entry never leaves the next one on its
-  // preview. It can settle the due that preview names, and Confirm, which was
-  // waiting for it, would go live under the thumb pointing at another due.
   const mutation = useMutation({
     mutationFn: (request: CollectPaymentWireRequest) =>
       api.post<PaymentResponse>("/api/payment", request),
     onSuccess: (_payment, { requestKey: savedKey }) => {
-      readAgain();
+      setSavedAt(tick());
       onCollected();
-      if (savedKey === requestKey()) {
-        onOpenChange(false);
-      } else {
-        setSettling(true);
-        if (step === "preview") {
-          setAmountMinor(null);
-          setPreviewedDues(null);
-          setStep("enter");
-        }
-      }
+      if (savedKey === requestKey()) onOpenChange(false);
+      else setEarlier({ opening, answer: { saved: true } });
     },
     onError: (_err, { requestKey: failedKey }) => {
-      if (failedKey !== requestKey()) {
-        setPreviewedDues(null);
-        setStep("enter");
-      }
+      if (failedKey !== requestKey()) setEarlier({ opening, answer: { saved: false } });
     },
   });
-
-  /** The last payment is saved, but the dues here are still from before it. */
-  const lastPaymentUnread = mutation.isSuccess && duesOutOfDate;
-
-  useEffect(() => {
-    if (open) {
-      setStep("enter");
-      setAmountMinor(null);
-      // Not refilled while the last entry is unanswered: its answer may settle
-      // this very due, and the same amount would then go to the next one.
-      // Otherwise filled in below, once the dues have been read again.
-      setDueToFill(mutation.isPending ? null : (initialDueId ?? null));
-      setPreviewedDues(null);
-      setDuesMoved(false);
-      setSettling(lastPaymentUnread);
-      setOccurredOn(today);
-    }
-    // Sync on open, not close — this sheet stays mounted continuously
-    // (`LeaseHubScreen` never conditionally unmounts it, unlike
-    // `AdjustObligationSheet`), and `initialDueId` differs per due
-    // that opens it. A close-only reset would seed `useState`'s initial
-    // value once at first mount and never again, leaving every later
-    // due's own pre-fill invisible — the bug this fixes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only, see above
-  }, [open]);
-
-  useEffect(() => {
-    if (!open || !duesCurrent || dues === undefined || dueToFill === null) return;
-    const due = dues.find((row) => row.id === dueToFill);
-    setAmountMinor(due !== undefined ? stillOwedOnWire(due) : null);
-    setDuesMoved(due === undefined && !settling);
-    setDueToFill(null);
-  }, [open, duesCurrent, dues, dueToFill, settling]);
-
-  // GAP-290: the list keeps its identity while its content is the same, so a
-  // different one means what is owed changed under the preview.
-  const previewOutdated = previewedDues !== null && dues !== previewedDues;
-  useEffect(() => {
-    if (!open || step !== "preview" || dues === undefined) return;
-    if (previewedDues === null) {
-      setPreviewedDues(dues);
-    } else if (previewOutdated) {
-      setStep("enter");
-      setPreviewedDues(null);
-      if (settling) setAmountMinor(null);
-      else setDuesMoved(true);
-    }
-  }, [open, step, dues, previewedDues, previewOutdated, settling]);
+  // Only this sheet's own payment counts, and only until a list read after it
+  // is back: a write-off since then is not "your last entry".
+  const lastPaymentUnread = readAt < savedAt;
 
   // GAP-274: the whole request is fixed here, at the tap (see `useRequestKey`).
-  function collect(value: Minor) {
+  function collect(amountMinor: Minor, occurredOn: BusinessDate) {
     mutation.mutate({
       partyType: "customer",
       partyId: customerId,
-      amountMinor: toWire(value),
+      amountMinor: toWire(amountMinor),
       occurredOn,
       requestKey: requestKey(),
     });
@@ -195,53 +259,27 @@ export function CollectPaymentSheet({
     <Sheet open={open} onOpenChange={onOpenChange} title="Collect payment">
       <div className="flex flex-col gap-4">
         <LastEntryNote open={open} mutation={mutation} settling={lastPaymentUnread} />
-        {duesState.kind === "error" && !duesReading ? (
+        {failure !== null ? (
           <QueryStateFailure
-            error={duesState.error}
-            retry={duesState.retry}
+            error={failure.error}
+            retry={failure.retry}
             of="what this customer owes"
           />
-        ) : !duesCurrent && (step === "preview" || dueToFill !== null) ? (
-          <p role="status" className="text-body-sm text-ink-secondary">
-            Checking what is owed…
-          </p>
         ) : null}
-        {duesMoved ? (
-          <p role="status" className="text-body-sm text-ink-secondary">
-            What is owed has changed. Check the amount.
-          </p>
-        ) : null}
-        {step === "enter" ? (
-          <>
-            <DateField label="Date" value={occurredOn} onChange={setOccurredOn} today={today} />
-            {/* Waits for the due's amount, so it never lands over typed digits. */}
-            <fieldset disabled={dueToFill !== null} className="min-w-0">
-              <AmountPad
-                key={dueToFill === null ? "ready" : "waiting"}
-                title="Amount received"
-                {...(amountMinor !== null ? { initialValueMinor: amountMinor } : {})}
-                onSave={(value) => {
-                  if (value > 0n) {
-                    setAmountMinor(value);
-                    setPreviewedDues(dues ?? null);
-                    setDuesMoved(false);
-                    setStep("preview");
-                  }
-                }}
-              />
-            </fieldset>
-          </>
-        ) : amountMinor !== null && previewedDues !== null ? (
-          <AllocationPreview
-            totalMinor={amountMinor}
-            partyLabel={customerName}
-            lines={previewLines(amountMinor, previewedDues)}
-            onChangeAllocation={() => setStep("enter")}
-            onConfirm={() => collect(amountMinor)}
-            confirmPending={mutation.isPending}
-            confirmDisabled={!duesCurrent || previewOutdated}
-          />
-        ) : null}
+        <PaymentEntry
+          key={opening}
+          customerName={customerName}
+          today={today}
+          // A list from before the last payment is never handed on, not even for
+          // the moment between its answer and the next read being asked for.
+          dues={open && !lastPaymentUnread ? dues : undefined}
+          sayChecking={open && failure === null}
+          dueToFill={initialDueId}
+          lastPaymentUnread={lastPaymentUnread}
+          earlierAnswer={earlier?.opening === opening ? earlier.answer : null}
+          saving={mutation.isPending}
+          onCollect={collect}
+        />
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
         ) : null}

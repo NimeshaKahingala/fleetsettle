@@ -60,9 +60,13 @@ export function AllocationPreview({
 
       <ul className="flex flex-col divide-y divide-line-hairline">
         {lines.map((line) => (
-          <li key={line.key} className="flex items-center justify-between gap-4 px-4 py-3">
+          <li
+            key={line.key}
+            // A long name puts the amount on a line of its own, never past the edge.
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3"
+          >
             <span className="text-body text-ink-secondary">{line.dateLabel}</span>
-            <span className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+            <span className="ml-auto flex flex-wrap items-center justify-end gap-x-2 whitespace-nowrap">
               <Money value={line.amountMinor} />
               {line.clears ? (
                 <span className="flex items-center gap-1 text-body-sm text-good-ink">
