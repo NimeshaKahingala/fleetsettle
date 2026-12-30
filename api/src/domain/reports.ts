@@ -3,7 +3,10 @@ import {
   divideHalfUp,
   inclusiveDays,
   splitInteger,
+  toCsv,
+  toDecimal,
   type BusinessDate,
+  type CsvCell,
   type Minor,
 } from "@fleetsettle/shared";
 import type { Reader, Tx, Writer } from "../db/client.js";
@@ -834,37 +837,13 @@ function labelForLateFact(row: LateFactRow): string {
 }
 
 /**
- * RFC 4180: a field containing a comma, quote or newline is wrapped in
- * quotes, with any quote doubled. **Also guards CWE-1236 (CSV formula
- * injection)**: `registration` is free user text (`vehicle.registration`,
- * `z.string().trim().min(1).max(50)`, no character restriction), so a
- * vehicle named e.g. `=HYPERLINK(...)` would otherwise write a live formula
- * into the export — Excel/Sheets executes a cell starting `=`, `+`, `-`,
- * `@`, a tab or a CR as one. A leading single quote neutralises it (read as
- * literal text) without changing the value RFC 4180 quoting would produce.
- */
-function csvField(value: string): string {
-  const guarded = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return /[",\r\n]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded;
-}
-
-/** Plain decimal Rs, never `format()`'s comma-grouped display string — this is data for a spreadsheet import, not a screen for a person to read, and a thousands separator is one more character a CSV parser has to strip back out. */
-function csvAmount(v: bigint): string {
-  const negative = v < 0n;
-  const abs = negative ? -v : v;
-  const major = abs / 100n;
-  const cents = abs % 100n;
-  return `${negative ? "-" : ""}${major.toString()}.${cents.toString().padStart(2, "0")}`;
-}
-
-/**
  * GAP-173/W-35/F-8.1: "Belongs to" is last so the four columns every existing
  * consumer already parses keep their positions — a spreadsheet or import
  * script built against the previous shape still reads Date…Amount unchanged.
  * Blank on every ordinary row, which is most of them.
  *
  * Carries the period's start date, not a rendered "July 2026" — the same
- * reasoning `csvAmount` states just above: this is data for a spreadsheet
+ * reason the amounts are plain decimals: this is data for a spreadsheet
  * import, not a screen for a person to read, so it stays sortable and
  * parseable and matches the `Date` column's own format. The client renders
  * the month name (`formatPeriodLabel`); the export does not.
@@ -878,25 +857,29 @@ const TRANSACTIONS_CSV_HEADER = [
   "Belongs to",
 ];
 
-function transactionRowToCsvLine(row: TransactionRow): string {
+/** Only the amount is a `number`: anything else, a new column of notes or names included, goes through `toCsv`'s formula guard. */
+function transactionCells(row: TransactionRow): CsvCell[] {
   return [
     row.date,
     row.registration ?? "",
     labelForTransactionKind(row.kind),
     row.direction === "in" ? "In" : "Out",
-    csvAmount(row.amountMinor),
+    { number: toDecimal(row.amountMinor as Minor) },
     row.belongsToPeriodStart ?? "",
-  ]
-    .map(csvField)
-    .join(",");
+  ];
+}
+
+/** The file itself, oldest first, written by the same rules as every report's own file (M-51, GAP-270). */
+export function transactionsCsv(rows: TransactionRow[]): string {
+  const oldestFirst = [...rows].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return toCsv({ headers: TRANSACTIONS_CSV_HEADER, rows: oldestFirst.map(transactionCells) });
 }
 
 /**
  * GAP-18/UC-99: "a year of transactions to CSV" — every row
- * `listTransactionsForDateRange` returns, oldest first, `\r\n` line endings
- * (the convention most spreadsheet importers expect). `viewOwnerOnlyReports`-
- * gated at the handler, same as `getVehicleYearReport` — UC-99's own actor is
- * "Owner", and the capability's own comment already named this pair.
+ * `listTransactionsForDateRange` returns. `viewOwnerOnlyReports`-gated at the
+ * handler, same as `getVehicleYearReport` — UC-99's own actor is "Owner", and
+ * the capability's own comment already named this pair.
  */
 export async function getTransactionsCsv(
   db: ReadDb,
@@ -904,10 +887,5 @@ export async function getTransactionsCsv(
   from: string,
   to: string,
 ): Promise<string> {
-  const rows = await listTransactionsForDateRange(db, businessId, from, to);
-  rows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-
-  const lines = [TRANSACTIONS_CSV_HEADER.map(csvField).join(",")];
-  for (const row of rows) lines.push(transactionRowToCsvLine(row));
-  return lines.join("\r\n") + "\r\n";
+  return transactionsCsv(await listTransactionsForDateRange(db, businessId, from, to));
 }

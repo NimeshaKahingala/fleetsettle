@@ -1,49 +1,17 @@
-import { toDecimal } from "@fleetsettle/shared";
+import { toCsv, toDecimal, type CsvCell, type CsvTable } from "@fleetsettle/shared";
 import type {
   ReportFileColumn,
   ReportTableDetailLine,
   ReportTableMoneyColumn,
 } from "./ReportTable.js";
 
-/**
- * One cell of a downloaded report (M-51). A plain string is words — names,
- * notes, registrations, dates, or the reason a figure is missing — and is
- * made safe to open. `number` is digits this app wrote itself, which a
- * spreadsheet has to be able to add up.
- */
-export type FileCell = string | { number: string };
+/** The file's own rules (quotes, the UTF-8 mark, the formula guard) are shared with the Worker's transactions file. */
+export { toCsv };
+export type FileCell = CsvCell;
+export type FileTable = CsvTable;
 
 /** What a missing figure says when its column gives no reason of its own. */
 export const NOT_RECORDED = "not recorded";
-
-export interface FileTable {
-  headers: string[];
-  rows: FileCell[][];
-}
-
-/** Lets a spreadsheet know the file is UTF-8. Without it Excel shows a Sinhala or Tamil name as noise. */
-const BOM = "\uFEFF";
-
-/**
- * What a spreadsheet would run instead of show (CWE-1236): a sign at the
- * front, or behind spaces that a spreadsheet trims away. The last four are the
- * full-width forms, which some keyboards type and Excel reads as the plain ones.
- */
-const RUNS_AS_FORMULA = /^(?:[\t\r\n]|\s*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20])/;
-const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
-
-function toField(cell: FileCell): string {
-  // Only digits get past the guard, whatever a column calls itself.
-  if (typeof cell !== "string" && PLAIN_NUMBER.test(cell.number)) return cell.number;
-  const words = typeof cell === "string" ? cell : cell.number;
-  const safe = RUNS_AS_FORMULA.test(words) ? `'${words}` : words;
-  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
-}
-
-/** RFC 4180: CRLF after every record, quotes only where a field needs them. */
-export function toCsv({ headers, rows }: FileTable): string {
-  return BOM + [headers, ...rows].map((row) => `${row.map(toField).join(",")}\r\n`).join("");
-}
 
 function moneyCell<Row>(column: ReportTableMoneyColumn<Row>, row: Row): FileCell {
   const value = column.money(row);
