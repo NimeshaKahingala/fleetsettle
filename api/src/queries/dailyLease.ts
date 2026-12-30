@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, isNull, lte, or, gte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, or, gte, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   dailyLease,
@@ -60,6 +60,16 @@ const COLUMNS = {
 };
 
 /**
+ * GAP-292/GAP-293: a last day agreed ahead does not mean the lease has ended.
+ * It has days on or after `date` until that last day has passed, and it is
+ * running on `date` when it has also started by then.
+ */
+const hasDaysOnOrAfter = (date: string) =>
+  or(isNull(dailyLease.effectiveTo), gte(dailyLease.effectiveTo, date));
+const isRunningOn = (date: string) =>
+  and(lte(dailyLease.effectiveFrom, date), hasDaysOnOrAfter(date));
+
+/**
  * §6.7's borne-by default for arrangement B — "the driver" is whoever held
  * the vehicle's daily lease on `asOf` (GAP-56), by `effectiveFrom`/`effectiveTo`,
  * not just "still open": none found as of that date falls back to `us`, the
@@ -77,13 +87,7 @@ export async function findCurrentDailyLeaseForVehicle(
   const rows = await db
     .select({ driverId: dailyLease.driverId })
     .from(dailyLease)
-    .where(
-      and(
-        eq(dailyLease.vehicleId, vehicleId),
-        lte(dailyLease.effectiveFrom, asOf),
-        or(isNull(dailyLease.effectiveTo), gte(dailyLease.effectiveTo, asOf)),
-      ),
-    )
+    .where(and(eq(dailyLease.vehicleId, vehicleId), isRunningOn(asOf)))
     .limit(1);
   return rows[0];
 }
@@ -165,10 +169,11 @@ export interface NewLeaseDayException {
   createdBy: string;
 }
 
-export async function insertLeaseDayException(
+export async function insertLeaseDayExceptions(
   db: WriteDb,
-  values: NewLeaseDayException,
+  values: NewLeaseDayException[],
 ): Promise<void> {
+  if (values.length === 0) return;
   await db.insert(leaseDayException).values(values);
 }
 
@@ -224,6 +229,38 @@ export async function voidLeaseDayExceptionRow(
 }
 
 /**
+ * GAP-312: the same day's skip on the vehicle's later daily leases, where a
+ * driver change carried it. Each day has one lease, so a skip there for this
+ * date is this one's copy, or made since for the same vehicle and day.
+ */
+export async function voidCarriedLeaseDayExceptions(
+  tx: Tx,
+  from: Pick<DailyLeaseRow, "vehicleId" | "effectiveFrom">,
+  exceptionDate: string,
+  values: { voidedReason: string; voidedBy: string },
+): Promise<void> {
+  const laterLeases = tx
+    .select({ id: dailyLease.id })
+    .from(dailyLease)
+    .where(
+      and(
+        eq(dailyLease.vehicleId, from.vehicleId),
+        gt(dailyLease.effectiveFrom, from.effectiveFrom),
+      ),
+    );
+  await tx
+    .update(leaseDayException)
+    .set({ voidedAt: sql`now()`, voidedReason: values.voidedReason, voidedBy: values.voidedBy })
+    .where(
+      and(
+        inArray(leaseDayException.dailyLeaseId, laterLeases),
+        eq(leaseDayException.exceptionDate, exceptionDate),
+        isNull(leaseDayException.voidedAt),
+      ),
+    );
+}
+
+/**
  * P13's day-card generator (`materializeDailyLeaseHorizon`) and GAP-20's own
  * confirm-day gate (`handlers/day-record.ts`) both need "every live
  * exception in this range," fetched once rather than once per candidate
@@ -264,40 +301,47 @@ export async function listLeaseDayExceptionsForLease(
   return rows;
 }
 
-/** F-1.2/GAP-54: the vehicle's currently open `daily_lease` row (id + own start date), so an arrangement change moving off B can close it — distinct from `findCurrentDailyLeaseForVehicle` above, which resolves a borne-by default "as of" a date and returns only the driver. */
-export async function findCurrentDailyLeaseRowForVehicle(
+export interface VehicleDailyLeaseRow extends DailyLeaseRow {
+  vehicleInUse: boolean;
+  /** GAP-264: null while the vehicle is in use. */
+  vehicleArchivedOn: string | null;
+}
+
+/**
+ * Every daily lease of a vehicle with a day on or after `date`, first to start
+ * first: the one running then, one that ended since, and any agreed to start
+ * later. None of them overlap (DM §7), so each day belongs to one at most.
+ * `forUpdate` as on `findDailyLeaseForBusiness`, for a caller about to move a
+ * last day.
+ */
+export async function listDailyLeasesWithDaysFrom(
   db: ReadDb,
+  businessId: string,
   vehicleId: string,
-): Promise<
-  | {
-      id: string;
-      effectiveFrom: string;
-      vehicleInUse: boolean;
-      /** GAP-264: null while the vehicle is in use. */
-      vehicleArchivedOn: string | null;
-    }
-  | undefined
-> {
-  const rows = await db
+  date: string,
+  forUpdate = false,
+): Promise<VehicleDailyLeaseRow[]> {
+  const query = db
     .select({
-      id: dailyLease.id,
-      effectiveFrom: dailyLease.effectiveFrom,
+      ...COLUMNS,
       vehicleLifecycle: vehicle.lifecycle,
       vehicleArchivedOn: vehicle.archivedOn,
     })
     .from(dailyLease)
     .innerJoin(vehicle, eq(vehicle.id, dailyLease.vehicleId))
-    .where(and(eq(dailyLease.vehicleId, vehicleId), isNull(dailyLease.effectiveTo)))
-    .limit(1);
-  const row = rows[0];
-  return row === undefined
-    ? undefined
-    : {
-        id: row.id,
-        effectiveFrom: row.effectiveFrom,
-        vehicleInUse: row.vehicleLifecycle === "active",
-        vehicleArchivedOn: row.vehicleArchivedOn,
-      };
+    .where(
+      and(
+        eq(dailyLease.businessId, businessId),
+        eq(dailyLease.vehicleId, vehicleId),
+        hasDaysOnOrAfter(date),
+      ),
+    )
+    .orderBy(asc(dailyLease.effectiveFrom));
+  const rows = await (forUpdate ? query.for("no key update", { of: dailyLease }) : query);
+  return rows.map(({ vehicleLifecycle, ...row }) => ({
+    ...(row as DailyLeaseRow & { vehicleArchivedOn: string | null }),
+    vehicleInUse: vehicleLifecycle === "active",
+  }));
 }
 
 /**
@@ -445,11 +489,12 @@ export interface ActiveDailyLeaseRow {
 }
 
 /**
- * Home item 3 (UI §3.2): every daily lease still running, one row each,
+ * Home item 3 (UI §3.2): every daily lease running `today`, one row each,
  * with the vehicle and driver already joined so the caller can render a day
- * card without a follow-up lookup per row (IG §2: bulk, not N+1). `effective_to
- * IS NULL` is the same "still active" test `findCurrentDailyLeaseForVehicle`
- * already uses. Ordered by registration — stable and deterministic, not
+ * card without a follow-up lookup per row (IG §2: bulk, not N+1). One with an
+ * agreed last day is running until that day has passed, and one agreed ahead
+ * is not running until it starts (GAP-293). The amount is the one in force
+ * today, which is what a confirm records (F-4.3). Ordered by registration — stable and deterministic, not
  * "most recently used" (§3.2's own rule for which card gets elevated at 2–3
  * vehicles): nothing in this schema tracks last-used-at yet, so the
  * frontend elevates the first row of a stable order rather than faking
@@ -477,11 +522,18 @@ export async function listActiveDailyLeasesForBusiness(
     .from(dailyLease)
     .innerJoin(vehicle, eq(vehicle.id, dailyLease.vehicleId))
     .innerJoin(driver, eq(driver.id, dailyLease.driverId))
-    .innerJoin(dailyLeaseRate, CURRENT_RATE)
+    .innerJoin(
+      dailyLeaseRate,
+      and(
+        eq(dailyLeaseRate.dailyLeaseId, dailyLease.id),
+        lte(dailyLeaseRate.effectiveFrom, today),
+        or(isNull(dailyLeaseRate.effectiveTo), gte(dailyLeaseRate.effectiveTo, today)),
+      ),
+    )
     .where(
       and(
         eq(dailyLease.businessId, businessId),
-        isNull(dailyLease.effectiveTo),
+        isRunningOn(today),
         sql`NOT EXISTS (
           SELECT 1 FROM day_record o
            WHERE o.vehicle_id = ${dailyLease.vehicleId} AND o.business_date = ${today}::date

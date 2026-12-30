@@ -13,6 +13,7 @@ import {
   getLeaseClosureSummary,
   settleLeaseDeposit,
 } from "../domain/lease-closure.js";
+import { cancelLeaseBeforeItStarts } from "../domain/lease-cancel.js";
 import { renewLease, startLease } from "../domain/lease.js";
 import { NotFoundError, VehicleArrangementMismatchError } from "../errors/app-error.js";
 import { findBillingPeriodsForLease, type BillingPeriodRow } from "../queries/billing-period.js";
@@ -22,6 +23,7 @@ import { findLeaseForBusiness, type LeaseRow } from "../queries/lease.js";
 import { findObligationsForLease } from "../queries/obligation.js";
 import { findVehicleForBusiness } from "../queries/vehicle.js";
 import type {
+  cancelLeaseRoute,
   closeLeaseRoute,
   closeOutLeaseRoute,
   generateBillingPeriodRoute,
@@ -391,4 +393,18 @@ export const closeOutLeaseHandler: RouteHandler<typeof closeOutLeaseRoute, Env> 
   if (!closed) throw new NotFoundError();
 
   return c.json(toResponse(closed), 200);
+};
+
+/** F-2.6, GAP-278: a rental whose first day is still ahead. `leaseAndTripLifecycle`, as for closing one. */
+export const cancelLeaseHandler: RouteHandler<typeof cancelLeaseRoute, Env> = async (c) => {
+  requireCapability(c, "leaseAndTripLifecycle");
+  const userId = requireUserId(c);
+
+  const cancelled = await cancelLeaseBeforeItStarts(c.get("writer"), {
+    businessId: requireBusinessId(c),
+    leaseId: c.req.valid("param").id,
+    today: businessToday(requireBusinessTimezone(c)),
+    userId,
+  });
+  return c.json(toResponse(cancelled), 200);
 };

@@ -27,6 +27,7 @@ import {
   reverseAdjustmentOnObligation,
   type ObligationForAdjustment,
 } from "../queries/obligation.js";
+import { assertNotRentOfCancelledRental } from "./cancelled-rental.js";
 import { computeObligationStatus } from "./obligation-status.js";
 
 const WAIVER_TYPES: readonly AdjustmentType[] = ["waiver", "auto_waiver"];
@@ -71,6 +72,7 @@ export async function applyAdjustmentTx(
 ): Promise<AppliedAdjustment> {
   const ob = await findObligationForBusiness(tx, input.businessId, input.obligationId, true);
   if (!ob || ob.voidedAt !== null) throw new NotFoundError("No such obligation in this business");
+  await assertNotRentOfCancelledRental(tx, input.businessId, input.obligationId);
 
   if (input.replacesId !== undefined) {
     const target = await findAdjustmentForBusiness(tx, input.businessId, input.replacesId);
@@ -205,6 +207,9 @@ export async function voidAdjustment(
 
       const ob = await findObligationForBusiness(tx, input.businessId, adj.obligationId, true);
       if (!ob) throw new NotFoundError("No such obligation in this business");
+      // Any entry, not only the cancellation's: taking back an earlier waiver
+      // would leave the customer owing for a rental that never ran.
+      await assertNotRentOfCancelledRental(tx, input.businessId, adj.obligationId);
 
       const isWaiver = WAIVER_TYPES.includes(adj.adjustmentType as AdjustmentType);
       const newAmountMinor = isWaiver

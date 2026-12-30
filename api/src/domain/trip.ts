@@ -8,7 +8,11 @@ import {
 } from "@fleetsettle/shared";
 import type { OdometerSource } from "@fleetsettle/shared/schemas";
 import type { Tx, Writer } from "../db/client.js";
-import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
+import {
+  isPartyArchivedViolation,
+  isPeriodClosedViolation,
+  isUniqueViolation,
+} from "../db/pg-error.js";
 import {
   PeriodClosedError,
   TripAdvanceUnsettledError,
@@ -20,10 +24,7 @@ import { findBusinessSettings } from "../queries/business.js";
 import { findCustomerForBusiness } from "../queries/customer.js";
 import { applyCreditForward } from "./credit-forward.js";
 import { HORIZON_DAYS, materializeDailyLeaseHorizon } from "./day-card-generation.js";
-import {
-  findCurrentDailyLeaseRowForVehicle,
-  findDailyLeaseForBusiness,
-} from "../queries/dailyLease.js";
+import { listDailyLeasesWithDaysFrom, findDailyLeaseForBusiness } from "../queries/dailyLease.js";
 import { findDriverForBusiness } from "../queries/driver.js";
 import { findLeaseForBusiness, findLeaseOverlappingRange } from "../queries/lease.js";
 import { findVehicleCalendar } from "../queries/vehicle.js";
@@ -334,6 +335,36 @@ async function buildDoubleBookedErrorDetails(
   );
 }
 
+/**
+ * GAP-160/GAP-309: the rental that has any of these days, asked of the rental's
+ * own dates because its days are not all on the calendar (`bookTrip` below says
+ * when). Used by both writes that turn days into a booking, so the two cannot
+ * come to disagree about what stands in the way. Reads only, locks nothing.
+ */
+async function findRentalInTheWay(
+  tx: Tx,
+  businessId: string,
+  days: { vehicleId: string; startDate: string; endDate: string },
+): Promise<VehicleDoubleBookedDetails | undefined> {
+  const rental = await findLeaseOverlappingRange(tx, days.vehicleId, days.startDate, days.endDate);
+  if (rental === undefined) return undefined;
+  const customer = await findCustomerForBusiness(tx, businessId, rental.customerId);
+  return {
+    conflict: {
+      sourceType: "lease",
+      from: rental.startDate,
+      to: rental.endDate,
+      holderLabel: customer?.name ?? "an unnamed customer",
+      destination: null,
+    },
+    // The rental's own end is the only honest answer here: the days past the
+    // calendar's horizon are not on it, so there is nothing to search for a
+    // free date. `null` for an open-ended rental is not a missing feature:
+    // there is no known next free date, and the client shows a plain OK.
+    nextFreeFrom: rental.endDate !== null ? addDays(asBusinessDate(rental.endDate), 1) : null,
+  };
+}
+
 export async function bookTrip(writer: Writer, input: BookTripInput): Promise<BookedTrip> {
   const asHold = input.asHold ?? false;
   let restoreResult: RestoreDailyLeaseOccupancyResult | undefined;
@@ -433,38 +464,8 @@ export async function bookTrip(writer: Writer, input: BookTripInput): Promise<Bo
       // any lease still overlapping the range now must be one whose
       // relevant days were never materialised in the first place, which is
       // exactly, and only, the horizon gap this exists to close.
-      const overlappingLease = await findLeaseOverlappingRange(
-        tx,
-        input.vehicleId,
-        input.startDate,
-        input.endDate,
-      );
-      if (overlappingLease !== undefined) {
-        const holderLabel =
-          (await findCustomerForBusiness(tx, input.businessId, overlappingLease.customerId))
-            ?.name ?? "an unnamed customer";
-        throw new VehicleDoubleBookedError(undefined, {
-          conflict: {
-            sourceType: "lease",
-            from: overlappingLease.startDate,
-            to: overlappingLease.endDate,
-            holderLabel,
-            destination: null,
-          },
-          // The lease's own end is the only honest answer here — its future
-          // days are, by construction, exactly the ones the horizon hasn't
-          // materialised yet, so the calendar-scan lookahead
-          // `buildDoubleBookedError` uses for the materialised case has
-          // nothing to search for a free date with. `null` for an
-          // open-ended lease is not a missing feature: there genuinely is
-          // no known next-free date to suggest, and the client already
-          // renders that as a plain OK.
-          nextFreeFrom:
-            overlappingLease.endDate !== null
-              ? addDays(asBusinessDate(overlappingLease.endDate), 1)
-              : null,
-        });
-      }
+      const rental = await findRentalInTheWay(tx, input.businessId, input);
+      if (rental !== undefined) throw new VehicleDoubleBookedError(undefined, rental);
 
       // ST-5/F-5.1 Accept: "a hold reserves the calendar but does not
       // suppress daily cards" — the daily lease's own already-generated
@@ -562,6 +563,10 @@ export interface ConfirmedTripHold {
  * (synchronous or the nightly cron) could resurrect a hold that had already
  * been cancelled. The second transaction in either race now finds
  * `status !== 'hold'` on its locked read and refuses instead.
+ *
+ * **Locks, in this order:** the trip row; its reservations; the day cards it
+ * pauses; then what raising the fare takes. The look for a rental comes after
+ * the first and locks nothing, as in `bookTrip`.
  */
 export async function confirmTripHold(
   writer: Writer,
@@ -577,6 +582,18 @@ export async function confirmTripHold(
       const live = await findTripForBusiness(tx, input.businessId, trip.id, true);
       if (!live || live.status !== "hold") {
         throw new ValidationError("Only a hold can be confirmed");
+      }
+
+      // GAP-309: a hold does not stop a rental being started over its days.
+      // Before the reservation is touched, so that the answer names the rental
+      // whether or not its days have reached the calendar.
+      const rental = await findRentalInTheWay(tx, input.businessId, live);
+      if (rental !== undefined) {
+        throw new VehicleDoubleBookedError(
+          `This vehicle is on a rental to ${rental.conflict.holderLabel} on one or more of these ` +
+            "days, so the hold was not confirmed and nothing was recorded",
+          rental,
+        );
       }
 
       // The reservation before the cards (GAP-276): a day card being made for
@@ -862,9 +879,9 @@ export interface DailyLeaseOccupancyRestoreTarget {
 
 export interface RestoreDailyLeaseOccupancyResult {
   /**
-   * GAP-146: per vehicle, pattern dates the restore could not raise a
-   * driver day fee for, because they fall before the currently open
-   * period's own start — an already-closed period. `assert_period_open()`
+   * GAP-146: per daily lease, pattern dates the restore could make no card
+   * for: its driver is archived (GAP-293), or they fall before the currently
+   * open period's own start — an already-closed period. `assert_period_open()`
    * only checks whether the row's *named* period is closed, not whether
    * its `business_date` actually falls inside it, so writing one of these
    * would silently move a closed month's figures into the open one. The
@@ -881,8 +898,12 @@ export interface RestoreDailyLeaseOccupancyResult {
  * `startLease`, the nightly `release-expired-holds` cron) can run the same
  * fix for an *expired* hold. Voiding a hold's allocation without this left a
  * still-active daily lease reading as free on the calendar for every date
- * the hold covered — no current daily lease on a vehicle (never had one, or
- * moved off it) means nothing to restore, and is a no-op for that vehicle.
+ * the hold covered.
+ *
+ * GAP-293: each freed day goes back to the daily lease that covers that day.
+ * That is the running one with or without an agreed last day, and one that has
+ * ended since for the days up to its last. A day no daily lease covers stays
+ * free.
  *
  * `freedFrom` (REV-2026-08-19-02) is what makes this reach backward: the
  * void that frees a vehicle's dates has no lower bound at `today` — a hold
@@ -897,8 +918,14 @@ export async function restoreDailyLeaseOccupancy(
 ): Promise<RestoreDailyLeaseOccupancyResult> {
   const unrestorable: RestoreDailyLeaseOccupancyResult["unrestorable"] = [];
   for (const { businessId, vehicleId, freedFrom } of vehicles) {
-    const currentDailyLease = await findCurrentDailyLeaseRowForVehicle(tx, vehicleId);
-    if (!currentDailyLease) continue;
+    // Never later than today: this is a backfill, not a forward extension.
+    const freedFromDate = freedFrom as BusinessDate | undefined;
+    const requestedFrom =
+      freedFromDate !== undefined && freedFromDate < today ? freedFromDate : today;
+    const dailyLeases = await listDailyLeasesWithDaysFrom(tx, businessId, vehicleId, requestedFrom);
+    if (dailyLeases.length === 0) continue;
+    const openPeriod = (await findOpenPeriodRow(tx, businessId)) ?? null;
+
     // GAP-264: a vehicle archived before 0044 could still carry a running
     // daily lease. The freed days up to the archive go back to it; a later one
     // is new work, which that migration's guard refuses, and this runs inside
@@ -906,34 +933,34 @@ export async function restoreDailyLeaseOccupancy(
     // expired holds, neither of which may fail because of it. The days left
     // out are not `unrestorable`: that list is for driver money that will
     // never be raised, and no money was due on a vehicle already put away.
-    const { vehicleInUse, vehicleArchivedOn } = currentDailyLease;
-    if (!vehicleInUse && vehicleArchivedOn === null) continue;
-    const found = await findDailyLeaseForBusiness(tx, businessId, currentDailyLease.id);
-    if (!found) continue;
-    const fullLease = vehicleInUse ? found : { ...found, effectiveTo: vehicleArchivedOn };
-    const openPeriod = (await findOpenPeriodRow(tx, businessId)) ?? null;
-
-    // Never later than today (this is a backfill, not a forward extension)
-    // and never earlier than the lease's own start (nothing to restore
-    // before a daily lease existed to own the date).
-    const freedFromDate = freedFrom as BusinessDate | undefined;
-    const requestedFrom =
-      freedFromDate !== undefined && freedFromDate < today ? freedFromDate : today;
-    const from =
-      requestedFrom < fullLease.effectiveFrom
-        ? (fullLease.effectiveFrom as BusinessDate)
-        : requestedFrom;
-
-    const result = await materializeDailyLeaseHorizon(
-      tx,
-      { ...fullLease, businessId },
-      openPeriod,
-      today,
-      HORIZON_DAYS,
-      from,
-    );
-    if (result.unrestorableDayRecordDates.length > 0) {
-      unrestorable.push({ vehicleId, dates: result.unrestorableDayRecordDates });
+    for (const { vehicleInUse, vehicleArchivedOn, ...lease } of dailyLeases) {
+      if (!vehicleInUse && vehicleArchivedOn === null) continue;
+      // The lease's own last day still applies: the earlier of the two is used.
+      const dailyLease = {
+        ...lease,
+        businessId,
+        effectiveTo: vehicleInUse ? lease.effectiveTo : vehicleArchivedOn,
+      };
+      const giveBack = (listed: typeof dailyLease, period: typeof openPeriod) =>
+        materializeDailyLeaseHorizon(tx, listed, period, today, HORIZON_DAYS, requestedFrom);
+      let result: Awaited<ReturnType<typeof giveBack>>;
+      try {
+        result = await giveBack(dailyLease, openPeriod);
+      } catch (err) {
+        // The driver has been archived, perhaps after this lease ended, and can
+        // be given no card (0031). Only this lease's savepoint is undone, and
+        // the work it is part of must not fail. The days already gone are given
+        // back without cards, and so are reported like those of a closed month.
+        // Later ones are not: he has left, and the vehicle is free.
+        if (!isPartyArchivedViolation(err)) throw err;
+        const yesterday = addDays(today, -1);
+        const { effectiveTo } = dailyLease;
+        const lastGone = effectiveTo !== null && effectiveTo < yesterday ? effectiveTo : yesterday;
+        result = await giveBack({ ...dailyLease, effectiveTo: lastGone }, null);
+      }
+      if (result.unrestorableDayRecordDates.length > 0) {
+        unrestorable.push({ vehicleId, dates: result.unrestorableDayRecordDates });
+      }
     }
   }
   return { unrestorable };
@@ -1011,11 +1038,11 @@ export interface CancelledTrip {
  * GAP-119: if the vehicle is still on a daily lease, `bookTrip`'s own
  * release left a hole in that lease's occupancy for this trip's range —
  * `materializeDailyLeaseHorizon` re-fills it the same way it would have
- * filled it in the first place, over the vehicle's *current* daily lease,
- * not necessarily the one active when the trip was booked (a driver change,
- * GAP-118, may have superseded it in the meantime; the current one is the
- * correct one to restore). No current daily lease (the vehicle moved off B
- * entirely, or never had one) means nothing to restore, and this is a no-op.
+ * filled it in the first place, each day for the daily lease that covers it
+ * now, not necessarily the one active when the trip was booked (a driver
+ * change, GAP-118, may have superseded it in the meantime). A day no daily
+ * lease covers (the vehicle moved off B, or never had one) has nothing to
+ * restore and stays free.
  */
 export async function cancelTrip(writer: Writer, input: CancelTripInput): Promise<CancelledTrip> {
   const { trip } = input;

@@ -1,6 +1,6 @@
-import { and, desc, eq, gt, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
-import { customer, lease, vehicleDayAllocation } from "../db/schema.js";
+import { customer, dailyLease, lease, vehicleDayAllocation } from "../db/schema.js";
 
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
@@ -57,12 +57,14 @@ export async function findLeaseForBusiness(
   db: ReadDb,
   businessId: string,
   leaseId: string,
+  forUpdate = false,
 ): Promise<LeaseRow | undefined> {
-  const rows = await db
+  const query = db
     .select(COLUMNS)
     .from(lease)
     .where(and(eq(lease.id, leaseId), eq(lease.businessId, businessId)))
     .limit(1);
+  const rows = await (forUpdate ? query.for("update") : query);
   return rows[0] as LeaseRow | undefined;
 }
 
@@ -174,7 +176,10 @@ export interface VehicleLeaseHistoryRow {
   customerName: string;
 }
 
-/** Vehicle overview's history tab (Web-P5): every arrangement-A period this vehicle has had, customer already joined (IG §2), most recent first. */
+/** GAP-278: `neverRan` (shared) in SQL — cancelled before it started. Only for a query over `lease` unaliased. */
+export const RENTAL_NEVER_RAN = sql`(lease.status = 'closed' AND lease.end_date < lease.start_date)`;
+
+/** Vehicle overview's history tab (Web-P5): every arrangement-A period this vehicle has had, customer already joined (IG §2), most recent first. A rental cancelled before it started is not one. */
 export async function listLeasesForVehicle(
   db: ReadDb,
   businessId: string,
@@ -192,7 +197,13 @@ export async function listLeasesForVehicle(
     })
     .from(lease)
     .innerJoin(customer, eq(customer.id, lease.customerId))
-    .where(and(eq(lease.businessId, businessId), eq(lease.vehicleId, vehicleId)))
+    .where(
+      and(
+        eq(lease.businessId, businessId),
+        eq(lease.vehicleId, vehicleId),
+        sql`${RENTAL_NEVER_RAN} IS NOT TRUE`,
+      ),
+    )
     .orderBy(desc(lease.startDate));
   return rows as VehicleLeaseHistoryRow[];
 }
@@ -207,6 +218,9 @@ export async function listLeasesForVehicle(
  * `startLease` always inserts `'active'` directly — so no status filter is
  * needed to exclude it. None found means between rentals as of that date,
  * and the caller falls back to `us`.
+ *
+ * The newest first: on a changeover day two rentals name it, and it is the
+ * incoming one's (W-46).
  */
 export async function findActiveLeaseForVehicle(
   db: ReadDb,
@@ -223,6 +237,7 @@ export async function findActiveLeaseForVehicle(
         or(isNull(lease.endDate), gte(lease.endDate, asOf)),
       ),
     )
+    .orderBy(desc(lease.startDate), desc(lease.createdAt))
     .limit(1);
   return rows[0];
 }
@@ -303,4 +318,154 @@ export async function findLeaseOverlappingRange(
     )
     .limit(1);
   return rows[0];
+}
+
+/** Migration 0047's reading of which days are a rental's own (W-46), so nothing here restates it. Only for a query over `lease` unaliased. */
+const CLAIMED_DAYS = sql`lease_claimed_days(lease.status, lease.start_date, lease.end_date)`;
+
+export interface LeaseOnDates {
+  id: string;
+  customerId: string;
+  customerName: string;
+  status: "active" | "closing" | "closed";
+  startDate: string;
+  endDate: string | null;
+}
+
+/** GAP-278: the rental that `assert_lease_days_free()` refused a new one for. Oldest first, the order a person would look for them in. */
+export async function findLeaseClaimingDates(
+  db: ReadDb,
+  businessId: string,
+  vehicleId: string,
+  startDate: string,
+  endDate: string | null,
+): Promise<LeaseOnDates | undefined> {
+  const rows = await db
+    .select({
+      id: lease.id,
+      customerId: lease.customerId,
+      customerName: customer.name,
+      status: lease.status,
+      startDate: lease.startDate,
+      endDate: lease.endDate,
+    })
+    .from(lease)
+    .innerJoin(customer, eq(customer.id, lease.customerId))
+    .where(
+      and(
+        eq(lease.businessId, businessId),
+        eq(lease.vehicleId, vehicleId),
+        sql`${CLAIMED_DAYS} && lease_claimed_days('active', ${startDate}::date, ${endDate}::date)`,
+      ),
+    )
+    .orderBy(asc(lease.startDate), asc(lease.createdAt))
+    .limit(1);
+  return rows[0] as LeaseOnDates | undefined;
+}
+
+/** W-46: whether another rental takes `date`, which is the last day of `leaseId`. */
+export async function isLastDayTakenByNextLease(
+  db: ReadDb,
+  vehicleId: string,
+  leaseId: string,
+  date: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: lease.id })
+    .from(lease)
+    .where(
+      and(
+        eq(lease.vehicleId, vehicleId),
+        ne(lease.id, leaseId),
+        sql`${CLAIMED_DAYS} @> ${date}::date`,
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * GAP-278: days still reserved for a rental that no longer has them, freed for
+ * the one starting: the changeover day (W-46), and what a rental being closed
+ * keeps reserved until its last step. Voided, never deleted (D-11).
+ */
+export async function releaseDaysNoLongerTheirLeases(
+  db: WriteDb,
+  vehicleId: string,
+  from: string,
+  to: string | null,
+  voidedBy: string,
+): Promise<void> {
+  await db
+    .update(vehicleDayAllocation)
+    .set({ voidedAt: sql`now()`, voidedReason: "The next rental started", voidedBy })
+    .from(lease)
+    .where(
+      and(
+        eq(vehicleDayAllocation.sourceType, "lease"),
+        eq(vehicleDayAllocation.sourceId, lease.id),
+        eq(vehicleDayAllocation.vehicleId, vehicleId),
+        gte(vehicleDayAllocation.businessDate, from),
+        to !== null ? lte(vehicleDayAllocation.businessDate, to) : undefined,
+        isNull(vehicleDayAllocation.voidedAt),
+        sql`NOT ${CLAIMED_DAYS} @> ${vehicleDayAllocation.businessDate}`,
+      ),
+    );
+}
+
+export interface BookingOnDates {
+  sourceType: "trip" | "daily_lease";
+  sourceId: string;
+}
+
+/**
+ * GAP-278: the first trip or daily lease on any day of these dates, however
+ * far off. A trip reserves all its days when it is booked, so the calendar
+ * answers for it at any distance. A daily lease reserves only as far as
+ * `horizonEnd`; past that its own dates answer. A hold is not a booking (ST-5).
+ */
+export async function findBookingOnDates(
+  db: ReadDb,
+  vehicleId: string,
+  from: string,
+  to: string | null,
+  horizonEnd: string,
+): Promise<BookingOnDates | undefined> {
+  const reserved = await db
+    .select({
+      sourceType: vehicleDayAllocation.sourceType,
+      sourceId: vehicleDayAllocation.sourceId,
+    })
+    .from(vehicleDayAllocation)
+    .where(
+      and(
+        eq(vehicleDayAllocation.vehicleId, vehicleId),
+        ne(vehicleDayAllocation.sourceType, "lease"),
+        eq(vehicleDayAllocation.isHold, false),
+        isNull(vehicleDayAllocation.voidedAt),
+        gte(vehicleDayAllocation.businessDate, from),
+        to !== null ? lte(vehicleDayAllocation.businessDate, to) : undefined,
+      ),
+    )
+    .orderBy(asc(vehicleDayAllocation.businessDate))
+    .limit(1);
+  if (reserved[0] !== undefined) return reserved[0] as BookingOnDates;
+
+  if (to !== null && to <= horizonEnd) return undefined;
+  const later = await db
+    .select({ id: dailyLease.id })
+    .from(dailyLease)
+    .where(
+      and(
+        eq(dailyLease.vehicleId, vehicleId),
+        to !== null ? lte(dailyLease.effectiveFrom, to) : undefined,
+        or(
+          isNull(dailyLease.effectiveTo),
+          and(gt(dailyLease.effectiveTo, horizonEnd), gte(dailyLease.effectiveTo, from)),
+        ),
+      ),
+    )
+    .orderBy(asc(dailyLease.effectiveFrom))
+    .limit(1);
+  return later[0] !== undefined ? { sourceType: "daily_lease", sourceId: later[0].id } : undefined;
 }

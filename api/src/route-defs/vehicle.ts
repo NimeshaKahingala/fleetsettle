@@ -243,7 +243,7 @@ export const changeVehicleArrangementRoute = createRoute({
     },
     400: {
       description:
-        "Already configured for this arrangement, or effectiveFrom is not after the current arrangement's (or its daily lease's) own start date",
+        "Already configured for this arrangement, or effectiveFrom is not after the current arrangement's (or its daily lease's) own start date, or a daily-lease day on or after effectiveFrom is already recorded",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot change a vehicle's arrangement" },

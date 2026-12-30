@@ -21,6 +21,7 @@ import {
 } from "../queries/odometer-reading.js";
 import { insertAdjustment } from "../queries/adjustment.js";
 import { insertObligation, findObligationBySource } from "../queries/obligation.js";
+import { assertRentalNotCancelled } from "./cancelled-rental.js";
 import { applyCreditForward } from "./credit-forward.js";
 import { computeObligationStatus } from "./obligation-status.js";
 
@@ -64,6 +65,7 @@ export async function assessMileage(
     return await writer.transaction(async (tx) => {
       const lease = await findLeaseForBusiness(tx, input.businessId, input.leaseId);
       if (!lease) throw new NotFoundError("No such lease in this business");
+      assertRentalNotCancelled(lease);
       if (lease.mileageDailyLimitKm === null || lease.mileageExcessRateMinor === null) {
         throw new ValidationError("This lease has no mileage limit — nothing to assess");
       }

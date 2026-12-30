@@ -665,12 +665,8 @@ describe("close a lease (F-2.6/UC-16)", () => {
   describe("POST /{id}/close-out — step 7", () => {
     it("marks the lease closed and frees its own future occupancy, keeping days up to and including the closing date", async () => {
       const ctx = new TestContext(db);
-      const { businessId, vehicleId, started, token } = await setupClosableLease(ctx, db);
-
-      // Simulate P13's cron having already materialised the rolling calendar.
-      await ctx.createVehicleDayAllocation(businessId, vehicleId, "2026-01-20", "A", started.id);
-      await ctx.createVehicleDayAllocation(businessId, vehicleId, "2026-01-25", "A", started.id);
-      await ctx.createVehicleDayAllocation(businessId, vehicleId, "2026-02-01", "A", started.id);
+      // GAP-278: starting it reserved every day from the 12th of January on.
+      const { started, token } = await setupClosableLease(ctx, db);
 
       const closeRes = await post(`/api/lease/${started.id}/close`, token, {
         closingDate: "2026-01-21",
@@ -701,18 +697,16 @@ describe("close a lease (F-2.6/UC-16)", () => {
         })
         .from(vehicleDayAllocation)
         .where(eq(vehicleDayAllocation.sourceId, started.id));
-      expect(
+      const days = (kept: boolean) =>
         remaining
-          .filter((r) => r.voidedAt === null)
+          .filter((r) => (r.voidedAt === null) === kept)
           .map((r) => r.businessDate)
-          .sort(),
-      ).toEqual(["2026-01-20"]);
-      expect(
-        remaining
-          .filter((r) => r.voidedAt !== null)
-          .map((r) => r.businessDate)
-          .sort(),
-      ).toEqual(["2026-01-25", "2026-02-01"]);
+          .sort((x, y) => x.localeCompare(y));
+      expect(days(true)).toHaveLength(10);
+      expect(days(true)[0]).toBe("2026-01-12");
+      expect(days(true).at(-1)).toBe("2026-01-21");
+      expect(days(false)[0]).toBe("2026-01-22");
+      expect(days(false).length).toBeGreaterThan(30);
 
       await ctx.cleanup();
     });

@@ -21,11 +21,8 @@ const leaseIdParams = z.object({ id: z.string().uuid() });
  * F-2.1 / UC-10 — starting arrangement A. One transaction: the `lease`
  * itself, the handover odometer reading (INV-19, when a mileage limit is
  * set) and the first `billing_period` it generates, with the rent due that
- * raises (domain/lease.ts). The vehicle_day_allocation calendar for
- * arrangement A is still materialised on a rolling horizon by P13's cron
- * (DM §4.1), not this endpoint — so INV-1 is not yet enforced for a lease
- * the way it is for a trip (below). Recorded here rather than silently
- * skipped.
+ * raises (domain/lease.ts). Since GAP-278 it also reserves the rental's days
+ * on the calendar (DM §4.1), and is refused if another booking has any of them.
  */
 export const startLeaseRoute = createRoute({
   method: "post",
@@ -44,7 +41,7 @@ export const startLeaseRoute = createRoute({
     // GAP-84/F1: the vehicle's own standing arrangement isn't A, or the accounting period is closed.
     409: {
       description:
-        "This vehicle is not configured for arrangement A (GAP-84) or is archived (VEHICLE_ARCHIVED), or PERIOD_CLOSED",
+        "This vehicle is not configured for arrangement A (GAP-84) or is archived (VEHICLE_ARCHIVED), another rental has some of those days (LEASE_OVERLAPS), a trip or a daily lease does (VEHICLE_DOUBLE_BOOKED), or PERIOD_CLOSED",
     },
   },
 });
@@ -237,5 +234,28 @@ export const closeOutLeaseRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot close out a lease" },
     404: { description: "No such lease in this business" },
+  },
+});
+
+/** F-2.6, GAP-278: the way out of a rental that has not started, which cannot be closed. */
+export const cancelLeaseRoute = createRoute({
+  method: "post",
+  path: "/{id}/cancel",
+  request: { params: leaseIdParams },
+  responses: {
+    200: {
+      content: { "application/json": { schema: leaseResponseSchema } },
+      description:
+        "The rental, closed the day before it was to start. Its rent due is reduced to nothing " +
+        "and its deposit is due for release",
+    },
+    400: {
+      description:
+        "It has started, is being closed, or money or a write-off is recorded against it",
+    },
+    401: { description: "Missing or invalid access token" },
+    403: { description: "This role cannot cancel a rental" },
+    404: { description: "No such lease in this business" },
+    409: { description: "The accounting period is closed" },
   },
 });

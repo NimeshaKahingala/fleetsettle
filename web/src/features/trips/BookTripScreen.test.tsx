@@ -156,46 +156,55 @@ test("picking a driver pre-fills his own trip fee, overridable", async () => {
   );
 });
 
-test("the confirm step warns how many daily-lease days this booking pauses, and what they were worth", async () => {
-  const user = userEvent.setup();
-  // A single-day trip (start === end, the wizard's own default) keeps this
-  // test from having to drive the native date input — one day is enough to
-  // prove the warning reads the calendar rather than being hardcoded.
-  const days: VehicleCalendarDay[] = [
-    {
-      businessDate: "2026-07-15",
-      arrangement: "B",
-      sourceType: "daily_lease",
-      sourceId: "dl1",
-      isHold: false,
-      dayRecordState: "open",
-    },
-  ];
-  const dailyLeases: VehicleDailyLeaseHistoryRow[] = [
-    {
+test.each([
+  ["with no last day", null],
+  ["agreed to a last day (GAP-293)", "2026-07-15"],
+])(
+  "the confirm step warns how many days of a daily lease %s this booking pauses, and what they were worth",
+  async (_, effectiveTo) => {
+    const user = userEvent.setup();
+    // A single-day trip (start === end, the wizard's own default) keeps this
+    // test from having to drive the native date input — one day is enough to
+    // prove the warning reads the calendar rather than being hardcoded.
+    const days: VehicleCalendarDay[] = [
+      {
+        businessDate: "2026-07-15",
+        arrangement: "B",
+        sourceType: "daily_lease",
+        sourceId: "dl1",
+        isHold: false,
+        dayRecordState: "open",
+      },
+    ];
+    const paused: VehicleDailyLeaseHistoryRow = {
       id: "dl1",
       effectiveFrom: "2026-01-01",
-      effectiveTo: null,
+      effectiveTo,
       dailyLeaseAmountMinor: "500000",
       driverId: "d1",
       driverName: "Sunil Perera",
-    },
-  ];
-  const get = baseGet({
-    "/api/vehicle/v1/calendar?from=2026-07-15&to=2026-07-15": days,
-    "/api/vehicle/v1/daily-lease": dailyLeases,
-  });
-  renderWithProviders(
-    <BookTripScreen vehicleId="v1" today={today} onBack={() => {}} onBooked={() => {}} />,
-    { get, post: vi.fn() },
-  );
+    };
+    const over = { effectiveFrom: "2025-01-01", effectiveTo: "2025-12-31" };
+    const dailyLeases = [
+      { ...paused, ...over, id: "dl0", dailyLeaseAmountMinor: "300000" },
+      paused,
+    ];
+    const get = baseGet({
+      "/api/vehicle/v1/calendar?from=2026-07-15&to=2026-07-15": days,
+      "/api/vehicle/v1/daily-lease": dailyLeases,
+    });
+    renderWithProviders(
+      <BookTripScreen vehicleId="v1" today={today} onBack={() => {}} onBooked={() => {}} />,
+      { get, post: vi.fn() },
+    );
 
-  await user.click(await screen.findByRole("button", { name: "Next" }));
-  await user.click(screen.getByRole("button", { name: "Next" }));
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
 
-  expect(await screen.findByText(/pauses 1 day/)).toBeInTheDocument();
-  expect(screen.getByText(/Rs 5,000/)).toBeInTheDocument();
-});
+    expect(await screen.findByText(/pauses 1 day/)).toBeInTheDocument();
+    expect(screen.getByText(/Rs 5,000/)).toBeInTheDocument();
+  },
+);
 
 test("a paperwork warning for this vehicle shows on the confirm step (F-10.1)", async () => {
   const user = userEvent.setup();

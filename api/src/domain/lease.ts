@@ -1,14 +1,22 @@
 import { newId, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { OdometerSource } from "@fleetsettle/shared/schemas";
 import type { Writer } from "../db/client.js";
+import { NotFoundError } from "../errors/app-error.js";
 import { generateNextBillingPeriodTx, type GeneratedBillingPeriod } from "./billing-period.js";
+import { assertRentalNotCancelled } from "./cancelled-rental.js";
 import { takeCustomerDepositTx } from "./deposit.js";
+import { explainRefusedStart, reserveLeaseDays, type RentalDates } from "./lease-days.js";
 import {
   logUnrestorableDailyLeaseDates,
   restoreDailyLeaseOccupancy,
   type RestoreDailyLeaseOccupancyResult,
 } from "./trip.js";
-import { insertLease, updateLeaseTerms, type LeaseRow } from "../queries/lease.js";
+import {
+  findLeaseForBusiness,
+  insertLease,
+  updateLeaseTerms,
+  type LeaseRow,
+} from "../queries/lease.js";
 import { insertOdometerReading } from "../queries/odometer-reading.js";
 import { releaseExpiredHolds } from "../queries/trip.js";
 
@@ -49,14 +57,30 @@ export interface StartedLease {
  * period after the first is P13's cron calling `generateNextBillingPeriod`
  * on a schedule, or the same endpoint tapped manually — the identical
  * idempotent function, not a second implementation.
+ *
+ * GAP-278/INV-29: `insertLease` is refused by migration 0047 when another
+ * rental has any of these days, and `reserveLeaseDays` when a trip or a daily
+ * lease does. Either way nothing here is kept.
  */
 export async function startLease(writer: Writer, input: StartLeaseInput): Promise<StartedLease> {
+  const dates: RentalDates = { ...input, endDate: input.endDate ?? null };
+  try {
+    return await recordLease(writer, input, dates);
+  } catch (err) {
+    throw await explainRefusedStart(writer, err, dates);
+  }
+}
+
+async function recordLease(
+  writer: Writer,
+  input: StartLeaseInput,
+  dates: RentalDates,
+): Promise<StartedLease> {
   let restoreResult: RestoreDailyLeaseOccupancyResult | undefined;
   const started = await writer.transaction(async (tx) => {
     // GAP-7: released synchronously, ahead of this vehicle's own future
     // occupancy — the same relationship `bookTrip`/`startDailyLease` give
-    // their own start, even though arrangement A's own allocation rows are
-    // written by the cron rather than here (P13).
+    // their own start.
     const releasedHolds = await releaseExpiredHolds(tx, input.today, input.vehicleId, input.userId);
     // GAP-7/GAP-146: undo any calendar hole the just-released hold(s) left
     // in a still-active daily lease on this vehicle, backfilling from
@@ -85,6 +109,7 @@ export async function startLease(writer: Writer, input: StartLeaseInput): Promis
         ? { reminderDaysBefore: input.reminderDaysBefore }
         : {}),
     });
+    await reserveLeaseDays(tx, leaseId, dates, input.userId);
 
     if (input.odometerReadingKm !== undefined && input.odometerSource !== undefined) {
       await insertOdometerReading(tx, {
@@ -158,13 +183,18 @@ export interface RenewLeaseInput {
  * period `generateNextBillingPeriod` produces will pick up the new rent.
  */
 export async function renewLease(writer: Writer, input: RenewLeaseInput): Promise<void> {
-  await updateLeaseTerms(writer, input.businessId, input.leaseId, {
-    rentAmountMinor: input.rentAmountMinor,
-    ...(input.mileageDailyLimitKm !== undefined
-      ? { mileageDailyLimitKm: input.mileageDailyLimitKm }
-      : {}),
-    ...(input.mileageExcessRateMinor !== undefined
-      ? { mileageExcessRateMinor: input.mileageExcessRateMinor }
-      : {}),
+  await writer.transaction(async (tx) => {
+    const l = await findLeaseForBusiness(tx, input.businessId, input.leaseId, true);
+    if (!l) throw new NotFoundError("No such lease in this business");
+    assertRentalNotCancelled(l);
+    await updateLeaseTerms(tx, input.businessId, input.leaseId, {
+      rentAmountMinor: input.rentAmountMinor,
+      ...(input.mileageDailyLimitKm !== undefined
+        ? { mileageDailyLimitKm: input.mileageDailyLimitKm }
+        : {}),
+      ...(input.mileageExcessRateMinor !== undefined
+        ? { mileageExcessRateMinor: input.mileageExcessRateMinor }
+        : {}),
+    });
   });
 }

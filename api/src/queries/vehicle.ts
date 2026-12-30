@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   dayRecord,
@@ -417,7 +417,8 @@ export async function findVehicleCalendar(
         isNull(vehicleDayAllocation.voidedAt), // D-11/W-58 — a voided day is not on the calendar
       ),
     )
-    .orderBy(asc(vehicleDayAllocation.businessDate));
+    // A hold before the booking that shares its day: whoever reads by date keeps the last.
+    .orderBy(asc(vehicleDayAllocation.businessDate), desc(vehicleDayAllocation.isHold));
   return rows.map((row) => ({
     ...row,
     dayRecordState: row.dayRecordState ?? null,

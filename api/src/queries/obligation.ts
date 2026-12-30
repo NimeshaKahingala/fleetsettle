@@ -5,11 +5,13 @@ import {
   billingPeriod,
   incident,
   incidentRecovery,
+  lease,
   mileageAssessment,
   obligation,
   offsetAllocation,
   paymentAllocation,
 } from "../db/schema.js";
+import { RENTAL_NEVER_RAN } from "./lease.js";
 
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
@@ -174,6 +176,29 @@ export function findBillingPeriodRentObligation(
   billingPeriodId: string,
 ): Promise<ObligationRow | undefined> {
   return findObligationBySource(db, "billing_period", billingPeriodId, "rent", "owed_to_us");
+}
+
+/** GAP-278/F-2.6: is this the rent due of a rental cancelled before it started? */
+export async function isRentOfCancelledRental(
+  db: ReadDb,
+  businessId: string,
+  obligationId: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: obligation.id })
+    .from(obligation)
+    .innerJoin(billingPeriod, eq(billingPeriod.id, obligation.sourceId))
+    .innerJoin(lease, eq(lease.id, billingPeriod.leaseId))
+    .where(
+      and(
+        eq(obligation.id, obligationId),
+        eq(obligation.businessId, businessId),
+        eq(obligation.sourceType, "billing_period"),
+        RENTAL_NEVER_RAN,
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
 }
 
 export interface ObligationForAdjustment {

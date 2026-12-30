@@ -23,6 +23,7 @@ import {
 } from "../queries/scheduled.js";
 import type { NewAllocationDay } from "../queries/trip.js";
 import { planLeaseDays } from "./day-card-plan.js";
+import { rentalDays } from "./lease-days-plan.js";
 
 /**
  * GAP-179/B29: the "this vehicle has no allocated days in the window" case,
@@ -79,13 +80,13 @@ export interface MaterializeDailyLeaseHorizonResult {
   unrestorableDayRecordDates: BusinessDate[];
 }
 
-type OpenPeriod = { id: string; periodStart: string; periodEnd: string };
+export type OpenPeriod = { id: string; periodStart: string; periodEnd: string };
 
 /**
  * GAP-276: cards reach back to the start of the open month, not only forward
  * from today, so a day any earlier run missed gets its card on the next one.
  */
-function openMonthStart(openPeriod: OpenPeriod | null, today: BusinessDate): BusinessDate {
+export function openMonthStart(openPeriod: OpenPeriod | null, today: BusinessDate): BusinessDate {
   return openPeriod !== null && openPeriod.periodStart < today
     ? (openPeriod.periodStart as BusinessDate)
     : today;
@@ -395,23 +396,8 @@ export async function generateDayCards(
   );
   for (const l of activeLeases) {
     try {
-      const rangeEnd = l.endDate !== null && l.endDate < horizonEnd ? l.endDate : horizonEnd;
-      if (rangeEnd < today) continue;
-
       const existing = allocatedByVehicle.get(l.vehicleId) ?? EMPTY_DATES;
-      const days: NewAllocationDay[] = [];
-      for (let d = today; d <= rangeEnd; d = addDays(d, 1)) {
-        if (existing.has(d)) continue;
-        days.push({
-          id: newId(),
-          businessId: l.businessId,
-          vehicleId: l.vehicleId,
-          businessDate: d,
-          arrangement: "A",
-          sourceType: "lease",
-          sourceId: l.id,
-        });
-      }
+      const days = rentalDays(l, today, horizonEnd).filter((d) => !existing.has(d.businessDate));
       if (days.length > 0) {
         await insertAllocationDaysIdempotent(writer, days);
         allocationsCreated += days.length;

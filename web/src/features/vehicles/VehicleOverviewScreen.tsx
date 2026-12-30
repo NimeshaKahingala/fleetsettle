@@ -203,11 +203,14 @@ export function VehicleOverviewScreen({
     queryKey: ["vehicle", vehicleId, "daily-lease"],
     queryFn: () => api.get<VehicleDailyLeaseHistoryRow[]>(`/api/vehicle/${vehicleId}/daily-lease`),
   });
-  // F-4.8/GAP-25: the history entry with no `effectiveTo` yet is the active
-  // daily lease; the same row anchors skip/undo actions.
-  const activeDailyLease = (dailyLeaseHistoryQuery.data ?? []).find(
-    (row) => row.effectiveTo === null,
+  // GAP-293: running until its last day has passed, whether or not one is
+  // agreed. With a next one already agreed there are two: the one running
+  // today is the one the driver, amount and skip actions act on.
+  const unendedDailyLeases = (dailyLeaseHistoryQuery.data ?? []).filter(
+    (row) => row.effectiveTo === null || row.effectiveTo >= today,
   );
+  const activeDailyLease =
+    unendedDailyLeases.find((row) => row.effectiveFrom <= today) ?? unendedDailyLeases[0];
   // GAP-264: one agreed with a last day still to come can be ended sooner, and
   // has to be before its vehicle can be archived. With a next one already
   // agreed there are two: the one running today is the one offered.

@@ -30,10 +30,13 @@ import {
   findLeaseDayExceptionForBusiness,
   insertDailyLease,
   insertDailyLeaseRate,
-  insertLeaseDayException,
+  insertLeaseDayExceptions,
   listDailyLeaseRatesForLease,
+  listLeaseDayExceptionsForLease,
   voidAllocationForDailyLeaseDate,
+  voidCarriedLeaseDayExceptions,
   voidLeaseDayExceptionRow,
+  type DailyLeaseRow,
   type LeaseDayExceptionRow,
 } from "../queries/dailyLease.js";
 import { releaseExpiredHolds } from "../queries/trip.js";
@@ -150,6 +153,22 @@ export async function startDailyLease(
   }
 }
 
+/** GAP-293: a last day agreed ahead is not an end. The lease has ended once that day has passed. */
+function refuseIfEnded(lease: DailyLeaseRow, today: BusinessDate): void {
+  if (lease.effectiveTo !== null && lease.effectiveTo < today) {
+    throw new ValidationError("This daily lease has already ended");
+  }
+}
+
+/** A change dated past the agreed last day would apply to no day at all. */
+function refuseAfterLastDay(lease: DailyLeaseRow, date: BusinessDate): void {
+  if (lease.effectiveTo !== null && date > lease.effectiveTo) {
+    throw new ValidationError(
+      "That date is after this daily lease's last day — choose a date on or before it",
+    );
+  }
+}
+
 export interface ChangeDailyLeaseDriverInput {
   businessId: string;
   dailyLeaseId: string;
@@ -177,9 +196,11 @@ export interface ChangedDailyLeaseDriver {
  * assignment ends." The row is never overwritten (CLAUDE.md → Writes) — the
  * current row's `effective_to` is closed the day before, and a fresh
  * `daily_lease` opens on `effectiveFrom`, carrying the pattern and the dated
- * amounts forward unchanged (F-4.7 names only the driver and the date). History stays attached to whoever was actually driving:
+ * amounts forward unchanged (F-4.7 names only the driver and the date), and
+ * the agreed last day if there is one (GAP-293). History stays attached to whoever was actually driving:
  * `day_record` carries its own `driver_id`, so nothing here needs to touch
- * past rows. The close must land before the new row's `INSERT` — the
+ * past rows. ⚑ The skipped days from `effectiveFrom` on go with the vehicle
+ * (GAP-312): the old lease keeps its own records of them. The close must land before the new row's `INSERT` — the
  * exclusion constraint is not deferred, so the old range has to stop
  * overlapping first (contrast `assert_shares_total`, which is).
  */
@@ -196,12 +217,11 @@ export async function changeDailyLeaseDriver(
         true,
       );
       if (!current) throw new NotFoundError("No such daily lease in this business");
-      if (current.effectiveTo !== null) {
-        throw new ValidationError("This daily lease has already ended");
-      }
+      refuseIfEnded(current, input.today);
       if (input.effectiveFrom <= current.effectiveFrom) {
         throw new ValidationError("effectiveFrom must be after this assignment's own start date");
       }
+      refuseAfterLastDay(current, input.effectiveFrom);
 
       const rate = await findCurrentDailyLeaseRate(tx, input.dailyLeaseId);
       if (!rate) throw new NotFoundError("No current rate for this daily lease");
@@ -229,6 +249,7 @@ export async function changeDailyLeaseDriver(
         patternType: current.patternType,
         ...(current.patternWeekdays !== null ? { patternWeekdays: current.patternWeekdays } : {}),
         effectiveFrom: input.effectiveFrom,
+        ...(current.effectiveTo !== null ? { effectiveTo: current.effectiveTo } : {}),
       });
       // Each amount for the days it was agreed for. The change can be dated
       // before the last amount change, and one amount from `effectiveFrom` on
@@ -245,6 +266,28 @@ export async function changeDailyLeaseDriver(
         });
       }
 
+      // GAP-312: before the cards are made below, or each of these days would
+      // get one. A skip or an undo waits for this lease (`forUpdate` above), so
+      // none is missed.
+      const skipped = await listLeaseDayExceptionsForLease(tx, input.dailyLeaseId);
+      await insertLeaseDayExceptions(
+        tx,
+        skipped
+          .filter(
+            ({ exceptionDate }) =>
+              exceptionDate >= input.effectiveFrom &&
+              (current.effectiveTo === null || exceptionDate <= current.effectiveTo),
+          )
+          .map(({ exceptionDate, reason }) => ({
+            id: newId(),
+            businessId: input.businessId,
+            dailyLeaseId: newDailyLeaseId,
+            exceptionDate,
+            ...(reason !== null ? { reason } : {}),
+            createdBy: input.userId,
+          })),
+      );
+
       const openPeriod = (await findOpenPeriodRow(tx, input.businessId)) ?? null;
       await materializeDailyLeaseHorizon(
         tx,
@@ -256,7 +299,7 @@ export async function changeDailyLeaseDriver(
           patternType: current.patternType,
           patternWeekdays: current.patternWeekdays,
           effectiveFrom: input.effectiveFrom,
-          effectiveTo: null,
+          effectiveTo: current.effectiveTo,
         },
         openPeriod,
         input.today,
@@ -269,7 +312,7 @@ export async function changeDailyLeaseDriver(
         patternType: current.patternType,
         patternWeekdays: current.patternWeekdays,
         effectiveFrom: input.effectiveFrom,
-        effectiveTo: null,
+        effectiveTo: current.effectiveTo,
         dailyLeaseAmountMinor: rate.dailyLeaseAmountMinor,
       };
     });
@@ -316,18 +359,11 @@ export async function endDailyLease(
     // Locked, so of two people ending it at once the second reads the first's date.
     const current = await findDailyLeaseForBusiness(tx, input.businessId, input.dailyLeaseId, true);
     if (!current) throw new NotFoundError("No such daily lease in this business");
+    refuseIfEnded(current, input.today);
     if (current.effectiveTo !== null) {
-      if (current.effectiveTo < input.today) {
-        throw new ValidationError("This daily lease has already ended");
-      }
       if (input.effectiveTo >= current.effectiveTo) {
         throw new ValidationError(
           "This daily lease already has a last day — it can only be moved to an earlier one",
-        );
-      }
-      if (await hasRecordedDayAfter(tx, input.dailyLeaseId, input.effectiveTo)) {
-        throw new ValidationError(
-          "A day after that one is already recorded on this daily lease — choose a later last day",
         );
       }
     }
@@ -351,6 +387,14 @@ export async function endDailyLease(
       "Daily lease ended",
       input.userId,
     );
+    // With or without a last day agreed: the recorded day would be left outside
+    // its own lease. After the freeing, which waits for a day being confirmed
+    // at this moment (GAP-292).
+    if (await hasRecordedDayAfter(tx, input.dailyLeaseId, input.effectiveTo)) {
+      throw new ValidationError(
+        "A day after that one is already recorded on this daily lease — choose a later last day",
+      );
+    }
 
     return {
       id: current.id,
@@ -371,6 +415,8 @@ export interface ChangeDailyLeaseRateInput {
   dailyLeaseAmountMinor: Minor;
   /** UC-32: editable, not defaulted to today — a catch-up week's own rate change usually took effect days ago. */
   effectiveFrom: BusinessDate;
+  /** Injected — `businessToday()` belongs to the handler (IG §4.5). Decides whether an agreed last day has passed. */
+  today: BusinessDate;
 }
 
 export interface ChangedDailyLeaseRate {
@@ -400,9 +446,8 @@ export async function changeDailyLeaseRate(
   return await writer.transaction(async (tx) => {
     const lease = await findDailyLeaseForBusiness(tx, input.businessId, input.dailyLeaseId, true);
     if (!lease) throw new NotFoundError("No such daily lease in this business");
-    if (lease.effectiveTo !== null) {
-      throw new ValidationError("This daily lease has already ended");
-    }
+    refuseIfEnded(lease, input.today);
+    refuseAfterLastDay(lease, input.effectiveFrom);
 
     const currentRate = await findCurrentDailyLeaseRate(tx, input.dailyLeaseId);
     if (!currentRate) throw new NotFoundError("No current rate for this daily lease");
@@ -460,18 +505,25 @@ export interface CreateLeaseDayExceptionInput {
  * can't tolerate). `voidOpenDayRecordForDate` returning nothing here means
  * exactly that race was lost, so the whole write is refused rather than
  * inserting the exception half-anchored.
+ *
+ * The lease is read there too, and locked (GAP-312): a driver change finishing
+ * just before would leave the skip on the lease it ended, where it stops
+ * nothing. Lease, then reservation, then card: the order every change to a
+ * daily lease takes them in.
  */
 export async function createLeaseDayException(
   writer: Writer,
   input: CreateLeaseDayExceptionInput,
 ): Promise<LeaseDayExceptionRow> {
-  const lease = await findDailyLeaseForBusiness(writer, input.businessId, input.dailyLeaseId);
-  if (!lease) throw new NotFoundError("No such daily lease in this business");
-
   const id = newId();
   try {
     await writer.transaction(async (tx) => {
-      // The reservation first, card or no card, and before the card is read
+      const lease = await findDailyLeaseForBusiness(tx, input.businessId, input.dailyLeaseId, true);
+      if (!lease) throw new NotFoundError("No such daily lease in this business");
+      // Saved, it would skip nothing: the day is another lease's, or nobody's.
+      refuseAfterLastDay(lease, input.exceptionDate);
+
+      // The reservation next, card or no card, and before the card is read
       // (GAP-276): anything making or confirming this day's card holds a lock
       // on it, so this waits for them and then sees what they did.
       await voidAllocationForDailyLeaseDate(
@@ -496,14 +548,16 @@ export async function createLeaseDayException(
         );
         if (!voided) throw new LeaseDayAlreadyConfirmedError();
       }
-      await insertLeaseDayException(tx, {
-        id,
-        businessId: input.businessId,
-        dailyLeaseId: input.dailyLeaseId,
-        exceptionDate: input.exceptionDate,
-        ...(input.reason !== undefined ? { reason: input.reason } : {}),
-        createdBy: input.userId,
-      });
+      await insertLeaseDayExceptions(tx, [
+        {
+          id,
+          businessId: input.businessId,
+          dailyLeaseId: input.dailyLeaseId,
+          exceptionDate: input.exceptionDate,
+          ...(input.reason !== undefined ? { reason: input.reason } : {}),
+          createdBy: input.userId,
+        },
+      ]);
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
@@ -537,6 +591,11 @@ export interface VoidLeaseDayExceptionInput {
  * moment this commits (`VOIDED_BY_A_SKIP_SINCE_UNDONE`, GAP-281). Nothing is
  * made here. Opening Home, the nightly job or a confirm makes a fresh card
  * beside the voided one, as for any day without one (F-4.2).
+ *
+ * GAP-312: until a driver change agreed ahead takes effect, the vehicle's
+ * screen still shows the lease it ends, and the day skipped there may already
+ * be the next driver's. Undoing it undoes the carried skip as well, or the
+ * person would undo it and the day would stay skipped.
  */
 export async function voidLeaseDayException(
   writer: Writer,
@@ -555,12 +614,14 @@ export async function voidLeaseDayException(
   // The WHERE guard in voidLeaseDayExceptionRow makes a losing race against
   // a concurrent void return undefined here rather than clobbering the
   // winner's own reason/actor — the same shape voidCapitalContribution uses.
-  const voided = await writer.transaction((tx) =>
-    voidLeaseDayExceptionRow(tx, input.exceptionId, {
-      voidedReason: input.reason,
-      voidedBy: input.userId,
-    }),
-  );
+  const voided = await writer.transaction(async (tx) => {
+    const lease = await findDailyLeaseForBusiness(tx, input.businessId, input.dailyLeaseId, true);
+    if (!lease) throw new NotFoundError("No such daily lease in this business");
+    const by = { voidedReason: input.reason, voidedBy: input.userId };
+    const row = await voidLeaseDayExceptionRow(tx, input.exceptionId, by);
+    if (row) await voidCarriedLeaseDayExceptions(tx, lease, existing.exceptionDate, by);
+    return row;
+  });
   if (!voided) throw new LeaseDayExceptionAlreadyVoidedError();
   return voided;
 }

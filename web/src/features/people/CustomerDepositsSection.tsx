@@ -1,4 +1,4 @@
-import { parse, type BusinessDate } from "@fleetsettle/shared";
+import { neverRan, parse, type BusinessDate } from "@fleetsettle/shared";
 import type {
   CustomerDeposit,
   DriverViewDepositMovement,
@@ -54,8 +54,9 @@ const LEASE_STILL: Record<NonNullable<CustomerDeposit["lease"]>["status"], strin
 };
 
 function leaseLine(lease: NonNullable<CustomerDeposit["lease"]>): string {
-  const span =
-    lease.status === "closed" && lease.endDate !== null
+  const span = neverRan(lease)
+    ? `lease from ${formatShortDate(lease.startDate)}, cancelled before it started`
+    : lease.status === "closed" && lease.endDate !== null
       ? `lease ${formatShortDate(lease.startDate)} to ${formatShortDate(lease.endDate)}`
       : `lease from ${formatShortDate(lease.startDate)}, ${LEASE_STILL[lease.status]}`;
   return `${lease.vehicleRegistration} · ${span}`;
