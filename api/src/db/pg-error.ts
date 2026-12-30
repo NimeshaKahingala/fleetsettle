@@ -9,6 +9,10 @@
 
 const UNIQUE_VIOLATION = "23505";
 const EXCLUSION_VIOLATION = "23P01";
+// Postgres ended one of two transactions that were waiting for each other, or
+// that could not both be true. That one was rolled back whole.
+const DEADLOCK_DETECTED = "40P01";
+const SERIALIZATION_FAILURE = "40001";
 const RAISE_EXCEPTION = "P0001";
 // NL-1, 31 Aug 2026: "date/time field value out of range" — Postgres's own
 // rejection of a calendar-invalid date (`'2026-02-30'`), the same class
@@ -116,6 +120,12 @@ export function isUnstorableTextViolation(err: unknown): boolean {
 /** GAP-239 review item 5: true if `err` is a number too large for its column. */
 export function isNumericOutOfRangeViolation(err: unknown): boolean {
   return pgErrorOf(err)?.code === NUMERIC_VALUE_OUT_OF_RANGE;
+}
+
+/** GAP-278: true if Postgres gave this transaction up for another one, so the same request can simply be sent again. */
+export function isGivenUpForAnotherSave(err: unknown): boolean {
+  const code = pgErrorOf(err)?.code;
+  return code === DEADLOCK_DETECTED || code === SERIALIZATION_FAILURE;
 }
 
 /** True if `err` (or the query error wrapping it) is a violation of the named unique index or constraint. */

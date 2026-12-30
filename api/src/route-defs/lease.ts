@@ -236,3 +236,26 @@ export const closeOutLeaseRoute = createRoute({
     404: { description: "No such lease in this business" },
   },
 });
+
+/** F-2.6, GAP-278: the way out of a rental that has not started, which cannot be closed. */
+export const cancelLeaseRoute = createRoute({
+  method: "post",
+  path: "/{id}/cancel",
+  request: { params: leaseIdParams },
+  responses: {
+    200: {
+      content: { "application/json": { schema: leaseResponseSchema } },
+      description:
+        "The rental, closed the day before it was to start. Its rent due is reduced to nothing " +
+        "and its deposit is due for release",
+    },
+    400: {
+      description:
+        "It has started, is being closed, or money or a write-off is recorded against it",
+    },
+    401: { description: "Missing or invalid access token" },
+    403: { description: "This role cannot cancel a rental" },
+    404: { description: "No such lease in this business" },
+    409: { description: "The accounting period is closed" },
+  },
+});

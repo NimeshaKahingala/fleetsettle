@@ -57,12 +57,14 @@ export async function findLeaseForBusiness(
   db: ReadDb,
   businessId: string,
   leaseId: string,
+  forUpdate = false,
 ): Promise<LeaseRow | undefined> {
-  const rows = await db
+  const query = db
     .select(COLUMNS)
     .from(lease)
     .where(and(eq(lease.id, leaseId), eq(lease.businessId, businessId)))
     .limit(1);
+  const rows = await (forUpdate ? query.for("update") : query);
   return rows[0] as LeaseRow | undefined;
 }
 
@@ -174,7 +176,10 @@ export interface VehicleLeaseHistoryRow {
   customerName: string;
 }
 
-/** Vehicle overview's history tab (Web-P5): every arrangement-A period this vehicle has had, customer already joined (IG §2), most recent first. */
+/** GAP-278: `neverRan` (shared) in SQL — cancelled before it started. Only for a query over `lease` unaliased. */
+export const RENTAL_NEVER_RAN = sql`(lease.status = 'closed' AND lease.end_date < lease.start_date)`;
+
+/** Vehicle overview's history tab (Web-P5): every arrangement-A period this vehicle has had, customer already joined (IG §2), most recent first. A rental cancelled before it started is not one. */
 export async function listLeasesForVehicle(
   db: ReadDb,
   businessId: string,
@@ -192,7 +197,13 @@ export async function listLeasesForVehicle(
     })
     .from(lease)
     .innerJoin(customer, eq(customer.id, lease.customerId))
-    .where(and(eq(lease.businessId, businessId), eq(lease.vehicleId, vehicleId)))
+    .where(
+      and(
+        eq(lease.businessId, businessId),
+        eq(lease.vehicleId, vehicleId),
+        sql`${RENTAL_NEVER_RAN} IS NOT TRUE`,
+      ),
+    )
     .orderBy(desc(lease.startDate));
   return rows as VehicleLeaseHistoryRow[];
 }

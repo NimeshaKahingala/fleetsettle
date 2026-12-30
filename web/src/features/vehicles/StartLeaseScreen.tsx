@@ -179,8 +179,18 @@ export function StartLeaseScreen({
 
   const canConfirm = customer !== null && rentAmountMinor !== null;
 
+  // GAP-278: what a refusal is an answer to.
+  const [photosTaken, setPhotosTaken] = useState(0);
+  const asked = JSON.stringify([
+    vehicleId,
+    customer?.id,
+    startDate,
+    hasEndDate ? endDate : null,
+    photosTaken,
+  ]);
+
   const mutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (_asked: string) => {
       if (customer === null || rentAmountMinor === null) {
         throw new Error("customer and monthly amount are required");
       }
@@ -222,10 +232,14 @@ export function StartLeaseScreen({
       });
     },
   });
+  // Once any of that has changed, the refusal is about something else, and so
+  // is the rental it offers to open: one customer's photos must not go to
+  // another's.
+  const refusal = mutation.variables === asked ? mutation.error : null;
   // Absent when the server could not read which rental it is.
   const rentalOnThoseDates =
-    mutation.error instanceof ApiError && mutation.error.code === "LEASE_OVERLAPS"
-      ? (mutation.error.details as LeaseOverlapsDetails | undefined)
+    refusal instanceof ApiError && refusal.code === "LEASE_OVERLAPS"
+      ? (refusal.details as LeaseOverlapsDetails | undefined)
       : undefined;
 
   function openRentalOnThoseDates({ leaseId, alreadyStarted }: LeaseOverlapsDetails): void {
@@ -295,7 +309,7 @@ export function StartLeaseScreen({
       : step === 6
         ? {
             label: "Start rental",
-            onClick: () => mutation.mutate(),
+            onClick: () => mutation.mutate(asked),
             disabled: !canConfirm || mutation.isPending,
           }
         : {
@@ -534,7 +548,10 @@ export function StartLeaseScreen({
             </p>
             <PhotoCapture
               slots={CONDITION_PHOTO_SLOTS}
-              onCapture={handoverPhotos.onCapture}
+              onCapture={(key, photo) => {
+                setPhotosTaken((n) => n + 1);
+                handoverPhotos.onCapture(key, photo);
+              }}
               uploadStatus={handoverPhotos.uploadStatus}
               onRetryUpload={handoverPhotos.onRetryUpload}
             />
@@ -564,9 +581,9 @@ export function StartLeaseScreen({
             <p className="text-body text-ink-secondary">
               Ready to start this rental for {customer?.label ?? "—"} from {startDate}.
             </p>
-            {mutation.isError ? (
+            {refusal !== null ? (
               <p role="alert" className="text-body-sm text-critical-ink">
-                {mutation.error.message}
+                {refusal.message}
               </p>
             ) : null}
             {rentalOnThoseDates !== undefined ? (

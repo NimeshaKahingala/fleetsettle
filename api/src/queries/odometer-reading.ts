@@ -1,6 +1,7 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import { odometerReading } from "../db/schema.js";
+import { RENTAL_NEVER_RAN } from "./lease.js";
 
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
@@ -55,7 +56,8 @@ export async function findLatestOdometerReadingForLease(
  * file" — every reading against this vehicle regardless of source or which
  * lease/trip (if any) it was taken under, unlike `findLatestOdometerReadingForLease`'s
  * own lease scope. `undefined` means this vehicle has no odometer history
- * at all yet.
+ * at all yet. A handover reading of a rental cancelled before it started is
+ * dated a day that rental never had, so it is not one of them (GAP-278).
  */
 export async function findLatestOdometerReadingForVehicle(
   db: ReadDb,
@@ -68,7 +70,13 @@ export async function findLatestOdometerReadingForVehicle(
       readOn: odometerReading.readOn,
     })
     .from(odometerReading)
-    .where(eq(odometerReading.vehicleId, vehicleId))
+    .where(
+      and(
+        eq(odometerReading.vehicleId, vehicleId),
+        sql`NOT EXISTS (SELECT 1 FROM lease
+              WHERE lease.id = ${odometerReading.leaseId} AND ${RENTAL_NEVER_RAN})`,
+      ),
+    )
     .orderBy(desc(odometerReading.readOn), desc(odometerReading.createdAt))
     .limit(1);
   return rows[0];

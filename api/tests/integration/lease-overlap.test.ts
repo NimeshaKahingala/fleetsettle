@@ -1,26 +1,28 @@
-import { businessToday, type BusinessDate } from "@fleetsettle/shared";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { businessToday, newId } from "@fleetsettle/shared";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import {
-  billingPeriod,
-  deposit,
-  depositMovement,
-  lease,
-  obligation,
-  odometerReading,
-  vehicleDayAllocation,
-} from "../../src/db/schema.js";
+import { billingPeriod, lease, vehicleDayAllocation } from "../../src/db/schema.js";
 import { generateDayCards } from "../../src/domain/day-card-generation.js";
-import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
+import { isLeaseDaysTakenViolation } from "../../src/db/pg-error.js";
+import { findActiveLeaseForVehicle, findLeaseClaimingDates } from "../../src/queries/lease.js";
+import { findVehicleCalendar } from "../../src/queries/vehicle.js";
+import { mintLinkedDriver, signAccessToken } from "../support/auth.js";
 import { post } from "../support/client.js";
 import { day, idOf, SLOW } from "../support/day-cards.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
 import { TestContext } from "../support/factories.js";
+import { rentals, type Dates, type RentalSetup } from "../support/rentals.js";
 
 /**
  * GAP-278, INV-29: two rentals of one vehicle never have the same day, and a
  * rental never starts on a day a trip or a daily lease has.
+ *
+ * Two parts of migration 0047 are not proved on one connection, where requests
+ * run one after the other: the lock on the vehicle, and the names that make its
+ * triggers fire before 0044's. Without the lock the "same moment" tests below
+ * can fail only where the database runs both at once, as CI's does; without the
+ * names, two starts can deadlock there.
  */
 
 const db = writer(TEST_DATABASE_URL);
@@ -33,129 +35,8 @@ afterAll(async () => {
 /** The last day the calendar is reserved to: 90 days, today included. */
 const HORIZON_END = day(89);
 
-async function setup() {
-  const businessId = await ctx.createBusiness();
-  await ctx.createOpenPeriod(businessId, { periodStart: day(-20), periodEnd: day(300) });
-  const vehicleId = await ctx.createVehicle(businessId);
-  await ctx.setVehicleArrangement(vehicleId, "A", { effectiveFrom: "2025-01-01" });
-  const nimal = await ctx.createCustomer(businessId, { name: "Nimal Perera" });
-  const kamala = await ctx.createCustomer(businessId, { name: "Kamala Silva" });
-  const owner = await mintUser(db, ctx, businessId, "owner");
-  const token = await signAccessToken(owner.asgardeoSub);
-  return { businessId, vehicleId, nimal, kamala, token };
-}
-type Setup = Awaited<ReturnType<typeof setup>>;
-
-type Dates = [start: BusinessDate, end?: BusinessDate];
-/** Every part of a rental that is written with it: a due, a deposit, a handover reading. */
-const rentalOf = (f: Setup, customerId: string, [startDate, endDate]: Dates) => ({
-  vehicleId: f.vehicleId,
-  customerId,
-  startDate,
-  ...(endDate !== undefined ? { endDate } : {}),
-  billingDay: 1,
-  rentAmountMinor: "7000000",
-  depositAmountMinor: "2000000",
-  mileageDailyLimitKm: 100,
-  mileageExcessRateMinor: "5000",
-  odometerReadingKm: 1000,
-  odometerSource: "in_person",
-});
-const tryStart = (f: Setup, customerId: string, ...dates: Dates) =>
-  post("/api/lease", f.token, rentalOf(f, customerId, dates));
-
-async function start(f: Setup, customerId: string, ...dates: Dates) {
-  const res = await tryStart(f, customerId, ...dates);
-  if (res.status !== 201) throw new Error(`the rental was refused: ${await res.text()}`);
-  const id = await idOf(res);
-  ctx.trackCreatedLease(id);
-  return id;
-}
-
-interface Refusal {
-  code: string;
-  error: string;
-  details?: Record<string, unknown>;
-}
-async function refused(res: Response): Promise<Refusal> {
-  const body: Refusal = await res.json();
-  expect(res.status, JSON.stringify(body)).toBe(409);
-  return body;
-}
-
-async function closeOn(f: Setup, leaseId: string, closingDate: BusinessDate) {
-  return post(`/api/lease/${leaseId}/close`, f.token, { closingDate, finalPeriodMode: "full" });
-}
-
-/** Everything starting a rental writes, counted for one business. */
-async function written(f: Setup) {
-  const count = (rows: unknown[]) => rows.length;
-  const [leases, dues, deposits, movements, readings, periods, days] = await Promise.all([
-    db.select({ id: lease.id }).from(lease).where(eq(lease.businessId, f.businessId)),
-    db
-      .select({ id: obligation.id })
-      .from(obligation)
-      .where(eq(obligation.businessId, f.businessId)),
-    db.select({ id: deposit.id }).from(deposit).where(eq(deposit.businessId, f.businessId)),
-    db
-      .select({ id: depositMovement.id })
-      .from(depositMovement)
-      .where(eq(depositMovement.businessId, f.businessId)),
-    db
-      .select({ id: odometerReading.id })
-      .from(odometerReading)
-      .where(eq(odometerReading.businessId, f.businessId)),
-    db
-      .select({ id: billingPeriod.id })
-      .from(billingPeriod)
-      .innerJoin(lease, eq(lease.id, billingPeriod.leaseId))
-      .where(eq(lease.businessId, f.businessId)),
-    reserved(f),
-  ]);
-  return {
-    leases: count(leases),
-    dues: count(dues),
-    deposits: count(deposits),
-    movements: count(movements),
-    readings: count(readings),
-    periods: count(periods),
-    days: count(days),
-  };
-}
-
-async function reserved(f: Setup) {
-  return db
-    .select({
-      date: vehicleDayAllocation.businessDate,
-      by: vehicleDayAllocation.sourceId,
-      isHold: vehicleDayAllocation.isHold,
-    })
-    .from(vehicleDayAllocation)
-    .where(
-      and(eq(vehicleDayAllocation.vehicleId, f.vehicleId), isNull(vehicleDayAllocation.voidedAt)),
-    )
-    .orderBy(asc(vehicleDayAllocation.businessDate));
-}
-async function daysOf(f: Setup, sourceId: string) {
-  return (await reserved(f)).filter((r) => r.by === sourceId).map((r) => r.date);
-}
-const holderOn = async (f: Setup, date: string) =>
-  (await reserved(f)).filter((r) => r.date === date).map((r) => r.by);
-
-async function bookTrip(f: Setup, startDate: BusinessDate, endDate: BusinessDate, asHold = false) {
-  const res = await post("/api/trip", f.token, {
-    vehicleId: f.vehicleId,
-    customerId: f.kamala,
-    startDate,
-    endDate,
-    destination: "Kandy",
-    asHold,
-  });
-  if (res.status !== 201) throw new Error(`the trip was refused: ${await res.text()}`);
-  const id = await idOf(res);
-  ctx.trackCreatedTrip(id);
-  return id;
-}
+const { bookTrip, closeOn, daysOf, holderOn, refused, rentalOf, setup, start, tryStart, written } =
+  rentals(db, ctx);
 
 describe("a second rental over the same days", SLOW, () => {
   it("is refused, names the rental that has them, and records nothing", async () => {
@@ -208,6 +89,30 @@ describe("a second rental over the same days", SLOW, () => {
     const lost = answers.find((r) => r.status !== 201);
     expect((await refused(lost as Response)).code).toBe("LEASE_OVERLAPS");
     expect(await written(f)).toMatchObject({ leases: 1, dues: 1, deposits: 1, movements: 1 });
+  });
+});
+
+describe("what the refusal says about the rental in the way", SLOW, () => {
+  // `alreadyStarted` decides whose rental the handover photos go to.
+  it.each<[string, "nimal" | "kamala", number]>([
+    ["another customer from the same day", "kamala", 0],
+    ["the same customer from another day", "nimal", 1],
+  ])("%s is not the rental already started", async (_n, who, from) => {
+    const f = await setup();
+    await start(f, f.nimal, day(0));
+    const body = await refused(await tryStart(f, f[who], day(from)));
+    expect(body.details).toMatchObject({ alreadyStarted: false });
+    expect(body.error).toContain("is already rented to Nimal Perera");
+  });
+
+  it("is only ever told to the business it belongs to", async () => {
+    const f = await setup();
+    const stranger = await setup();
+    const id = await start(f, f.nimal, day(0));
+    const seenBy = (businessId: string) =>
+      findLeaseClaimingDates(db, businessId, f.vehicleId, day(0), null);
+    expect(await seenBy(f.businessId)).toMatchObject({ id });
+    expect(await seenBy(stranger.businessId)).toBeUndefined();
   });
 });
 
@@ -264,6 +169,25 @@ describe("the changeover day (W-46)", SLOW, () => {
     const held = (await daysOf(f, incoming)).length;
     expect((await post(`/api/lease/${outgoing}/close-out`, f.token)).status).toBe(200);
     expect(await daysOf(f, incoming)).toHaveLength(held);
+  });
+
+  it("a closed rental keeps the days it had", async () => {
+    const f = await setup();
+    const past = await start(f, f.nimal, day(-15), day(-5));
+    expect((await closeOn(f, past, day(-5))).status).toBe(200);
+    expect((await post(`/api/lease/${past}/close-out`, f.token)).status).toBe(200);
+    const body = await refused(await tryStart(f, f.kamala, day(-10)));
+    expect(body.error).toContain(`was rented to Nimal Perera from ${day(-15)} to ${day(-5)}`);
+    await start(f, f.kamala, day(-5));
+  });
+
+  it("a cost on that day is the incoming customer's, the outgoing one's the day before", async () => {
+    const f = await setup();
+    await start(f, f.nimal, day(-15), day(-5));
+    await start(f, f.kamala, day(-5));
+    const customerOn = (date: string) => findActiveLeaseForVehicle(db, f.vehicleId, date);
+    expect(await customerOn(day(-6))).toEqual({ customerId: f.nimal });
+    expect(await customerOn(day(-5))).toEqual({ customerId: f.kamala });
   });
 
   it("one started by mistake and closed the same day does not stop the right one", async () => {
@@ -362,6 +286,128 @@ describe("how far the calendar is reserved", SLOW, () => {
   });
 });
 
+/** A rental with no calendar rows, as every one was before starting it reserved them. */
+async function oldRental(f: RentalSetup, ...[startDate, endDate]: Dates) {
+  const id = newId();
+  await db.insert(lease).values({
+    id,
+    businessId: f.businessId,
+    vehicleId: f.vehicleId,
+    customerId: f.nimal,
+    status: "active",
+    startDate,
+    endDate,
+    billingDay: 1,
+    rentAmountMinor: 7_000_000n,
+  });
+  ctx.trackCreatedLease(id);
+  return id;
+}
+
+describe("the nightly job, for a rental whose days are not reserved yet", SLOW, () => {
+  it("reserves a day that is only on hold", async () => {
+    const f = await setup();
+    await bookTrip(f, day(5), day(5), true);
+    const rental = await oldRental(f, day(1), day(9));
+    await generateDayCards(db, businessToday());
+    expect(await daysOf(f, rental)).toHaveLength(9);
+  });
+
+  it("gives the handover day to the incoming rental", async () => {
+    const f = await setup();
+    await oldRental(f, day(1), day(5));
+    const incoming = await oldRental(f, day(5), day(9));
+    await generateDayCards(db, businessToday());
+    expect(await holderOn(f, day(5))).toEqual([incoming]);
+  });
+});
+
+it("the calendar gives a hold before the booking that shares its day", SLOW, async () => {
+  const f = await setup();
+  const rental = await start(f, f.nimal, day(1), day(3));
+  const hold = newId();
+  await ctx.createVehicleDayAllocation(f.businessId, f.vehicleId, day(20), "C", hold);
+  await db
+    .update(vehicleDayAllocation)
+    .set({ isHold: true, businessDate: day(2) })
+    .where(eq(vehicleDayAllocation.sourceId, hold));
+  const rows = await findVehicleCalendar(db, f.businessId, f.vehicleId, day(2), day(2));
+  expect(rows.map((r) => r.sourceId)).toEqual([hold, rental]);
+});
+
+describe("two rentals that overlapped before migration 0047", SLOW, () => {
+  /**
+   * The rule is switched off only inside this one transaction. The lock ALTER
+   * TABLE takes keeps every other write to `lease` waiting until the commit,
+   * and by then it is on again, so nothing else can be saved without it.
+   */
+  async function oldPair(f: RentalSetup, ...[startDate, endDate]: Dates) {
+    const ids = [newId(), newId()] as const;
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`ALTER TABLE lease DISABLE TRIGGER lease_days_free_insert`);
+      await tx.insert(lease).values(
+        ids.map((id) => ({
+          id,
+          businessId: f.businessId,
+          vehicleId: f.vehicleId,
+          customerId: f.nimal,
+          status: "active",
+          startDate,
+          endDate,
+          billingDay: 1,
+          rentAmountMinor: 7_000_000n,
+        })),
+      );
+      await tx.execute(sql`ALTER TABLE lease ENABLE TRIGGER lease_days_free_insert`);
+    });
+    ids.forEach((id) => ctx.trackCreatedLease(id));
+    return ids;
+  }
+  const bill = (f: RentalSetup, id: string) => post(`/api/lease/${id}/billing-period`, f.token);
+
+  it("are each billed and closed; a third over them is refused", async () => {
+    const f = await setup();
+    const pair = await oldPair(f, day(-15));
+    expect((await refused(await tryStart(f, f.kamala, day(0)))).code).toBe("LEASE_OVERLAPS");
+    for (const id of pair) {
+      expect((await bill(f, id)).status).toBe(201);
+      expect((await closeOn(f, id, day(-1))).status).toBe(200);
+      expect((await post(`/api/lease/${id}/close-out`, f.token)).status).toBe(200);
+      expect(
+        await db
+          .select({ seq: billingPeriod.seq })
+          .from(billingPeriod)
+          .where(eq(billingPeriod.leaseId, id)),
+      ).toEqual([{ seq: 1 }]);
+    }
+    await start(f, f.kamala, day(-1));
+  });
+
+  it("can take free days after both, but not a later rental's", async () => {
+    const f = await setup();
+    const [one, other] = await oldPair(f, day(-15), day(-8));
+    await start(f, f.kamala, day(-3));
+    expect((await bill(f, one)).status).toBe(201);
+    expect((await bill(f, other)).status).toBe(201);
+    expect((await closeOn(f, other, day(-2))).status).toBe(409);
+    // Only the days it adds are asked about, and nobody has those.
+    expect((await closeOn(f, one, day(-4))).status).toBe(200);
+  });
+
+  // No screen moves a first day; days it already had stay its own if one ever does.
+  it("can each start later than they did", async () => {
+    const f = await setup();
+    const [one] = await oldPair(f, day(-15), day(-8));
+    await db
+      .update(lease)
+      .set({ startDate: day(-12) })
+      .where(eq(lease.id, one));
+    expect(await db.select({ from: lease.startDate }).from(lease).where(eq(lease.id, one))).toEqual(
+      [{ from: day(-12) }],
+    );
+  });
+});
+
 describe("a rental that is given more days", SLOW, () => {
   it("cannot run into the next one, by a closing date or an extension; closing sooner works", async () => {
     const f = await setup();
@@ -388,6 +434,23 @@ describe("a rental that is given more days", SLOW, () => {
 
     // The handover day belongs to the next rental either way (W-46).
     expect((await closeOn(f, outgoing, day(-3))).status).toBe(200);
+  });
+
+  // No screen moves one; this is what stops the first that does.
+  it("cannot be moved to a vehicle that is rented on those days", async () => {
+    const f = await setup();
+    await start(f, f.nimal, day(0), day(5));
+    const rental = await oldRental(
+      { ...f, vehicleId: await ctx.createVehicle(f.businessId, { registration: "OTHER-1" }) },
+      day(3),
+      day(8),
+    );
+    const moved = await db
+      .update(lease)
+      .set({ vehicleId: f.vehicleId })
+      .where(and(eq(lease.id, rental), eq(lease.businessId, f.businessId)))
+      .catch((err: unknown) => err);
+    expect(isLeaseDaysTakenViolation(moved)).toBe(true);
   });
 });
 

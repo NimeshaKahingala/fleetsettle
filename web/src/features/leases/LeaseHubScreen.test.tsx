@@ -6,7 +6,7 @@ import type {
 } from "@fleetsettle/shared/schemas";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { LeaseHubScreen } from "./LeaseHubScreen.js";
@@ -425,4 +425,78 @@ test("GAP-147: View adjustments opens the adjustments sheet for the right due", 
 
   expect(await screen.findByText("No adjustments recorded yet.")).toBeInTheDocument();
   expect(get.mock.calls.some((call) => call[0] === "/api/adjustment?obligationId=o1")).toBe(true);
+});
+
+describe("GAP-278: a rental that has not started", () => {
+  const future: LeaseResponse = { ...lease, startDate: "2099-07-18" };
+  const cancelled: LeaseResponse = { ...future, status: "closed", endDate: "2099-07-17" };
+  const deposit = { id: "d1", status: "held", heldMinor: "2000000", holdReleaseDate: null };
+
+  function show(rental: LeaseResponse, over: Record<string, unknown> = {}, post = vi.fn()) {
+    const answers: Record<string, unknown> = {
+      "/api/lease/l1": rental,
+      "/api/customer/c1": customer,
+      "/api/lease/l1/billing-period": billingPeriods,
+      "/api/lease/l1/obligation": dues,
+      "/api/lease/l1/deposit": deposit,
+      ...over,
+    };
+    const get = vi.fn().mockImplementation((path: string) => Promise.resolve(answers[path] ?? []));
+    renderWithProviders(
+      <LeaseHubScreen leaseId="l1" onBack={() => {}} onCloseLease={() => {}} />,
+      { get, post },
+      undefined,
+      manager,
+    );
+    return { user: userEvent.setup(), get, post };
+  }
+
+  test("is cancelled from the screen itself, after saying what happens to the deposit", async () => {
+    const post = vi.fn().mockResolvedValue(cancelled);
+    const { user, get } = show(future, {}, post);
+    await user.click(await screen.findByRole("button", { name: "Cancel this rental" }));
+    expect(await screen.findByText(/You still hold the deposit of Rs 20,000/)).toBeVisible();
+    expect(post).not.toHaveBeenCalled();
+
+    const reads = get.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Cancel this rental" }));
+    expect(post).toHaveBeenCalledWith("/api/lease/l1/cancel", {});
+    await vi.waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  test("a refusal stays in the sheet, in the server's words", async () => {
+    const post = vi
+      .fn()
+      .mockRejectedValue(new ApiError(400, "VALIDATION_ERROR", "Money has already been", "r"));
+    const { user } = show(future, {}, post);
+    await user.click(await screen.findByRole("button", { name: "Cancel this rental" }));
+    await screen.findByText(/You still hold the deposit/);
+    await user.click(screen.getByRole("button", { name: "Cancel this rental" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Money has already been");
+  });
+
+  test("is not offered the closing steps, and one that has started is not offered this", async () => {
+    const { user } = show(future);
+    await user.click(await screen.findByRole("button", { name: "Lease actions" }));
+    expect(await screen.findByRole("button", { name: "Renew" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Close the lease" })).not.toBeInTheDocument();
+  });
+
+  test("one that has started is closed, not cancelled", async () => {
+    show(lease);
+    await screen.findByText("Active");
+    expect(screen.queryByRole("button", { name: "Cancel this rental" })).not.toBeInTheDocument();
+  });
+
+  test("once cancelled says so, and that nothing was paid", async () => {
+    show(cancelled, {
+      "/api/lease/l1/obligation": [{ ...dues[0], amountMinor: "0", status: "paid" }],
+    });
+    expect(await screen.findByText("Cancelled")).toBeVisible();
+    expect(screen.getByText(/cancelled before it started/)).toBeVisible();
+    expect(await screen.findByText(/12 Jan 2026 · Cancelled/)).toBeVisible();
+    expect(screen.queryByText(/Paid/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Billing periods")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Lease actions" })).not.toBeInTheDocument();
+  });
 });

@@ -5,6 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import {
   isDatedAfterVehicleArchivedViolation,
   isInvalidDateViolation,
+  isGivenUpForAnotherSave,
   isLeaseDaysTakenViolation,
   isNumericOutOfRangeViolation,
   isPartyArchivedViolation,
@@ -17,6 +18,7 @@ import {
   DatedAfterVehicleArchivedError,
   LeaseOverlapsError,
   PartyArchivedError,
+  TryAgainError,
   ValidationError,
   VehicleArchivedForNewWorkError,
   VehicleDoubleBookedError,
@@ -106,19 +108,21 @@ export const errorHandler: ErrorHandler<Env> = (err, c) => {
           ? new LeaseOverlapsError()
           : isUniqueViolation(err, "one_arrangement_per_vehicle_day")
             ? new VehicleDoubleBookedError()
-            : isInvalidDateViolation(err)
-              ? new ValidationError("Not a valid calendar date")
-              : err instanceof WireFormatError
-                ? new ValidationError(err.message)
-                : carriesInput && isUnstorableTextViolation(err)
-                  ? new ValidationError(
-                      "Some text contains a character that cannot be saved — remove it and try again",
-                    )
-                  : carriesInput && isNumericOutOfRangeViolation(err)
-                    ? new ValidationError("A number is too large to save")
-                    : isMalformedBody(err)
-                      ? new ValidationError("The request body is not valid JSON")
-                      : err;
+            : carriesInput && isGivenUpForAnotherSave(err)
+              ? new TryAgainError()
+              : isInvalidDateViolation(err)
+                ? new ValidationError("Not a valid calendar date")
+                : err instanceof WireFormatError
+                  ? new ValidationError(err.message)
+                  : carriesInput && isUnstorableTextViolation(err)
+                    ? new ValidationError(
+                        "Some text contains a character that cannot be saved — remove it and try again",
+                      )
+                    : carriesInput && isNumericOutOfRangeViolation(err)
+                      ? new ValidationError("A number is too large to save")
+                      : isMalformedBody(err)
+                        ? new ValidationError("The request body is not valid JSON")
+                        : err;
   const appError = mapped instanceof AppError ? mapped : undefined;
   const status = appError?.status ?? 500;
   const level = status >= 500 ? "error" : "warn";

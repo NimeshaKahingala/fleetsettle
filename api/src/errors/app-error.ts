@@ -177,6 +177,18 @@ export class DailyLeaseOverlapsError extends AppError {
 // GAP-278/INV-29: migration 0047's guard (FS004). The words below are for a
 // closing date or an extension that runs into the next rental; starting one
 // names the rental that has the days (domain/lease-days.ts).
+/** GAP-278: DM §13.3 lists the two known pairs of saves that can meet like this. */
+export class TryAgainError extends AppError {
+  constructor() {
+    super(
+      409,
+      "TRY_AGAIN",
+      "Something else was being saved for the same records at that moment, so nothing was " +
+        "recorded — try again",
+    );
+  }
+}
+
 export class LeaseOverlapsError extends AppError {
   constructor(
     message = "Another rental of this vehicle has one or more of those days, so nothing was " +

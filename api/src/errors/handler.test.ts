@@ -93,3 +93,18 @@ describe("a day another booking has is a 409 in words, never a 500", () => {
     expect(res.status).toBe(500);
   });
 });
+
+/** GAP-278: two saves waiting for each other (DM §13.3). Postgres rolls one back whole. */
+describe("a save given up for another one", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  test.each(["40P01", "40001"])("%s asks for another try; a read is still a 500", async (code) => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const res = await appThrowing(code).request("/x", { method: "POST" });
+    expect(res.status).toBe(409);
+    const body: { code: string; error: string } = await res.json();
+    expect(body.code).toBe("TRY_AGAIN");
+    expect(body.error).toMatch(/nothing was recorded — try again/);
+    expect((await appThrowing(code).request("/x")).status).toBe(500);
+  });
+});

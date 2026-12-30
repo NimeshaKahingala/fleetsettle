@@ -51,8 +51,10 @@ DECLARE
   had    daterange;
   other  uuid;
 BEGIN
-  -- An update answers only for the days it adds. A rental that already
-  -- overlaps another must still be able to close.
+  -- A rental that already overlaps another must still be able to close, so one
+  -- that keeps its first day answers only for the days it adds at the end. One
+  -- whose first day moves is asked about all its days, like a new one, unless
+  -- they are all days it already had.
   IF TG_OP = 'UPDATE' AND NEW.vehicle_id = OLD.vehicle_id THEN
     had := lease_claimed_days(OLD.status, OLD.start_date, OLD.end_date);
     IF claims <@ had THEN

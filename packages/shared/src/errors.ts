@@ -41,6 +41,9 @@ export const ERROR_CODES = [
   "DAILY_LEASE_OVERLAPS",
   // GAP-278/INV-29: two rentals of one vehicle over the same days.
   "LEASE_OVERLAPS",
+  // GAP-278: the database gave up one of two saves that were waiting for each
+  // other. Nothing of this one was kept, and the same request can be sent again.
+  "TRY_AGAIN",
   "TRIP_ADVANCE_UNSETTLED",
   "OWNERSHIP_SHARES_INVALID",
   // GAP-206/NM-1: a concurrent re-split of the same vehicle's ownership.

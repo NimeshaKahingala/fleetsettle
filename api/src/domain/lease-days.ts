@@ -145,12 +145,17 @@ async function overlapError(writer: Writer, dates: RentalDates): Promise<LeaseOv
     other.customerId === dates.customerId &&
     other.startDate === dates.startDate;
   const running = other.status === "active";
+  const notBegun = running && other.startDate > dates.today;
   const message = alreadyStarted
     ? `This rental is already started: ${other.customerName}, from ${other.startDate}. ` +
       "Nothing was recorded a second time. Open it to check the monthly amount and the deposit"
-    : `This vehicle ${running ? "is already" : "was"} rented to ${other.customerName} from ` +
+    : `This vehicle ${notBegun ? "is booked to be" : running ? "is already" : "was"} rented to ${other.customerName} from ` +
       `${other.startDate} ${until(other.endDate)}, so the new rental was not started. ` +
-      (running ? "Close that rental first, or choose other dates" : "Choose other dates");
+      (notBegun
+        ? "That rental has not begun: open it to cancel it, or choose other dates"
+        : running
+          ? "Close that rental first, or choose other dates"
+          : "Choose other dates");
   return new LeaseOverlapsError(message, {
     leaseId: other.id,
     customerName: other.customerName,

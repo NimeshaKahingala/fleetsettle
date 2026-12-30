@@ -54,9 +54,14 @@ function baseGet(overrides: Record<string, unknown> = {}) {
   return get;
 }
 
-async function pickExistingCustomer(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Choose customer" }));
-  await user.click(await screen.findByText("Nimal Perera"));
+async function pickExistingCustomer(
+  user: ReturnType<typeof userEvent.setup>,
+  name = "Nimal Perera",
+) {
+  await user.click(
+    await screen.findByRole("button", { name: /^Choose customer|^Customer|^Nimal/ }),
+  );
+  await user.click(await screen.findByText(name));
 }
 
 /** `MoneyField`'s blank trigger is named "Enter {label}" (GAP-85) — defaults to the monthly amount field every call site but one wants. */
@@ -439,7 +444,9 @@ test("GAP-84 — a vehicle with no current arrangement also refuses (never treat
 /** GAP-278: takes a photo at the condition step, presses Start, and is refused. */
 async function startAndBeRefused(code: ErrorCode, message: string, details?: unknown) {
   const user = userEvent.setup();
-  const get = baseGet();
+  const get = baseGet({
+    "/api/customer": [existingCustomer, { ...existingCustomer, id: "c2", name: "Kamala Silva" }],
+  });
   const post = vi.fn().mockRejectedValue(new ApiError(409, code, message, "req-1", details));
   const postBinary = vi.fn().mockResolvedValue({ id: "att-1" });
   const onCreated = vi.fn();
@@ -507,4 +514,44 @@ test("GAP-278: a trip on those dates is said in the server's words and read agai
 test("GAP-278: any other refusal reads nothing again", async () => {
   const t = await startAndBeRefused("PERIOD_CLOSED", "That accounting period is closed");
   expect(t.readAgain()).toBe(false);
+});
+
+test("GAP-278: a refusal goes once the form is about another customer, so their photo cannot go to that rental", async () => {
+  const { user, postBinary } = await startAndBeRefused(
+    "LEASE_OVERLAPS",
+    "This rental is already started: Nimal Perera",
+    overlap,
+  );
+  for (let i = 0; i < 6; i++) await user.click(screen.getByRole("button", { name: "Back" }));
+  await pickExistingCustomer(user, "Kamala Silva");
+  for (let i = 0; i < 5; i++) {
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+  }
+  await user.upload(
+    screen.getByLabelText("Front file input"),
+    new File(["new"], "front.jpg", { type: "image/jpeg" }),
+  );
+  await screen.findByRole("button", { name: "Retake front photo" });
+  await user.click(screen.getByRole("button", { name: "Next" }));
+
+  expect(await screen.findByText(/Ready to start this rental for Kamala Silva/)).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Open that rental" })).not.toBeInTheDocument();
+  expect(postBinary).not.toHaveBeenCalled();
+});
+
+test("GAP-278: a new photo alone is enough to clear it; looking back without a change is not", async () => {
+  const { user } = await startAndBeRefused("LEASE_OVERLAPS", "already started", overlap);
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByRole("button", { name: "Open that rental" })).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Back" }));
+  await user.upload(
+    screen.getByLabelText("Front file input"),
+    new File(["new"], "front.jpg", { type: "image/jpeg" }),
+  );
+  await screen.findByRole("button", { name: "Retake front photo" });
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.queryByRole("button", { name: "Open that rental" })).not.toBeInTheDocument();
 });
