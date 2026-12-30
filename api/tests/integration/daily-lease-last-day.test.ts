@@ -1,6 +1,6 @@
 import type { BusinessDate } from "@fleetsettle/shared";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { writer } from "../../src/db/client.js";
 import {
   dailyLease,
@@ -36,6 +36,12 @@ import { TestContext } from "../support/factories.js";
  * GAP-292, GAP-293: a daily lease with an agreed last day is running until that
  * day has passed. Each test has a business of its own and they run side by
  * side, because a request takes seconds in CI; none runs the nightly job.
+ *
+ * **Not covered:** that the move's lock on the daily leases really makes
+ * another person wait. Only two people writing at the same moment would show
+ * it, and no test here does that. What the move does about a daily lease made
+ * while it waited is in `day-cards-when-something-fails.test.ts`, where a hook
+ * stands in for the wait.
  */
 const db = writer(TEST_DATABASE_URL);
 afterAll(async () => {
@@ -171,6 +177,61 @@ describe.concurrent("GAP-292: a vehicle moved to rental ends its daily lease", S
     await ctx.cleanup();
   });
 
+  it("is refused when the recorded day stayed with the driver before, whose daily lease now ends sooner", async () => {
+    const { ctx, f } = await setUp();
+    const id = await startLease(db, ctx, f, day(-5), day(0), day(5));
+    expect((await confirmPaid(f, id, day(0))).status).toBe(201);
+    for (const card of await liveCards(db, id)) ctx.trackCreatedDayRecord(card.id);
+    const next = await changeDriver(ctx, f, id, day(-1));
+    expect(await lastDayOf(id)).toBe(day(-2));
+
+    expect((await moveToRental(f, day(0))).status).toBe(400);
+    expect(await lastDayOf(next)).toBe(day(5));
+    expect(await arrangementsOf(f.vehicleId)).toHaveLength(1);
+
+    expect((await moveToRental(f, day(1))).status).toBe(201);
+    expect(await lastDayOf(next)).toBe(day(0));
+    expect(await moneyOf(db, f.businessId)).toEqual({ owed: [5_000_00n], paid: [5_000_00n] });
+    await ctx.cleanup();
+  });
+
+  it("a daily lease with no last day cannot be ended before a recorded day; one that was ended so still refuses the move", async () => {
+    const { ctx, f } = await setUp();
+    const id = await startLease(db, ctx, f, day(-5), day(0));
+    expect((await confirmPaid(f, id, day(0))).status).toBe(201);
+    for (const card of await liveCards(db, id)) ctx.trackCreatedDayRecord(card.id);
+    const before = [await liveCards(db, id), await reservedDays(id)];
+
+    const end = (effectiveTo: BusinessDate) =>
+      post(`/api/daily-lease/${id}/end`, f.token, { effectiveTo });
+    const refused = await end(day(-1));
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: expect.stringContaining("already recorded") as string,
+    });
+    expect(await lastDayOf(id)).toBeNull();
+    expect([await liveCards(db, id), await reservedDays(id)]).toEqual(before);
+
+    // As the old rule could leave it: no daily lease reaches the recorded day.
+    await db
+      .update(dailyLease)
+      .set({ effectiveTo: day(-1) })
+      .where(eq(dailyLease.id, id));
+    expect((await moveToRental(f, day(0))).status).toBe(400);
+    expect(await arrangementsOf(f.vehicleId)).toHaveLength(1);
+    await ctx.cleanup();
+  });
+
+  it("is refused on the daily lease's own first day, and accepted the day after", async () => {
+    const { ctx, f } = await setUp();
+    const id = await startLease(db, ctx, f, day(0), day(0), day(5));
+    expect((await moveToRental(f, day(0))).status).toBe(400);
+    expect(await lastDayOf(id)).toBe(day(5));
+    expect((await moveToRental(f, day(1))).status).toBe(201);
+    expect(await lastDayOf(id)).toBe(day(0));
+    await ctx.cleanup();
+  });
+
   it("is refused while another daily lease is agreed to start later, and the running one is untouched", async () => {
     const { ctx, f } = await setUp();
     const running = await startLease(db, ctx, f, day(-2), day(0), day(3));
@@ -215,6 +276,16 @@ describe.concurrent("GAP-293: Home asks about the daily leases running today", S
     const id = await startLease(db, ctx, f, day(-3), day(0), day(9));
     expect((await changeAmount(f, id, day(2))).status).toBe(201);
     expect(await homeToday(f)).toMatchObject([{ id, dailyLeaseAmountMinor: "500000" }]);
+    await ctx.cleanup();
+  });
+
+  it("once, after the amount has changed, at the new amount", async () => {
+    const { ctx, f } = await setUp();
+    const id = await startLease(db, ctx, f, day(-3), day(0), day(9));
+    expect((await changeAmount(f, id, day(-1))).status).toBe(201);
+    const home = await homeToday(f);
+    expect(home).toHaveLength(1);
+    expect(home).toMatchObject([{ id, dailyLeaseAmountMinor: "600000" }]);
     await ctx.cleanup();
   });
 
@@ -327,8 +398,24 @@ describe.concurrent("GAP-293: freed days go back to the daily lease that covers 
     expect((await reservedDays(second)).slice(0, 5)).toEqual(daysBetween(day(-2), day(2)));
     await ctx.cleanup();
   });
+});
 
-  it("an ended daily lease whose driver is archived does not stop the cancellation", async () => {
+/** Not side by side: they read what is logged. */
+describe("GAP-293: days that cannot be given back in full are reported", SLOW, () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const cancelAndReadLog = async (f: Fleet, tripId: string) => {
+    const log = vi.spyOn(console, "log");
+    expect((await post(`/api/trip/${tripId}/cancel`, f.token, {})).status).toBe(200);
+    return log.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.includes("daily_lease_restore_incomplete"))
+      .map((line) => JSON.parse(line) as { businessId: string; vehicles: unknown });
+  };
+
+  it("an ended daily lease whose driver is archived: its days go back without cards, and the trip is cancelled", async () => {
     const { ctx, f } = await setUp();
     // No cards yet, so giving the days back would have to make them.
     const id = await leaseWithNoCards(ctx, f, day(-6), day(-1));
@@ -337,8 +424,43 @@ describe.concurrent("GAP-293: freed days go back to the daily lease that covers 
       .update(driver)
       .set({ voidedAt: sql`now()`, voidedReason: "Left", voidedBy: f.userId })
       .where(eq(driver.id, f.driverId));
-    expect((await post(`/api/trip/${tripId}/cancel`, f.token, {})).status).toBe(200);
+    expect(await cancelAndReadLog(f, tripId)).toMatchObject([
+      {
+        businessId: f.businessId,
+        vehicles: [{ vehicleId: f.vehicleId, dates: daysBetween(day(-3), day(-1)) }],
+      },
+    ]);
     expect(await cardDays(id)).toEqual([]);
+    expect(await reservedDays(id)).toEqual(daysBetween(day(-3), day(-1)));
+    await ctx.cleanup();
+  });
+
+  it("a running one whose driver is archived: nothing from today on is reserved for him", async () => {
+    const { ctx, f } = await setUp();
+    const id = await leaseWithNoCards(ctx, f, day(-6));
+    const tripId = await book(ctx, f, day(-2), day(1));
+    await db
+      .update(driver)
+      .set({ voidedAt: sql`now()`, voidedReason: "Left", voidedBy: f.userId })
+      .where(eq(driver.id, f.driverId));
+    expect(await cancelAndReadLog(f, tripId)).toHaveLength(1);
+    expect(await reservedDays(id)).toEqual([day(-2), day(-1)]);
+    await ctx.cleanup();
+  });
+
+  it("days before the open month: each daily lease's own, the earlier one first", async () => {
+    const ctx = new TestContext(db);
+    const f = await fleet(db, ctx, { periodStart: day(-2), periodEnd: day(20) });
+    const first = await leaseWithNoCards(ctx, f, day(-10), day(-7));
+    const second = await leaseWithNoCards(ctx, f, day(-6));
+    const tripId = await book(ctx, f, day(-8), day(-5));
+    const [logged] = await cancelAndReadLog(f, tripId);
+    expect(logged?.vehicles).toEqual([
+      { vehicleId: f.vehicleId, dates: [day(-8), day(-7)] },
+      { vehicleId: f.vehicleId, dates: daysBetween(day(-6), day(-3)) },
+    ]);
+    expect(await reservedDays(first)).toEqual([day(-8), day(-7)]);
+    expect(await cardDays(second)).toEqual(daysBetween(day(-2), day(20)));
     await ctx.cleanup();
   });
 });

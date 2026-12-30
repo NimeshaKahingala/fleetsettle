@@ -1,5 +1,5 @@
 import { addDays, newId, type BusinessDate } from "@fleetsettle/shared";
-import type { Reader, Writer } from "../db/client.js";
+import type { Reader, Tx, Writer } from "../db/client.js";
 import { isExclusionViolation, isUniqueViolation } from "../db/pg-error.js";
 import {
   NotFoundError,
@@ -16,8 +16,9 @@ import {
   endDailyLeaseRow,
   findRunningDailyLeaseForVehicle,
   listDailyLeasesWithDaysFrom,
+  type VehicleDailyLeaseRow,
 } from "../queries/dailyLease.js";
-import { hasRecordedDayAfter } from "../queries/day-record.js";
+import { hasRecordedDayOnVehicleFrom } from "../queries/day-record.js";
 import { findLastMaintenanceOdometerKm } from "../queries/expense.js";
 import { findOpenLeaseForVehicle } from "../queries/lease.js";
 import { findLatestOdometerReadingForVehicle } from "../queries/odometer-reading.js";
@@ -117,6 +118,29 @@ export async function createVehicle(
   }
 }
 
+/**
+ * GAP-292: the vehicle's daily leases, locked, and none missed. A read that
+ * waits for a lease whose driver is being changed gives that lease as it now
+ * stands, or not at all, and never the one that replaced it, which did not
+ * exist when the read began. So each locking read is followed by a plain one,
+ * which waits for nobody and sees everything committed by then: once it finds
+ * no lease that is not already locked, its answer is the current one.
+ */
+async function lockDailyLeasesWithDaysFrom(
+  tx: Tx,
+  businessId: string,
+  vehicleId: string,
+  date: BusinessDate,
+): Promise<VehicleDailyLeaseRow[]> {
+  const locked = new Set<string>();
+  for (;;) {
+    const found = await listDailyLeasesWithDaysFrom(tx, businessId, vehicleId, date);
+    if (found.every((lease) => locked.has(lease.id))) return found;
+    const waitedFor = await listDailyLeasesWithDaysFrom(tx, businessId, vehicleId, date, true);
+    for (const lease of waitedFor) locked.add(lease.id);
+  }
+}
+
 export interface ChangeVehicleArrangementInput {
   /** NL-2/L-2, 31 Aug 2026: threaded through to `findCurrentVehicleArrangementRow`/`endVehicleArrangementRow` — neither had a `businessId` before, since `vehicle_arrangement` carries none of its own. */
   businessId: string;
@@ -153,8 +177,14 @@ export interface ChangedVehicleArrangement {
  * agreed to a last day is closed the same way when that day is on or after the
  * move (GAP-292): missed, it went on billing days the next arrangement bills.
  *
- * Refused when a day from the move on is already recorded, last day or not:
- * that day's money stands, and the next arrangement would bill it again.
+ * Refused when a day from the move on is already recorded for the vehicle,
+ * under any daily lease: that day's money stands, and the next arrangement
+ * would bill it again.
+ *
+ * **Locks, in this order:** the vehicle's `daily_lease` rows, first to start
+ * first; its reservations; its cards; the `vehicle_arrangement` row. Never the
+ * vehicle row itself beyond the key share its foreign keys take: a rental being
+ * written locks that row, and taking it here after the leases could deadlock.
  *
  * Ordering matters in both closes: the old row's `UPDATE` must land before
  * the new row's `INSERT` in the same transaction — `vehicle_arrangement`'s
@@ -191,12 +221,11 @@ export async function changeVehicleArrangement(
     }
 
     if (current.arrangement === "B" && input.arrangement !== "B") {
-      const dailyLeases = await listDailyLeasesWithDaysFrom(
+      const dailyLeases = await lockDailyLeasesWithDaysFrom(
         tx,
         input.businessId,
         input.vehicleId,
         input.effectiveFrom,
-        true,
       );
       if (dailyLeases.some((lease) => lease.effectiveFrom >= input.effectiveFrom)) {
         throw new ValidationError(
@@ -212,13 +241,20 @@ export async function changeVehicleArrangement(
         // changeDailyLeaseDriver's own materialise-back), so freeing them is
         // the entire fix for this side.
         await freeLeaseDaysAfter(tx, id, closesOn, "Vehicle moved off daily lease", input.userId);
-        // After the freeing, which waits for a day being confirmed at this
-        // moment, so that day is seen here and undoes the whole move.
-        if (await hasRecordedDayAfter(tx, id, closesOn)) {
-          throw new ValidationError(
-            "A day on or after that date is already recorded on this vehicle's daily lease — choose a later date",
-          );
-        }
+      }
+      // After the freeing, which waits for a day being confirmed at this
+      // moment, so that day is seen here and undoes the whole move.
+      if (
+        await hasRecordedDayOnVehicleFrom(
+          tx,
+          input.businessId,
+          input.vehicleId,
+          input.effectiveFrom,
+        )
+      ) {
+        throw new ValidationError(
+          "A day on or after that date is already recorded for this vehicle — choose a later date",
+        );
       }
     }
 

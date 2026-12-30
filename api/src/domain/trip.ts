@@ -863,9 +863,9 @@ export interface DailyLeaseOccupancyRestoreTarget {
 
 export interface RestoreDailyLeaseOccupancyResult {
   /**
-   * GAP-146: per vehicle, pattern dates the restore could not raise a
-   * driver day fee for, because they fall before the currently open
-   * period's own start — an already-closed period. `assert_period_open()`
+   * GAP-146: per daily lease, pattern dates the restore could make no card
+   * for: its driver is archived (GAP-293), or they fall before the currently
+   * open period's own start — an already-closed period. `assert_period_open()`
    * only checks whether the row's *named* period is closed, not whether
    * its `business_date` actually falls inside it, so writing one of these
    * would silently move a closed month's figures into the open one. The
@@ -920,30 +920,30 @@ export async function restoreDailyLeaseOccupancy(
     for (const { vehicleInUse, vehicleArchivedOn, ...lease } of dailyLeases) {
       if (!vehicleInUse && vehicleArchivedOn === null) continue;
       // The lease's own last day still applies: the earlier of the two is used.
-      const dailyLease = vehicleInUse ? lease : { ...lease, effectiveTo: vehicleArchivedOn };
-      // Never earlier than the lease's own start: nothing to restore before a
-      // daily lease existed to own the date.
-      const from =
-        requestedFrom < dailyLease.effectiveFrom
-          ? (dailyLease.effectiveFrom as BusinessDate)
-          : requestedFrom;
+      const dailyLease = {
+        ...lease,
+        businessId,
+        effectiveTo: vehicleInUse ? lease.effectiveTo : vehicleArchivedOn,
+      };
+      const giveBack = (listed: typeof dailyLease, period: typeof openPeriod) =>
+        materializeDailyLeaseHorizon(tx, listed, period, today, HORIZON_DAYS, requestedFrom);
+      let result: Awaited<ReturnType<typeof giveBack>>;
       try {
-        const result = await materializeDailyLeaseHorizon(
-          tx,
-          { ...dailyLease, businessId },
-          openPeriod,
-          today,
-          HORIZON_DAYS,
-          from,
-        );
-        if (result.unrestorableDayRecordDates.length > 0) {
-          unrestorable.push({ vehicleId, dates: result.unrestorableDayRecordDates });
-        }
+        result = await giveBack(dailyLease, openPeriod);
       } catch (err) {
-        // An ended lease's driver may have been archived since, and can be
-        // given no card (0031). Only this lease's savepoint is undone; like the
-        // archived vehicle above, it must not fail the work it is part of.
+        // The driver has been archived, perhaps after this lease ended, and can
+        // be given no card (0031). Only this lease's savepoint is undone, and
+        // the work it is part of must not fail. The days already gone are given
+        // back without cards, and so are reported like those of a closed month.
+        // Later ones are not: he has left, and the vehicle is free.
         if (!isPartyArchivedViolation(err)) throw err;
+        const yesterday = addDays(today, -1);
+        const { effectiveTo } = dailyLease;
+        const lastGone = effectiveTo !== null && effectiveTo < yesterday ? effectiveTo : yesterday;
+        result = await giveBack({ ...dailyLease, effectiveTo: lastGone }, null);
+      }
+      if (result.unrestorableDayRecordDates.length > 0) {
+        unrestorable.push({ vehicleId, dates: result.unrestorableDayRecordDates });
       }
     }
   }

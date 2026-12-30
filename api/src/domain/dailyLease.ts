@@ -341,11 +341,6 @@ export async function endDailyLease(
           "This daily lease already has a last day — it can only be moved to an earlier one",
         );
       }
-      if (await hasRecordedDayAfter(tx, input.dailyLeaseId, input.effectiveTo)) {
-        throw new ValidationError(
-          "A day after that one is already recorded on this daily lease — choose a later last day",
-        );
-      }
     }
     if (input.effectiveTo < current.effectiveFrom) {
       throw new ValidationError("effectiveTo must not be before this assignment's own start date");
@@ -367,6 +362,14 @@ export async function endDailyLease(
       "Daily lease ended",
       input.userId,
     );
+    // With or without a last day agreed: the recorded day would be left outside
+    // its own lease. After the freeing, which waits for a day being confirmed
+    // at this moment (GAP-292).
+    if (await hasRecordedDayAfter(tx, input.dailyLeaseId, input.effectiveTo)) {
+      throw new ValidationError(
+        "A day after that one is already recorded on this daily lease — choose a later last day",
+      );
+    }
 
     return {
       id: current.id,

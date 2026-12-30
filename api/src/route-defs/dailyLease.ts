@@ -127,7 +127,7 @@ export const endDailyLeaseRoute = createRoute({
     },
     400: {
       description:
-        "This daily lease has already ended, effectiveTo is before its own start date, or it has a last day already and effectiveTo is not earlier than that, or is earlier than a day already recorded",
+        "This daily lease has already ended, effectiveTo is before its own start date, or it has a last day already and effectiveTo is not earlier than that, or effectiveTo is earlier than a day already recorded",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot end a daily lease" },
