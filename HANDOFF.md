@@ -20,7 +20,8 @@ Starting from the 24 December handoff, everything below is merged to `develop` a
 - The queued pull requests #194 to #200, then GAP-242 (migration `0042`) and the desktop shell GAP-243.
 - Desktop layout slices GAP-244 to GAP-248; the owner dashboard GAP-261; report downloads (CSV and print) GAP-260.
 - Gap fixes GAP-249 to GAP-258, GAP-262, GAP-263, GAP-264, GAP-265, GAP-266, GAP-270, GAP-274, GAP-275, GAP-276, GAP-277, GAP-278, GAP-281, GAP-282, GAP-290, GAP-292, GAP-293, GAP-309, GAP-312.
-- Merged on 30 December: #229, #227, #231, #233, #234, #232, #235, #236. `develop` was at `98e1c65` (the #236 merge, which also brought in #235) when this was last updated.
+- Merged on 30 December: #229, #227, #231, #233, #234, #232, #235, #236, #238, #230. `develop` was at `0520db8` (the #230 merge) when this was last updated.
+- **#238 (GAP-340, GAP-341) was merged at 18:34 UTC by the owner's GitHub account, not by the local session, which had it down as not yet reviewed.** If no independent review ran before that merge, it still needs one, on `develop`; anything it finds is a follow-up pull request. Section 2 says what the review must cover.
 
 Every fix was built by one subagent, reviewed by a different one that ran the change instead of reading it, and merged only on green checks and a clear review. About sixty new defects found by those reviews are filed as tracker rows up to **GAP-347**.
 
@@ -32,9 +33,7 @@ All target `develop`. "Review clear" means an independent reviewer found no must
 
 | PR | Gap | Branch | Head | Review | Contains |
 |---|---|---|---|---|---|
-| #230 | GAP-271 date past midnight | `fix/gap-271-date-past-midnight` | `0245ac8` | **Clear** (two re-checks); a local watcher merges it when gate, browser and SonarCloud pass | develop, up to date |
 | #237 | GAP-334 trip over a closed rental's days (high) | `fix/gap-334-trip-over-closed-rental` | `7d81aba` | **Needs a short re-check** of commit `c99ed35` | develop as of #236 |
-| #238 | GAP-340, GAP-341 daily-lease days | `fix/gap-340-341-daily-lease-days` | `254f00b` | **Not reviewed** | develop as of #236 |
 | #239 | GAP-280 offline save keeps its entry (high) | `fix/gap-280-offline-save-keeps-entry` | `1ccfe0f` | **Not reviewed** — 82 files | #230 |
 
 ### Merge order
