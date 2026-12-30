@@ -1,5 +1,5 @@
 import { MutationCache, QueryCache, QueryClient, type Query } from "@tanstack/react-query";
-import { ApiError, NoAnswerError } from "./api.js";
+import { ApiError, isFromApi, NoAnswerError } from "./api.js";
 import { checkForUpdate } from "./appUpdate.js";
 import { currentVisit, isDialogOpen, noteSave, whenNoDialog } from "./entryOnScreen.js";
 import { shouldRetryQuery } from "./queryRetry.js";
@@ -46,15 +46,23 @@ const ASK_TIMEOUT_MS = 10_000;
  * Nor behind an open sheet, whose choices may come from those reads: there it
  * starts when the sheet has closed.
  *
- * If the connection goes again meanwhile, a screen keeps what it was showing
- * and the asking starts over.
+ * If the connection goes again meanwhile, or the sign-in runs out, a screen
+ * keeps what it was showing and the asking starts over.
  */
 function rereadWhenAnswered(queryClient: QueryClient, ask: () => Promise<unknown>): () => void {
   let running = false;
   /** A write was lost since the last time everything was read again. */
   let inDoubt = false;
 
-  const saidNo = (err: unknown) => err instanceof ApiError && err.status < 500;
+  /**
+   * The API's own 500 is an answer: that read shows its error, as it would
+   * have without a lost save, rather than an old figure with nothing to say so.
+   *
+   * A 401 is not. Every read would get one, and "You've been signed out" would
+   * take the place of the entry and of the message that it may have been saved.
+   * The token may yet be renewed; if not, the next thing the person opens says so.
+   */
+  const saidNo = (err: unknown) => isFromApi(err) && err.status !== 401;
 
   const answered = async (): Promise<boolean> => {
     let timer: ReturnType<typeof setTimeout> | undefined;

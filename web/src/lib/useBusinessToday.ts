@@ -1,6 +1,7 @@
 import { businessToday, type BusinessDate } from "@fleetsettle/shared";
 import { createContext, useContext, useEffect, useState } from "react";
 import { whenNoDialog } from "./entryOnScreen.js";
+import { useAtOpening } from "./useAtOpening.js";
 
 const listeners = new Set<() => void>();
 let waiting = false;
@@ -64,11 +65,8 @@ export const BusinessClock = createContext<(() => BusinessDate) | null>(null);
  * changes it nor empties the form.
  */
 export function useDateAtOpening(open: boolean, today: BusinessDate): BusinessDate {
-  const now = useTodayNow(today);
-  const [at, setAt] = useState({ open, date: now });
-  if (at.open === open) return open ? at.date : today;
-  setAt({ open, date: now });
-  return now;
+  const date = useAtOpening(open, useTodayNow(today));
+  return open ? date : today;
 }
 
 /** Today by the clock at this moment, for refusing a future date in a sheet that may have been open since yesterday. */

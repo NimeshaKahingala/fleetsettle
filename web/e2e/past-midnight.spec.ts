@@ -415,3 +415,58 @@ test("M-58: collecting from a customer by the first tap after midnight starts on
     "2027-01-01",
   );
 });
+
+test("M-58: the new day's read failing behind the deposit sheet leaves the arrears chosen, and sends them", async ({
+  page,
+}) => {
+  const writes = await openDriver(page);
+  const failing = { views: 0 };
+  await page.route(/\/api\/driver\/d1\/view\?/, async (route) => {
+    failing.views += 1;
+    await route.abort();
+  });
+  await page.clock.setSystemTime(AFTER);
+  // A tap on nothing: the new day's read starts.
+  await page.getByRole("heading", { name: "Sunil Perera" }).click();
+  await expect.poll(() => failing.views).toBeGreaterThan(0);
+  const sheet = await openMovement(page);
+  await sheet.getByLabel("Movement").selectOption("applied");
+  const arrears = sheet.getByLabel("Arrears");
+  await arrears.selectOption(ARREARS.id);
+  await enterFive(page, sheet);
+  await aMinutePasses(page);
+  expect(failing.views).toBeGreaterThan(3);
+  await expect(page.getByText("Try again")).toBeAttached();
+  await expect(arrears).toHaveValue(ARREARS.id);
+  await sheet.getByRole("button", { name: "Record movement" }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]?.body).toMatchObject({ movementType: "applied", obligationId: ARREARS.id });
+});
+
+test("GAP-271: signed out after a lost answer, the form and the sentence stay", async ({
+  page,
+}) => {
+  await page.clock.install({ time: BEFORE });
+  await mockVehicles(page);
+  await mockOperateDashboardEndpoints(page);
+  await mockJson(page, "**/api/driver", 200, [{ id: "d1", name: "Sunil", mobile: null }]);
+  let signedOut = false;
+  await page.route("**/api/**", async (route) => {
+    if (!signedOut) return route.fallback();
+    if (route.request().method() === "POST") return route.abort();
+    return route.fulfill({
+      status: 401,
+      json: { code: "INVALID_TOKEN", error: "Invalid token", requestId: "r1" },
+    });
+  });
+  await page.goto("/vehicles/v1/daily-lease/new");
+  await page.getByRole("button", { name: "Choose driver" }).click();
+  await page.getByRole("button", { name: /Sunil/ }).click();
+  await enterFive(page, page);
+  signedOut = true;
+  await page.getByRole("button", { name: "Start daily lease" }).click();
+  await expect(page.getByText(WORDS)).toBeVisible();
+  await aMinutePasses(page);
+  await expect(page.getByText(WORDS)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Rs 0.05" })).toBeVisible();
+});

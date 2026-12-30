@@ -61,6 +61,7 @@ import { VoidWriteOffSheet } from "./VoidWriteOffSheet.js";
 import { WriteOffBalanceSheet } from "./WriteOffBalanceSheet.js";
 import { WriteOffRecoveriesSheet } from "./WriteOffRecoveriesSheet.js";
 import { WriteOffRecoverySheet } from "./WriteOffRecoverySheet.js";
+import { useAtOpening } from "../../lib/useAtOpening.js";
 import { useBusinessToday, useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface DriverDetailScreenProps {
@@ -165,6 +166,12 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
   const driverState = useQueryState(driverQuery);
   const balancesState = useQueryState(balancesQuery);
   const historyState = useQueryState(historyQuery);
+  // Held from when each sheet opened: this read can fail behind it.
+  const depositMovementView = useAtOpening(depositMovementOpen, historyQuery.data);
+  const voidDepositMovementView = useAtOpening(
+    voidDepositMovementTarget !== null,
+    historyQuery.data,
+  );
   const writeOffsState = useQueryState(writeOffsQuery);
   const writeOffs = writeOffsQuery.data ?? [];
   const failedState =
@@ -625,8 +632,8 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
         open={depositMovementOpen}
         onOpenChange={setDepositMovementOpen}
         party={{ type: "driver", id: driverId }}
-        depositId={historyQuery.data?.deposit?.id ?? null}
-        obligations={historyQuery.data?.owedToUsObligations ?? []}
+        depositId={depositMovementView?.deposit?.id ?? null}
+        obligations={depositMovementView?.owedToUsObligations ?? []}
         today={depositMovementDate}
       />
       <VoidDepositMovementSheet
@@ -635,7 +642,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
           if (!open) setVoidDepositMovementTarget(null);
         }}
         party={{ type: "driver", id: driverId }}
-        depositId={historyQuery.data?.deposit?.id ?? null}
+        depositId={voidDepositMovementView?.deposit?.id ?? null}
         movement={voidDepositMovementTarget}
       />
       <WriteOffBalanceSheet

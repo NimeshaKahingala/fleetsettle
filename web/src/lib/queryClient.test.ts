@@ -179,7 +179,7 @@ test("GAP-271: a refusal is an answer; a gateway's error and one that never come
     .fn<() => Promise<unknown>>()
     .mockRejectedValueOnce(new ApiError(502, "INTERNAL_ERROR", "Bad Gateway", ""))
     .mockReturnValueOnce(new Promise(() => undefined))
-    .mockRejectedValueOnce(new ApiError(401, "INVALID_TOKEN", "no", "r"));
+    .mockRejectedValueOnce(new ApiError(403, "FORBIDDEN_CAPABILITY", "no", "r"));
   const { read } = await lostWrite(ask);
   await pass(1_000 + 2_000 + 10_000);
   expect(ask).toHaveBeenCalledTimes(2);
@@ -241,4 +241,95 @@ test("GAP-271: the connection going again during the re-read leaves the screen a
   await pass(300_000);
   expect(read).toHaveBeenCalledTimes(reads);
   expect(client.getQueryState(MONTH)?.isInvalidated).toBe(false);
+});
+
+/** A report that was read once, and after a lost write is refused by `refusal`. */
+async function lostThenRefused(refusal: ApiError, ask: () => Promise<unknown>) {
+  vi.useFakeTimers();
+  const { client, write, show } = setUp(ask);
+  const read = vi.fn(() => Promise.reject<string>(refusal)).mockResolvedValueOnce("report");
+  show(read);
+  await pass(0);
+  await write(unanswered).catch(() => undefined);
+  await pass(20_000);
+  return { read, status: () => client.getQueryState(MONTH)?.status };
+}
+
+test("GAP-271: a read the API answers with its own 500 shows its error, and the asking ends", async () => {
+  const ask = vi.fn(() => Promise.resolve());
+  const own = new ApiError(500, "INTERNAL_ERROR", "Internal error", "req-1");
+  const { read, status } = await lostThenRefused(own, ask);
+  expect(status()).toBe("error");
+  const reads = read.mock.calls.length;
+  await pass(300_000);
+  expect(status()).toBe("error");
+  expect(read).toHaveBeenCalledTimes(reads);
+  expect(ask).toHaveBeenCalledTimes(1);
+});
+
+test("GAP-271: the API's own 500 to the question itself is an answer", async () => {
+  const ask = vi.fn(() => Promise.reject(new ApiError(500, "INTERNAL_ERROR", "no", "req-1")));
+  const { read } = await lostWrite(ask);
+  await pass(120_000);
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("GAP-271: a read a gateway fails keeps what is on screen", async () => {
+  const gateway = new ApiError(502, "INTERNAL_ERROR", "Bad Gateway", "");
+  const { status } = await lostThenRefused(gateway, () => Promise.resolve());
+  expect(status()).toBe("success");
+});
+
+const signedOut = new ApiError(401, "INVALID_TOKEN", "no", "r");
+
+test("GAP-271: signed out, nothing on screen is read until the sign-in works again", async () => {
+  let signedIn = false;
+  const { read } = await lostWrite(() =>
+    signedIn ? Promise.resolve() : Promise.reject(signedOut),
+  );
+  await pass(120_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  signedIn = true;
+  await pass(30_000);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("GAP-271: a sign-in that runs out during the re-read keeps what is on screen", async () => {
+  const { status } = await lostThenRefused(signedOut, () => Promise.resolve());
+  expect(status()).toBe("success");
+});
+
+const openSheet = () => {
+  document.body.innerHTML = '<div role="dialog"></div>';
+};
+
+test("GAP-271: a sheet opened while the app waits to ask holds back the question until it closes", async () => {
+  const ask = vi.fn(() => Promise.resolve());
+  const { read } = await lostWrite(ask);
+  await pass(500);
+  openSheet();
+  await pass(60_000);
+  expect(ask).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledTimes(1);
+  document.body.innerHTML = "";
+  await pass(60_000);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("GAP-271: a sheet opened while the question is unanswered has nothing read behind it", async () => {
+  const answer = held<undefined>();
+  const ask = vi
+    .fn(() => Promise.resolve<undefined>(undefined))
+    .mockReturnValueOnce(answer.promise);
+  const { read } = await lostWrite(ask);
+  await pass(1_500);
+  expect(ask).toHaveBeenCalledTimes(1);
+  openSheet();
+  answer.answer(undefined);
+  await pass(60_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  document.body.innerHTML = "";
+  await pass(60_000);
+  expect(read).toHaveBeenCalledTimes(2);
 });

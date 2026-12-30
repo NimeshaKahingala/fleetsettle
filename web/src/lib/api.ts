@@ -81,7 +81,14 @@ export interface ApiClient {
 
 /** The API words every error it sends, its own 500 included (`errorHandler`). A gateway's page is not one. */
 const isErrorBody = (body: Partial<ErrorBody> | null): body is ErrorBody =>
-  typeof body?.code === "string" && typeof body.error === "string";
+  typeof body?.code === "string" &&
+  typeof body.error === "string" &&
+  typeof body.requestId === "string" &&
+  body.requestId !== "";
+
+/** Whether an error came from the API: any 4xx, or a 5xx in its own words, which always carry a request id. */
+export const isFromApi = (err: unknown): err is ApiError =>
+  err instanceof ApiError && (err.status < 500 || err.requestId !== "");
 
 /** `/api/` and plain segments, then at most one query. */
 const PLAIN_PATH = /^\/api(?:\/[A-Za-z0-9_-]+)+(?:\?[^?#\\\s\p{Cc}]*)?$/u;
