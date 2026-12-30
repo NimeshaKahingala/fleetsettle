@@ -23,6 +23,8 @@ import { listLeasesDueForNextBillingPeriod } from "../queries/scheduled.js";
 export interface GenerateNextBillingPeriodInput {
   businessId: string;
   leaseId: string;
+  /** Injected, `businessToday()` (IG §4.5). No period is added while the latest one still covers it. */
+  today: BusinessDate;
 }
 
 export interface GeneratedBillingPeriod {
@@ -41,6 +43,22 @@ export interface GeneratedBillingPeriod {
  * chained off the previous period's end — `addCalendarMonths` is what makes
  * §7.3's 31 / 28 / 31 / 30 reproducible arithmetic rather than accumulated
  * drift (W-40).
+ *
+ * GAP-350, F-2.1: no period is created while the latest still covers `today`;
+ * that one is the answer, `created: false`. "Latest + 1" alone made a second
+ * call bill a month that had not begun. A lease several periods behind still
+ * gets one per call.
+ *
+ * The lock on the lease row is not what stops a duplicate: this check, the
+ * unique `(lease_id, seq)` and the caller's recovery would do that without it.
+ * It is for a cancel, close or renew at the same moment. Without it this could
+ * read the lease as it was before one of them, and bill a rental that has just
+ * been closed, or at the rent it had before.
+ *
+ * Locks, in this order: the lease row, while holding nothing else (a starting
+ * lease's own row is still nobody else's); a share of the customer and a key
+ * share of the vehicle, by the inserts; the customer's payments. Whoever holds
+ * one of the last three in a way this has to wait for never waits for a lease.
  */
 export async function generateNextBillingPeriodTx(
   tx: Tx,
@@ -54,13 +72,17 @@ export async function generateNextBillingPeriodTx(
   // it only leaves a trail for whichever caller does.
   attemptedSeqOut?: { seq: number },
 ): Promise<GeneratedBillingPeriod> {
-  const lease = await findLeaseForBusiness(tx, input.businessId, input.leaseId);
+  const lease = await findLeaseForBusiness(tx, input.businessId, input.leaseId, true);
   if (!lease) throw new NotFoundError("No such lease in this business");
   if (lease.status !== "active") {
     throw new ValidationError("This lease is not active — no further billing periods generate");
   }
 
   const latest = await findLatestBillingPeriodForLease(tx, input.leaseId);
+  if (latest && latest.periodEnd >= input.today) {
+    const rent = await findBillingPeriodRentObligation(tx, latest.id);
+    return { billingPeriod: latest, obligationId: rent?.id ?? null, created: false };
+  }
   const seq = latest ? latest.seq + 1 : 1;
   if (attemptedSeqOut) attemptedSeqOut.seq = seq;
 
@@ -139,9 +161,14 @@ export async function generateNextBillingPeriodTx(
 /**
  * F-2.1/UC-10/W-24/W-40: the next `billing_period` for this lease, plus the
  * rent due it raises — "a billing period on its own owes nobody anything"
- * (F-2.1's own note on the invisible step). Idempotent on `(lease_id, seq)`
- * (DM §6); P13's cron calls this exact function on a schedule, and either
- * path re-firing is a no-op, not a duplicate due.
+ * (F-2.1's own note on the invisible step). P13's cron calls this exact
+ * function on a schedule, and either path re-firing is a no-op, not a
+ * duplicate due: `generateNextBillingPeriodTx` answers with the period that
+ * covers today, and `(lease_id, seq)` (DM §6) refuses the same one twice.
+ *
+ * **No caller reaches the unique-violation recovery below any more; it is kept
+ * as a backstop.** Since GAP-350 every one holds the lease row first, so two of
+ * them never try the same seq. It is for a writer that does not take the lock.
  *
  * M-2, 31 Aug 2026: the recovery below reads back the *colliding* seq from
  * `attemptedSeqOut`, not a freshly re-derived `latest.seq + 1`. Re-deriving
@@ -191,10 +218,14 @@ export interface RolledBillingPeriod {
  * forward repeatedly here, bounded at 24 periods (two years) so a genuine
  * data problem on one lease loops finitely rather than forever; one lease
  * failing is collected rather than aborting every other lease's own catch-up.
+ *
+ * The list is read once and may be old by the time a lease is reached, as when
+ * two runs overlap. A lease somebody else has caught up is left as it is, and
+ * only periods this run created are reported as rolled.
  */
 export async function rollDueBillingPeriods(
   writer: Writer,
-  today: string,
+  today: BusinessDate,
 ): Promise<{ rolled: RolledBillingPeriod[]; errors: { leaseId: string; message: string }[] }> {
   const due = await listLeasesDueForNextBillingPeriod(writer, today);
   const rolled: RolledBillingPeriod[] = [];
@@ -208,12 +239,15 @@ export async function rollDueBillingPeriods(
         const result = await generateNextBillingPeriod(writer, {
           businessId: l.businessId,
           leaseId: l.id,
+          today,
         });
-        rolled.push({
-          leaseId: l.id,
-          billingPeriodId: result.billingPeriod.id,
-          seq: result.billingPeriod.seq,
-        });
+        if (result.created) {
+          rolled.push({
+            leaseId: l.id,
+            billingPeriodId: result.billingPeriod.id,
+            seq: result.billingPeriod.seq,
+          });
+        }
         periodEnd = result.billingPeriod.periodEnd;
         guard += 1;
       }

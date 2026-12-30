@@ -1,6 +1,8 @@
 # Implementation Guidelines
 
-**Status:** v1.11 — **§9.3 and §16 say the browser tests run in CI (GAP-254, 25 Dec 2026).** Until now no workflow ran any Playwright spec, so the 261 of them — including the only proof that a shell never mounts another shell's screen (W-49) — protected nobody's pull request, and five had sat red on `develop` unnoticed. `checks.yml` gains a `browser` job; §16.1 gains three rows for what only that job can see.
+**Status:** v1.12 — **§4.3: a constraint is not enough for `generate-billing-periods` (GAP-350, 30 Dec 2026).** It said a duplicate run hits one and stops. For that job a second run asked for the next period instead, and got it.
+
+**v1.11** — **§9.3 and §16 say the browser tests run in CI (GAP-254, 25 Dec 2026).** Until now no workflow ran any Playwright spec, so the 261 of them — including the only proof that a shell never mounts another shell's screen (W-49) — protected nobody's pull request, and five had sat red on `develop` unnoticed. `checks.yml` gains a `browser` job; §16.1 gains three rows for what only that job can see.
 
 **v1.10** — **§4.3 states how an idempotent insert is written inside a money transaction, and §6's `dispatch-messages` row is corrected (P14, 13 Sept 2026).** The rule — a unique violation on an idempotent path is success — is unchanged and correct. What it left unstated is that *catching* the violation only works when the insert is its own transaction: inside a larger one Postgres has already aborted everything, the money write included. And `one_message_per_trigger` is a unique *index*, so `ON CONFLICT ON CONSTRAINT` cannot name it; index inference can.
 
@@ -10,7 +12,7 @@
 
 **v1.7** — **§7.5/§7.6 added: the five-step multi-business header rule and the platform tier's structural boundary.** Two new `check-forbidden.mjs` rows in §16.1 — a header-read pattern distinct from the existing body/query one, and a new directory-scoped guard for `queries/platform/`. Mechanises `PLATFORM-ADMIN-AND-MULTI-BUSINESS-DESIGN-2026-08-17.md` §7.2/§7.3/§7.7 (decisions 18, 23). Decided 18 Aug 2026.
 **v1.6.1** — merges two same-day changes: §10 item 10, R2 objects served through the Worker, re-authorised per request, not a presigned URL — reversed by A7/GAP-16 (UI §6.3's M-29, renumbered from a same-day M-28 collision with GAP-101) — and §16.1 gaining a row: a `useQuery(` with no error state is now guard-script-caught (UI §6.4/M-28, GAP-101)
-**Date:** 25 December 2026
+**Date:** 30 December 2026
 **Companions:** `tech-stack.md` (the stack) · `data-model.md` (the schema) · `ui-ux-guidelines.md` (the client) · `user-flows.md` (the behaviour)
 
 **This document is downstream of `tech-stack.md`.** That document decides *what* the stack is; this one decides *how* to build on it — layering, error shape, transactions, testing, CI. Where the two disagree, `tech-stack.md` wins and this document is wrong.
@@ -238,6 +240,8 @@ Rules that follow from the schema rather than from taste:
 ### 4.3 Idempotency is a schema property
 
 Cron jobs and retried mutations must not double-write, and the guarantee is in the constraints, not in code: `day_record` is unique on `(daily_lease_id, business_date)`, `billing_period` on `(lease_id, seq)`, `message` on `(trigger, subject, stage)` (TS §4). A duplicate run hits a constraint and stops.
+
+**Except where the key is a number worked out from the last row**, as `billing_period`'s `seq` is: a later run works out the next one, and there is nothing to hit. Such a job must first ask whether the next one is due. `generate-billing-periods` does (TS §4).
 
 Handle the unique violation as a **success** on those paths. A cron that fires twice should be a no-op, not a 500 and a page.
 
