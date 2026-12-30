@@ -38,6 +38,7 @@ export interface PaymentByRequestKeyRow {
   partyUserId: string | null;
   amountMinor: bigint;
   occurredOn: string;
+  status: string;
 }
 
 /** GAP-274: the payment a repeated request already recorded, with what is needed to tell a repeat from a different payment. */
@@ -56,6 +57,7 @@ export async function findPaymentByRequestKey(
       partyUserId: payment.partyUserId,
       amountMinor: payment.amountMinor,
       occurredOn: payment.occurredOn,
+      status: payment.status,
     })
     .from(payment)
     .where(and(eq(payment.businessId, businessId), eq(payment.requestKey, requestKey)))

@@ -10,11 +10,10 @@ import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { expectOneKeyPerEntry, unansweredPost, UUID_RE } from "../../test/requestKey.js";
 import { QuickAddSheet } from "./QuickAddSheet.js";
 
 const today = asBusinessDate("2026-08-04");
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const vehicles: VehicleResponse[] = [
   {
@@ -322,29 +321,13 @@ test("GAP-264: New trip does not offer an archived vehicle", async () => {
   expect(screen.queryByText("CAB-0001")).not.toBeInTheDocument();
 });
 
-test("GAP-274: another try after no answer carries the same key, and the button waits for the first", async () => {
+test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
   const user = userEvent.setup();
-  let fail: (err: Error) => void = () => undefined;
-  const post = vi.fn(
-    () =>
-      new Promise<never>((_resolve, reject) => {
-        fail = reject;
-      }),
-  );
-  renderWithProviders(<QuickAddSheetHarness />, { get: baseGet, post });
+  const unanswered = unansweredPost();
+  renderWithProviders(<QuickAddSheetHarness />, { get: baseGet, post: unanswered.post });
 
   await user.click(screen.getByRole("button", { name: /^Payment received/ }));
   await user.click(await screen.findByRole("button", { name: "Customer - Nimal" }));
   await enterAmount(user, "5");
-  const save = screen.getByRole("button", { name: "Record payment" });
-  await user.click(save);
-  await waitFor(() => expect(save).toBeDisabled());
-  fail(new Error("network"));
-  await waitFor(() => expect(save).toBeEnabled());
-  await user.click(save);
-  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-
-  const calls = post.mock.calls as unknown as [string, { requestKey: string }][];
-  expect(calls[0]?.[1].requestKey).toMatch(UUID_RE);
-  expect(calls[1]?.[1].requestKey).toBe(calls[0]?.[1].requestKey);
+  await expectOneKeyPerEntry(user, "Record payment", unanswered);
 });

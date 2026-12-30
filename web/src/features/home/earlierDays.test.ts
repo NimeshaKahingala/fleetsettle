@@ -86,7 +86,7 @@ test("being sent: the card holds its days whether or not the list still has them
   const shown = ["group a-2026-12-21+a-2026-12-22", "day b-2026-12-22"];
   expect(summary(earlierCards([a1, a2, b1], sending, order))).toEqual(shown);
   expect(summary(earlierCards([b1], sending, order))).toEqual(shown);
-  // The server records every waiting day of the lease, so a new one is not a second card.
+  // A day that arrives meanwhile was not sent; it is offered once the answer is in.
   expect(summary(earlierCards([a1, a2, row("a", "2026-12-23"), b1], sending, order))).toEqual(
     shown,
   );

@@ -107,15 +107,14 @@ export const confirmDayHandler: RouteHandler<typeof confirmDayRoute, Env> = asyn
 
 /**
  * F-4.6/UC-38/GAP-2. `dailyOperations` (STAFF) — the same gate as F-4.2's
- * own confirm. `expectedMinor` for each day is read off its own `day_record`
- * row by `confirmDaysBulk` rather than re-resolved here, so this handler
- * needs nothing from `daily_lease_rate` at all.
+ * own confirm. `confirmDaysBulk` finds each named day's own expected amount.
  */
 export const confirmDaysBulkHandler: RouteHandler<typeof confirmDaysBulkRoute, Env> = async (c) => {
   requireCapability(c, "dailyOperations");
   const businessId = requireBusinessId(c);
   const userId = requireUserId(c);
   const { dailyLeaseId } = c.req.valid("param");
+  const { dates } = c.req.valid("json");
   const reader = c.get("reader");
 
   const lease = await findDailyLeaseForBusiness(reader, businessId, dailyLeaseId);
@@ -126,6 +125,7 @@ export const confirmDaysBulkHandler: RouteHandler<typeof confirmDaysBulkRoute, E
     dailyLeaseId,
     vehicleId: lease.vehicleId,
     driverId: lease.driverId,
+    dates,
     today: businessToday(requireBusinessTimezone(c)),
     userId,
   });

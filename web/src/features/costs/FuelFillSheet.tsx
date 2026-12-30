@@ -109,7 +109,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
   const litresValid = litres === undefined || (Number.isFinite(litres) && litres > 0);
 
   const mutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (key: string) => {
       if (amountMinor === null || selectedVehicle === null) {
         throw new Error("Vehicle and amount are required");
       }
@@ -127,7 +127,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
         ...(parsedReading !== undefined && odometerSource !== null
           ? { odometerReadingKm: parsedReading, odometerSource }
           : {}),
-        requestKey: requestKey(),
+        requestKey: key,
       });
     },
     onSuccess: (expense) => {
@@ -242,7 +242,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
         <Button
           size="cta"
           disabled={!canSave || mutation.isPending}
-          onClick={() => mutation.mutate()}
+          onClick={() => mutation.mutate(requestKey())}
         >
           Log fuel fill
         </Button>

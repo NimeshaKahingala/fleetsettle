@@ -202,11 +202,9 @@ export function useEarlierDays(
       // A list already on its way may have been read before this write. Left
       // alone it would land after it and put the day back as waiting.
       if (listed) await queryClient.cancelQueries({ queryKey: UNCONFIRMED_DAYS_KEY });
-      // "Confirm all" records every waiting day of the lease, not only those shown.
       const recorded = new Set(card.days.map(dayKey));
-      const leases = new Set(bulk === null ? [] : card.days.map((day) => day.dailyLeaseId));
       queryClient.setQueryData<UnconfirmedDayRecordRow[]>(UNCONFIRMED_DAYS_KEY, (list) =>
-        list?.filter((row) => !recorded.has(dayKey(row)) && !leases.has(row.dailyLeaseId)),
+        list?.filter((row) => !recorded.has(dayKey(row))),
       );
       setStored(change(card.key, { status: "recorded", bulk }));
       // The read given up above may have been bringing new days.

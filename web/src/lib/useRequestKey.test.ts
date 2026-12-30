@@ -1,8 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { expect, test } from "vitest";
+import { UUID_RE } from "../test/requestKey.js";
 import { useRequestKey } from "./useRequestKey.js";
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function renderKey() {
   return renderHook(({ open }) => useRequestKey(open), { initialProps: { open: true } });

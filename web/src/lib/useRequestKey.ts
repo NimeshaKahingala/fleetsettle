@@ -8,6 +8,10 @@ import { useCallback, useEffect, useRef } from "react";
  * whether a second tap or another try after an answer that never came.
  * Opening the sheet again is a new entry and gets a new key.
  *
+ * Call it where the button is tapped and hand the key to `mutate`, never
+ * inside `mutationFn`: offline, that runs only when the connection returns, by
+ * which time the sheet may have been opened again for the next entry.
+ *
  * Deliberately not cleared on success: a tap that lands while the sheet is
  * still closing must be a repeat of the write that just landed, not a new one.
  */

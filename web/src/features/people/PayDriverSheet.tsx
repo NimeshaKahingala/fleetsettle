@@ -51,14 +51,14 @@ export function PayDriverSheet({ open, onOpenChange, driverId, today }: PayDrive
   });
 
   const mutation = useMutation({
-    mutationFn: (values: PayDriverFormValues) =>
+    mutationFn: ({ values, key }: { values: PayDriverFormValues; key: string }) =>
       api.post<PaymentResponse>("/api/payment", {
         direction: "paid",
         partyType: "driver",
         partyId: driverId,
         amountMinor: toWire(values.amountMinor),
         occurredOn: values.occurredOn,
-        requestKey: requestKey(),
+        requestKey: key,
       } satisfies PayDriverWireRequest),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
@@ -72,7 +72,9 @@ export function PayDriverSheet({ open, onOpenChange, driverId, today }: PayDrive
     <Sheet open={open} onOpenChange={onOpenChange} title="Pay the driver">
       <form
         className="flex flex-col gap-4"
-        onSubmit={(e) => void handleSubmit((values) => mutation.mutate(values))(e)}
+        onSubmit={(e) =>
+          void handleSubmit((values) => mutation.mutate({ values, key: requestKey() }))(e)
+        }
       >
         <Controller
           control={control}

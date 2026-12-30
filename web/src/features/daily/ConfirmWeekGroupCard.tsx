@@ -17,8 +17,8 @@ export interface ConfirmWeekGroupCardProps {
   /** Oldest first — the same order `listUnconfirmedDayRecordsForBusiness` already returns. */
   days: UnconfirmedDayRecordRow[];
   /**
-   * A day of this lease whose own card is not yet saved. The server records
-   * every waiting day of the lease, so until then there is no button here.
+   * A day of this lease whose own card is not yet saved. Until it is, there is
+   * no button here (M-50).
    */
   waitsFor?: string | null;
   /**
@@ -65,8 +65,11 @@ export function ConfirmWeekGroupCard({
 
   const mutation = useKeptMutation({
     mutationKey: ["confirm-days", dailyLeaseId],
-    mutationFn: (_all: undefined) =>
-      api.post<ConfirmDaysBulkResponse>(`/api/day-record/${dailyLeaseId}/confirm-week`, {}),
+    // GAP-262: the days are what was tapped, so they travel with the write and
+    // are never read from `days` here. A write queued while offline runs this
+    // function as last rendered, by when the list can hold a day nobody saw.
+    mutationFn: (dates: string[]) =>
+      api.post<ConfirmDaysBulkResponse>(`/api/day-record/${dailyLeaseId}/confirm-week`, { dates }),
     onMutate: () => {
       const height = cardRef.current?.getBoundingClientRect().height ?? 0;
       return { height, held: onSending?.(height) };
@@ -123,7 +126,7 @@ export function ConfirmWeekGroupCard({
           </p>
         </div>
       ) : (
-        <Button size="default" onClick={() => mutation.mutate(undefined)}>
+        <Button size="default" onClick={() => mutation.mutate(days.map((day) => day.businessDate))}>
           {label}
         </Button>
       )}

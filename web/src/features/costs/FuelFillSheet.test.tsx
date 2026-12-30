@@ -6,6 +6,7 @@ import { expect, test, vi } from "vitest";
 import type { ApiClient } from "../../lib/api.js";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { expectOneKeyPerEntry, unansweredPost } from "../../test/requestKey.js";
 import { FuelFillSheet } from "./FuelFillSheet.js";
 
 // PhotoCapture's own boundary mock (PhotoCapture.test.tsx) — createImageBitmap/
@@ -243,30 +244,13 @@ test("GAP-264: with only archived vehicles nothing is chosen, so nothing can be 
   expect(screen.getByRole("button", { name: "Log fuel fill" })).toBeDisabled();
 });
 
-test("GAP-274: another try after no answer carries the same key, and the button waits for the first", async () => {
+test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
   const user = userEvent.setup();
-  let fail: (err: Error) => void = () => undefined;
-  const post = vi.fn(
-    () =>
-      new Promise<never>((_resolve, reject) => {
-        fail = reject;
-      }),
-  );
-  renderSheet(vi.fn(), { get: vi.fn().mockResolvedValue(vehicles), post });
+  const unanswered = unansweredPost();
+  renderSheet(vi.fn(), { get: vi.fn().mockResolvedValue(vehicles), post: unanswered.post });
 
   await user.click(await screen.findByRole("button", { name: "Enter amount" }));
   await user.click(screen.getByRole("button", { name: "5" }));
   await user.click(screen.getByRole("button", { name: "Save" }));
-  const save = screen.getByRole("button", { name: "Log fuel fill" });
-  await user.click(save);
-  await vi.waitFor(() => expect(save).toBeDisabled());
-  fail(new Error("network"));
-  await vi.waitFor(() => expect(save).toBeEnabled());
-  await user.click(save);
-  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-
-  const calls = post.mock.calls as unknown as [string, { requestKey: string }][];
-  const [first, second] = calls.map(([, body]) => body.requestKey);
-  expect(first).toEqual(expect.any(String));
-  expect(second).toBe(first);
+  await expectOneKeyPerEntry(user, "Log fuel fill", unanswered);
 });

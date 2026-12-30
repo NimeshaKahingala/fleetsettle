@@ -375,6 +375,19 @@ export class DayRecordVoidedError extends AppError {
   }
 }
 
+// GAP-262/F-4.6: "Confirm all" named today or a later day, which a phone whose
+// clock runs ahead can show as an earlier one. Nothing in the batch is recorded.
+export class DayNotYetEligibleError extends AppError {
+  constructor(dates: string[], today: string) {
+    super(
+      409,
+      "DAY_NOT_YET_ELIGIBLE",
+      "One of these days has not ended yet, so nothing was recorded. Refresh and try again",
+      { dates, today },
+    );
+  }
+}
+
 // INV-35/W-60/UC-100: a receivable (or a driver's unpaid fee) must never
 // leave a report because someone archived the party it belongs to — refused,
 // not merely warned, and every open figure is named separately (INV-3: a
@@ -618,6 +631,13 @@ export class RequestKeyReusedError extends AppError {
     message = "This was already saved, with different details. Close this, check what was recorded, and correct that record if it is wrong.",
   ) {
     super(409, "REQUEST_KEY_REUSED", message);
+  }
+
+  /** The first record no longer counts (voided, replaced by an edit, or reversed), so "saved" would be false and a second row under the key is refused. */
+  static sinceCancelled(): RequestKeyReusedError {
+    return new RequestKeyReusedError(
+      "This was saved, then changed or cancelled. Close this and check what is recorded before entering it again.",
+    );
   }
 }
 

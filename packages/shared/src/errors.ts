@@ -58,6 +58,8 @@ export const ERROR_CODES = [
   "ATTACHMENT_SUBJECT_UNSUPPORTED",
   "ATTACHMENT_ID_CONFLICT",
   "DAY_RECORD_VOIDED",
+  // GAP-262: "Confirm all" named a day that has not ended yet.
+  "DAY_NOT_YET_ELIGIBLE",
   "PARTY_HAS_OPEN_MONEY",
   "PARTY_ALREADY_ARCHIVED",
   // GAP-178/B13: money inserted against an already-archived party, refused by
@@ -93,7 +95,8 @@ export const ERROR_CODES = [
   "REPLACES_TARGET_NOT_VOIDED",
   "REPLACES_TARGET_ALREADY_REPLACED",
   // GAP-274: a repeated money write whose details differ from the one its
-  // request key already recorded. An identical repeat is a success, not this.
+  // request key already recorded, or whose first record has since been
+  // cancelled. Any other repeat is a success, not this.
   "REQUEST_KEY_REUSED",
   // GAP-20: skippable individual daily-lease days.
   "LEASE_DAY_ALREADY_EXCEPTED",

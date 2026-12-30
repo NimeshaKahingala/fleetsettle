@@ -1246,12 +1246,13 @@ CREATE UNIQUE INDEX payment_allocation_live_pair
 
 **⚑ D-11, GAP-59-adjacent, 12 Aug 2026 — this table is voided, not deleted.** It was one of the four sites converted for W-58 (§4.1's own note carries the full reasoning); undoing an allocation during a correction used to delete the row outright, leaving no trace of what had been undone.
 
-**`request_key`, GAP-274, 29 Dec 2026 — a repeat of one entry finds the first instead of recording a second.** The client makes one key when a person opens a sheet to enter money, and sends it with every try until the sheet is opened again. `payment`, `expense` (§9) and `banking_event` (§10.5) each hold it under a partial unique index on `(business_id, request_key)`.
+**`request_key`, GAP-274, 29 Dec 2026 — a repeat of one entry finds the first instead of recording a second.** The client makes one key when a person opens a sheet to enter money, and sends it with every try until the sheet is opened again. The key is taken at the tap, so an entry held back while offline keeps its own. `payment`, `expense` (§9) and `banking_event` (§10.5) each hold it under a partial unique index on `(business_id, request_key)`.
 - **The index decides.** The write path does not look first: it inserts, and on the violation reads the row that is there. Of two requests arriving together, the second waits for the first to commit, then finds it; if the first fails, the second is recorded.
 - **The answer is the stored record's.** Details that differ from it are refused with 409 `REQUEST_KEY_REUSED`, never answered as saved.
+- **A first record that no longer counts is not "saved".** Once it is voided, replaced by an edit, or fully reversed, a repeat gets the same 409, saying it was saved, then changed or cancelled. A second row under the key is never written; entering it again from a newly opened sheet is a new key.
 - **Scoped by business**, so one business's key can neither block another's write nor reveal it.
 - **`NULL` means no protection.** It is every row from before `0043`, every row the server writes for itself, and every request from an older copy of the app.
-- **Not covered:** advances, deposits, payouts, contributions, write-offs, loan payments, adjustments and incident receipts have no key. Their buttons are disabled while saving, which stops a second tap but not a second try after an answer that never came.
+- **Not covered:** advances, deposits, payouts, contributions, offsets, write-offs, loan payments, adjustments and incident receipts have no key. Their buttons are disabled while saving, which stops a second tap but not a second try after an answer that never came.
 
 **Overpayment and credit — the convention, GAP-5 checked against this table and found already correct here.** F-2.2 holds a surplus "as customer credit against the next due"; F-4.5 does the same for a driver. There is **no credit table and no credit balance column**. A credit is simply a payment that is not yet fully allocated:
 

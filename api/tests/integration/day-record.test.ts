@@ -2,7 +2,7 @@ import { addDays, businessToday, nextOccurrenceOfWeekday } from "@fleetsettle/sh
 import { and, eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { obligation } from "../../src/db/schema.js";
+import { dayRecord, obligation, paymentAllocation } from "../../src/db/schema.js";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -26,10 +26,11 @@ async function listUnconfirmedDayRecords(token: string) {
   return request("/api/day-record", bearer(token));
 }
 
-async function postConfirmWeek(token: string, dailyLeaseId: string) {
+async function postConfirmWeek(token: string, dailyLeaseId: string, dates: string[]) {
   return request(`/api/day-record/${dailyLeaseId}/confirm-week`, {
     method: "POST",
-    headers: bearer(token).headers,
+    headers: { "Content-Type": "application/json", ...bearer(token).headers },
+    body: JSON.stringify({ dates }),
   });
 }
 
@@ -686,8 +687,8 @@ describe("read a day record (P3, F-4.1)", () => {
 
 /**
  * F-4.6/UC-38/GAP-2 test matrix. "The stack shows every open day, oldest
- * first … Confirm all — one action" — every currently-open day strictly
- * before today on one lease, confirmed at its own expected amount, one
+ * first … Confirm all — one action" — the named days still open on one
+ * lease (GAP-262), each confirmed at its own expected amount, one
  * transaction.
  */
 describe("confirm a week in one pass (P3, F-4.6/UC-38, GAP-2)", () => {
@@ -697,7 +698,7 @@ describe("confirm a week in one pass (P3, F-4.6/UC-38, GAP-2)", () => {
     await db.$client.end();
   });
 
-  it("happy path — every open day before today confirmed oldest-first, already-adjusted and today's own card left alone", async () => {
+  it("happy path — the named open days confirmed oldest-first, already-adjusted and today's own card left alone", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();
     const periodId = await ctx.createOpenPeriod(businessId, {
@@ -750,7 +751,11 @@ describe("confirm a week in one pass (P3, F-4.6/UC-38, GAP-2)", () => {
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
-    const res = await postConfirmWeek(token, dailyLeaseId);
+    const res = await postConfirmWeek(token, dailyLeaseId, [
+      addDays(today, -1),
+      addDays(today, -2),
+      addDays(today, -3),
+    ]);
     expect(res.status).toBe(200);
     const body: {
       confirmed: Array<{ id: string; businessDate: string; state: string; receivedMinor: string }>;
@@ -772,8 +777,7 @@ describe("confirm a week in one pass (P3, F-4.6/UC-38, GAP-2)", () => {
       await adjustedRes.json();
     expect(adjustedBody).toMatchObject({ id: adjustedId, state: "ran_paid_short" });
 
-    // Untouched: today is never part of the backlog (`< today`, not `<=`)
-    // — the row still exists (this test created it directly) but is left
+    // Untouched: today was not named — the row still exists (this test created it directly) but is left
     // exactly as it was, still `open`.
     const todayRes = await getDayRecord(token, dailyLeaseId, today);
     expect(todayRes.status).toBe(200);
@@ -821,7 +825,10 @@ describe("confirm a week in one pass (P3, F-4.6/UC-38, GAP-2)", () => {
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
-    const res = await postConfirmWeek(token, dailyLeaseId);
+    const res = await postConfirmWeek(token, dailyLeaseId, [
+      addDays(today, -3),
+      addDays(today, -1),
+    ]);
     expect(res.status).toBe(200);
     const body: { confirmed: Array<{ id: string; receivedMinor: string }> } = await res.json();
     expect(body.confirmed).toEqual([
@@ -869,7 +876,10 @@ describe("confirm a week in one pass (P3, F-4.6/UC-38, GAP-2)", () => {
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
-    const res = await postConfirmWeek(token, dailyLeaseId);
+    const res = await postConfirmWeek(token, dailyLeaseId, [
+      addDays(today, -3),
+      addDays(today, -1),
+    ]);
     expect(res.status).toBe(409);
     const body: { code: string } = await res.json();
     expect(body).toMatchObject({ code: "PERIOD_CLOSED" });
@@ -886,7 +896,7 @@ describe("confirm a week in one pass (P3, F-4.6/UC-38, GAP-2)", () => {
   });
 
   it("401 — missing Authorization header", async () => {
-    const res = await postConfirmWeek("", crypto.randomUUID());
+    const res = await postConfirmWeek("", crypto.randomUUID(), [addDays(today, -1)]);
     expect(res.status).toBe(401);
   });
 
@@ -899,7 +909,7 @@ describe("confirm a week in one pass (P3, F-4.6/UC-38, GAP-2)", () => {
     const linked = await mintLinkedDriver(db, ctx, driverId);
     const token = await signAccessToken(linked.asgardeoSub);
 
-    const res = await postConfirmWeek(token, dailyLeaseId);
+    const res = await postConfirmWeek(token, dailyLeaseId, [addDays(today, -1)]);
     expect(res.status).toBe(403);
 
     await ctx.cleanup();
@@ -919,7 +929,7 @@ describe("confirm a week in one pass (P3, F-4.6/UC-38, GAP-2)", () => {
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
-    const res = await postConfirmWeek(token, otherDailyLeaseId);
+    const res = await postConfirmWeek(token, otherDailyLeaseId, [addDays(today, -1)]);
     expect(res.status).toBe(404);
 
     await ctx.cleanup();
@@ -1009,7 +1019,7 @@ describe("confirm a week in one pass (P3, F-4.6/UC-38, GAP-2)", () => {
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
-    const res = await postConfirmWeek(token, dailyLeaseId);
+    const res = await postConfirmWeek(token, dailyLeaseId, [backlogDate]);
     expect(res.status).toBe(200);
     // The obligation this confirm wrote references driverId — cleaned up
     // ahead of ctx.trackCreatedDriver's own teardown (LIFO), the same
@@ -1026,6 +1036,207 @@ describe("confirm a week in one pass (P3, F-4.6/UC-38, GAP-2)", () => {
     const confirmed = await getDayRecord(token, dailyLeaseId, backlogDate);
     const confirmedBody: { id: string; state: string } = await confirmed.json();
     expect(confirmedBody).toMatchObject({ id: openId, state: "ran_paid_full" });
+
+    await ctx.cleanup();
+  });
+
+  /** A lease in an open period, with `open` cards the given number of days ago. */
+  async function leaseWithOpenDays(ctx: TestContext, daysAgo: number[]) {
+    // Read here, not when the file loads: a run that crosses midnight in
+    // Colombo would otherwise name yesterday where a test means today.
+    const startedOn = businessToday();
+    const day = (ago: number) => addDays(startedOn, -ago);
+    const businessId = await ctx.createBusiness();
+    const periodId = await ctx.createOpenPeriod(businessId, {
+      periodStart: day(60),
+      periodEnd: day(-60),
+    });
+    const vehicleId = await ctx.createVehicle(businessId);
+    const driverId = await ctx.createDriver(businessId);
+    const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId, {
+      dailyLeaseAmountMinor: 5_000_00n,
+      effectiveFrom: day(30),
+    });
+    const card = (ago: number, overrides?: Parameters<TestContext["createDayRecord"]>[6]) =>
+      ctx.createDayRecord(
+        businessId,
+        periodId,
+        dailyLeaseId,
+        vehicleId,
+        driverId,
+        day(ago),
+        overrides,
+      );
+    for (const ago of daysAgo) await card(ago);
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+    const stateOn = async (ago: number) => {
+      const res = await getDayRecord(token, dailyLeaseId, day(ago));
+      if (res.status !== 200) return res.status;
+      const body: { state: string } = await res.json();
+      return body.state;
+    };
+    return { dailyLeaseId, token, card, stateOn, day };
+  }
+
+  interface Confirmed {
+    confirmed: Array<{ id: string; businessDate: string; state: string; receivedMinor: string }>;
+    totalReceivedMinor: string;
+  }
+
+  it("GAP-262 — 'Confirm all 2' handled after midnight records 2 days, not the one that has since ended", async () => {
+    const ctx = new TestContext(db);
+    // Tapped yesterday over the two days before it. Yesterday's own card has
+    // since become an open day before today, which is what used to be swept in.
+    const { dailyLeaseId, token, stateOn, day } = await leaseWithOpenDays(ctx, [3, 2, 1]);
+
+    const res = await postConfirmWeek(token, dailyLeaseId, [day(3), day(2)]);
+    expect(res.status).toBe(200);
+    const body: Confirmed = await res.json();
+    body.confirmed.forEach((r) => ctx.trackCreatedDayRecord(r.id));
+    expect(body.confirmed.map((r) => r.businessDate)).toEqual([day(3), day(2)]);
+    expect(body.totalReceivedMinor).toBe("1000000");
+    expect(await stateOn(1)).toBe("open");
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-262 — an open day between two named ones is left alone", async () => {
+    const ctx = new TestContext(db);
+    const { dailyLeaseId, token, stateOn, day } = await leaseWithOpenDays(ctx, [3, 2, 1]);
+
+    const res = await postConfirmWeek(token, dailyLeaseId, [day(3), day(1)]);
+    expect(res.status).toBe(200);
+    const body: Confirmed = await res.json();
+    body.confirmed.forEach((r) => ctx.trackCreatedDayRecord(r.id));
+    expect(body.confirmed).toHaveLength(2);
+    expect(await stateOn(2)).toBe("open");
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-262 — 409: naming today refuses the whole batch (DAY_NOT_YET_ELIGIBLE)", async () => {
+    const ctx = new TestContext(db);
+    const { dailyLeaseId, token, stateOn, day } = await leaseWithOpenDays(ctx, [1, 0]);
+
+    const res = await postConfirmWeek(token, dailyLeaseId, [day(1), day(0)]);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({
+      code: "DAY_NOT_YET_ELIGIBLE",
+      details: { dates: [day(0)], today: day(0) },
+    });
+    expect(await stateOn(1)).toBe("open");
+    expect(await stateOn(0)).toBe("open");
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-262 — a charter day (paused card) or a voided one, named, is left as it was", async () => {
+    const ctx = new TestContext(db);
+    const { dailyLeaseId, token, card, stateOn, day } = await leaseWithOpenDays(ctx, [1]);
+    await card(3, { voided: true });
+    await card(2, { state: "paused_for_trip" });
+
+    const res = await postConfirmWeek(token, dailyLeaseId, [day(3), day(2), day(1)]);
+    expect(res.status).toBe(200);
+    const body: Confirmed = await res.json();
+    body.confirmed.forEach((r) => ctx.trackCreatedDayRecord(r.id));
+    expect(body.confirmed.map((r) => r.businessDate)).toEqual([day(1)]);
+    // Voiding leaves `state` as it was: a voided card is still `open` underneath.
+    expect(await stateOn(3)).toBe("open");
+    expect(await stateOn(2)).toBe("paused_for_trip");
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-262 — 400: a named day with no card refuses the batch, and the open days in it are not recorded", async () => {
+    const ctx = new TestContext(db);
+    const { dailyLeaseId, token, stateOn, day } = await leaseWithOpenDays(ctx, [3, 1]);
+
+    const res = await postConfirmWeek(token, dailyLeaseId, [day(3), day(2), day(1)]);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      code: "VALIDATION_ERROR",
+      details: { dates: [day(2)] },
+    });
+    expect(await stateOn(3)).toBe("open");
+    expect(await stateOn(2)).toBe(404);
+    expect(await stateOn(1)).toBe("open");
+
+    await ctx.cleanup();
+  });
+
+  /** What was written for one day: the settled figure of each amount owed, and each payment against it. */
+  async function writtenFor(dayRecordId: string) {
+    const rows = await db
+      .select({ settled: obligation.settledMinor, paid: paymentAllocation.amountMinor })
+      .from(obligation)
+      .leftJoin(paymentAllocation, eq(paymentAllocation.obligationId, obligation.id))
+      .where(and(eq(obligation.sourceType, "day_record"), eq(obligation.sourceId, dayRecordId)));
+    return rows;
+  }
+
+  /**
+   * Starts both requests while this test holds the day's row, so both have
+   * read it as `open` and are waiting to write it when it is let go. Without
+   * the hold, one request can finish before the other has read anything.
+   */
+  async function bothWaitingOn(
+    dayRecordId: string,
+    first: () => Promise<Response>,
+    second: () => Promise<Response>,
+  ): Promise<Response[]> {
+    const pending = await db.transaction(async (tx) => {
+      await tx
+        .select({ id: dayRecord.id })
+        .from(dayRecord)
+        .where(eq(dayRecord.id, dayRecordId))
+        .for("update");
+      const started = Promise.all([first(), second()]);
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      // Wrapped, so leaving the transaction does not wait for the answers.
+      return { started };
+    });
+    return await pending.started;
+  }
+
+  const once = [{ settled: 5_000_00n, paid: 5_000_00n }];
+
+  it("GAP-262 — the same 'Confirm all' twice at once: both answer 200, each day recorded once", async () => {
+    const ctx = new TestContext(db);
+    const { dailyLeaseId, token, card, day } = await leaseWithOpenDays(ctx, []);
+    const older = await card(2);
+    const newer = await card(1);
+    ctx.trackCreatedDayRecord(older);
+    ctx.trackCreatedDayRecord(newer);
+
+    const confirmAll = async () => postConfirmWeek(token, dailyLeaseId, [day(2), day(1)]);
+    const answers = await bothWaitingOn(older, confirmAll, confirmAll);
+    expect(answers.map((res) => res.status)).toEqual([200, 200]);
+    expect(await writtenFor(older)).toEqual(once);
+    expect(await writtenFor(newer)).toEqual(once);
+
+    await ctx.cleanup();
+  });
+
+  it("GAP-262 — 'Confirm all' while one of its days is confirmed alone: neither fails, each day recorded once", async () => {
+    const ctx = new TestContext(db);
+    const { dailyLeaseId, token, card, day } = await leaseWithOpenDays(ctx, []);
+    const older = await card(2);
+    const newer = await card(1);
+    ctx.trackCreatedDayRecord(older);
+    ctx.trackCreatedDayRecord(newer);
+
+    const [bulk, single] = await bothWaitingOn(
+      newer,
+      async () => postConfirmWeek(token, dailyLeaseId, [day(2), day(1)]),
+      async () => confirmDay(token, { dailyLeaseId, businessDate: day(1), action: "paid_in_full" }),
+    );
+    expect(bulk?.status).toBe(200);
+    // 201 when it recorded the day, 200 when "Confirm all" already had.
+    expect([200, 201]).toContain(single?.status);
+    expect(await writtenFor(older)).toEqual(once);
+    expect(await writtenFor(newer)).toEqual(once);
 
     await ctx.cleanup();
   });

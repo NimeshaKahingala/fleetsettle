@@ -52,6 +52,7 @@ export interface ExpenseByRequestKeyRow {
   odometerReadingId: string | null;
   odometerReadingKm: number | null;
   odometerSource: string | null;
+  voidedAt: string | null;
 }
 
 /** GAP-274: the expense a repeated request already recorded, with what is needed to tell a repeat from a different cost. */
@@ -79,6 +80,7 @@ export async function findExpenseByRequestKey(
       odometerReadingId: expense.odometerReadingId,
       odometerReadingKm: odometerReading.readingKm,
       odometerSource: odometerReading.source,
+      voidedAt: expense.voidedAt,
     })
     .from(expense)
     .leftJoin(odometerReading, eq(odometerReading.id, expense.odometerReadingId))

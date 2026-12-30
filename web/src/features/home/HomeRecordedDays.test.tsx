@@ -1,6 +1,7 @@
-import { addDays, businessToday } from "@fleetsettle/shared";
+import { addDays, asBusinessDate, businessToday } from "@fleetsettle/shared";
 import type {
   ActiveDailyLeaseRow,
+  ConfirmDaysBulkRequest,
   DayRecordResponse,
   UnconfirmedDayRecordRow,
 } from "@fleetsettle/shared/schemas";
@@ -73,8 +74,11 @@ function server(rows: UnconfirmedDayRecordRow[], leases: ActiveDailyLeaseRow[] =
       return Promise.resolve(record(dailyLeaseId, businessDate));
     }
     const lease = path.split("/")[3] ?? "";
+    const { dates } = body as ConfirmDaysBulkRequest;
     const confirmed = state.waiting
-      .filter((row) => row.dailyLeaseId === lease)
+      .filter(
+        (row) => row.dailyLeaseId === lease && dates.includes(asBusinessDate(row.businessDate)),
+      )
       .map((row) => record(lease, row.businessDate));
     return Promise.resolve({
       confirmed,
@@ -283,6 +287,46 @@ test('"Confirm all" while offline: "Not yet saved", no button, still counted; re
   });
   expect(await screen.findByText("2 days recorded")).toBeInTheDocument();
   expect(screen.queryByText("Not yet saved")).not.toBeInTheDocument();
+});
+
+test('GAP-262: "Confirm all" queued offline across midnight sends the days tapped, and the new day is still work', async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T18:28:00Z") });
+  try {
+    const user = userEvent.setup();
+    const on = (date: string) => ({ ...waiting("A", 0), id: `A-${date}`, businessDate: date });
+    const worker = server([on("2026-12-23"), on("2026-12-24")]);
+    const { queryClient } = openHome(worker);
+    const button = await screen.findByRole("button", { name: /^Confirm all 2/ });
+    onlineManager.setOnline(false);
+    await user.click(button);
+    await screen.findByText("Not yet saved");
+
+    // Past midnight: the 25th is now an earlier day, and Home has drawn the new list.
+    vi.setSystemTime(new Date("2026-12-25T18:31:00Z"));
+    worker.state.waiting = [...worker.state.waiting, on("2026-12-25")];
+    act(() => {
+      queryClient.setQueryData(["day-record", "unconfirmed"], worker.state.waiting);
+    });
+    expect(await screen.findByText("Earlier days · 3")).toBeInTheDocument();
+    // The list cannot be read again once back, so only the answer decides what is still work.
+    const answerGet = worker.get.getMockImplementation();
+    worker.get.mockImplementation((path: string) =>
+      path === LIST ? new Promise(() => {}) : (answerGet?.(path) as Promise<unknown>),
+    );
+    act(() => {
+      onlineManager.setOnline(true);
+    });
+
+    expect(await screen.findByText("2 days recorded")).toBeInTheDocument();
+    expect(worker.post).toHaveBeenCalledOnce();
+    expect(worker.post).toHaveBeenCalledWith("/api/day-record/A/confirm-week", {
+      dates: ["2026-12-23", "2026-12-24"],
+    });
+    expect(screen.getByText("Earlier days · 1")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Paid in full" })).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a list read before the write but answered after it does not put the day back", async () => {
