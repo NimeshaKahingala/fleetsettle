@@ -2,6 +2,8 @@
 
 **Status:** v1.1.35 — **§7: a driver change copies the live skips to the lease it opens (GAP-312, 30 Dec 2026).** `lease_day_exception` hangs from the daily lease, and F-4.7 opens a new one, so the skips were lost. §7 says what is copied, and what serialises it. No migration. **Declined: keying the table by vehicle and date** — a skip belongs to an agreement, and one made for a lease since ended would then stop a card on a later, unrelated one. **Declined: a column linking the copy to its original** — nothing reads it: a day has one lease, so vehicle and date already find the copy. Version 1.1.34 belongs to a change made alongside this one.
 
+**v1.1.34** — **§4.1, §13.3, §14: two rentals never have the same day, and a rental reserves its days when it starts (GAP-278, migration `0047`, 30 Dec 2026).** §1.1, §4 and §14 said INV-29 falls out of the calendar's one-booking-a-day index. It did not: a rental wrote nothing to the calendar when it started, and the nightly job skipped a day already taken, so two rentals for the same dates were both accepted. A trigger on `lease` now refuses the second (`FS004`), and `startLease` writes the rental's own rows in its transaction. **Declined: an exclusion constraint like `daily_lease`'s** — it is checked against rows already there, so one existing overlap would fail the migration; narrowed to new rows, it would let a new rental overlap an old one. **Declined: a check in the application** — two requests at once would both pass it. **Declined: a `cancelled` status or column for a rental that never started** — its dates already say it, and every reader of `status` would have to learn it. **Declined: rewriting the earlier rental's `end_date` on a same-day handover** — it is what somebody typed and its last charge is worked out from it. Versions 1.1.32 and 1.1.33 belong to changes made alongside this one.
+
 **v1.1.33** — **§4.1: `effective_to IS NULL` is not "running" (GAP-292, GAP-293, 30 Dec 2026).** Four reads of `daily_lease` used it that way and missed a lease with an agreed last day. §4.1 states the two predicates. No migration. **Declined: a status column on `daily_lease`** — it would have to change at midnight, by a job, and the dates already say it. Version 1.1.32 belongs to a change made alongside this one.
 
 **v1.1.31** — **§4.1, §7: a reservation is not a card, and one live card a day (GAP-276, GAP-277, GAP-281, GAP-282, migration `0045`, 30 Dec 2026).** `generate-day-cards` was specified as working on "each pattern day with no live allocation row". The lease's own rows, written up to 90 days ahead, met that test, so no card was made for any month after the first. §4.1 now treats the two rows as two questions, says who may make a card and how it is kept from racing a booking, and §15's checklist query is paired with the days that have no card. §7: `day_record`'s one-card-a-day index now covers live cards only (`0045`), so a day whose skip was undone gets a fresh card beside the voided one. ⚑ A `did_not_run` card under one lease does not block the vehicle's day under the next (§4.1, §15). ⚑ Voiding the unrecorded cards of a closed month stays refused by `assert_period_open()`, and is now answered as `PERIOD_CLOSED` (§7). No golden fixture moves. **Declined: un-voiding the card** — the audit trail would lose that it was voided. **Declined: telling the skip's card by the wording of `voided_reason`** — rewording a message would change which days can be recorded. **Declined: reserving a rental's past days** — the calendar would then say a job had run that never did; the rental's own dates are read instead. **Declined: replaying the pattern in SQL** — a second implementation of the pattern would drift from the first.
@@ -70,7 +72,7 @@ Workers hold nothing between requests, so every rule guarded in application memo
 | INV-16 shares total 100%, effective-dated | **Exclusion constraint** + deferred sum trigger |
 | INV-13 message log append-only | **Revoked UPDATE/DELETE grants** + trigger |
 | INV-10 closed period immutable | **Trigger** on every money table |
-| INV-29 lease boundary day | Falls out of the INV-1 primary key |
+| INV-29 one rental per vehicle-day | **Trigger** on `lease`, under the vehicle's row lock (§13.3) |
 
 ### 1.2 One `obligation` table, not six receivable tables
 
@@ -501,7 +503,7 @@ CREATE INDEX ON vehicle_day_allocation (vehicle_id, business_date)
 
 **⚑ D-11, 12 Aug 2026 — every write in this document is now voided, never deleted, including tables that hold no money.** `use-cases.md` **W-58** widens W-50's append-only promise beyond money-bearing tables, because a hard-deleted row leaves nothing for a later production investigation to find — migration `0002`'s audit trigger (§12, §13) fires `AFTER INSERT OR UPDATE` only, so a deleted row was never written to `audit_log` either. Four call sites converted, all previously carrying an explicit `no-restricted-syntax` exemption for exactly this reason: `vehicle_day_allocation` (this table — GAP-118/GAP-119, below), `payment_allocation` (§10.2, undone during a correction), `day_record` (§7, superseded by a driver or arrangement change), `opening_balance_entry` (§10.6, replaced wholesale on a pre-close correction). The ESLint exemptions are revoked with the migration; the next hard delete now fails at the point it is written, the same enforcement §12's `attachment` retrofit already models. **Two tables get the trio only, no `replaces_id`** — GAP-60's `replaces_id` stays scoped to the twelve money tables it was already decided for; a structural cause ("superseded by trip `<id>`") is text in `voided_reason`, not a second FK concept living beside GAP-60's.
 
-**W-46 (the boundary day) needs no rule of its own.** A lease writes allocations through `end_date` inclusive; the next lease starts the following day. If someone tries to start one on the same day the last ended, the unique index refuses — which is the behaviour W-46 describes, enforced rather than remembered.
+**⚑ Corrected 30 Dec 2026 (GAP-278) — W-46 (the boundary day) does need a rule of its own.** This paragraph said the unique index refused a rental started on the day the last one ended. It refused nothing: a rental wrote no row when it started. Refusing is also not what W-46 says, which is that a same-day handover belongs to the incoming rental. The rule between rentals is on `lease` itself (§13.3). On the calendar, a rental starting on another's last day voids that rental's row for the day and writes its own; the same goes for rows the nightly job wrote past a closing date set since. The index still settles a rental against a trip or a daily lease.
 
 #### How far ahead the calendar is materialised
 
@@ -510,7 +512,7 @@ An open-ended daily lease has no end date, so "one row per occupied day" cannot 
 | Source | Materialised |
 |---|---|
 | **Trip** (C) | The full date range, **at booking**. Always bounded, and it must claim the days immediately or two trips could take the same day |
-| **Lease** (A) | Through `end_date`; for an open-ended lease, to a **rolling 90-day horizon**, extended daily by the same cron that rolls billing periods |
+| **Lease** (A) | From the later of `start_date` and the start of the open month, through `end_date` or a **rolling 90-day horizon**, whichever is sooner. **Written inside the transaction that starts it** *(GAP-278)*; the cron that rolls billing periods only extends it, and fills in rentals started before this was so. In the starting transaction a day already taken refuses the rental, and the days outside that range are looked at for a trip or a daily lease without being written. The cron still skips a taken day |
 | **Daily lease** (B) | **Materialised synchronously, inside the same transaction that starts the lease** — the full rolling 90-day horizon, using the identical query `generate-day-cards` runs nightly. The cron then only extends the horizon by one day as it rolls, exactly as it already does for lease (A) |
 
 **⚑ D-9 corrects this row for GAP-88, 9 August 2026.** It previously read "to the same rolling horizon, written by `generate-day-cards` alongside each `day_record`" — sole cron ownership — and `startDailyLease` was written faithful to that. But CLAUDE.md's own rule is that no cron may be a prerequisite for a user action, and a lease started today left the calendar, the trip-booking conflict check below, and the lost-days report blind to it for up to the ~24 hours until the next cron run. **`startDailyLease` now materialises the same rolling horizon itself, inside its own transaction** — one bulk `INSERT … SELECT` over the pattern, the same shape `generate-day-cards` already uses, never a per-day loop (Worker CPU is bounded per invocation). The cron's role changes from *originates the fact* to *keeps the horizon rolling forward*, which is the relationship it already has with lease (A) above. Two alternatives were considered and declined — see D-9 in §17.
@@ -534,7 +536,7 @@ Both paths end in the same place: the day earns from the trip, not the lease. Bu
 - **The allocation**: *for each operating day from the start of the open month to the horizon that nobody has, insert the lease's own.*
 - **The card**: *for each operating day inside the open month with no live card, insert a `day_record`.*
 
-An **operating day** is in the lease's pattern and dates, has no live `lease_day_exception`, is not held by another source (`is_hold = false`; a hold does not suppress the card, ST-5), is not between the dates of a rental of the vehicle (`lease`, drafts aside: its days are reserved only from the night the job first sees it), and is not a day the vehicle already ran under another daily lease (F-4.7). A card another lease left unrecorded does not count, nor one it recorded as `did_not_run`. The card's amount is the `daily_lease_rate` in force on its own date; a driver change copies the dated rates to the new lease. A lease that ended inside the open month still counts. Idempotent by the two unique indexes, and correct for trips booked at any distance.
+An **operating day** is in the lease's pattern and dates, has no live `lease_day_exception`, is not held by another source (`is_hold = false`; a hold does not suppress the card, ST-5), is not between the dates of a rental of the vehicle (`lease`, drafts aside: its days are reserved when it starts, but not past the horizon nor in a closed month), and is not a day the vehicle already ran under another daily lease (F-4.7). A card another lease left unrecorded does not count, nor one it recorded as `did_not_run`. The card's amount is the `daily_lease_rate` in force on its own date; a driver change copies the dated rates to the new lease. A lease that ended inside the open month still counts. Idempotent by the two unique indexes, and correct for trips booked at any distance.
 
 The same write runs from the nightly job, `startDailyLease`, `changeDailyLeaseDriver`, `GET /api/day-record`, the close checklist, and the close: for the closing month just before its transaction, and for its successor just after. The two reads write only when something is missing. For the reads and the close, each lease has its own transaction and a failure is logged, never raised (F-9.1).
 
@@ -2142,7 +2144,7 @@ CREATE TRIGGER platform_admin_audit
 **Verification, after any migration:**
 
 ```sql
-SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 68 (at 0044)
+SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 70 (at 0047)
 ```
 
 **⚑ Corrected 18 Aug 2026 — this read "expect 18" against a schema that, measured directly against QA (`br-square-sound-afb68wft`), carries 43 today, not 18.** The 18 in the original count was only ever the `_period_open` array's own length; it was never the total `pg_trigger` count even when first written, since `write_audit_log()`'s discovery loop (§12) attaches a matching `_audit` trigger to the same tables, plus `business_member_audit`, `business_has_owner`, `ownership_shares_total`, `trip_advances_settled` and `split_sums` besides. **Measuring it precisely found a second, independent drift**, not only a stale total: the live database carries **19** `_period_open`/`_audit` table pairs, not 18 — `trip` has both triggers live (consistent with INV-30 and `trip.posted_period_id`) but was missing from the array immediately above, silently, exactly the failure mode CLAUDE.md names by its own history ("the list is hand-maintained and has drifted once already"). Added back above. The full count: 19 period-open + 19 matching audit + `business_member_audit` + 4 others (`business_has_owner`, `ownership_shares_total`, `trip_advances_settled`, `split_sums`) = 43, **measured, not assumed** — this document's own convention for exactly this class of error. Plus the two added here (`platform_has_admin`, `platform_admin_audit`), **45**. Whoever next adds a trigger should re-run both this query and the `table_missing_period_trigger` check above rather than trust either comment. **⚑ Corrected again 23 Dec 2026 — measured, 60.** Re-run against the shared test branch, which holds exactly `0001`–`0041`: **60**. Migration `0041` adds three (`driver_audit`, `customer_audit`, `vehicle_audit`), so the schema stood at **57** at `0040` — this line's 45 had already drifted by twelve through migrations `0029`–`0040` without anyone re-running it, which is the reason the instruction above exists. **Re-measured 25 Dec 2026 — 61** on the shared test branch at `0001`–`0042`: `0042` adds one, `business_settings_audit`. **Measured again 29 Dec 2026 — 68**, on an empty database built from `0001`–`0044`: `0043` adds none, `0044` adds seven (§13.2).
@@ -2163,6 +2165,37 @@ SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 68 (at 0044)
 `finance` is the interest half of a loan payment, not a cost somebody enters. A row with `replaces_id` on the same vehicle passes when it is dated no later than the row it replaces, so a correction always works (W-50). **An `expense` with an `incident_id` passes whatever its date** when that incident is on the same vehicle, in the same business, and has `occurred_on` no later than `archived_on` (F-3.4; awaiting the owner, FL ST-1). The function checks all three itself, because the foreign key that also ties an incident to its vehicle is checked only after it. No other `UPDATE` is guarded, so voiding, closing, cancelling and confirming an existing card are untouched. **A new table that is new work on a vehicle has to be added by hand** — nothing in the catalogue can tell it from a table that records money already owed.
 
 The guard runs before any unique index, so a retried cost whose first try was saved before the archive would read as refused. `createExpense` looks the request key up on `FS003` as well, and returns the first record (§10.2).
+
+### 13.3 The one-rental-at-a-time guard *(migration `0047`, GAP-278, INV-29)*
+
+`assert_lease_days_free()` is a `BEFORE INSERT` and `BEFORE UPDATE OF vehicle_id, status, start_date, end_date` trigger on `lease`. It locks the vehicle row `FOR NO KEY UPDATE`, then looks for another rental with any of the same days, and refuses with `FS004` (409 `LEASE_OVERLAPS`). Of two starts at the same moment the second waits on the lock and then sees the first.
+
+**The days a rental has** are `lease_claimed_days(status, start_date, end_date)`:
+
+| Rental | Days |
+|---|---|
+| `draft`, or `closed` with no `end_date` | none |
+| no `end_date` | from `start_date` on |
+| `active` | `start_date` up to the day before `end_date`, and always its first day |
+| `closing`, `closed` | `start_date` up to the day before `end_date`; none if that is its first day |
+
+The last day is left out because a rental starting on it takes it (W-46). A running one-day rental keeps its day, or two could be started on it.
+
+- **An update that keeps the first day answers only for the days it adds at the end.** Two rentals that overlapped before `0047` can each still be billed, closed or shortened; neither can grow over the other. Where the first day or the vehicle changes, all the rental's days are checked, unless they are all days it already had on that vehicle. Nothing in the application changes either.
+- **The same lock covers a trip or a daily lease being entered.** Their archive guard (§13.2) takes the vehicle `FOR SHARE`, which waits. That is why `startLease` need only look at days past the horizon.
+- **Trigger names matter.** Postgres fires them in name order, and `lease_days_free_*` must come before `lease_vehicle_archive_guard`: two starts that each held the weaker lock first would wait for each other.
+- **What it does not cover:** overlaps already in the table, and any other arrangement on the same day. Those are the calendar index's, inside the horizon, and the application's beyond it. Confirming a hold beyond the horizon over a running rental is refused by neither.
+
+**Cancelled before it started** *(GAP-278, F-2.6)*: `status = 'closed'` with `end_date` the day before `start_date`. No close can produce that, so it needs no column, and every reader that goes by dates finds no days, `lease_claimed_days` included. `neverRan` (shared) and `RENTAL_NEVER_RAN` (SQL) are the two places that name it; the first-entry query, the vehicle's latest reading and its history leave such a rental out. Its rent obligation stays, reduced by an `agreed_discount` in the open month, because a void is refused once the month it was posted in has closed (`0008`). Not a `waiver`: UC-77 counts those as goodwill given. The writes that would bring its days or its due back refuse it (`domain/cancelled-rental.ts`): an adjustment on its rent or the void of one, renew, a mileage reading, a new incident, *extend* and *credit days* on an incident already open, and a post-closure charge. Its deposit goes to `hold_window` with today as `hold_release_date`.
+
+**Two pairs of saves can still deadlock** (read from the code, not produced). A starting rental takes the vehicle row, then its days. These take them the other way round:
+
+| Save | First | Then |
+|---|---|---|
+| Confirming a trip hold | the hold's own days, as they become a booking | the vehicle row, when the trip's status changes and `0044`'s guard reads it |
+| A daily-lease day that has no card: confirming it, the nightly job, or opening Home | the day | the vehicle row |
+
+Postgres ends one of the two, which is rolled back whole. The request answers 409 `TRY_AGAIN`: nothing was recorded, try again. The job and Home log it, and make the card the next time. **Declined for now: one lock order everywhere** — it changes how confirming a day and a trip lock, and needs a review of its own.
 
 ---
 
@@ -2206,7 +2239,7 @@ Every invariant in `user-flows.md` §5, and where it actually lives.
 | 26 splits sum to the whole | `assert_split_sums()` trigger | **DB** |
 | 27 borne_by ≠ paid_by | Two columns on `expense` | **DB** |
 | 28 audit trail on money tables | `audit_log` table + index exist; **the writer is not yet built** (D-8) | **Pending** |
-| 29 lease boundary day | Falls out of INV-1's unique index | **DB** |
+| 29 one rental per vehicle-day *(corrected v1.1.34)* | `assert_lease_days_free()` on `lease`, from `0047` (§13.3). Not INV-1's index, which it was said to fall out of. Overlaps older than `0047` remain | **DB** |
 | 30 trip in exactly one period | `CHECK (status <> 'closed' OR (closing_date IS NOT NULL AND posted_period_id IS NOT NULL))` | **DB** |
 | 31 business always has an active owner | `assert_business_has_owner()` constraint trigger on `business_member` | **DB** |
 | 32 no record hard-deleted | `voided_at`/`voided_reason`/`voided_by` on every table, including occupancy and child rows | **Schema shape** |

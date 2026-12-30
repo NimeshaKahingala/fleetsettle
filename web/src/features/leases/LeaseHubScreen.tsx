@@ -1,4 +1,4 @@
-import { businessToday, parse, stillOwedOnWire } from "@fleetsettle/shared";
+import { businessToday, neverRan, parse, stillOwedOnWire } from "@fleetsettle/shared";
 import type {
   BillingPeriodResponse,
   CustomerResponse,
@@ -38,6 +38,7 @@ import {
 } from "../../lib/obligationStatusLabel.js";
 import { AdjustmentsSheet } from "./AdjustmentsSheet.js";
 import { AdjustObligationSheet } from "./AdjustObligationSheet.js";
+import { CancelRentalSection } from "./CancelRentalSection.js";
 import { CollectPaymentSheet } from "./CollectPaymentSheet.js";
 import { PostClosureChargeSheet } from "./PostClosureChargeSheet.js";
 import { ReadOdometerSheet } from "./ReadOdometerSheet.js";
@@ -130,6 +131,9 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
   const duesState = useQueryState(duesQuery);
 
   const lease = leaseQuery.data;
+  // GAP-278: cancelled before it started, or still to start.
+  const cancelled = lease !== undefined && neverRan(lease);
+  const toStart = lease?.status === "active" && lease.startDate > today;
   const billingPeriods = billingPeriodsQuery.data ?? [];
   const dues = duesQuery.data ?? [];
   const session = queryClient.getQueryData<SessionResponse>(["session"]);
@@ -188,7 +192,7 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
   const moreActions: ActionSheetAction[] =
     lease?.status === "closed"
       ? [
-          ...(canRecordPostClosureCharge
+          ...(canRecordPostClosureCharge && !cancelled
             ? [
                 {
                   key: "post-closure-charge",
@@ -207,7 +211,10 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
             icon: Gauge,
             onSelect: () => setReadOdometerOpen(true),
           },
-          { key: "close", label: "Close the lease", icon: SquareX, onSelect: onCloseLease },
+          // A rental still to start has no day to close on; it is cancelled below.
+          ...(toStart
+            ? []
+            : [{ key: "close", label: "Close the lease", icon: SquareX, onSelect: onCloseLease }]),
         ];
 
   return (
@@ -241,7 +248,7 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
             <div>
               <p className="text-label text-ink-secondary">Status</p>
               <Badge variant={STATUS_BADGE_VARIANT[lease.status] ?? "neutral"}>
-                {STATUS_LABEL[lease.status] ?? lease.status}
+                {cancelled ? "Cancelled" : (STATUS_LABEL[lease.status] ?? lease.status)}
               </Badge>
             </div>
             <StatTile
@@ -257,7 +264,11 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
               <p className="text-body text-ink-primary">
                 {formatShortDate(lease.startDate)}
                 {" – "}
-                {lease.endDate !== null ? formatShortDate(lease.endDate) : "ongoing"}
+                {cancelled
+                  ? "cancelled before it started"
+                  : lease.endDate !== null
+                    ? formatShortDate(lease.endDate)
+                    : "ongoing"}
               </p>
             </div>
             {lease.mileageDailyLimitKm !== null ? (
@@ -276,6 +287,14 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
               </div>
             ) : null}
           </Card>
+
+          {toStart ? (
+            <CancelRentalSection
+              lease={lease}
+              customerName={customerQuery.data?.name ?? "This rental"}
+              startsOn={formatShortDate(lease.startDate)}
+            />
+          ) : null}
 
           {/* §7.11: "leads with the financial summary and unresolved
               blockers, then actions, then history" — dues (money still
@@ -299,7 +318,10 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
                       </p>
                       <p className="text-caption text-ink-muted">
                         {formatShortDate(due.dueOn)} ·{" "}
-                        {OBLIGATION_STATUS_LABEL[due.status] ?? due.status}
+                        {/* The cancellation left nothing owed; nobody paid it. */}
+                        {cancelled && parse(due.amountMinor) === 0n
+                          ? "Cancelled"
+                          : (OBLIGATION_STATUS_LABEL[due.status] ?? due.status)}
                       </p>
                     </div>
                     <StillOwed due={due} />
@@ -328,7 +350,7 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
               of="billing periods"
             />
           ) : null}
-          {billingPeriods.length > 0 ? (
+          {billingPeriods.length > 0 && !cancelled ? (
             <Section
               title="Billing periods"
               count={billingPeriods.length}

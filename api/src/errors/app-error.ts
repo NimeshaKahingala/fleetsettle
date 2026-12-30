@@ -1,5 +1,6 @@
 import type {
   ErrorCode,
+  LeaseOverlapsDetails,
   LoanPaymentExceedsRemainingDetails,
   VehicleDoubleBookedDetails,
 } from "@fleetsettle/shared";
@@ -170,6 +171,31 @@ export class VehicleDoubleBookedError extends AppError {
 export class DailyLeaseOverlapsError extends AppError {
   constructor(message = "This vehicle already has a daily lease over one or more of these dates") {
     super(409, "DAILY_LEASE_OVERLAPS", message);
+  }
+}
+
+/** GAP-278: DM §13.3 lists the two known pairs of saves that can meet like this. */
+export class TryAgainError extends AppError {
+  constructor() {
+    super(
+      409,
+      "TRY_AGAIN",
+      "Something else was being saved for the same records at that moment, so nothing was " +
+        "recorded — try again",
+    );
+  }
+}
+
+// GAP-278/INV-29: migration 0047's guard (FS004). The words below are for a
+// closing date or an extension that runs into the next rental; starting one
+// names the rental that has the days (domain/lease-days.ts).
+export class LeaseOverlapsError extends AppError {
+  constructor(
+    message = "Another rental of this vehicle has one or more of those days, so nothing was " +
+      "recorded — check the dates",
+    details?: LeaseOverlapsDetails,
+  ) {
+    super(409, "LEASE_OVERLAPS", message, details);
   }
 }
 

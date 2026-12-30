@@ -1,6 +1,7 @@
 import { asBusinessDate, toWire } from "@fleetsettle/shared";
 import type { RouteHandler } from "@hono/zod-openapi";
 import { requireBusinessId, requireCapability, requireUserId } from "../auth/context.js";
+import { assertRentalNotCancelled } from "../domain/cancelled-rental.js";
 import { recordPostClosureCharge } from "../domain/post-closure-charge.js";
 import { NotFoundError, ValidationError } from "../errors/app-error.js";
 import { findCustomerForBusiness } from "../queries/customer.js";
@@ -26,6 +27,7 @@ export const recordPostClosureChargeHandler: RouteHandler<
   if (body.sourceType === "lease") {
     const lease = await findLeaseForBusiness(reader, businessId, body.sourceId);
     if (!lease) throw new NotFoundError("No such lease in this business");
+    assertRentalNotCancelled(lease);
     sourceVehicleId = lease.vehicleId;
   } else {
     const trip = await findTripForBusiness(reader, businessId, body.sourceId);

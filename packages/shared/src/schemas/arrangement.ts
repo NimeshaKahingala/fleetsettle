@@ -41,6 +41,11 @@ export const startLeaseRequestSchema = z
     // and this is the row F-2.6's closure flow later settles.
     depositAmountMinor: moneyWireSchema.optional(),
   })
+  // GAP-278: a rental that ends before it starts has no days to reserve.
+  .refine((v) => v.endDate === undefined || v.endDate >= v.startDate, {
+    message: "The end date is before the start date",
+    path: ["endDate"],
+  })
   .refine((v) => v.mileageDailyLimitKm === undefined || v.odometerReadingKm !== undefined, {
     message: "odometerReadingKm is required when a mileage limit is set",
     path: ["odometerReadingKm"],
