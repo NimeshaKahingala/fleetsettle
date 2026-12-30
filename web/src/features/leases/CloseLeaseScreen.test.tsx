@@ -761,6 +761,26 @@ test.each([
   },
 );
 
+test("GAP-310: money already paid, a deposit used and a loss are each said in their own line", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockResolvedValue({
+    finalPeriod,
+    keptAsCreditMinor: "7000000",
+    depositPutBackMinor: "2000000",
+    laterRentWrittenOffMinor: "3000000",
+    laterRentLostMinor: "1000000",
+  });
+  renderCloseLease(baseGet(), post);
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+  const said = await screen.findByRole("status");
+  expect([...said.children].map((line) => line.textContent)).toEqual([
+    "Rs 70,000 already paid is not needed for this rent now. It is kept as the customer's credit, and goes towards whatever they are charged next.",
+    "Rs 20,000 of a deposit had been used for rent no longer owed, and is held again.",
+    "Rs 30,000 of rent for after the closing date was written off earlier. That was left as it is.",
+    "Rs 10,000 of rent for after the closing date was a payment you took the loss on. That was left as it is.",
+  ]);
+});
+
 test("GAP-310: an ordinary close says nothing about later months", async () => {
   const user = userEvent.setup();
   renderCloseLease(baseGet(), vi.fn().mockResolvedValue({ finalPeriod }));
@@ -769,15 +789,13 @@ test("GAP-310: an ordinary close says nothing about later months", async () => {
   expect(screen.queryByText(/no longer owed/)).not.toBeInTheDocument();
 });
 
-test("GAP-310: a close refused over money on a later month stays on the form, in the server's words", async () => {
+test("GAP-354: a refused close stays on the form and is read out, in the server's words", async () => {
   const user = userEvent.setup();
   const post = vi
     .fn()
-    .mockRejectedValue(
-      new ApiError(400, "VALIDATION_ERROR", "Rs 5,000 has been recorded against rent", "r"),
-    );
+    .mockRejectedValue(new ApiError(409, "PERIOD_CLOSED", "That accounting period is closed", "r"));
   renderCloseLease(baseGet(), post);
   await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
-  expect(await screen.findByText(/Rs 5,000 has been recorded against rent/)).toBeVisible();
+  expect(await screen.findByRole("alert")).toHaveTextContent("That accounting period is closed");
   expect(screen.getByRole("button", { name: "Stop the clock" })).toBeEnabled();
 });

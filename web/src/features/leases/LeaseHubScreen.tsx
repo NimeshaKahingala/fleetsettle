@@ -141,9 +141,12 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
   const cancelled = lease !== undefined && neverRan(lease);
   const toStart = lease?.status === "active" && lease.startDate > today;
   const dues = duesQuery.data ?? [];
-  // GAP-310: rent for a month that began after the rental's last day, taken to nothing.
+  // GAP-310: rent for a month that began after the rental's last day, with
+  // nothing left of it but what was let off before the close (M-62).
   const notCharged = (due: LeaseObligationRow) =>
-    lease !== undefined && isAfterRentalEnded(lease, due.dueOn) && parse(due.amountMinor) === 0n;
+    lease !== undefined &&
+    isAfterRentalEnded(lease, due.dueOn) &&
+    parse(due.amountMinor) === parse(due.waivedMinor);
   const monthsNotCharged = new Set(dues.filter(notCharged).map((due) => due.dueOn));
   const billingPeriods = (billingPeriodsQuery.data ?? []).filter(
     (period) => !monthsNotCharged.has(period.periodStart),
@@ -338,7 +341,11 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
                             : (OBLIGATION_STATUS_LABEL[due.status] ?? due.status)}
                       </p>
                     </div>
-                    <StillOwed due={due} />
+                    {notCharged(due) ? (
+                      <Money value={stillOwedOnWire(due)} />
+                    ) : (
+                      <StillOwed due={due} />
+                    )}
                   </Card>
                 );
                 return actionable ? (

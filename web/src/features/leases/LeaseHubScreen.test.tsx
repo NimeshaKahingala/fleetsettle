@@ -623,6 +623,25 @@ describe("GAP-310: a rental closed after rent was raised for later months", () =
     expect(await screen.findByText("Billing periods · 1")).toBeVisible();
   });
 
+  test("a later month partly let off before the close reads the same, and not as Rs 10,000", async () => {
+    show(closed, { ...later, amountMinor: "1000000", waivedMinor: "1000000", status: "waived" });
+    expect(await screen.findByText(/12 Feb 2026 · Not charged/)).toBeVisible();
+    expect(screen.queryByText("Rs 10,000")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Waived/)).not.toBeInTheDocument();
+    expect(await screen.findByText("Billing periods · 1")).toBeVisible();
+  });
+
+  test("a later month with a loss left on it still shows the loss", async () => {
+    show(closed, {
+      ...later,
+      amountMinor: "3000000",
+      writtenOffMinor: "3000000",
+      status: "written_off",
+    });
+    expect(await screen.findByText(/12 Feb 2026 · Written off/)).toBeVisible();
+    expect(await screen.findByText("Billing periods · 2")).toBeVisible();
+  });
+
   test("a later month still owed, on one closed before this, keeps showing as owed", async () => {
     show(closed, later);
     expect(await screen.findByText(/12 Feb 2026 · Due/)).toBeVisible();

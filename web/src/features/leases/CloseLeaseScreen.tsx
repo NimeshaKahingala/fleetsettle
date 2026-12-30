@@ -18,7 +18,7 @@ import type {
   SettleLeaseDepositResponse,
 } from "@fleetsettle/shared/schemas";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
@@ -95,10 +95,56 @@ function formatShortDate(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
-/** M-62: rent already asked for, for months after the closing date, is said to be gone rather than left to be missed. */
-function laterRentCopy(rent: NonNullable<CloseLeaseResponse["laterRentNotOwed"]>): string {
-  const months = rent.periodCount === 1 ? "the month" : `the ${rent.periodCount.toString()} months`;
-  return `Rs ${format(parse(rent.amountMinor))} of rent for ${months} after the closing date is no longer owed.`;
+/** M-62: what the close did beyond this final period, one line each. Nothing for an ordinary one. */
+function closedCopy(closed: CloseLeaseResponse): string[] {
+  const rs = (minor: string) => `Rs ${format(parse(minor))}`;
+  const lines: string[] = [];
+  const rent = closed.laterRentNotOwed;
+  if (rent !== undefined) {
+    const months =
+      rent.periodCount === 1 ? "the month" : `the ${rent.periodCount.toString()} months`;
+    lines.push(
+      `${rs(rent.amountMinor)} of rent for ${months} after the closing date is no longer owed.`,
+    );
+  }
+  if (closed.keptAsCreditMinor !== undefined) {
+    lines.push(
+      `${rs(closed.keptAsCreditMinor)} already paid is not needed for this rent now. It is kept as the customer's credit, and goes towards whatever they are charged next.`,
+    );
+  }
+  if (closed.depositPutBackMinor !== undefined) {
+    lines.push(
+      `${rs(closed.depositPutBackMinor)} of a deposit had been used for rent no longer owed, and is held again.`,
+    );
+  }
+  if (closed.laterRentWrittenOffMinor !== undefined) {
+    lines.push(
+      `${rs(closed.laterRentWrittenOffMinor)} of rent for after the closing date was written off earlier. That was left as it is.`,
+    );
+  }
+  if (closed.laterRentLostMinor !== undefined) {
+    lines.push(
+      `${rs(closed.laterRentLostMinor)} of rent for after the closing date was a payment you took the loss on. That was left as it is.`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * Why a step was refused. It is at the foot of the form, under the button on a
+ * 360×640 phone, so it is brought into view and read out (GAP-354).
+ */
+function StepError({ message }: { message: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    // `?.()`: jsdom has no `scrollIntoView`.
+    ref.current?.scrollIntoView?.({ block: "center" });
+  }, [message]);
+  return (
+    <p ref={ref} role="alert" className="text-body-sm text-critical-ink">
+      {message}
+    </p>
+  );
 }
 
 const FINISHED_STATUS_WORD: Record<string, string> = {
@@ -236,6 +282,8 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
       void queryClient.invalidateQueries({ queryKey: ["lease", leaseId] });
       // GAP-310: Home's "Rent due" counts the months just taken off (GAP-144).
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
+      // And the customer's own dues, payments and deposit, when money moved off those months.
+      void queryClient.invalidateQueries({ queryKey: ["customer"] });
       setStep(1);
     },
   });
@@ -464,9 +512,7 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
                 </>
               ) : null}
             </div>
-            {closeMutation.isError ? (
-              <p className="text-body-sm text-critical-ink">{closeMutation.error.message}</p>
-            ) : null}
+            {closeMutation.isError ? <StepError message={closeMutation.error.message} /> : null}
           </div>
         ) : null}
 
@@ -478,10 +524,12 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
                 <Money value={parse(closed.finalPeriod.amountMinor)} />
               </Card>
             ) : null}
-            {closed?.laterRentNotOwed !== undefined ? (
-              <p role="status" className="text-body text-ink-secondary">
-                {laterRentCopy(closed.laterRentNotOwed)}
-              </p>
+            {closed !== null && closedCopy(closed).length > 0 ? (
+              <div role="status" className="flex flex-col gap-2 text-body text-ink-secondary">
+                {closedCopy(closed).map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+              </div>
             ) : null}
             {summaryQuery.data !== undefined ? (
               <>
@@ -672,9 +720,7 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
                   onChange={setDepositReason}
                 />
                 {settleDepositMutation.isError ? (
-                  <p className="text-body-sm text-critical-ink">
-                    {settleDepositMutation.error.message}
-                  </p>
+                  <StepError message={settleDepositMutation.error.message} />
                 ) : null}
               </>
             )}
@@ -687,7 +733,7 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
               This marks the vehicle available again and closes the lease for good.
             </p>
             {closeOutMutation.isError ? (
-              <p className="text-body-sm text-critical-ink">{closeOutMutation.error.message}</p>
+              <StepError message={closeOutMutation.error.message} />
             ) : null}
           </div>
         ) : null}
