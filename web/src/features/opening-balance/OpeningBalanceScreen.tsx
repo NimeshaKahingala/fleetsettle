@@ -124,12 +124,14 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
   }
   const saveMutation = useEntryMutation(true, {
     entry: "opening-balance",
+    sameEntry: true,
     mutationFn: (batch: ReturnType<typeof wireBatch>) =>
       api.put<OpeningBalanceBatchResponse>("/api/opening-balance", batch),
     onSuccess: keepSaved,
   });
   const commitMutation = useEntryMutation(true, {
     entry: "opening-balance",
+    sameEntry: true,
     mutationFn: async (batch: ReturnType<typeof wireBatch>) => {
       await api.put<OpeningBalanceBatchResponse>("/api/opening-balance", batch);
       return api.post<OpeningBalanceBatchResponse>("/api/opening-balance/commit", {});
@@ -329,7 +331,15 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
           </p>
         ) : null}
 
-        <DateField label="Go-live date" value={goLiveDate} today={today} onChange={setGoLiveDate} />
+        {/* While an earlier save waits, what was entered is in it, as the line at the top says. */}
+        {earlierPending ? null : (
+          <DateField
+            label="Go-live date"
+            value={goLiveDate}
+            today={today}
+            onChange={setGoLiveDate}
+          />
+        )}
 
         <div className="flex flex-col gap-2">
           {entries.length > 0 ? (
@@ -363,7 +373,7 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
                 </div>
               </Card>
             ))
-          ) : (
+          ) : earlierPending ? null : (
             <p className="text-body-sm text-ink-muted">Nothing entered yet.</p>
           )}
         </div>

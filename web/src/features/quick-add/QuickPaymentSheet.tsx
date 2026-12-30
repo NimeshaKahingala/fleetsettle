@@ -77,6 +77,7 @@ export function QuickPaymentSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "quick-payment",
+    sameEntry: true,
     mutationFn: (request: QuickPaymentWireRequest) =>
       api.post<PaymentResponse>("/api/payment", request),
     onSuccess: (_payment, { partyType, partyId }, onScreen) => {

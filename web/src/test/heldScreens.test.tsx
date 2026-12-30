@@ -19,6 +19,7 @@ import { TripDetailScreen } from "../features/trips/TripDetailScreen.js";
 import { StartDailyLeaseScreen } from "../features/vehicles/StartDailyLeaseScreen.js";
 import { StartLeaseScreen } from "../features/vehicles/StartLeaseScreen.js";
 import { VehicleOverviewScreen } from "../features/vehicles/VehicleOverviewScreen.js";
+import { keepClosingSheets, tapAgain } from "./closingSheet.js";
 import { chooseAction } from "./entityActions.js";
 import { enterMoney } from "./loanFixtures.js";
 import { renderWithProviders } from "./renderWithProviders.js";
@@ -60,7 +61,10 @@ function renderScreen(ui: ReactElement, reads: Record<string, unknown> = {}, ans
   return { send, ...rendered };
 }
 
-afterEach(() => onlineManager.setOnline(true));
+afterEach(() => {
+  onlineManager.setOnline(true);
+  vi.restoreAllMocks();
+});
 
 const customer = { id: "c1", customerType: "person", name: "Nimal Perera", mobile: null };
 const vehicles = ["v1", "v2"].map((id) => ({
@@ -273,6 +277,7 @@ describe.each(sheets)("GAP-280: $name", ({ ui, reads, enter, save, sent }) => {
     const button = (await screen.findAllByRole("button", { name: save })).at(-1) as HTMLElement;
     expect(button).toBeEnabled();
     await user.click(button);
+    return button;
   };
   const close = async (user: User) => {
     await user.keyboard("{Escape}");
@@ -309,6 +314,18 @@ describe.each(sheets)("GAP-280: $name", ({ ui, reads, enter, save, sent }) => {
     onlineManager.setOnline(true);
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls).toEqual([sent(1), sent(2)]);
+  });
+
+  test("a second tap while the sheet slides away sends nothing more", async () => {
+    const keepThem = keepClosingSheets();
+    const user = userEvent.setup();
+    const { send } = renderScreen(ui, reads);
+    await enter(user, 1);
+    keepThem();
+    const button = await saveIt(user);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await tapAgain(button);
+    expect(send.mock.calls).toEqual([sent(1)]);
   });
 });
 
@@ -763,6 +780,9 @@ test("GAP-280: opening balances saved offline are the list as it stood, and the 
   for (const name of ["Add a starting figure", "Save as draft", "Confirm and go live"]) {
     expect(screen.getByRole("button", { name })).toBeDisabled();
   }
+  // Something was entered, and its date chosen: it is in the save that waits.
+  expect(screen.queryByText("Nothing entered yet.")).toBeNull();
+  expect(screen.queryByText("Go-live date")).toBeNull();
 
   reads["/api/opening-balance"] = saved;
   onlineManager.setOnline(true);
@@ -778,6 +798,7 @@ test("GAP-280: opening balances saved offline are the list as it stood, and the 
   ]);
   expect(screen.getByRole("button", { name: "Save as draft" })).toBeEnabled();
   expect(await screen.findByText("Rs 0.05")).toBeInTheDocument();
+  expect(screen.getByText("Go-live date")).toBeInTheDocument();
 });
 
 /** The sheet's own button: the screen behind it has one with the same words. */

@@ -15,13 +15,15 @@ interface SheetProps {
   kind: string;
   send: Send;
   onSaved?: (request: string, onScreen: boolean) => void;
+  sameEntry?: true;
 }
 
-function Sheet({ kind, send, onSaved }: SheetProps) {
+function Sheet({ kind, send, onSaved, ...options }: SheetProps) {
   const [open, setOpen] = useState(true);
   const [text, setText] = useState("");
   const mutation = useEntryMutation(open, {
     entry: kind,
+    ...options,
     mutationFn: send,
     onSuccess: (_data, request, onScreen) => onSaved?.(request, onScreen),
   });
@@ -125,6 +127,55 @@ test("a save whose answer was lost is said again at the next opening: it is stil
   expect(await screen.findByText(`own: ${lost.message}`)).toBeInTheDocument();
   await reopen("fuel");
   expect(screen.getByText(`About an earlier entry: ${lost.message}`)).toBeInTheDocument();
+});
+
+test.each([
+  { name: "carrying one repeat key", options: { sameEntry: true as const }, notes: 0 },
+  { name: "with no key, so both may be recorded", options: {}, notes: 1 },
+])("tried again and saved, $name: $notes note(s) of doubt", async ({ options, notes }) => {
+  const send = vi.fn<Send>().mockResolvedValue(1);
+  send.mockRejectedValueOnce(new NoAnswerError(undefined));
+  renderWithProviders(<Sheet kind="fuel" send={send} {...options} />);
+  await save("fuel", "first");
+  expect(await screen.findByText(/^own: /)).toBeInTheDocument();
+  await press("save fuel");
+  await waitFor(() => expect(screen.queryByText(/^own: /)).toBeNull());
+  expect(send).toHaveBeenCalledTimes(2);
+  await reopen("fuel");
+  expect(screen.queryAllByText(/^About an earlier entry/)).toHaveLength(notes);
+});
+
+test("tried again with no connection, the doubt goes when that try is saved", async () => {
+  const send = vi.fn<Send>().mockResolvedValue(1);
+  send.mockRejectedValueOnce(new NoAnswerError(undefined));
+  renderWithProviders(<Sheet kind="fuel" send={send} sameEntry />);
+  await save("fuel", "first");
+  expect(await screen.findByText(/^own: /)).toBeInTheDocument();
+  onlineManager.setOnline(false);
+  await press("save fuel");
+  await reopen("fuel");
+  expect(screen.getByText(/^About an earlier entry/)).toBeInTheDocument();
+  onlineManager.setOnline(true);
+  expect(await screen.findByText("Your last entry was saved.")).toBeInTheDocument();
+  expect(screen.queryByText(/^About an earlier entry/)).toBeNull();
+});
+
+test("a failure nobody saw is still said an hour later", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const send = vi.fn(() => Promise.reject(refused()));
+    const { rerender } = renderWithProviders(<Sheet kind="fuel" send={send} />);
+    onlineManager.setOnline(false);
+    await save("fuel", "first");
+    rerender(<p>elsewhere</p>);
+    onlineManager.setOnline(true);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await act(() => vi.advanceTimersByTimeAsync(60 * 60 * 1000));
+    rerender(<Sheet kind="fuel" send={send} />);
+    expect(screen.getByText("An earlier entry was not saved: July is closed")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("its answer may only act on the opening that sent it, and never after leaving", async () => {

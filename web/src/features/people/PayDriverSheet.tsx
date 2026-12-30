@@ -69,6 +69,7 @@ export function PayDriverSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "pay-driver",
+    sameEntry: true,
     mutationFn: (request: PayDriverWireRequest) =>
       api.post<PaymentResponse>("/api/payment", request),
     onSuccess: (_payment, { partyId }, onScreen) => {

@@ -227,6 +227,7 @@ export function CollectPaymentSheet({
   // theirs still on its way, wherever it was entered from here.
   const mutation = useEntryMutation(open, {
     entry: ["collect-payment", customerId],
+    sameEntry: true,
     mutationFn: (request: CollectPaymentWireRequest) =>
       api.post<PaymentResponse>("/api/payment", request),
     onSuccess: (_payment, _request, onScreen) => {

@@ -11,7 +11,8 @@ interface Opening {
 
 interface Held<TRequest> {
   request: TRequest;
-  opening: Opening | null;
+  opening: Opening;
+  sameEntry: boolean;
 }
 
 /**
@@ -54,6 +55,10 @@ const ENTRIES = { id: "entries" };
  *
  * `onScreen` is whether the opening that sent it is still open: only then may
  * its answer close the sheet, clear it or go to another screen.
+ *
+ * `mutate` does nothing once the sheet has closed. It is still on screen while
+ * it slides away, filled in and with its button working again, and a second
+ * tap there is not a second entry.
  */
 export function useEntryMutation<TData, TRequest>(
   /**
@@ -64,6 +69,13 @@ export function useEntryMutation<TData, TRequest>(
   options: {
     /** Names the kind of entry, the same wherever it can be entered from. */
     entry: string | readonly string[];
+    /**
+     * Another save from the same opening cannot be recorded beside the first:
+     * both carry one repeat key (`useRequestKey`), or the later replaces the
+     * earlier. Once one is saved, an earlier try with no answer is no longer in
+     * doubt. Left out where the server would take both: there the doubt stands.
+     */
+    sameEntry?: true;
     mutationFn: (request: TRequest) => Promise<TData>;
     onSuccess: (data: TData, request: TRequest, onScreen: boolean) => void;
     onError?: (error: Error, request: TRequest, onScreen: boolean) => void;
@@ -91,8 +103,7 @@ export function useEntryMutation<TData, TRequest>(
   if (opening.open !== open) setOpening(begin());
 
   const current = useRef<Opening | null>(null);
-  const isOnScreen = ({ opening: from }: Held<TRequest>) =>
-    from !== null && from === current.current;
+  const isOnScreen = ({ opening: from }: Held<TRequest>) => from === current.current;
 
   const own = useMutation<TData, Error, Held<TRequest>>({
     mutationKey,
@@ -133,14 +144,22 @@ export function useEntryMutation<TData, TRequest>(
       id: mutationId,
       status,
       error: failure,
-      sent: sent as object | undefined,
+      sent: sent as Held<TRequest> | undefined,
     }),
   });
-  const earlier: EarlierEntry[] = all.filter(({ id }) => opening.untold.includes(id));
+  const savedSince = ({ sent }: (typeof all)[number]) =>
+    sent?.sameEntry === true &&
+    all.some((other) => other.status === "success" && other.sent?.opening === sent.opening);
+  const earlier: EarlierEntry[] = all.filter(
+    (one) => opening.untold.includes(one.id) && !(one.status === "error" && savedSince(one)),
+  );
 
   return {
     ...own,
-    mutate: (request: TRequest) => mutate({ request, opening: current.current }),
+    mutate: (request: TRequest) => {
+      if (current.current === null) return;
+      mutate({ request, opening: current.current, sameEntry: options.sameEntry === true });
+    },
     /** What this opening's own save sent. */
     request: own.variables?.request,
     earlier,

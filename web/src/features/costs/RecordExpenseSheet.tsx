@@ -237,6 +237,7 @@ export function RecordExpenseSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "expense",
+    sameEntry: true,
     // GAP-224: "Edit" is one request either way — void-and-replace
     // happens inside this one PATCH (domain/expense.ts), never a second
     // call from here. It has its own guard, so only a create sends the key.

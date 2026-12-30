@@ -77,6 +77,7 @@ function BankingEventSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "banking",
+    sameEntry: true,
     mutationFn: (request: BankingEventWireRequest) =>
       api.post<BankingEventResponse>("/api/banking-event", request),
     onSuccess: (_banked, _request, onScreen) => {

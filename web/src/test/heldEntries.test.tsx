@@ -53,6 +53,7 @@ import { SkipDailyLeaseDaySheet } from "../features/vehicles/SkipDailyLeaseDaySh
 import { VoidLeaseDayExceptionSheet } from "../features/vehicles/VoidLeaseDayExceptionSheet.js";
 import { VoidLoanPaymentSheet } from "../features/vehicles/VoidLoanPaymentSheet.js";
 import { VoidVehicleUnavailabilitySheet } from "../features/vehicles/VoidVehicleUnavailabilitySheet.js";
+import { keepClosingSheets, tapAgain } from "./closingSheet.js";
 import { enterMoney, openLoan, payment } from "./loanFixtures.js";
 import { renderWithProviders } from "./renderWithProviders.js";
 
@@ -153,7 +154,12 @@ const cases: Case[] = [
   {
     name: "customer contribution",
     sheet: ({ n, target: _target, ...s }) => (
-      <CustomerContributionSheet {...s} incidentId={id("i", n)} today={today} onRecorded={noop} />
+      <CustomerContributionSheet
+        {...s}
+        incidentId={id("i", n)}
+        today={today}
+        onRecorded={() => s.onOpenChange(false)}
+      />
     ),
     fill: steps(money("Agreed amount"), type("Note", why)),
     save: "Save",
@@ -165,7 +171,12 @@ const cases: Case[] = [
   {
     name: "insurance claim",
     sheet: ({ n, target: _target, ...s }) => (
-      <InsuranceClaimSheet {...s} incidentId={id("i", n)} today={today} onSubmitted={noop} />
+      <InsuranceClaimSheet
+        {...s}
+        incidentId={id("i", n)}
+        today={today}
+        onSubmitted={() => s.onOpenChange(false)}
+      />
     ),
     fill: steps(money("Amount claimed"), money("Excess you bear")),
     save: "Submit claim",
@@ -177,7 +188,12 @@ const cases: Case[] = [
   {
     name: "off-road days",
     sheet: ({ n, target: _target, ...s }) => (
-      <OffRoadSheet {...s} incidentId={id("i", n)} today={today} onRecorded={noop} />
+      <OffRoadSheet
+        {...s}
+        incidentId={id("i", n)}
+        today={today}
+        onRecorded={() => s.onOpenChange(false)}
+      />
     ),
     save: "Save",
     sent: (n) => [
@@ -195,7 +211,7 @@ const cases: Case[] = [
         agreedAmountMinor={minor(BigInt(n))}
         receivedAmountMinor={minor(0n)}
         today={today}
-        onRecorded={noop}
+        onRecorded={() => s.onOpenChange(false)}
       />
     ),
     save: "Save",
@@ -207,7 +223,12 @@ const cases: Case[] = [
   {
     name: "report incident",
     sheet: ({ n, target: _target, ...s }) => (
-      <ReportIncidentSheet {...s} vehicleId={id("v", n)} today={today} onCreated={noop} />
+      <ReportIncidentSheet
+        {...s}
+        vehicleId={id("v", n)}
+        today={today}
+        onCreated={() => s.onOpenChange(false)}
+      />
     ),
     fill: type("Description", why),
     save: "Report incident",
@@ -224,7 +245,7 @@ const cases: Case[] = [
         excessBorneMinor={minor(0n)}
         receivedAmountMinor={null}
         today={today}
-        onSettled={noop}
+        onSettled={() => s.onOpenChange(false)}
       />
     ),
     save: "Save",
@@ -621,7 +642,7 @@ const cases: Case[] = [
   {
     name: "cancel trip",
     sheet: ({ n, target: _target, ...s }) => (
-      <CancelTripSheet {...s} tripId={id("t", n)} onCancelled={noop} />
+      <CancelTripSheet {...s} tripId={id("t", n)} onCancelled={() => s.onOpenChange(false)} />
     ),
     fill: reason,
     save: "Cancel trip",
@@ -630,7 +651,12 @@ const cases: Case[] = [
   {
     name: "close trip",
     sheet: ({ n, target: _target, ...s }) => (
-      <CloseTripSheet {...s} tripId={id("t", n)} today={today} onClosed={noop} />
+      <CloseTripSheet
+        {...s}
+        tripId={id("t", n)}
+        today={today}
+        onClosed={() => s.onOpenChange(false)}
+      />
     ),
     fill: steps(
       (user) => user.click(screen.getByRole("checkbox")),
@@ -896,7 +922,10 @@ function renderCase({ sheet, get = () => [], answer = { id: "saved" } }: Case) {
   return send;
 }
 
-afterEach(() => onlineManager.setOnline(true));
+afterEach(() => {
+  onlineManager.setOnline(true);
+  vi.restoreAllMocks();
+});
 
 describe.each(cases)("GAP-280: $name", (it) => {
   test("saved offline, it is sent as it was, not as the sheet is now", async () => {
@@ -945,5 +974,18 @@ describe.each(cases)("GAP-280: $name", (it) => {
     onlineManager.setOnline(true);
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls.at(-1)).toEqual(it.sent(2));
+  });
+
+  test("a second tap while the sheet slides away sends nothing more", async () => {
+    const keepThem = keepClosingSheets();
+    const user = userEvent.setup();
+    const send = renderCase(it);
+    await it.fill?.(user, 1);
+    const save = await screen.findByRole("button", { name: it.save });
+    keepThem();
+    await user.click(save);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await tapAgain(save);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });

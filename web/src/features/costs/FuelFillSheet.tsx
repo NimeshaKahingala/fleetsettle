@@ -128,6 +128,7 @@ export function FuelFillSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "fuel",
+    sameEntry: true,
     mutationFn: ({ request }: HeldFuelFill) => api.post<ExpenseResponse>("/api/expense", request),
     onSuccess: (expense, { request, flushPhotos }, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["expenses"] });
