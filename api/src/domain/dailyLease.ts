@@ -20,7 +20,6 @@ import {
   findDayRecordByLeaseAndDate,
   repriceFutureOpenDayRecords,
   hasRecordedDayAfter,
-  voidFutureOpenDayRecordsForLease,
   voidOpenDayRecordForDate,
 } from "../queries/day-record.js";
 import {
@@ -32,12 +31,13 @@ import {
   insertDailyLease,
   insertDailyLeaseRate,
   insertLeaseDayException,
-  releaseDailyLeaseAllocationsAfter,
+  listDailyLeaseRatesForLease,
   voidAllocationForDailyLeaseDate,
   voidLeaseDayExceptionRow,
   type LeaseDayExceptionRow,
 } from "../queries/dailyLease.js";
 import { releaseExpiredHolds } from "../queries/trip.js";
+import { freeLeaseDaysAfter } from "./lease-closeout.js";
 import {
   logUnrestorableDailyLeaseDates,
   restoreDailyLeaseOccupancy,
@@ -129,13 +129,6 @@ export async function startDailyLease(
           effectiveFrom: input.effectiveFrom,
           effectiveTo,
         },
-        [
-          {
-            dailyLeaseAmountMinor: input.dailyLeaseAmountMinor,
-            effectiveFrom: input.effectiveFrom,
-            effectiveTo: null,
-          },
-        ],
         openPeriod,
         input.today,
       );
@@ -183,9 +176,8 @@ export interface ChangedDailyLeaseDriver {
  * F-4.7/UC-36/GAP-62, one transaction: "new driver from a date; previous
  * assignment ends." The row is never overwritten (CLAUDE.md → Writes) — the
  * current row's `effective_to` is closed the day before, and a fresh
- * `daily_lease`/`daily_lease_rate` pair opens on `effectiveFrom`, carrying
- * the pattern and rate forward unchanged (F-4.7 names only the driver and
- * the date). History stays attached to whoever was actually driving:
+ * `daily_lease` opens on `effectiveFrom`, carrying the pattern and the dated
+ * amounts forward unchanged (F-4.7 names only the driver and the date). History stays attached to whoever was actually driving:
  * `day_record` carries its own `driver_id`, so nothing here needs to touch
  * past rows. The close must land before the new row's `INSERT` — the
  * exclusion constraint is not deferred, so the old range has to stop
@@ -197,7 +189,12 @@ export async function changeDailyLeaseDriver(
 ): Promise<ChangedDailyLeaseDriver> {
   try {
     return await writer.transaction(async (tx) => {
-      const current = await findDailyLeaseForBusiness(tx, input.businessId, input.dailyLeaseId);
+      const current = await findDailyLeaseForBusiness(
+        tx,
+        input.businessId,
+        input.dailyLeaseId,
+        true,
+      );
       if (!current) throw new NotFoundError("No such daily lease in this business");
       if (current.effectiveTo !== null) {
         throw new ValidationError("This daily lease has already ended");
@@ -213,17 +210,9 @@ export async function changeDailyLeaseDriver(
       await endDailyLeaseRow(tx, input.dailyLeaseId, closesOn);
 
       // GAP-118: the old lease's future occupancy and cards, freed before the
-      // new lease's own materialisation below — `listAllocatedDatesForVehicle`'s
-      // `existing.has(d)` guard would otherwise read the old lease's rows as
-      // "already there" and silently skip every one of these dates.
-      await releaseDailyLeaseAllocationsAfter(
-        tx,
-        input.dailyLeaseId,
-        closesOn,
-        "Daily lease driver changed",
-        input.userId,
-      );
-      await voidFutureOpenDayRecordsForLease(
+      // new lease's own materialisation below — a day the old lease still has
+      // reserved is not the new lease's, and it would skip every one of them.
+      await freeLeaseDaysAfter(
         tx,
         input.dailyLeaseId,
         closesOn,
@@ -241,12 +230,20 @@ export async function changeDailyLeaseDriver(
         ...(current.patternWeekdays !== null ? { patternWeekdays: current.patternWeekdays } : {}),
         effectiveFrom: input.effectiveFrom,
       });
-      await insertDailyLeaseRate(tx, {
-        id: newId(),
-        dailyLeaseId: newDailyLeaseId,
-        dailyLeaseAmountMinor: rate.dailyLeaseAmountMinor,
-        effectiveFrom: input.effectiveFrom,
-      });
+      // Each amount for the days it was agreed for. The change can be dated
+      // before the last amount change, and one amount from `effectiveFrom` on
+      // would ask for the new figure on days agreed at the old one.
+      for (const agreed of await listDailyLeaseRatesForLease(tx, input.dailyLeaseId)) {
+        if (agreed.effectiveTo !== null && agreed.effectiveTo < input.effectiveFrom) continue;
+        await insertDailyLeaseRate(tx, {
+          id: newId(),
+          dailyLeaseId: newDailyLeaseId,
+          dailyLeaseAmountMinor: agreed.dailyLeaseAmountMinor,
+          effectiveFrom:
+            agreed.effectiveFrom < input.effectiveFrom ? input.effectiveFrom : agreed.effectiveFrom,
+          effectiveTo: agreed.effectiveTo,
+        });
+      }
 
       const openPeriod = (await findOpenPeriodRow(tx, input.businessId)) ?? null;
       await materializeDailyLeaseHorizon(
@@ -261,13 +258,6 @@ export async function changeDailyLeaseDriver(
           effectiveFrom: input.effectiveFrom,
           effectiveTo: null,
         },
-        [
-          {
-            dailyLeaseAmountMinor: rate.dailyLeaseAmountMinor,
-            effectiveFrom: input.effectiveFrom,
-            effectiveTo: null,
-          },
-        ],
         openPeriod,
         input.today,
       );
@@ -354,14 +344,7 @@ export async function endDailyLease(
     // close-and-reopen, here with nothing reopening behind it — an idle
     // vehicle's own future occupancy and cards must not stand for a lease
     // that no longer runs.
-    await releaseDailyLeaseAllocationsAfter(
-      tx,
-      input.dailyLeaseId,
-      input.effectiveTo,
-      "Daily lease ended",
-      input.userId,
-    );
-    await voidFutureOpenDayRecordsForLease(
+    await freeLeaseDaysAfter(
       tx,
       input.dailyLeaseId,
       input.effectiveTo,
@@ -415,7 +398,7 @@ export async function changeDailyLeaseRate(
   input: ChangeDailyLeaseRateInput,
 ): Promise<ChangedDailyLeaseRate> {
   return await writer.transaction(async (tx) => {
-    const lease = await findDailyLeaseForBusiness(tx, input.businessId, input.dailyLeaseId);
+    const lease = await findDailyLeaseForBusiness(tx, input.businessId, input.dailyLeaseId, true);
     if (!lease) throw new NotFoundError("No such daily lease in this business");
     if (lease.effectiveTo !== null) {
       throw new ValidationError("This daily lease has already ended");
@@ -488,6 +471,16 @@ export async function createLeaseDayException(
   const id = newId();
   try {
     await writer.transaction(async (tx) => {
+      // The reservation first, card or no card, and before the card is read
+      // (GAP-276): anything making or confirming this day's card holds a lock
+      // on it, so this waits for them and then sees what they did.
+      await voidAllocationForDailyLeaseDate(
+        tx,
+        input.dailyLeaseId,
+        input.exceptionDate,
+        "Day individually skipped",
+        input.userId,
+      );
       const card = await findDayRecordByLeaseAndDate(tx, input.dailyLeaseId, input.exceptionDate);
       const live = card !== undefined && card.voidedAt === null;
       if (live && card.state !== "open") {
@@ -502,13 +495,6 @@ export async function createLeaseDayException(
           input.userId,
         );
         if (!voided) throw new LeaseDayAlreadyConfirmedError();
-        await voidAllocationForDailyLeaseDate(
-          tx,
-          input.dailyLeaseId,
-          input.exceptionDate,
-          "Day individually skipped",
-          input.userId,
-        );
       }
       await insertLeaseDayException(tx, {
         id,
@@ -545,7 +531,13 @@ export interface VoidLeaseDayExceptionInput {
   userId: string;
 }
 
-/** F-1.7/GAP-20: un-skip. Nothing re-materialises the freed date here — the next `materializeDailyLeaseHorizon` pass (or a direct confirm, once the handler's own gate no longer sees a live exception) picks it back up naturally, the same "derivable, not dependent on a cron" property F-4.2 already relies on. */
+/**
+ * F-1.7/GAP-20: un-skip. The day becomes one nobody has answered again: the
+ * card the skip voided stays voided, and stops counting as the day's card the
+ * moment this commits (`VOIDED_BY_A_SKIP_SINCE_UNDONE`, GAP-281). Nothing is
+ * made here. Opening Home, the nightly job or a confirm makes a fresh card
+ * beside the voided one, as for any day without one (F-4.2).
+ */
 export async function voidLeaseDayException(
   writer: Writer,
   input: VoidLeaseDayExceptionInput,

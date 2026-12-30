@@ -23,7 +23,6 @@ import { HORIZON_DAYS, materializeDailyLeaseHorizon } from "./day-card-generatio
 import {
   findCurrentDailyLeaseRowForVehicle,
   findDailyLeaseForBusiness,
-  listDailyLeaseRatesForLease,
 } from "../queries/dailyLease.js";
 import { findDriverForBusiness } from "../queries/driver.js";
 import { findLeaseForBusiness, findLeaseOverlappingRange } from "../queries/lease.js";
@@ -580,8 +579,10 @@ export async function confirmTripHold(
         throw new ValidationError("Only a hold can be confirmed");
       }
 
-      await pauseDayRecordsForTrip(tx, live.vehicleId, live.startDate, live.endDate, live.id);
+      // The reservation before the cards (GAP-276): a day card being made for
+      // one of these days holds a lock on it, so this waits, then pauses it.
       await clearHoldOnAllocationDaysForTrip(tx, live.id);
+      await pauseDayRecordsForTrip(tx, live.vehicleId, live.startDate, live.endDate, live.id);
       const confirmed = await confirmTripHoldRow(tx, live.id);
       if (!confirmed) {
         throw new ValidationError("Only a hold can be confirmed");
@@ -910,7 +911,6 @@ export async function restoreDailyLeaseOccupancy(
     const found = await findDailyLeaseForBusiness(tx, businessId, currentDailyLease.id);
     if (!found) continue;
     const fullLease = vehicleInUse ? found : { ...found, effectiveTo: vehicleArchivedOn };
-    const rates = await listDailyLeaseRatesForLease(tx, fullLease.id);
     const openPeriod = (await findOpenPeriodRow(tx, businessId)) ?? null;
 
     // Never later than today (this is a backfill, not a forward extension)
@@ -927,7 +927,6 @@ export async function restoreDailyLeaseOccupancy(
     const result = await materializeDailyLeaseHorizon(
       tx,
       { ...fullLease, businessId },
-      rates,
       openPeriod,
       today,
       HORIZON_DAYS,

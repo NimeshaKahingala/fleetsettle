@@ -543,7 +543,11 @@ describe("read a day record (P3, F-4.1)", () => {
       });
       const vehicleId = await ctx.createVehicle(businessId, { registration: "CAB-3333" });
       const driverId = await ctx.createDriver(businessId, { name: "Nimal" });
-      const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId);
+      // Every day from its first to today has a card below, so reading the
+      // list has none to make (GAP-276).
+      const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId, {
+        effectiveFrom: addDays(today, -5),
+      });
 
       const olderId = await ctx.createDayRecord(
         businessId,
@@ -584,6 +588,15 @@ describe("read a day record (P3, F-4.1)", () => {
         {
           state: "paused_for_trip",
         },
+      );
+      await ctx.createDayRecord(
+        businessId,
+        periodId,
+        dailyLeaseId,
+        vehicleId,
+        driverId,
+        addDays(today, -1),
+        { state: "ran_paid_full" },
       );
       await ctx.createDayRecord(businessId, periodId, dailyLeaseId, vehicleId, driverId, today);
 
@@ -640,10 +653,22 @@ describe("read a day record (P3, F-4.1)", () => {
       });
       const vehicleId = await ctx.createVehicle(businessId);
       const driverId = await ctx.createDriver(businessId);
-      const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId);
-      // No live write path voids a day_record yet — GAP-118's own fix is
-      // Wave 2's build. `state` stays `open`; only voiding distinguishes
-      // this from an ordinary card still genuinely needing confirmation.
+      // Superseded: it ran for one day, confirmed below, and ended.
+      const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId, {
+        effectiveFrom: addDays(today, -6),
+        effectiveTo: addDays(today, -6),
+      });
+      await ctx.createDayRecord(
+        businessId,
+        periodId,
+        dailyLeaseId,
+        vehicleId,
+        driverId,
+        addDays(today, -6),
+        { state: "ran_paid_full" },
+      );
+      // `state` stays `open`; only voiding distinguishes this from an
+      // ordinary card still genuinely needing confirmation.
       await ctx.createDayRecord(
         businessId,
         periodId,

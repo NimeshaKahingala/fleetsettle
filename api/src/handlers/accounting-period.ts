@@ -1,5 +1,11 @@
+import { businessToday } from "@fleetsettle/shared";
 import type { RouteHandler } from "@hono/zod-openapi";
-import { requireBusinessId, requireCapability, requireUserId } from "../auth/context.js";
+import {
+  requireBusinessId,
+  requireBusinessTimezone,
+  requireCapability,
+  requireUserId,
+} from "../auth/context.js";
 import { closeAccountingPeriod, getCloseChecklist } from "../domain/accounting-period.js";
 import { listAccountingPeriodsForBusiness } from "../queries/accounting-period.js";
 import type {
@@ -29,7 +35,12 @@ export const getCloseChecklistHandler: RouteHandler<typeof getCloseChecklistRout
   requireCapability(c, "closePeriod");
   const businessId = requireBusinessId(c);
 
-  const result = await getCloseChecklist(c.get("reader"), businessId);
+  const result = await getCloseChecklist(
+    c.get("reader"),
+    c.get("writer"),
+    businessId,
+    businessToday(requireBusinessTimezone(c)),
+  );
 
   return c.json(result, 200);
 };
@@ -51,6 +62,7 @@ export const closeAccountingPeriodHandler: RouteHandler<
     businessId,
     userId,
     periodId: body.periodId,
+    today: businessToday(requireBusinessTimezone(c)),
   });
 
   return c.json(result, 200);

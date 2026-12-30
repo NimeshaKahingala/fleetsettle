@@ -101,7 +101,7 @@ export const changeDailyLeaseDriverRoute = createRoute({
     404: { description: "No such daily lease or driver in this business" },
     409: {
       description:
-        "The new date range overlaps another daily lease on this vehicle, or the vehicle is archived (VEHICLE_ARCHIVED)",
+        "The new date range overlaps another daily lease on this vehicle, the vehicle is archived (VEHICLE_ARCHIVED), or the date reaches back into a closed month that still has unrecorded days (PERIOD_CLOSED)",
     },
   },
 });
@@ -132,6 +132,10 @@ export const endDailyLeaseRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot end a daily lease" },
     404: { description: "No such daily lease in this business" },
+    409: {
+      description:
+        "effectiveTo reaches back into a closed month that still has unrecorded days (PERIOD_CLOSED)",
+    },
   },
 });
 

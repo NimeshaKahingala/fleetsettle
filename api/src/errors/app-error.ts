@@ -378,12 +378,38 @@ export class DayRecordVoidedError extends AppError {
 // GAP-262/F-4.6: "Confirm all" named today or a later day, which a phone whose
 // clock runs ahead can show as an earlier one. Nothing in the batch is recorded.
 export class DayNotYetEligibleError extends AppError {
-  constructor(dates: string[], today: string) {
+  constructor(
+    dates: string[],
+    today: string,
+    message = "One of these days has not ended yet, so nothing was recorded. Refresh and try again",
+  ) {
+    super(409, "DAY_NOT_YET_ELIGIBLE", message, { dates, today });
+  }
+}
+
+// GAP-277/F-5.1: the day earns from the trip (or the rental), not from the
+// daily lease. Recording a daily amount too would be money nobody paid.
+export class DayHeldByBookingError extends AppError {
+  constructor(businessDate: string) {
     super(
       409,
-      "DAY_NOT_YET_ELIGIBLE",
-      "One of these days has not ended yet, so nothing was recorded. Refresh and try again",
-      { dates, today },
+      "DAY_HELD_BY_BOOKING",
+      "The vehicle is out on a booking that day, so there is no daily lease amount to record for it. Nothing was recorded",
+      { businessDate },
+    );
+  }
+}
+
+// F-4.7: the vehicle ran that day and it was recorded, then the driver was
+// changed from that same day. Recording it for the new driver too would ask
+// twice for one day. A day recorded as "did not run" is not refused.
+export class DayAlreadyRecordedError extends AppError {
+  constructor(businessDate: string) {
+    super(
+      409,
+      "DAY_ALREADY_RECORDED",
+      "This vehicle's day is already recorded for another driver. Nothing more was recorded",
+      { businessDate },
     );
   }
 }
