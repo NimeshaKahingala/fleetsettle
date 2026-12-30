@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   accountingPeriod,
@@ -644,6 +644,41 @@ export async function findDepositMovementForBusiness(
     .where(and(eq(depositMovement.id, movementId), eq(depositMovement.businessId, businessId)))
     .limit(1);
   return rows[0] as DepositMovementRow | undefined;
+}
+
+/** GAP-310: each time a deposit was applied to one of these dues (GAP-6), and is still. */
+export async function findDepositUsesOnObligations(
+  db: ReadDb,
+  businessId: string,
+  obligationIds: string[],
+): Promise<{ id: string; depositId: string; amountMinor: bigint }[]> {
+  if (obligationIds.length === 0) return [];
+  return db
+    .select({
+      id: depositMovement.id,
+      depositId: depositMovement.depositId,
+      amountMinor: depositMovement.amountMinor,
+    })
+    .from(depositMovement)
+    .where(
+      and(
+        eq(depositMovement.businessId, businessId),
+        inArray(depositMovement.obligationId, obligationIds),
+        isNull(depositMovement.voidedAt),
+      ),
+    )
+    .orderBy(asc(depositMovement.id));
+}
+
+/** The parent rows every deposit write locks first, taken in one order. */
+export async function lockDeposits(db: Tx, businessId: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db
+    .select({ id: deposit.id })
+    .from(deposit)
+    .where(and(inArray(deposit.id, ids), eq(deposit.businessId, businessId)))
+    .orderBy(asc(deposit.id))
+    .for("update");
 }
 
 /** GAP-12/W-61/INV-36 §3.3: void, never delete — the `voidExpense` shape, `WHERE … voided_at IS NULL` so a losing race is a no-op rather than a clobber. */

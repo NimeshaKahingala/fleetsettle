@@ -14,7 +14,8 @@ import {
   updateLeaseStatus,
   type LeaseRow,
 } from "../queries/lease.js";
-import { takeRentDueToNothing } from "./rent-not-owed.js";
+import { lockObligations } from "../queries/obligation.js";
+import { rentDueIdsOf, takeRentDueToNothing } from "./rent-not-owed.js";
 
 export interface CancelLeaseInput {
   businessId: string;
@@ -66,14 +67,16 @@ export async function cancelLeaseBeforeItStarts(
       throw new ValidationError("This rental has already started. Close it instead");
     }
 
+    const ids = await rentDueIdsOf(tx, await findBillingPeriodsForLease(tx, l.id));
+    const dues = await lockObligations(tx, input.businessId, ids);
+    if (dues.some((due) => due.settledMinor > 0n)) throw new ValidationError(PAID);
+    if (dues.some((due) => due.writtenOffMinor > 0n)) throw new ValidationError(WRITTEN_OFF);
     await takeRentDueToNothing(tx, {
       businessId: input.businessId,
-      periods: await findBillingPeriodsForLease(tx, l.id),
+      dues,
       reason: REASON,
       today: input.today,
       userId: input.userId,
-      whenPaid: () => PAID,
-      whenWrittenOff: WRITTEN_OFF,
     });
 
     const endDate = addDays(l.startDate as BusinessDate, -1);

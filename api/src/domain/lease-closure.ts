@@ -1,11 +1,4 @@
-import {
-  addDays,
-  format,
-  inclusiveDays,
-  split,
-  type BusinessDate,
-  type Minor,
-} from "@fleetsettle/shared";
+import { addDays, inclusiveDays, split, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { OdometerSource } from "@fleetsettle/shared/schemas";
 import type { Reader, Writer } from "../db/client.js";
 import { NotFoundError, ValidationError } from "../errors/app-error.js";
@@ -38,7 +31,8 @@ import { takeAddedLeaseDays } from "./lease-days.js";
 import { assessMileage } from "./mileage.js";
 import { stillOwed } from "./obligation-status.js";
 import { recordDepositMovement, recordDepositMovementTx } from "./deposit.js";
-import { takeRentDueToNothing, type RentTakenOff } from "./rent-not-owed.js";
+import { rentDueIdsOf, takeRentDueToNothing, type RentTakenOff } from "./rent-not-owed.js";
+import { giveBackAll, giveBackOver, lockDuesAndTheirMoney } from "./rent-paid-ahead.js";
 
 /**
  * F-2.6/UC-16 "Close the lease" — a wizard with a running order (W-26), so
@@ -91,6 +85,13 @@ export interface ClosedLease {
   finalPeriod: ClosedLeaseFinalPeriod;
   /** Rent already raised for periods after the closing date, now owed by nobody. Nothing, most of the time. */
   laterRent: RentTakenOff;
+  /** What the customer had paid beyond what the rental now costs, and is in credit for. */
+  creditMinor: Minor;
+  /** What had been taken from a deposit for those later periods, and is held again. */
+  depositPutBackMinor: Minor;
+  /** Losses already recorded on those later periods, which stand. */
+  laterRentWrittenOffMinor: Minor;
+  laterRentLostMinor: Minor;
 }
 
 /**
@@ -110,7 +111,9 @@ export interface ClosedLease {
  * GAP-310: every period that begins after the closing date is one the customer
  * never had, so its rent due is taken to nothing, whatever the final period is
  * charged at. The night a period ends, the next one's rent is already raised, so
- * an ordinary next-morning close has one.
+ * an ordinary next-morning close has one. Money already paid towards what is
+ * taken off, on those periods or on this one, becomes the customer's credit in
+ * the same transaction (`rent-paid-ahead.ts`).
  *
  * GAP-346: a closing date after the agreed last day gives the rental more days,
  * so `takeAddedLeaseDays` refuses it over a booked trip. The rental is read
@@ -151,7 +154,27 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
       await truncateBillingPeriodForClosure(tx, period.id, input.closingDate, newAllowanceKm);
     }
 
-    const obligationRow = await findBillingPeriodRentObligation(tx, period.id);
+    const later = (await findBillingPeriodsForLease(tx, l.id)).filter(
+      (p) => p.periodStart > input.closingDate,
+    );
+    const rent = await findBillingPeriodRentObligation(tx, period.id);
+    const dues = await lockDuesAndTheirMoney(tx, input.businessId, [
+      ...(rent !== undefined ? [rent.id] : []),
+      ...(await rentDueIdsOf(tx, later)),
+    ]);
+    const obligationRow = dues.find((due) => due.id === rent?.id);
+    let creditMinor = 0n;
+    /** Makes room for a lower charge than has already been paid for this month. */
+    const giveBackDownTo = async (due: (typeof dues)[number], chargeMinor: bigint) => {
+      const back = await giveBackOver(tx, {
+        businessId: input.businessId,
+        due,
+        chargeMinor,
+        reason: `The rental ended on ${input.closingDate} and this month was charged less than was paid`,
+        userId: input.userId,
+      });
+      creditMinor += back.creditMinor;
+    };
     let finalAmountMinor = period.rentAmountMinor as Minor;
 
     if (obligationRow) {
@@ -174,6 +197,7 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
         ]);
         const reduceBy = obligationRow.amountMinor - (proratedRentMinor as bigint);
         if (reduceBy > 0n) {
+          await giveBackDownTo(obligationRow, proratedRentMinor as bigint);
           const applied = await applyAdjustmentTx(tx, {
             businessId: input.businessId,
             obligationId: obligationRow.id,
@@ -192,6 +216,7 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
         }
         const diff = input.agreedAmountMinor - obligationRow.amountMinor;
         if (diff !== 0n) {
+          await giveBackDownTo(obligationRow, input.agreedAmountMinor);
           const applied = await applyAdjustmentTx(tx, {
             businessId: input.businessId,
             obligationId: obligationRow.id,
@@ -208,22 +233,19 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
       // "full" mode: the obligation stays exactly as originally raised.
     }
 
+    const ended = `The rental ended on ${input.closingDate}, before this month of it began`;
+    const notHad = [];
+    for (const due of dues) {
+      if (due.id === obligationRow?.id) continue;
+      const { businessId, userId } = input;
+      notHad.push(await giveBackAll(tx, { businessId, due, reason: ended, userId }));
+    }
     const laterRent = await takeRentDueToNothing(tx, {
       businessId: input.businessId,
-      periods: (await findBillingPeriodsForLease(tx, l.id)).filter(
-        (p) => p.periodStart > input.closingDate,
-      ),
-      reason: `The rental ended on ${input.closingDate}, before this month of it began`,
+      dues: notHad.map((month) => month.due),
+      reason: ended,
       today: input.today,
       userId: input.userId,
-      whenPaid: (paidMinor) =>
-        `Rs ${format(paidMinor)} has been recorded against rent for after ${input.closingDate}, ` +
-        "so the rental was not closed. Correct the payment it came from by that amount, then " +
-        "close. If the customer really paid it, record it again afterwards and it will go " +
-        "towards what they owe next",
-      whenWrittenOff:
-        `Rent for after ${input.closingDate} has been written off, so the rental was not ` +
-        "closed. Undo the write-off first",
     });
 
     await updateLeaseStatus(
@@ -254,6 +276,10 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
         amountMinor: finalAmountMinor,
       },
       laterRent,
+      creditMinor: notHad.reduce((sum, m) => sum + m.creditMinor, creditMinor) as Minor,
+      depositPutBackMinor: notHad.reduce((sum, m) => sum + m.depositMinor, 0n) as Minor,
+      laterRentWrittenOffMinor: notHad.reduce((sum, m) => sum + m.due.writtenOffMinor, 0n) as Minor,
+      laterRentLostMinor: notHad.reduce((sum, m) => sum + m.lostMinor, 0n) as Minor,
     };
   });
 

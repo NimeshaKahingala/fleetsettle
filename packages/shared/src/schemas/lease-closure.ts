@@ -50,8 +50,16 @@ export const laterRentNotOwedSchema = z.object({
 
 export const closeLeaseResponseSchema = z.object({
   finalPeriod: closedLeaseFinalPeriodSchema,
-  /** Left out when there was none, which is the ordinary close. */
+  /** Each of these is left out when there was none, which is the ordinary close. */
   laterRentNotOwed: laterRentNotOwedSchema.optional(),
+  /** Paid beyond what the rental now costs. The customer's credit (F-2.2). */
+  keptAsCreditMinor: z.string().optional(),
+  /** Taken from a deposit for those later periods, and held again. */
+  depositPutBackMinor: z.string().optional(),
+  /** Already recorded as a loss on those later periods, and still is. Never one figure (W-28). */
+  laterRentWrittenOffMinor: z.string().optional(),
+  /** Settled by a payment since corrected as a loss taken (W-37), and left so. */
+  laterRentLostMinor: z.string().optional(),
 });
 export type CloseLeaseResponse = z.infer<typeof closeLeaseResponseSchema>;
 

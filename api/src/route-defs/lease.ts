@@ -156,17 +156,22 @@ export const closeLeaseRoute = createRoute({
       content: { "application/json": { schema: closeLeaseResponseSchema } },
       description:
         "The final period's own figures, after the chosen treatment, and any rent already raised " +
-        "for periods after the closing date, which is no longer owed",
+        "for periods after the closing date, which is no longer owed. Money already paid beyond " +
+        "that is the customer's credit",
     },
     400: {
       description:
-        "This lease is not active, no billing period covers the closing date, or money or a " +
-        "write-off is recorded against rent for after it",
+        "This lease is not active, no billing period covers the closing date, or the final " +
+        "period would be charged less than has been waived, written off or paid from the deposit on it",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot close a lease" },
     404: { description: "No such lease in this business" },
-    409: { description: "That accounting period is closed" },
+    409: {
+      description:
+        "That accounting period is closed, or part of the deposit was used for rent after the " +
+        "closing date in a month that is; or a booked trip has a day this adds",
+    },
   },
 });
 

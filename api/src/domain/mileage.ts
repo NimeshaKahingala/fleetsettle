@@ -117,6 +117,13 @@ export async function assessMileage(
       const periods = (
         await findBillingPeriodsInRange(tx, input.leaseId, previous.readOn, input.readOn)
       ).filter((p) => !isAfterRentalEnded(lease, p.periodStart));
+      if (periods.length === 0 && isAfterRentalEnded(lease, input.readOn)) {
+        throw new ValidationError(
+          `This rental ended on ${lease.endDate ?? ""} and its mileage up to then is already ` +
+            "settled, so this reading was not recorded. If the customer drove on after that day, " +
+            "add it as a late charge",
+        );
+      }
       if (periods.length === 0) {
         throw new ValidationError("This reading does not close out any billing period yet");
       }
