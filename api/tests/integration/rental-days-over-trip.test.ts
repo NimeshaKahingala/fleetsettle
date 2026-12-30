@@ -1,7 +1,7 @@
 import { split, type BusinessDate, type Minor } from "@fleetsettle/shared";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
-import { writer, type Tx, type Writer } from "../../src/db/client.js";
+import { writer, type Writer } from "../../src/db/client.js";
 import {
   adjustment,
   billingPeriod,
@@ -14,7 +14,7 @@ import { recordOffRoad } from "../../src/domain/incident.js";
 import { closeLease } from "../../src/domain/lease-closure.js";
 import { mintUser, signAccessToken } from "../support/auth.js";
 import { bearer, post, request } from "../support/client.js";
-import { outcome } from "../support/concurrency.js";
+import { outcome, somebodyWaits } from "../support/concurrency.js";
 import { day, daysBetween, idOf, SLOW } from "../support/day-cards.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
 import { TestContext } from "../support/factories.js";
@@ -603,17 +603,6 @@ describe("a day still reserved for a closed rental that no longer has it (GAP-34
  * with or without the lock on the rental; CI is what proves them.
  */
 describe("a rental closed while something else is saved for it (two connections)", SLOW, () => {
-  /** As in `undo-carried-skip.test.ts`. Nobody can be waiting on one connection, so not for ever. */
-  async function somebodyWaits(tx: Tx) {
-    for (let tries = 0; tries < 20; tries += 1) {
-      const { rows } = await tx.execute(
-        sql`SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
-      );
-      if (rows.length > 0) return;
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-  }
-
   async function during(first: (tx: Writer) => Promise<unknown>, second: () => Promise<Response>) {
     const { theirs } = await db.transaction(async (tx) => {
       await first(tx as unknown as Writer);
