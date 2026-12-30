@@ -34,6 +34,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { can } from "../../lib/capabilities.js";
 import { useMe } from "../../lib/useMe.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface PartnerSetupScreenProps {
   today: BusinessDate;
@@ -93,7 +94,7 @@ function defaultShareInputs(partners: BusinessMemberResponse[]): Record<string, 
 function OwnershipSharesSheet({
   open,
   onOpenChange,
-  today,
+  today: todayNow,
   vehicles,
   partners,
   currentShares,
@@ -105,6 +106,7 @@ function OwnershipSharesSheet({
   partners: BusinessMemberResponse[];
   currentShares: OwnershipShareResponse[];
 }) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [vehicleId, setVehicleId] = useState("");
@@ -269,7 +271,7 @@ function OwnershipSharesSheet({
 function ManagementAgreementSheet({
   open,
   onOpenChange,
-  today,
+  today: todayNow,
   vehicles,
   managers,
 }: {
@@ -279,6 +281,7 @@ function ManagementAgreementSheet({
   vehicles: VehicleResponse[];
   managers: BusinessMemberResponse[];
 }) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [vehicleId, setVehicleId] = useState("");
@@ -441,7 +444,8 @@ export function PartnerSetupScreen({ today, onBack }: PartnerSetupScreenProps) {
   const members = membersQuery.data ?? EMPTY_MEMBERS;
   const shares = sharesQuery.data ?? EMPTY_SHARES;
   const agreements = agreementsQuery.data ?? EMPTY_AGREEMENTS;
-  const partners = members.filter((member) => member.role !== "manager");
+  // The shares sheet fills itself in from this: a new list on every draw would empty it as it is typed in.
+  const partners = useMemo(() => members.filter((member) => member.role !== "manager"), [members]);
   const managers = members.filter((member) => member.role === "manager");
   const vehiclesById = useMemo(
     () => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])),

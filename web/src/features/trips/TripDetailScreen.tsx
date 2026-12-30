@@ -17,6 +17,7 @@ import { Button } from "../../design/primitives/Button.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Screen } from "../../design/primitives/Screen.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import {
   OBLIGATION_STATUS_LABEL,
@@ -92,6 +93,7 @@ export function TripDetailScreen({ tripId, today, onBack }: TripDetailScreenProp
   const [closeOpen, setCloseOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
+  const collectDate = useDateAtOpening(collectOpen, today);
   const [advanceOpen, setAdvanceOpen] = useState(false);
   const [postClosureChargeOpen, setPostClosureChargeOpen] = useState(false);
   const [recordCostOpen, setRecordCostOpen] = useState(false);
@@ -357,7 +359,7 @@ export function TripDetailScreen({ tripId, today, onBack }: TripDetailScreenProp
               onOpenChange={setCollectOpen}
               customerId={trip.customerId}
               customerName={customerQuery.data.name}
-              today={today}
+              today={collectDate}
               onCollected={() => {
                 void queryClient.invalidateQueries({ queryKey: ["trip", tripId] });
                 // GAP-144 (19 Aug 2026 live QA pass, F-7): this was narrower

@@ -13,6 +13,7 @@ import { useLastNonNull } from "../../lib/useLastNonNull.js";
 import { exceedsRemainingFigure, isStaleLoanRefusal, loanRefusalMessage } from "./loanErrors.js";
 import { LoanClosedNotice } from "./LoanClosedNotice.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
+import { useDateAtOpening, useTodayNow } from "../../lib/useBusinessToday.js";
 
 export interface RecordLoanPaymentSheetProps {
   open: boolean;
@@ -41,9 +42,11 @@ export function RecordLoanPaymentSheet({
   vehicleId,
   loan: loanProp,
   liabilityOwnerName,
-  today,
+  today: todayNow,
   onSettleInstead,
 }: RecordLoanPaymentSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
+  const latest = useTodayNow(todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const loan = useLastNonNull(loanProp);
@@ -76,7 +79,7 @@ export function RecordLoanPaymentSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
   }, [open]);
 
-  const dateInFuture = paidOn > today;
+  const dateInFuture = paidOn > latest;
   const exceedsFigure = exceedsRemainingFigure(mutation.error);
   const canSave = amountMinor !== null && amountMinor > 0n && !dateInFuture;
 

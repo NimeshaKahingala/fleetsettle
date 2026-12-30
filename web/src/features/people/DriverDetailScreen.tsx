@@ -1,4 +1,4 @@
-import { addDays, businessToday, parse } from "@fleetsettle/shared";
+import { addDays, parse } from "@fleetsettle/shared";
 import type {
   DriverBalancesResponse,
   DriverLinkInviteResponse,
@@ -61,6 +61,8 @@ import { VoidWriteOffSheet } from "./VoidWriteOffSheet.js";
 import { WriteOffBalanceSheet } from "./WriteOffBalanceSheet.js";
 import { WriteOffRecoveriesSheet } from "./WriteOffRecoveriesSheet.js";
 import { WriteOffRecoverySheet } from "./WriteOffRecoverySheet.js";
+import { useAtOpening } from "../../lib/useAtOpening.js";
+import { useBusinessToday, useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface DriverDetailScreenProps {
   driverId: string;
@@ -91,7 +93,7 @@ export interface DriverDetailScreenProps {
 export function DriverDetailScreen({ driverId, onBack, onViewStatement }: DriverDetailScreenProps) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const today = businessToday();
+  const today = useBusinessToday();
   const from = addDays(today, -30);
   const [offsetOpen, setOffsetOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -110,6 +112,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
   const [voidOffsetTarget, setVoidOffsetTarget] = useState<DriverViewOffset | null>(null);
   const [depositOpen, setDepositOpen] = useState(false);
   const [depositMovementOpen, setDepositMovementOpen] = useState(false);
+  const depositMovementDate = useDateAtOpening(depositMovementOpen, today);
   const [voidDepositMovementTarget, setVoidDepositMovementTarget] =
     useState<DriverViewDepositMovement | null>(null);
   const [writeOffOpen, setWriteOffOpen] = useState(false);
@@ -131,6 +134,9 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
     queryKey: ["driver", driverId, "view", from, today],
     queryFn: () =>
       api.get<DriverViewResponse>(`/api/driver/${driverId}/view?from=${from}&to=${today}`),
+    // The window ends today, so at midnight it is a new read. The last one stays up
+    // while it is made (M-58), but never another driver's.
+    placeholderData: (previous, query) => (query?.queryKey[1] === driverId ? previous : undefined),
   });
   const session = queryClient.getQueryData<SessionResponse>(["session"]);
   const selectedRole = session !== undefined ? resolveSelectedMembership(session)?.role : undefined;
@@ -160,6 +166,12 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
   const driverState = useQueryState(driverQuery);
   const balancesState = useQueryState(balancesQuery);
   const historyState = useQueryState(historyQuery);
+  // Held from when each sheet opened: this read can fail behind it.
+  const depositMovementView = useAtOpening(depositMovementOpen, historyQuery.data);
+  const voidDepositMovementView = useAtOpening(
+    voidDepositMovementTarget !== null,
+    historyQuery.data,
+  );
   const writeOffsState = useQueryState(writeOffsQuery);
   const writeOffs = writeOffsQuery.data ?? [];
   const failedState =
@@ -620,9 +632,9 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
         open={depositMovementOpen}
         onOpenChange={setDepositMovementOpen}
         party={{ type: "driver", id: driverId }}
-        depositId={historyQuery.data?.deposit?.id ?? null}
-        obligations={historyQuery.data?.owedToUsObligations ?? []}
-        today={today}
+        depositId={depositMovementView?.deposit?.id ?? null}
+        obligations={depositMovementView?.owedToUsObligations ?? []}
+        today={depositMovementDate}
       />
       <VoidDepositMovementSheet
         open={voidDepositMovementTarget !== null}
@@ -630,7 +642,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
           if (!open) setVoidDepositMovementTarget(null);
         }}
         party={{ type: "driver", id: driverId }}
-        depositId={historyQuery.data?.deposit?.id ?? null}
+        depositId={voidDepositMovementView?.deposit?.id ?? null}
         movement={voidDepositMovementTarget}
       />
       <WriteOffBalanceSheet

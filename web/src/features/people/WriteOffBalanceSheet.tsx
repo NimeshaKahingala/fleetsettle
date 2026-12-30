@@ -12,6 +12,7 @@ import { Input } from "../../design/primitives/Input.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface WriteOffBalanceSheetProps {
   open: boolean;
@@ -25,8 +26,9 @@ export function WriteOffBalanceSheet({
   open,
   onOpenChange,
   party,
-  today,
+  today: todayNow,
 }: WriteOffBalanceSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);

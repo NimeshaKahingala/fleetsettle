@@ -33,7 +33,8 @@ export function ExportTransactionsScreen({
   const api = useApi();
 
   const exportMutation = useMutation({
-    mutationFn: async () => {
+    // The range as it stood at the tap, which is the one on screen.
+    mutationFn: async ({ from, to }: { from: BusinessDate; to: BusinessDate }) => {
       const { blob } = await api.getBlob(`/api/reports/export?from=${from}&to=${to}`);
       saveBlob(blob, `fleetsettle-transactions-${from}-to-${to}.csv`);
     },
@@ -45,7 +46,7 @@ export function ExportTransactionsScreen({
       onBack={onBack}
       primaryAction={{
         label: exportMutation.isPending ? "Exporting…" : "Export CSV",
-        onClick: () => exportMutation.mutate(),
+        onClick: () => exportMutation.mutate({ from, to }),
         disabled: exportMutation.isPending,
       }}
     >

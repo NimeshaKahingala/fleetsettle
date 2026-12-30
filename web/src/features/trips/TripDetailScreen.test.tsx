@@ -10,6 +10,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import { BusinessClock } from "../../lib/useBusinessToday.js";
 import { duesServer, expectOneRequest } from "../../test/duesServer.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { TripDetailScreen } from "./TripDetailScreen.js";
@@ -531,4 +532,15 @@ test("GAP-263: a part-paid fare shows what is still owed, out of what it was", a
   expect(await screen.findByRole("button", { name: /Part paid/ })).toHaveTextContent(
     "Rs 20,000still owed of Rs 60,000",
   );
+});
+
+test("M-58: collecting by the first tap after midnight starts on the new day", async () => {
+  renderWithProviders(
+    <BusinessClock.Provider value={() => asBusinessDate("2026-07-16")}>
+      <TripDetailScreen tripId="t1" today={today} onBack={vi.fn()} />
+    </BusinessClock.Provider>,
+    { get: baseGet() },
+  );
+  await userEvent.click(await screen.findByRole("button", { name: /Due.*Rs 60,000/ }));
+  expect(await screen.findByLabelText(/opens a date picker$/)).toHaveValue("2026-07-16");
 });

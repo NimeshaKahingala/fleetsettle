@@ -1,4 +1,4 @@
-import { addDays, asBusinessDate, type BusinessDate } from "@fleetsettle/shared";
+import { addDays, asBusinessDate } from "@fleetsettle/shared";
 import type {
   CustomerResponse,
   DriverResponse,
@@ -60,7 +60,7 @@ import { DriverDetailScreen } from "../features/people/DriverDetailScreen.js";
 import { DriverStatementScreen } from "../features/people/DriverStatementScreen.js";
 import { PeopleListScreen, type SelectedPerson } from "../features/people/PeopleListScreen.js";
 import { CloseMonthScreen } from "../features/period/CloseMonthScreen.js";
-import { QuickAddSheet } from "../features/quick-add/QuickAddSheet.js";
+import { QuickAddSheet, type QuickAddSheetProps } from "../features/quick-add/QuickAddSheet.js";
 import { type ReportKey } from "../features/reports/ReportsCatalogueScreen.js";
 import { DEFAULT_SPAN, SPAN_CHOICES } from "../features/review/dashboard/trend.js";
 import { BookTripScreen } from "../features/trips/BookTripScreen.js";
@@ -70,6 +70,7 @@ import { StartLeaseScreen } from "../features/vehicles/StartLeaseScreen.js";
 import { VehicleCalendarScreen } from "../features/vehicles/VehicleCalendarScreen.js";
 import { VehicleListScreen } from "../features/vehicles/VehicleListScreen.js";
 import { VehicleOverviewScreen } from "../features/vehicles/VehicleOverviewScreen.js";
+import { useBusinessToday } from "../lib/useBusinessToday.js";
 import { useMe } from "../lib/useMe.js";
 import { useSelectedBusiness } from "../lib/useSelectedBusiness.js";
 import { useApi } from "../lib/ApiContext.js";
@@ -254,7 +255,8 @@ const ReviewVehiclesScreen = lazyScreen(() =>
   })),
 );
 
-function VehiclesLayout({ today }: { today: BusinessDate }) {
+function VehiclesLayout() {
+  const today = useBusinessToday();
   const navigate = useNavigate();
   const { vehicleId = null } = useParams({ strict: false });
   return (
@@ -322,7 +324,8 @@ function LeaseDetailRoute() {
 }
 
 /** F-2.6's own route (Web-P6d) — an in-screen stepper, not seven routes (§3.3 gives the lease one route for all of F-2.1→F-2.8). `onClosed` lands on the vehicle's own overview, now showing it available again. */
-function CloseLeaseRoute({ today }: { today: BusinessDate }) {
+function CloseLeaseRoute() {
+  const today = useBusinessToday();
   const { leaseId } = useParams({ from: "/leases/$leaseId/close" });
   const router = useRouter();
   const navigate = useNavigate();
@@ -338,7 +341,8 @@ function CloseLeaseRoute({ today }: { today: BusinessDate }) {
   );
 }
 
-function VehicleCalendarRoute({ today }: { today: BusinessDate }) {
+function VehicleCalendarRoute() {
+  const today = useBusinessToday();
   const { vehicleId } = useParams({ from: "/vehicles/$vehicleId/calendar" });
   const navigate = useNavigate();
   return (
@@ -367,7 +371,8 @@ function VehicleCalendarRoute({ today }: { today: BusinessDate }) {
 }
 
 /** F-1.5's calendar tap-through, F-2.1 half (Web-P6c) — reached with `?startDate=` already validated by the route below. `onCreated` lands on the new lease's own hub. */
-function StartLeaseRoute({ today }: { today: BusinessDate }) {
+function StartLeaseRoute() {
+  const today = useBusinessToday();
   const { vehicleId } = useParams({ from: "/vehicles/$vehicleId/lease/new" });
   const { startDate } = useSearch({ from: "/vehicles/$vehicleId/lease/new" });
   const navigate = useNavigate();
@@ -396,7 +401,8 @@ function StartLeaseRoute({ today }: { today: BusinessDate }) {
  * (the same reason `VehicleOverviewScreen`'s history rows only make lease
  * entries tappable).
  */
-function StartDailyLeaseRoute({ today }: { today: BusinessDate }) {
+function StartDailyLeaseRoute() {
+  const today = useBusinessToday();
   const { vehicleId } = useParams({ from: "/vehicles/$vehicleId/daily-lease/new" });
   const navigate = useNavigate();
   return (
@@ -414,7 +420,8 @@ function StartDailyLeaseRoute({ today }: { today: BusinessDate }) {
 }
 
 /** F-1.5's calendar tap-through, F-5.1 half (Web-P7) — the same `?startDate=` validation the lease route already established. `onBooked` lands on the new trip's own detail screen. */
-function BookTripRoute({ today }: { today: BusinessDate }) {
+function BookTripRoute() {
+  const today = useBusinessToday();
   const { vehicleId } = useParams({ from: "/vehicles/$vehicleId/trip/new" });
   const { startDate } = useSearch({ from: "/vehicles/$vehicleId/trip/new" });
   const navigate = useNavigate();
@@ -434,14 +441,16 @@ function BookTripRoute({ today }: { today: BusinessDate }) {
 }
 
 /** UI §7.5's container screen (Web-P7) — reached from Home's item 7 or the calendar's own tap-through; `onBack` is real router-history `back()`, the same reason `LeaseHubScreen`'s is, since a trip has more than one place it can be reached from. */
-function TripDetailRoute({ today }: { today: BusinessDate }) {
+function TripDetailRoute() {
+  const today = useBusinessToday();
   const { tripId } = useParams({ from: "/trips/$tripId" });
   const router = useRouter();
   return <TripDetailScreen tripId={tripId} today={today} onBack={() => router.history.back()} />;
 }
 
 /** UC §6.6's container (Web-P8a) — §3.3's `/incidents/:id`, reached from a vehicle's own Incidents section (`VehicleOverviewScreen`), including a just-reported one. `onBack` is real router-history `back()`, the same convention every other hub/container route here already uses. */
-function IncidentDetailRoute({ today }: { today: BusinessDate }) {
+function IncidentDetailRoute() {
+  const today = useBusinessToday();
   const { incidentId } = useParams({ from: "/incidents/$incidentId" });
   const router = useRouter();
   return (
@@ -507,7 +516,8 @@ function DriverDetailRoute() {
   );
 }
 
-function DriverStatementRoute({ today }: { today: BusinessDate }) {
+function DriverStatementRoute() {
+  const today = useBusinessToday();
   const { driverId } = useParams({ from: "/people/drivers/$driverId/statement" });
   const navigate = useNavigate();
   return (
@@ -528,13 +538,15 @@ function CustomerDetailRoute() {
 }
 
 /** F-0.2/B12 — reached from `/more`'s own row, gated `<Can cap="manageOpeningBalances">` there. `onBack` returns to `/more`, matching every other action reached from that hub. */
-function OpeningBalanceRoute({ today }: { today: BusinessDate }) {
+function OpeningBalanceRoute() {
+  const today = useBusinessToday();
   const navigate = useNavigate();
   return <OpeningBalanceScreen today={today} onBack={() => void navigate({ to: "/more" })} />;
 }
 
 /** F-9.1/B3 — `/period/close`, reached from `/more`'s own row, gated `<Can cap="closePeriod">` there (M-22: absent for a manager, both at the door and inside). */
-function CloseMonthRoute({ today }: { today: BusinessDate }) {
+function CloseMonthRoute() {
+  const today = useBusinessToday();
   const navigate = useNavigate();
   return <CloseMonthScreen today={today} onBack={() => void navigate({ to: "/more" })} />;
 }
@@ -545,7 +557,8 @@ function MembersRoute() {
   return <MembersScreen onBack={() => void navigate({ to: "/more" })} />;
 }
 
-function CashRoute({ today }: { today: BusinessDate }) {
+function CashRoute() {
+  const today = useBusinessToday();
   const navigate = useNavigate();
   return (
     <CashScreen
@@ -558,7 +571,8 @@ function CashRoute({ today }: { today: BusinessDate }) {
   );
 }
 
-function PartnerDetailRoute({ today }: { today: BusinessDate }) {
+function PartnerDetailRoute() {
+  const today = useBusinessToday();
   const { userId } = useParams({ from: "/partners/$userId" });
   const navigate = useNavigate();
   return (
@@ -571,7 +585,8 @@ function PartnerDetailRoute({ today }: { today: BusinessDate }) {
 }
 
 /** F-1.3/F-1.4: ownership shares and vehicle-manager sharing are setup, not cash movement. */
-function PartnerSetupRoute({ today }: { today: BusinessDate }) {
+function PartnerSetupRoute() {
+  const today = useBusinessToday();
   const navigate = useNavigate();
   return <PartnerSetupScreen today={today} onBack={() => void navigate({ to: "/more" })} />;
 }
@@ -602,7 +617,8 @@ function useOperateReviewBack(): (() => void) | undefined {
 }
 
 /** B4/§5.4: `This month`'s own tab — the per-vehicle card navigates into the read-only Vehicles-tab detail (never `VehicleOverviewScreen`, §7.8's "no entry affordance anywhere"); "What I'm owed" navigates to `My money`, the same figure in more detail. */
-function ReviewThisMonthRoute({ today }: { today: BusinessDate }) {
+function ReviewThisMonthRoute() {
+  const today = useBusinessToday();
   const { months } = useSearch({ from: "/review" });
   const navigate = useNavigate();
   const reviewBack = useOperateReviewBack();
@@ -749,7 +765,8 @@ function TripsReportRoute() {
 }
 
 /** B4/§5.2: defaults to the last 90 days ending today (UC-72's own default) when the route carries no explicit window yet. */
-function FuelEfficiencyReportRoute({ today }: { today: BusinessDate }) {
+function FuelEfficiencyReportRoute() {
+  const today = useBusinessToday();
   const { vehicleId, from, to } = useSearch({ from: "/reports/fuel-efficiency" });
   const navigate = useNavigate();
   return (
@@ -802,7 +819,8 @@ function DistributableCashReportRoute() {
 }
 
 /** B4/§5.2: defaults to the current calendar month so far — UC-76's own text says "the open period," which needs a fetch this route can't make at search-param-validation time; the screen's own date fields let the manager widen it in two taps. */
-function LostDaysReportRoute({ today }: { today: BusinessDate }) {
+function LostDaysReportRoute() {
+  const today = useBusinessToday();
   const { from, to } = useSearch({ from: "/reports/lost-days" });
   const navigate = useNavigate();
   return (
@@ -821,7 +839,8 @@ function LostDaysReportRoute({ today }: { today: BusinessDate }) {
 }
 
 /** GAP-98: defaults to today, matching UC-78's own "as of" framing — the ageing buckets are as-of-now views, not period-scoped. */
-function AgeingReportRoute({ today }: { today: BusinessDate }) {
+function AgeingReportRoute() {
+  const today = useBusinessToday();
   const { asOfDate } = useSearch({ from: "/reports/ageing" });
   const navigate = useNavigate();
   return (
@@ -839,7 +858,8 @@ function AgeingReportRoute({ today }: { today: BusinessDate }) {
 }
 
 /** GAP-98: defaults to the current calendar year — UC-77's own framing is "per year", unlike lost-days' current-month default. */
-function GoodwillReportRoute({ today }: { today: BusinessDate }) {
+function GoodwillReportRoute() {
+  const today = useBusinessToday();
   const { from, to } = useSearch({ from: "/reports/goodwill" });
   const navigate = useNavigate();
   return (
@@ -858,7 +878,8 @@ function GoodwillReportRoute({ today }: { today: BusinessDate }) {
 }
 
 /** GAP-98: the same last-90-days default `FuelEfficiencyReportRoute` uses — the other report parameterised by both a vehicle and a window. */
-function UtilisationReportRoute({ today }: { today: BusinessDate }) {
+function UtilisationReportRoute() {
+  const today = useBusinessToday();
   const { vehicleId, from, to } = useSearch({ from: "/reports/utilisation" });
   const navigate = useNavigate();
   return (
@@ -878,7 +899,8 @@ function UtilisationReportRoute({ today }: { today: BusinessDate }) {
 }
 
 /** GAP-18: the same current-calendar-year default `GoodwillReportRoute` uses — UC-73's own framing is "the year", not a rolling window. */
-function VehicleYearReportRoute({ today }: { today: BusinessDate }) {
+function VehicleYearReportRoute() {
+  const today = useBusinessToday();
   const { from, to } = useSearch({ from: "/reports/vehicle-year" });
   const navigate = useNavigate();
   return (
@@ -897,7 +919,8 @@ function VehicleYearReportRoute({ today }: { today: BusinessDate }) {
 }
 
 /** GAP-18: the same current-calendar-year default `VehicleYearReportRoute` uses — "a year of transactions", UC-99's own framing. */
-function ExportTransactionsRoute({ today }: { today: BusinessDate }) {
+function ExportTransactionsRoute() {
+  const today = useBusinessToday();
   const { from, to } = useSearch({ from: "/reports/export" });
   const navigate = useNavigate();
   return (
@@ -916,7 +939,8 @@ function ExportTransactionsRoute({ today }: { today: BusinessDate }) {
 }
 
 /** B5's own item builds `MineScreen`; B0b only needs the route and the shell to exist. */
-function MineRoute({ today }: { today: BusinessDate }) {
+function MineRoute() {
+  const today = useBusinessToday();
   return <MineScreen today={today} />;
 }
 
@@ -1285,6 +1309,11 @@ function AdminLayout() {
   );
 }
 
+/** Reads today here and not in the shell, so that its turning over never draws Home again under a tap (M-58). */
+function QuickAdd(props: Omit<QuickAddSheetProps, "today">) {
+  return <QuickAddSheet {...props} today={useBusinessToday()} />;
+}
+
 /**
  * B0b: `owner-manager`/`manager`'s shell. Extracted out of `RootLayout`'s
  * own `renderOperate` closure (19 Aug 2026) rather than left inline — the
@@ -1297,7 +1326,7 @@ function AdminLayout() {
  * subscription is the same independent-`useRouterState`-per-shell pattern
  * those three already use, rather than threading it down as a prop.
  */
-function OperateLayout({ today }: { today: BusinessDate }) {
+function OperateLayout() {
   const navigate = useNavigate();
   const pathname = useShellPathname();
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -1345,10 +1374,9 @@ function OperateLayout({ today }: { today: BusinessDate }) {
       topLevel={isOperateTopLevel}
     >
       {!blockedShellPathname && outletIsOperate ? <ShellOutlet /> : null}
-      <QuickAddSheet
+      <QuickAdd
         open={quickAddOpen}
         onOpenChange={setQuickAddOpen}
-        today={today}
         onBookTrip={(vehicleId) => {
           setQuickAddOpen(false);
           void navigate({
@@ -1370,7 +1398,7 @@ function OperateLayout({ today }: { today: BusinessDate }) {
   );
 }
 
-function RootLayout({ today }: { today: BusinessDate }) {
+function RootLayout() {
   const navigate = useNavigate();
   // The root route owns `<Outlet />` but has no match of its own to read
   // params from — subscribing to the router's own location keeps
@@ -1384,7 +1412,7 @@ function RootLayout({ today }: { today: BusinessDate }) {
     <FirstRunGate
       pathname={pathname}
       onOpenAdmin={() => void navigate({ to: "/admin" })}
-      renderOperate={() => <OperateLayout today={today} />}
+      renderOperate={() => <OperateLayout />}
       renderReview={() => <ReviewLayout />}
       renderMine={() => <MineLayout />}
       renderAdmin={() => <AdminLayout />}
@@ -1404,16 +1432,15 @@ function RedirectToOperateHome() {
 }
 
 /**
- * Builds the whole tree given `today` (F-1.1's vehicle list needs it) — a
+ * Builds the whole tree — a
  * factory rather than a module-level singleton so tests can build an
  * isolated router per case (`renderWithRouter`, over `createMemoryHistory`)
  * while production builds exactly one, in `main.tsx`, over the default
- * browser history (`history` omitted). `today` is computed once via
- * `businessToday()` and threaded through; no route ever calls `new Date()`
- * itself.
+ * browser history (`history` omitted). It takes no date: a route that needs
+ * today asks `useBusinessToday()` as it is drawn (GAP-271).
  */
-export function createAppRouteTree(today: BusinessDate, history?: RouterHistory) {
-  const rootRoute = createRootRoute({ component: () => <RootLayout today={today} /> });
+export function createAppRouteTree(history?: RouterHistory) {
+  const rootRoute = createRootRoute({ component: RootLayout });
 
   const homeRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -1424,7 +1451,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const vehiclePanesRoute = createRoute({
     getParentRoute: () => rootRoute,
     id: "vehicle-panes",
-    component: () => <VehiclesLayout today={today} />,
+    component: VehiclesLayout,
   });
 
   const vehiclesRoute = createRoute({
@@ -1442,39 +1469,39 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const vehicleCalendarRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/vehicles/$vehicleId/calendar",
-    component: () => <VehicleCalendarRoute today={today} />,
+    component: VehicleCalendarRoute,
   });
 
   const startLeaseRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/vehicles/$vehicleId/lease/new",
     validateSearch: (search: Record<string, unknown>) => addressDates(search, "startDate"),
-    component: () => <StartLeaseRoute today={today} />,
+    component: StartLeaseRoute,
   });
 
   const startDailyLeaseRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/vehicles/$vehicleId/daily-lease/new",
-    component: () => <StartDailyLeaseRoute today={today} />,
+    component: StartDailyLeaseRoute,
   });
 
   const bookTripRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/vehicles/$vehicleId/trip/new",
     validateSearch: (search: Record<string, unknown>) => addressDates(search, "startDate"),
-    component: () => <BookTripRoute today={today} />,
+    component: BookTripRoute,
   });
 
   const tripDetailRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/trips/$tripId",
-    component: () => <TripDetailRoute today={today} />,
+    component: TripDetailRoute,
   });
 
   const incidentDetailRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/incidents/$incidentId",
-    component: () => <IncidentDetailRoute today={today} />,
+    component: IncidentDetailRoute,
   });
 
   const leaseDetailRoute = createRoute({
@@ -1486,7 +1513,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const closeLeaseRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/leases/$leaseId/close",
-    component: () => <CloseLeaseRoute today={today} />,
+    component: CloseLeaseRoute,
   });
 
   const peoplePanesRoute = createRoute({
@@ -1510,7 +1537,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const driverStatementRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/people/drivers/$driverId/statement",
-    component: () => <DriverStatementRoute today={today} />,
+    component: DriverStatementRoute,
   });
 
   const customerDetailRoute = createRoute({
@@ -1528,13 +1555,13 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const openingBalanceRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/opening-balances",
-    component: () => <OpeningBalanceRoute today={today} />,
+    component: OpeningBalanceRoute,
   });
 
   const closeMonthRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/period/close",
-    component: () => <CloseMonthRoute today={today} />,
+    component: CloseMonthRoute,
   });
 
   const membersRoute = createRoute({
@@ -1546,19 +1573,19 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
   const cashRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/cash",
-    component: () => <CashRoute today={today} />,
+    component: CashRoute,
   });
 
   const partnerDetailRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/partners/$userId",
-    component: () => <PartnerDetailRoute today={today} />,
+    component: PartnerDetailRoute,
   });
 
   const partnerSetupRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/vehicle-sharing",
-    component: () => <PartnerSetupRoute today={today} />,
+    component: PartnerSetupRoute,
   });
 
   const mileagePackagesRoute = createRoute({
@@ -1588,7 +1615,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     path: "/review",
     validateSearch: (search: Record<string, unknown>) =>
       addressChoice(search, "months", SPAN_CHOICES),
-    component: () => <ReviewThisMonthRoute today={today} />,
+    component: ReviewThisMonthRoute,
   });
 
   const reviewVehiclesRoute = createRoute({
@@ -1636,7 +1663,7 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
       ...addressIds(search, "vehicleId"),
       ...addressDates(search, "from", "to"),
     }),
-    component: () => <FuelEfficiencyReportRoute today={today} />,
+    component: FuelEfficiencyReportRoute,
   });
 
   const receivablesReportRoute = createRoute({
@@ -1661,21 +1688,21 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
     getParentRoute: () => rootRoute,
     path: "/reports/lost-days",
     validateSearch: (search: Record<string, unknown>) => addressDates(search, "from", "to"),
-    component: () => <LostDaysReportRoute today={today} />,
+    component: LostDaysReportRoute,
   });
 
   const ageingReportRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/ageing",
     validateSearch: (search: Record<string, unknown>) => addressDates(search, "asOfDate"),
-    component: () => <AgeingReportRoute today={today} />,
+    component: AgeingReportRoute,
   });
 
   const goodwillReportRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/goodwill",
     validateSearch: (search: Record<string, unknown>) => addressDates(search, "from", "to"),
-    component: () => <GoodwillReportRoute today={today} />,
+    component: GoodwillReportRoute,
   });
 
   const utilisationReportRoute = createRoute({
@@ -1685,27 +1712,27 @@ export function createAppRouteTree(today: BusinessDate, history?: RouterHistory)
       ...addressIds(search, "vehicleId"),
       ...addressDates(search, "from", "to"),
     }),
-    component: () => <UtilisationReportRoute today={today} />,
+    component: UtilisationReportRoute,
   });
 
   const vehicleYearReportRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/vehicle-year",
     validateSearch: (search: Record<string, unknown>) => addressDates(search, "from", "to"),
-    component: () => <VehicleYearReportRoute today={today} />,
+    component: VehicleYearReportRoute,
   });
 
   const exportTransactionsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/reports/export",
     validateSearch: (search: Record<string, unknown>) => addressDates(search, "from", "to"),
-    component: () => <ExportTransactionsRoute today={today} />,
+    component: ExportTransactionsRoute,
   });
 
   const mineRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/me",
-    component: () => <MineRoute today={today} />,
+    component: MineRoute,
   });
 
   // UI §3.1: the platform admin surface — six routes (the hub plus five

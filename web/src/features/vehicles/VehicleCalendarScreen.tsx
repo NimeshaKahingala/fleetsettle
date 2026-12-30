@@ -32,7 +32,7 @@ import { VoidVehicleUnavailabilitySheet } from "./VoidVehicleUnavailabilitySheet
 export interface VehicleCalendarScreenProps {
   vehicleId: string;
   onBack: () => void;
-  /** Injected — never read from the device clock here (CLAUDE.md → Time); `createAppRouteTree`'s own `today` is threaded down through the route, the same way `VehicleListScreen` (this feature's sibling) already takes it. */
+  /** Injected — never read from the device clock here (CLAUDE.md → Time); the route passes down `useBusinessToday()`, the same way `VehicleListScreen` (this feature's sibling) already takes it. */
   today: BusinessDate;
   /**
    * F-1.5's own Accept: "tapping a free day opens F-5.1 or F-2.1 with that

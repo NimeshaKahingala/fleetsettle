@@ -1,6 +1,6 @@
 import { addDays, parse, type BusinessDate } from "@fleetsettle/shared";
 import type { DriverViewResponse } from "@fleetsettle/shared/schemas";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { SignOutRow } from "../../components/SignOutRow.js";
 import { TwoBalances } from "../../components/TwoBalances.js";
@@ -31,6 +31,8 @@ export function MineScreen({ today }: MineScreenProps) {
   const viewQuery = useQuery({
     queryKey: ["driver-view", from, today],
     queryFn: () => api.get<DriverViewResponse>(`/api/driver-view?from=${from}&to=${today}`),
+    // At midnight this is a new read. The last one stays up while it is made (M-58).
+    placeholderData: keepPreviousData,
   });
   const viewState = useQueryState(viewQuery);
   const view = viewQuery.data;

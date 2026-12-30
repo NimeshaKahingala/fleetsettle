@@ -13,6 +13,7 @@ import { NativeSelect } from "../../design/primitives/NativeSelect.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { ARRANGEMENT_LABEL } from "../../lib/arrangementLabel.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 const ARRANGEMENT_CODES = ["A", "B", "C"] as const;
 
@@ -34,8 +35,9 @@ export function ChangeVehicleArrangementSheet({
   onOpenChange,
   vehicleId,
   currentArrangement,
-  today,
+  today: todayNow,
 }: ChangeVehicleArrangementSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const initialArrangement = useMemo(

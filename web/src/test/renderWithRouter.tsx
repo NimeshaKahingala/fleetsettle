@@ -1,4 +1,3 @@
-import { businessToday } from "@fleetsettle/shared";
 import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
@@ -20,7 +19,7 @@ export function renderWithRouter(initialPath: string, api: Partial<ApiClient> = 
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   const history = createMemoryHistory({ initialEntries: [initialPath] });
-  const router = createAppRouteTree(businessToday(), history);
+  const router = createAppRouteTree(history);
 
   const result = render(
     <App

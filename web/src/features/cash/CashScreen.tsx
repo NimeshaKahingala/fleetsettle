@@ -24,6 +24,7 @@ import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { useRequestKey } from "../../lib/useRequestKey.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface CashScreenProps {
   today: BusinessDate;
@@ -40,12 +41,13 @@ type BankingEventWireRequest = z.input<typeof recordBankingEventRequestSchema>;
 function BankingEventSheet({
   open,
   onOpenChange,
-  today,
+  today: todayNow,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   today: BusinessDate;
 }) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const requestKey = useRequestKey(open);

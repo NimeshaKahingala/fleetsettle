@@ -12,6 +12,7 @@ import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useRequestKey } from "../../lib/useRequestKey.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface PayDriverSheetProps {
   open: boolean;
@@ -43,7 +44,13 @@ type PayDriverWireRequest = z.input<typeof recordPaymentRequestSchema>;
  * server performs the real allocation regardless of what any preview here
  * would have shown.
  */
-export function PayDriverSheet({ open, onOpenChange, driverId, today }: PayDriverSheetProps) {
+export function PayDriverSheet({
+  open,
+  onOpenChange,
+  driverId,
+  today: todayNow,
+}: PayDriverSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const requestKey = useRequestKey(open);
