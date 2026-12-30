@@ -1,6 +1,8 @@
 # Data Model
 
-**Status:** v1.1.35 — **§7: a driver change copies the live skips to the lease it opens (GAP-312, 30 Dec 2026).** `lease_day_exception` hangs from the daily lease, and F-4.7 opens a new one, so the skips were lost. §7 says what is copied, and what serialises it. No migration. **Declined: keying the table by vehicle and date** — a skip belongs to an agreement, and one made for a lease since ended would then stop a card on a later, unrelated one. **Declined: a column linking the copy to its original** — nothing reads it: a day has one lease, so vehicle and date already find the copy. Version 1.1.34 belongs to a change made alongside this one.
+**Status:** v1.1.36 — **§7: a copied skip names its original (GAP-337, migration `0048`, 30 Dec 2026).** `lease_day_exception.copied_from_id`, nullable and unique, set by a driver change. An undo follows it and nothing else; matching by vehicle and date also voided a separate skip on a later lease. This reverses v1.1.35's "a column linking the copy to its original — nothing reads it": the undo does. §4.1 gains the undo's lock order. **Declined: a backfill** — nothing stored tells an earlier copy from a separate skip, so those rows stay unlinked and are undone one at a time. **Declined: naming the column `replaces_id`** — a copy replaces nothing; both rows stand (D-16). **Declined: one recursive query for the whole chain** — each lease has to be locked before the next copy is looked for. Version 1.1.34 belongs to a change made alongside this one.
+
+**v1.1.35** — **§7: a driver change copies the live skips to the lease it opens (GAP-312, 30 Dec 2026).** `lease_day_exception` hangs from the daily lease, and F-4.7 opens a new one, so the skips were lost. §7 says what is copied, and what serialises it. No migration. **Declined: keying the table by vehicle and date** — a skip belongs to an agreement, and one made for a lease since ended would then stop a card on a later, unrelated one. **Declined: a column linking the copy to its original** — nothing reads it: a day has one lease, so vehicle and date already find the copy. Version 1.1.34 belongs to a change made alongside this one.
 
 **v1.1.33** — **§4.1: `effective_to IS NULL` is not "running" (GAP-292, GAP-293, 30 Dec 2026).** Four reads of `daily_lease` used it that way and missed a lease with an agreed last day. §4.1 states the two predicates. No migration. **Declined: a status column on `daily_lease`** — it would have to change at midnight, by a job, and the dates already say it. Version 1.1.32 belongs to a change made alongside this one.
 
@@ -538,7 +540,7 @@ An **operating day** is in the lease's pattern and dates, has no live `lease_day
 
 The same write runs from the nightly job, `startDailyLease`, `changeDailyLeaseDriver`, `GET /api/day-record`, the close checklist, and the close: for the closing month just before its transaction, and for its successor just after. The two reads write only when something is missing. For the reads and the close, each lease has its own transaction and a failure is logged, never raised (F-9.1).
 
-**The allocation row is what a booking and a card contend on.** Whoever makes or confirms a card first takes `FOR SHARE` on the day's live allocation row, inserting the lease's own if there is none; a booking, a hold's confirmation, a skip, a driver change and the end of a lease each change that row *before* they touch the card. So either the other's work is finished and seen, or it waits. The order is part of the rule: reversing it in any of those writes brings the race back, or a deadlock. A change of driver, amount or last day locks the `daily_lease` row first, `FOR NO KEY UPDATE`: a plain `FOR UPDATE` would block the foreign key of a card being confirmed, whose transaction already holds the day. Moving the vehicle off arrangement B locks its leases the same way, first to start first, then the reservations, the cards and the `vehicle_arrangement` row *(GAP-292)*; it reads the leases again after the lock, because one opened by a driver change it waited for is not in the read that waited. It takes no lock of its own on `vehicle`.
+**The allocation row is what a booking and a card contend on.** Whoever makes or confirms a card first takes `FOR SHARE` on the day's live allocation row, inserting the lease's own if there is none; a booking, a hold's confirmation, a skip, a driver change and the end of a lease each change that row *before* they touch the card. So either the other's work is finished and seen, or it waits. The order is part of the rule: reversing it in any of those writes brings the race back, or a deadlock. A change of driver, amount or last day locks the `daily_lease` row first, `FOR NO KEY UPDATE`: a plain `FOR UPDATE` would block the foreign key of a card being confirmed, whose transaction already holds the day. Moving the vehicle off arrangement B locks its leases the same way, first to start first, then the reservations, the cards and the `vehicle_arrangement` row *(GAP-292)*; it reads the leases again after the lock, because one opened by a driver change it waited for is not in the read that waited. It takes no lock of its own on `vehicle`. Undoing a skip locks its lease, then each later one its copies are on, in that same order, and looks for the next copy only once the lease is locked *(GAP-337)*: a driver change under way there has then either made the copy or will find the skip voided.
 
 **`effective_to` in the future is an agreed last day, not an end** *(GAP-292, GAP-293)*. Two predicates, both taking the business date as a parameter:
 
@@ -949,6 +951,7 @@ CREATE TABLE lease_day_exception (
   daily_lease_id uuid NOT NULL REFERENCES daily_lease(id),
   exception_date date NOT NULL,
   reason         text,
+  copied_from_id uuid REFERENCES lease_day_exception(id),  -- 0048: the skip a driver change copied
   created_by     uuid REFERENCES app_user(id),
   created_at     timestamptz NOT NULL DEFAULT now(),
   voided_at      timestamptz,          -- un-skipping a date voids the exception (D-11/W-58)
@@ -959,6 +962,10 @@ CREATE TABLE lease_day_exception (
 
 CREATE INDEX ON lease_day_exception (daily_lease_id, exception_date)
   WHERE voided_at IS NULL;
+
+CREATE UNIQUE INDEX lease_day_exception_copied_from_id_key   -- 0048: carried once at most
+  ON lease_day_exception (copied_from_id)
+  WHERE copied_from_id IS NOT NULL;
 ```
 
 **One live card for each lease and day** *(migration `0045`, GAP-281, 30 Dec 2026)*. `0001` made `(daily_lease_id, business_date)` unique across voided rows too. That held while a voided card and its replacement always had different leases: a driver or arrangement change opens a **new** `daily_lease_id` (F-4.7, F-1.2, GAP-118). A skip voids the card under the **same** one, so undoing the skip left the day impossible to record. The index is now `WHERE voided_at IS NULL`, under the same name.
@@ -969,7 +976,7 @@ The index says how many cards may be live, not which voided card may be followed
 
 **`lease_day_exception` stays outside `assert_period_open()`'s array (§13), the same reasoning `attachment` already carries (§12).** It has no `posted_period_id` — a skip decided at lease setup is not itself a money-bearing fact, only an input to whether one is ever generated — so it is not a money table by this document's own definition, and the hand-maintained array must not grow to include it.
 
-**Skips and a driver change** *(GAP-312, 30 Dec 2026)*. F-4.7 ends one `daily_lease` and opens another. In the same transaction, before the new lease's cards are made, each live exception from the change date to the lease's last day is inserted again under the new `daily_lease_id`, with its `reason`; `created_by` is whoever changed the driver. The old rows are not touched. Voiding an exception also voids a live one for the same vehicle and date on a **later** daily lease, never on an earlier one. Skipping, undoing and changing the driver each lock the `daily_lease` row first (`FOR NO KEY UPDATE`), so a skip saved at the same moment is either copied or refused as after the lease's last day.
+**Skips and a driver change** *(GAP-312, 30 Dec 2026)*. F-4.7 ends one `daily_lease` and opens another. In the same transaction, before the new lease's cards are made, each live exception from the change date to the lease's last day is inserted again under the new `daily_lease_id`, with its `reason` and, in `copied_from_id`, the row it was copied from; `created_by` is whoever changed the driver. The old rows are not touched. Voiding an exception also voids its copy, that one's copy, and so on *(GAP-337)*, with the same `voided_reason` and `voided_by`; never the row it was copied from, never a row that is not linked, and never one already voided. A row with no `copied_from_id` was made on its own lease, or copied before migration `0048`, and is voided only by itself. Skipping, undoing and changing the driver each lock the `daily_lease` row first (`FOR NO KEY UPDATE`), so a skip saved at the same moment is either copied or refused as after the lease's last day.
 
 **Two things this table deliberately does not hold.**
 
