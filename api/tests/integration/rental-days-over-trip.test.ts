@@ -1,10 +1,20 @@
-import { split, type BusinessDate } from "@fleetsettle/shared";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { split, type BusinessDate, type Minor } from "@fleetsettle/shared";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
-import { writer } from "../../src/db/client.js";
-import { billingPeriod, incident, lease, leaseExtension, obligation } from "../../src/db/schema.js";
+import { writer, type Tx, type Writer } from "../../src/db/client.js";
+import {
+  adjustment,
+  billingPeriod,
+  incident,
+  lease,
+  leaseExtension,
+  obligation,
+} from "../../src/db/schema.js";
+import { recordOffRoad } from "../../src/domain/incident.js";
+import { closeLease } from "../../src/domain/lease-closure.js";
 import { mintUser, signAccessToken } from "../support/auth.js";
 import { bearer, post, request } from "../support/client.js";
+import { outcome } from "../support/concurrency.js";
 import { day, daysBetween, idOf, SLOW } from "../support/day-cards.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
 import { TestContext } from "../support/factories.js";
@@ -97,10 +107,11 @@ async function monthDays(id: string, index = 0): Promise<number> {
   return month.days;
 }
 
-function rentFor(daysUsed: number, daysInMonth: number): bigint {
-  const [part] = split(RENT as never, [BigInt(daysUsed), BigInt(daysInMonth - daysUsed)]);
+function share(amount: bigint, daysUsed: number, daysInMonth: number): bigint {
+  const [part] = split(amount as Minor, [BigInt(daysUsed), BigInt(daysInMonth - daysUsed)]);
   return part as bigint;
 }
+const rentFor = (daysUsed: number, daysInMonth: number) => share(RENT, daysUsed, daysInMonth);
 
 async function stored(id: string) {
   const [row] = await db
@@ -108,6 +119,35 @@ async function stored(id: string) {
     .from(lease)
     .where(eq(lease.id, id));
   return row;
+}
+
+/** An incident on the rental, and what to do about the rent for `days` days off the road from day(-4). */
+async function offRoad(f: RentalSetup, leaseId: string) {
+  const res = await post("/api/incident", f.token, {
+    vehicleId: f.vehicleId,
+    leaseId,
+    occurredOn: day(-4),
+  });
+  const id = await idOf(res);
+  ctx.trackCreatedIncident(id);
+  const record = (days: number, rentTreatment = "extend") =>
+    post(`/api/incident/${id}/off-road`, f.token, {
+      offRoadFrom: day(-4),
+      offRoadTo: day(-5 + days),
+      rentTreatment,
+    });
+  const recorded = async () => {
+    const [row] = await db
+      .select({ from: incident.offRoadFrom, treatment: incident.rentTreatment })
+      .from(incident)
+      .where(eq(incident.id, id));
+    const extensions = await db
+      .select({ days: leaseExtension.daysAdded })
+      .from(leaseExtension)
+      .where(eq(leaseExtension.leaseId, leaseId));
+    return { ...row, extensions: extensions.map((e) => e.days) };
+  };
+  return { id, record, recorded };
 }
 
 describe("closing a rental after its agreed last day", SLOW, () => {
@@ -364,34 +404,6 @@ describe("the calendar after a late close", SLOW, () => {
 });
 
 describe("extending a rental for the days it was off the road", SLOW, () => {
-  async function offRoad(f: RentalSetup, leaseId: string) {
-    const res = await post("/api/incident", f.token, {
-      vehicleId: f.vehicleId,
-      leaseId,
-      occurredOn: day(-4),
-    });
-    const id = await idOf(res);
-    ctx.trackCreatedIncident(id);
-    const record = (days: number, rentTreatment = "extend") =>
-      post(`/api/incident/${id}/off-road`, f.token, {
-        offRoadFrom: day(-4),
-        offRoadTo: day(-5 + days),
-        rentTreatment,
-      });
-    const recorded = async () => {
-      const [row] = await db
-        .select({ from: incident.offRoadFrom, treatment: incident.rentTreatment })
-        .from(incident)
-        .where(eq(incident.id, id));
-      const extensions = await db
-        .select({ days: leaseExtension.daysAdded })
-        .from(leaseExtension)
-        .where(eq(leaseExtension.leaseId, leaseId));
-      return { ...row, extensions: extensions.map((e) => e.days) };
-    };
-    return { record, recorded };
-  }
-
   it("is refused over a booked trip, nothing is recorded, and the days can be credited", async () => {
     const f = await setup();
     const id = await rentalFrom(f, day(-10), day(1));
@@ -423,7 +435,11 @@ describe("extending a rental for the days it was off the road", SLOW, () => {
     const id = await rentalFrom(f, day(-10), day(1));
     const taken = await trip(f, 3, 5);
     const { record, recorded } = await offRoad(f, id);
-    await refused(await record(2));
+    // The check's own words: the calendar would refuse too, without naming the trip.
+    expect((await refused(await record(2))).error).toContain(
+      `has a trip from ${day(3)} to ${day(5)} for Kamala Silva, so the rental was not extended ` +
+        `to ${day(3)} and nothing was recorded`,
+    );
     expect((await record(1)).status).toBe(200);
     expect(await stored(id)).toEqual({ status: "active", endDate: day(2) });
     expect((await recorded()).extensions).toEqual([1]);
@@ -437,8 +453,25 @@ describe("extending a rental for the days it was off the road", SLOW, () => {
     const id = await rentalFrom(f, day(-10), day(100));
     await trip(f, 102, 103);
     const { record } = await offRoad(f, id);
-    await refused(await record(3));
+    // Onto the trip's first day, and past it. The calendar has no day of the rental there to refuse with.
+    for (const days of [2, 3]) {
+      expect((await refused(await record(days))).error).toContain(
+        `for Kamala Silva, so the rental was not extended to ${day(100 + days)} and nothing`,
+      );
+    }
+    expect(await stored(id)).toEqual({ status: "active", endDate: day(100) });
     expect((await record(1)).status).toBe(200);
+  });
+
+  it("may end on the day the next rental starts, which stays the next one's", async () => {
+    const f = await setup();
+    const id = await rentalFrom(f, day(-10), day(1));
+    const next = await start(f, f.kamala, day(3), day(6));
+    const { record } = await offRoad(f, id);
+    expect((await record(2)).status).toBe(200);
+    expect(await stored(id)).toEqual({ status: "active", endDate: day(3) });
+    expect(await daysOf(f, id)).toEqual(daysBetween(day(-10), day(2)));
+    expect(await daysOf(f, next)).toEqual(daysBetween(day(3), day(6)));
   });
 
   it("of one day may be given one more, unless a trip has it", async () => {
@@ -560,5 +593,106 @@ describe("a day still reserved for a closed rental that no longer has it (GAP-34
     await reserve(f, id, day(-9));
     await bookTrip(f, day(-10), day(-8));
     expect(await daysOf(f, id)).toEqual([]);
+  });
+});
+
+/**
+ * The first save is held just before its commit until the second is seen
+ * waiting for it, or has finished. **Two database connections are needed.** On
+ * one (an in-memory Postgres) the second waits by itself, so these pass there
+ * with or without the lock on the rental; CI is what proves them.
+ */
+describe("a rental closed while something else is saved for it (two connections)", SLOW, () => {
+  /** As in `undo-carried-skip.test.ts`. Nobody can be waiting on one connection, so not for ever. */
+  async function somebodyWaits(tx: Tx) {
+    for (let tries = 0; tries < 20; tries += 1) {
+      const { rows } = await tx.execute(
+        sql`SELECT 1 FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))`,
+      );
+      if (rows.length > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+
+  async function during(first: (tx: Writer) => Promise<unknown>, second: () => Promise<Response>) {
+    const { theirs } = await db.transaction(async (tx) => {
+      await first(tx as unknown as Writer);
+      const started = outcome(second);
+      await Promise.race([started, somebodyWaits(tx)]);
+      // Inside an object: returned by itself, it would be awaited before the commit.
+      return { theirs: { started } };
+    });
+    const result = await theirs.started;
+    if (!result.ok) throw result.err;
+    return result.value;
+  }
+
+  /** Off the road on day(-4), and closed on the last day it was agreed for. */
+  async function setUp() {
+    const f = await setup();
+    const leaseId = await rentalFrom(f, day(-10), day(-2));
+    const whole = await monthDays(leaseId);
+    const { id: incidentId, record } = await offRoad(f, leaseId);
+    const { userId } = await mintUser(db, ctx, f.businessId, "manager");
+    const closing = (w: Writer) =>
+      closeLease(w, {
+        businessId: f.businessId,
+        leaseId,
+        closingDate: day(-2),
+        finalPeriodMode: "days_used",
+        userId,
+        today: day(0),
+      });
+    const crediting = (w: Writer) =>
+      recordOffRoad(w, {
+        businessId: f.businessId,
+        incidentId,
+        offRoadFrom: day(-4),
+        offRoadTo: day(-4),
+        rentTreatment: "credit_days",
+        occurredOn: day(0),
+        userId,
+      });
+    const cuts = async () =>
+      (
+        await db
+          .select({ amount: adjustment.amountMinor })
+          .from(adjustment)
+          .where(eq(adjustment.businessId, f.businessId))
+      ).length;
+    return { f, leaseId, whole, record, closing, crediting, cuts };
+  }
+
+  it("two closes: one is accepted, and the rent due is cut once", async () => {
+    const { f, leaseId, whole, closing, cuts } = await setUp();
+    const second = await during(closing, () => close(f, leaseId, day(-2)));
+    expect(second.status).toBe(400);
+    expect(await second.text()).toContain("Only an active lease can be closed");
+    expect((await dues(f)).rent).toEqual([rentFor(9, whole)]);
+    expect(await cuts()).toBe(1);
+    expect((await months(leaseId)).map((m) => m.days)).toEqual([9]);
+  });
+
+  it("crediting off-road days, then a close: the days used of what is left after the credit", async () => {
+    const { f, leaseId, whole, crediting, cuts } = await setUp();
+    const second = await during(crediting, () => close(f, leaseId, day(-2)));
+    expect(second.status).toBe(200);
+    const left = RENT - rentFor(1, whole);
+    expect((await dues(f)).rent).toEqual([share(left, 9, whole)]);
+    expect(await cuts()).toBe(2);
+  });
+
+  // Compared with the same two saves made one after the other: what a credit
+  // comes to on a month already shortened is not this test's to say.
+  it("a close, then crediting off-road days: the same as if the credit had come later", async () => {
+    const later = await setUp();
+    expect((await close(later.f, later.leaseId, day(-2))).status).toBe(200);
+    expect((await later.record(1, "credit_days")).status).toBe(200);
+
+    const { f, record, closing, cuts } = await setUp();
+    const second = await during(closing, () => record(1, "credit_days"));
+    expect(second.status).toBe(200);
+    expect((await dues(f)).rent).toEqual((await dues(later.f)).rent);
+    expect(await cuts()).toBe(2);
   });
 });

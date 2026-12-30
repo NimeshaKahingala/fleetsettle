@@ -2200,12 +2200,14 @@ The last day is left out because a rental starting on it takes it (W-46). A runn
 
 **Cancelled before it started** *(GAP-278, F-2.6)*: `status = 'closed'` with `end_date` the day before `start_date`. No close can produce that, so it needs no column, and every reader that goes by dates finds no days, `lease_claimed_days` included. `neverRan` (shared) and `RENTAL_NEVER_RAN` (SQL) are the two places that name it; the first-entry query, the vehicle's latest reading and its history leave such a rental out. Its rent obligation stays, reduced by an `agreed_discount` in the open month, because a void is refused once the month it was posted in has closed (`0008`). Not a `waiver`: UC-77 counts those as goodwill given. The writes that would bring its days or its due back refuse it (`domain/cancelled-rental.ts`): an adjustment on its rent or the void of one, renew, a mileage reading, a new incident, *extend* and *credit days* on an incident already open, and a post-closure charge. Its deposit goes to `hold_window` with today as `hold_release_date`.
 
-**Two pairs of saves can still deadlock** (read from the code, not produced). A starting rental takes the vehicle row, then its days, and so does one that is given more days (GAP-346; its own `lease` row comes before both). These take them the other way round:
+**Some pairs of saves can still deadlock** (read from the code, not produced). A starting rental takes the vehicle row, then its days, and so does one that is given more days (GAP-346): its own `lease` row first, `FOR UPDATE`, then the vehicle row, then the days. These take two of them the other way round:
 
 | Save | First | Then |
 |---|---|---|
 | Confirming a trip hold | a closed rental's last day, if the trip takes it, and the hold's own days, as they become a booking | the vehicle row, when the trip's status changes and `0044`'s guard reads it |
 | A daily-lease day that has no card: confirming it, the nightly job, or opening Home | the day | the vehicle row |
+| Opening an incident on a rental, while that rental is closed late or extended | the vehicle row, for `0044`'s guard | the `lease` row, for the foreign key |
+| Recording a cost against an incident, while that incident extends its rental | the vehicle row, for `0044`'s guard | the `incident` row, for the foreign key; an extension holds it before the rest |
 
 Postgres ends one of the two, which is rolled back whole. The request answers 409 `TRY_AGAIN`: nothing was recorded, try again. The job and Home log it, and make the card the next time. **Declined for now: one lock order everywhere** — it changes how confirming a day and a trip lock, and needs a review of its own.
 
