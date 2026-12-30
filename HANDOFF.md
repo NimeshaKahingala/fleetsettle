@@ -22,7 +22,7 @@ Starting from the 24 December handoff, everything below is merged to `develop` a
 - Gap fixes GAP-249 to GAP-258, GAP-262, GAP-263, GAP-264, GAP-265, GAP-266, GAP-270, GAP-274, GAP-275, GAP-276, GAP-277, GAP-278, GAP-281, GAP-282, GAP-290, GAP-292, GAP-293, GAP-309, GAP-312.
 - Merged on 30 December: #229, #227, #231, #233, #234, #232. `develop` was at `eb52b1d` (the #232 merge) when this was written.
 
-Every fix was built by one subagent, reviewed by a different one that ran the change instead of reading it, and merged only on green checks and a clear review. About sixty new defects found by those reviews are filed as tracker rows up to **GAP-346**.
+Every fix was built by one subagent, reviewed by a different one that ran the change instead of reading it, and merged only on green checks and a clear review. About sixty new defects found by those reviews are filed as tracker rows up to **GAP-347**.
 
 ---
 
@@ -37,21 +37,22 @@ All target `develop`. "Review clear" means an independent reviewer found no must
 | #236 | GAP-314 recorded day after a driver change | `fix/gap-314-recorded-day-after-driver-change` | `6194a38` | **Clear** (one re-check) | #235 |
 | #237 | GAP-334 trip over a closed rental's days (high) | `fix/gap-334-trip-over-closed-rental` | `7d81aba` | **Needs a short re-check** of commit `c99ed35` | #236, #235 |
 | #238 | GAP-340, GAP-341 daily-lease days | `fix/gap-340-341-daily-lease-days` | `254f00b` | **Not reviewed** | #236, #235 |
-
-One more branch is not a pull request yet:
-
-- **GAP-280 (high), `fix/gap-280-offline-save-keeps-entry`** — a cost saved offline can be lost or replaced by the next one typed. A builder was still working on it locally when this note was written, on top of #230's branch. **If that branch is not on `origin`, the work is not finished and has not been handed over**; ask the owner whether the local session pushed it. If it is on `origin`, it still needs tracker rows, a pull request and an independent review.
+| #239 | GAP-280 offline save keeps its entry (high) | `fix/gap-280-offline-save-keeps-entry` | `1ccfe0f` | **Not reviewed** — 82 files | #230 |
 
 ### Merge order
 
 1. **#230 and #235**, in either order. Each inserts a tracker row after GAP-339 (#230 adds GAP-343, #235 adds GAP-340), so the second one to merge needs `develop` merged into it first; keep the rows in number order. That merge brings no `api/` or `packages/` change into #235, and none at all that matters into #230.
 2. **#236**, after #235. It should need no update unless #230 merged in between (same tracker conflict).
 3. **#237 and #238** are siblings on top of #236. Whichever merges second needs its document Status lines reconciled (section 3) and a tracker conflict resolved (both edit rows GAP-340 to GAP-346).
-4. **GAP-280** after #230.
+4. **#239** after #230. It adds tracker row GAP-347 after GAP-343, so expect the same tracker conflict as the others.
 
 ### What #237's re-check must cover
 
 The first review of #237 was clear of must-fixes but found that a rental that ran for one day and was closed could then have a trip booked on that day, charging the day twice (rent 70,000 and a fare 7,000 in the reviewer's run). Commit `c99ed35` fixes it: such a rental keeps its day against a trip and against confirming a hold (`RAN_FOR_ONE_DAY`, `api/src/queries/lease.ts`). The same commit stops "next free date" offering a day that will be refused, for running rentals as well as closed ones, and changed an existing test in `api/tests/integration/trip.test.ts` (the GAP-44 case) to match. A reviewer should run those and confirm nothing legitimate is now refused.
+
+### What #239's review must cover
+
+It is the largest change open: one new hook, `web/src/lib/useEntryMutation.ts`, and about eighty sheets and screens moved onto it, so that each builds its whole request when Save is tapped. The builder found that an advance settled offline was being sent against a different advance. The review should run, in a browser with the connection dropped: two entries of different kinds saved offline and both sent in order with their own details; an entry refused while its sheet is closed; an answer arriving after the person moved to another record or screen; the six sheets that carry a repeat key (GAP-274) still sending the same key on a retry; Collect payment and the opening balance, which deliberately keep their button off while an earlier entry waits; and the phone layout at 360 × 640. Amounts must stay strings and never pass through `number`. It must not change what GAP-271 does after a save with no answer.
 
 ### What #238's review must cover
 
@@ -72,9 +73,9 @@ Every document's `**Status:** vX` line must match its row in `docs/README.md`; `
 | #236 | v1.1.53 | — | — | — | GAP-341, GAP-342 |
 | #237 | v1.1.54 | v1.1.37 | — | — | GAP-344, GAP-345, GAP-346 |
 | #238 | v1.1.56 | v1.1.38 | — | — | none (closes GAP-340, GAP-341) |
-| GAP-280 | v1.1.55 | — | v1.30, M-61 | — | not yet |
+| #239 | v1.1.55 | — | v1.30, M-61 | — | GAP-347 |
 
-**Next free:** migration `0049`; `user-flows.md` v1.1.57; `data-model.md` v1.1.39; `ui-ux-guidelines.md` v1.31 and M-62; tracker row **GAP-347**.
+**Next free:** migration `0049`; `user-flows.md` v1.1.57; `data-model.md` v1.1.39; `ui-ux-guidelines.md` v1.31 and M-62; tracker row **GAP-348**.
 
 **Deliberately unused:** migration `0046`, `ui-ux-guidelines.md` v1.28 and M-59, `data-model.md` v1.1.32. Do not reuse them; the gaps are harmless.
 
@@ -114,18 +115,19 @@ Each is marked ⚑ in the document that owns it.
 - **Rentals (GAP-278):** an open-ended rental must be closed before the next is entered; a rental may start on the previous one's last day; a hold does not stop a rental; a rental not yet started can be cancelled (rent due taken to zero, deposit to "Deposits to release"); a cancelled rental takes no late charge, so there is no cancellation fee; "extend" is refused on every closed rental.
 - **Trips (GAP-334):** a rental still running keeps its last day against a trip; a trip can take a closed rental's last day; a closed one-day rental keeps its day against a trip; trips already booked over closed rentals are left as they are.
 - **Daily leases (GAP-292, GAP-312, GAP-314, GAP-336, GAP-337, GAP-340, GAP-341):** skipped days follow the vehicle to the next driver; a copied skip takes the original's undo reason; a day recorded "did not run" is not treated as the first driver's when a cost is suggested; Home shows nothing for a skipped, off-pattern or trip day.
+- **Entries saved offline (GAP-280):** Collect payment and the opening balance keep their button off while an earlier entry waits; all held entries share one queue; a refused entry whose sheet was closed must be typed again.
 - **Saves with no answer (GAP-271):** the wording "The server didn't answer, so this may have been saved. Check what is recorded before saving it again."; an open sheet keeps its date across midnight.
 
 ---
 
 ## 5. What remains, in order
 
-1. Merge the open pull requests as section 2 describes, with #237's re-check and #238's review first.
-2. **GAP-280** (high): finish, review, merge.
-3. **GAP-279** (high): other money entries that can be recorded twice after a lost answer. Needs migration `0049` and the same repeat key as migration `0043`. It follows GAP-280 because both rework the same save sheets.
+1. Merge the open pull requests as section 2 describes, with #237's re-check and the reviews of #238 and #239 first.
+2. **GAP-280** (high, #239): review, merge.
+3. **GAP-279** (high): other money entries that can be recorded twice after a lost answer. Needs migration `0049` and the same repeat key as migration `0043`. It follows GAP-280 because both rework the same save sheets; after #239 a repeat key is added in one place per sheet, its `save()`.
 4. **GAP-346** (high if it reproduces): a rental closed late over days a trip was booked on. Run it a second time first.
 5. **GAP-343 with GAP-321**: after a save with no answer, leaving the app and coming back can wipe the form, which invites a second entry.
-6. Mediums and lows with no owner decision needed: GAP-313 to GAP-324 (read each row; some need a decision), GAP-338, GAP-342, GAP-345.
+6. Mediums and lows with no owner decision needed: GAP-313 to GAP-324 (read each row; some need a decision), GAP-338, GAP-342, GAP-345, GAP-347.
 7. From the 24 December handoff, still not started: the practical-usage entry-correction fixes, and a real-device check of the desktop layout in Safari, Firefox and on a tablet with real sign-in on QA.
 8. A dependency update (`npm audit fix`, without `--force`) was proposed at the start of the session and never approved.
 
