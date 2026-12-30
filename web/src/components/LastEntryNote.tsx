@@ -8,7 +8,7 @@ interface LastEntryNoteProps {
 }
 
 /**
- * M-54: a money sheet opened again while its last save is still unanswered is
+ * M-56: a money sheet opened again while its last save is still unanswered is
  * empty and cannot save yet, which alone reads as "it was lost, enter it
  * again". This says what became of that entry, until the next one is saved.
  */

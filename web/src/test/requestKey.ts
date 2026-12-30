@@ -133,7 +133,7 @@ export async function expectHeldEntryKeptApart(
  * GAP-274, for a money sheet already filled in: Save is tapped, and the sheet
  * is closed and opened again before the answer comes. The entry must not still
  * be there to save a second time once the first is saved, and the empty sheet
- * must say what became of it (M-54).
+ * must say what became of it (M-56).
  */
 export async function expectNothingLeftToSave(
   user: ReturnType<typeof userEvent.setup>,
