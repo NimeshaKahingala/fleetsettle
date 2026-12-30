@@ -1,7 +1,7 @@
 import type { BusinessDate, Minor } from "@fleetsettle/shared";
 import { parse, toWire } from "@fleetsettle/shared";
 import type { LoanPaymentResponse, VehicleLoanResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
@@ -14,6 +14,8 @@ import { exceedsRemainingFigure, isStaleLoanRefusal, loanRefusalMessage } from "
 import { LoanClosedNotice } from "./LoanClosedNotice.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
 import { useDateAtOpening, useTodayNow } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface RecordLoanPaymentSheetProps {
   open: boolean;
@@ -53,22 +55,29 @@ export function RecordLoanPaymentSheet({
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [paidOn, setPaidOn] = useState<BusinessDate>(today);
 
-  const mutation = useMutation({
-    mutationFn: (amount: Minor) => {
-      if (loan === null) throw new Error("Choose a loan");
-      return api.post<LoanPaymentResponse>(`/api/vehicle-loan/${loan.id}/payment`, {
-        amountMinor: toWire(amount),
-        paidOn,
-      });
-    },
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "loan-payment",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<LoanPaymentResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       invalidateAfterLoanWrite(queryClient, vehicleId);
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
     onError: (error) => {
       if (isStaleLoanRefusal(error)) invalidateAfterLoanWrite(queryClient, vehicleId);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(amount: Minor) {
+    if (loan === null) return;
+    mutation.mutate({
+      path: `/api/vehicle-loan/${loan.id}/payment`,
+      body: {
+        amountMinor: toWire(amount),
+        paidOn,
+      },
+    });
+  }
   const { reset } = mutation;
 
   useEffect(() => {
@@ -97,9 +106,10 @@ export function RecordLoanPaymentSheet({
           className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (canSave && amountMinor !== null) mutation.mutate(amountMinor);
+            if (canSave && amountMinor !== null) save(amountMinor);
           }}
         >
+          <LastEntryNote mutation={mutation} />
           {loan !== null ? (
             <p className="text-body-sm break-words text-ink-secondary">
               {loan.lender} · remaining to pay <Money value={parse(loan.remainingToPayMinor)} />

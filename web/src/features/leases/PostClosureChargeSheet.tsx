@@ -1,6 +1,6 @@
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { PostClosureChargeResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { MoneyField } from "../../components/MoneyField.js";
@@ -9,6 +9,8 @@ import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface PostClosureChargeSheetProps {
   open: boolean;
@@ -42,19 +44,10 @@ export function PostClosureChargeSheet({
     setNote("");
   }, [open, today]);
 
-  const mutation = useMutation({
-    mutationFn: (value: Minor) =>
-      api.post<PostClosureChargeResponse>("/api/post-closure-charge", {
-        partyType: "customer",
-        partyCustomerId: customerId,
-        vehicleId,
-        sourceType: source.type,
-        sourceId: source.id,
-        amountMinor: toWire(value),
-        dueOn,
-        ...(note.trim() !== "" ? { note: note.trim() } : {}),
-      }),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "late-charge",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<PostClosureChargeResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       if (source.type === "lease") {
         void queryClient.invalidateQueries({ queryKey: ["lease", source.id, "obligation"] });
       } else {
@@ -63,9 +56,26 @@ export function PostClosureChargeSheet({
       void queryClient.invalidateQueries({ queryKey: ["customer", customerId, "obligation"] });
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
       void queryClient.invalidateQueries({ queryKey: ["home"] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(value: Minor) {
+    mutation.mutate({
+      path: "/api/post-closure-charge",
+      body: {
+        partyType: "customer",
+        partyCustomerId: customerId,
+        vehicleId,
+        sourceType: source.type,
+        sourceId: source.id,
+        amountMinor: toWire(value),
+        dueOn,
+        ...(note.trim() !== "" ? { note: note.trim() } : {}),
+      },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Record late charge">
@@ -73,9 +83,10 @@ export function PostClosureChargeSheet({
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (amountMinor !== null) mutation.mutate(amountMinor);
+          if (amountMinor !== null) save(amountMinor);
         }}
       >
+        <LastEntryNote mutation={mutation} />
         <MoneyField label="Amount" valueMinor={amountMinor} onChange={setAmountMinor} />
         <DateField label="Due on" today={today} value={dueOn} onChange={setDueOn} />
         <NoteField label="Note" value={note} onChange={setNote} />

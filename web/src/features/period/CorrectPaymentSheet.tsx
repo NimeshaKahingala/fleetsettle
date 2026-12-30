@@ -6,7 +6,7 @@ import type {
   PaymentCorrectionResponse,
   PaymentListRow,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
@@ -23,6 +23,8 @@ import { cn } from "../../lib/cn.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { paymentAuditEntryToTimeline } from "./auditEntryToTimeline.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface CorrectPaymentSheetProps {
   open: boolean;
@@ -102,25 +104,32 @@ export function CorrectPaymentSheet({
   const auditState = useQueryState(auditQuery);
   const historyFailure = auditState.kind === "error" ? auditState : null;
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      if (payment === null || differenceMinor === null || bearer === null) {
-        throw new Error("difference, bearer and reason are required");
+  const mutation = useEntryMutation(open, {
+    entry: "correct-payment",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<PaymentCorrectionResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["payment"] });
+      void queryClient.invalidateQueries({ queryKey: ["audit-log", "payment", payment?.id] });
+      if (onScreen) {
+        onCorrected();
+        onOpenChange(false);
       }
-      return api.post<PaymentCorrectionResponse>(`/api/payment/${payment.id}/correct`, {
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    if (payment === null || differenceMinor === null || bearer === null) return;
+    mutation.mutate({
+      path: `/api/payment/${payment.id}/correct`,
+      body: {
         differenceMinor: toWire(differenceMinor),
         bearer,
         reason,
         correctedOn,
-      } satisfies CorrectPaymentWireRequest);
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["payment"] });
-      void queryClient.invalidateQueries({ queryKey: ["audit-log", "payment", payment?.id] });
-      onCorrected();
-      onOpenChange(false);
-    },
-  });
+      } satisfies CorrectPaymentWireRequest,
+    });
+  }
 
   const canSave =
     differenceMinor !== null && differenceMinor > 0n && bearer !== null && reason.trim().length > 0;
@@ -133,6 +142,7 @@ export function CorrectPaymentSheet({
     <Sheet open={open} onOpenChange={onOpenChange} title="Correct this payment">
       {payment !== null ? (
         <div className="flex flex-col gap-4 pb-2">
+          <LastEntryNote mutation={mutation} />
           <div className="flex items-center justify-between gap-4">
             <span className="text-body text-ink-secondary">Recorded amount</span>
             <Money value={parse(payment.amountMinor)} />
@@ -172,12 +182,7 @@ export function CorrectPaymentSheet({
           {mutation.isError ? (
             <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
           ) : null}
-          <Button
-            type="button"
-            size="cta"
-            disabled={!canSave || mutation.isPending}
-            onClick={() => mutation.mutate()}
-          >
+          <Button type="button" size="cta" disabled={!canSave || mutation.isPending} onClick={save}>
             Correct payment
           </Button>
 

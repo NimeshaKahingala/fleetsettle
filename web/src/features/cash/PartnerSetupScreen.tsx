@@ -35,6 +35,8 @@ import { can } from "../../lib/capabilities.js";
 import { useMe } from "../../lib/useMe.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface PartnerSetupScreenProps {
   today: BusinessDate;
@@ -132,31 +134,34 @@ function OwnershipSharesSheet({
     return value.trim() !== "" && percentInputToBp(value) === null;
   });
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      api.post<OwnershipShareResponse[]>("/api/ownership-share", {
-        vehicleId,
-        effectiveFrom,
-        shares: parsedShares,
-      }),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "ownership-shares",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<OwnershipShareResponse[]>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["ownership-share"] });
       void queryClient.invalidateQueries({ queryKey: ["partner"] });
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
-      setVehicleId("");
-      setEffectiveFrom(today);
-      setShareInputs(defaultShareInputs(partners));
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
 
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    mutation.mutate({
+      path: "/api/ownership-share",
+      body: {
+        vehicleId,
+        effectiveFrom,
+        shares: parsedShares,
+      },
+    });
+  }
+
   useEffect(() => {
     if (!open) return;
-    mutation.reset();
     setVehicleId("");
     setEffectiveFrom(today);
     setShareInputs(defaultShareInputs(partners));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mutation.reset is stable enough for this open-reset effect; including the mutation object resets on each render.
   }, [open, partners, today]);
 
   const canSave =
@@ -186,9 +191,10 @@ function OwnershipSharesSheet({
           className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            mutation.mutate();
+            save();
           }}
         >
+          <LastEntryNote mutation={mutation} />
           <Field label="Vehicle" htmlFor="ownershipVehicle">
             <NativeSelect
               id="ownershipVehicle"
@@ -289,36 +295,35 @@ function ManagementAgreementSheet({
   const [monthlyFeeMinor, setMonthlyFeeMinor] = useState<Minor | null>(null);
   const [effectiveFrom, setEffectiveFrom] = useState<BusinessDate>(today);
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      const body = {
-        vehicleId,
-        managerUserId,
-        effectiveFrom,
-        ...(monthlyFeeMinor !== null ? { monthlyFeeMinor: toWire(monthlyFeeMinor) } : {}),
-      };
-      return api.post<ManagementFeeAgreementResponse>("/api/management-fee-agreement", body);
-    },
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "management-agreement",
+    mutationFn: ({ path, body }: HeldRequest) =>
+      api.post<ManagementFeeAgreementResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["management-fee-agreement"] });
       void queryClient.invalidateQueries({ queryKey: ["partner"] });
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
-      setVehicleId("");
-      setManagerUserId("");
-      setMonthlyFeeMinor(null);
-      setEffectiveFrom(today);
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
 
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    const body = {
+      vehicleId,
+      managerUserId,
+      effectiveFrom,
+      ...(monthlyFeeMinor !== null ? { monthlyFeeMinor: toWire(monthlyFeeMinor) } : {}),
+    };
+    mutation.mutate({ path: "/api/management-fee-agreement", body });
+  }
+
   useEffect(() => {
     if (!open) return;
-    mutation.reset();
     setVehicleId("");
     setManagerUserId("");
     setMonthlyFeeMinor(null);
     setEffectiveFrom(today);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mutation.reset is stable enough for this open-reset effect; including the mutation object resets on each render.
   }, [open, today]);
 
   const canSave = vehicleId !== "" && managerUserId !== "" && !mutation.isPending;
@@ -341,9 +346,10 @@ function ManagementAgreementSheet({
           className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            mutation.mutate();
+            save();
           }}
         >
+          <LastEntryNote mutation={mutation} />
           <Field label="Vehicle" htmlFor="managementVehicle">
             <NativeSelect
               id="managementVehicle"

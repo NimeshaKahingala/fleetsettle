@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { PaymentResponse, recordPaymentRequestSchema } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -13,6 +13,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useRequestKey } from "../../lib/useRequestKey.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { useEntryMutation } from "../../lib/useEntryMutation.js";
 
 export interface QuickPaymentParty {
   partyType: "customer" | "driver";
@@ -74,10 +75,11 @@ export function QuickPaymentSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
-  const mutation = useMutation({
+  const mutation = useEntryMutation(open, {
+    entry: "quick-payment",
     mutationFn: (request: QuickPaymentWireRequest) =>
       api.post<PaymentResponse>("/api/payment", request),
-    onSuccess: (_payment, { partyType, partyId, requestKey: savedKey }) => {
+    onSuccess: (_payment, { partyType, partyId }, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["payment"] });
       void queryClient.invalidateQueries({ queryKey: ["home"] });
       // GAP-144 (19 Aug 2026 live QA pass, F-7): Home's own "Rent due" list
@@ -95,7 +97,7 @@ export function QuickPaymentSheet({
         void queryClient.invalidateQueries({ queryKey: ["driver", partyId, "view"] });
         void queryClient.invalidateQueries({ queryKey: ["driver-view"] });
       }
-      if (savedKey !== requestKey()) return;
+      if (!onScreen) return;
       onRecorded();
       onOpenChange(false);
     },
@@ -122,7 +124,7 @@ export function QuickPaymentSheet({
         ) : (
           <p className="text-body-sm text-critical-ink">Choose who this payment is for.</p>
         )}
-        <LastEntryNote open={open} mutation={mutation} />
+        <LastEntryNote mutation={mutation} />
         <Controller
           control={control}
           name="amountMinor"

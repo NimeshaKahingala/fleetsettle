@@ -5,7 +5,7 @@ import type {
 } from "@fleetsettle/shared/schemas";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Money } from "../../components/Money.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
@@ -20,6 +20,8 @@ import { Section } from "../../design/primitives/Section.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface MileagePackagesScreenProps {
   onBack: () => void;
@@ -41,30 +43,46 @@ function CreateMileagePackageSheet({
   const [name, setName] = useState("");
   const [dailyLimitKm, setDailyLimitKm] = useState("");
   const [excessRateMinorPerKm, setExcessRateMinorPerKm] = useState<Minor | null>(null);
+  const [missing, setMissing] = useState<string | null>(null);
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      const limit = Number.parseInt(dailyLimitKm, 10);
-      if (name.trim() === "" || !Number.isInteger(limit) || limit <= 0) {
-        throw new Error("Name and daily limit are required");
-      }
-      if (excessRateMinorPerKm === null || excessRateMinorPerKm < 0n) {
-        throw new Error("Excess fee per km is required");
-      }
-      return api.post<MileagePackageResponse>("/api/mileage-package", {
+  useEffect(() => {
+    if (!open) return;
+    setName("");
+    setDailyLimitKm("");
+    setExcessRateMinorPerKm(null);
+    setMissing(null);
+  }, [open]);
+
+  const mutation = useEntryMutation(open, {
+    entry: "mileage-package",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<MileagePackageResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["mileage-packages"] });
+      if (onScreen) onOpenChange(false);
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    const limit = Number.parseInt(dailyLimitKm, 10);
+    if (name.trim() === "" || !Number.isInteger(limit) || limit <= 0) {
+      setMissing("Name and daily limit are required");
+      return;
+    }
+    if (excessRateMinorPerKm === null || excessRateMinorPerKm < 0n) {
+      setMissing("Excess fee per km is required");
+      return;
+    }
+    setMissing(null);
+    mutation.mutate({
+      path: "/api/mileage-package",
+      body: {
         name: name.trim(),
         dailyLimitKm: limit,
         excessRateMinorPerKm: toWire(excessRateMinorPerKm),
-      });
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["mileage-packages"] });
-      setName("");
-      setDailyLimitKm("");
-      setExcessRateMinorPerKm(null);
-      onOpenChange(false);
-    },
-  });
+      },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Add mileage package">
@@ -72,9 +90,10 @@ function CreateMileagePackageSheet({
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          mutation.mutate();
+          save();
         }}
       >
+        <LastEntryNote mutation={mutation} />
         <Field label="Name" htmlFor="mileagePackageName">
           <Input id="mileagePackageName" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
@@ -91,8 +110,8 @@ function CreateMileagePackageSheet({
           valueMinor={excessRateMinorPerKm}
           onChange={setExcessRateMinorPerKm}
         />
-        {mutation.isError ? (
-          <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
+        {missing !== null || mutation.isError ? (
+          <p className="text-body-sm text-critical-ink">{missing ?? mutation.error?.message}</p>
         ) : null}
         <Button
           type="submit"

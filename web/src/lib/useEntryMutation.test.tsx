@@ -1,0 +1,164 @@
+import { onlineManager } from "@tanstack/react-query";
+import { act, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { afterEach, expect, test, vi } from "vitest";
+import { LastEntryNote } from "../components/LastEntryNote.js";
+import { renderWithProviders } from "../test/renderWithProviders.js";
+import { ApiError, NoAnswerError } from "./api.js";
+import { useEntryMutation } from "./useEntryMutation.js";
+
+/** GAP-280 (M-61). What every sheet built on the hook relies on. */
+
+type Send = (request: string) => Promise<unknown>;
+interface SheetProps {
+  kind: string;
+  send: Send;
+  onSaved?: (request: string, onScreen: boolean) => void;
+}
+
+function Sheet({ kind, send, onSaved }: SheetProps) {
+  const [open, setOpen] = useState(true);
+  const [text, setText] = useState("");
+  const mutation = useEntryMutation(open, {
+    entry: kind,
+    mutationFn: send,
+    onSuccess: (_data, request, onScreen) => onSaved?.(request, onScreen),
+  });
+  return (
+    <section aria-label={kind}>
+      <button type="button" onClick={() => setOpen(!open)}>{`toggle ${kind}`}</button>
+      {open ? (
+        <>
+          <LastEntryNote mutation={mutation} />
+          <input aria-label={kind} value={text} onChange={(e) => setText(e.target.value)} />
+          <button
+            type="button"
+            disabled={mutation.isPending}
+            onClick={() => mutation.mutate(text)}
+          >{`save ${kind}`}</button>
+          {mutation.isError ? <p>{`own: ${mutation.error.message}`}</p> : null}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+const user = userEvent.setup();
+const press = (name: string) => user.click(screen.getByRole("button", { name }));
+const save = async (kind: string, text: string) => {
+  await user.clear(screen.getByLabelText(kind, { selector: "input" }));
+  await user.type(screen.getByLabelText(kind, { selector: "input" }), text);
+  await press(`save ${kind}`);
+};
+const reopen = async (kind: string) => {
+  await press(`toggle ${kind}`);
+  await press(`toggle ${kind}`);
+};
+const refused = () => new ApiError(409, "PERIOD_CLOSED", "July is closed", "req-1");
+
+afterEach(() => onlineManager.setOnline(true));
+
+test("entries of different kinds are sent one at a time, in the order they were saved", async () => {
+  const answers: (() => void)[] = [];
+  const send = vi.fn(
+    (_request: string) => new Promise((resolve) => answers.push(() => resolve(1))),
+  );
+  renderWithProviders(
+    <>
+      <Sheet kind="fuel" send={send} />
+      <Sheet kind="advance" send={send} />
+    </>,
+  );
+  onlineManager.setOnline(false);
+  await save("fuel", "first");
+  await save("advance", "second");
+  await reopen("fuel");
+  await save("fuel", "third");
+
+  onlineManager.setOnline(true);
+  for (const sent of [["first"], ["first", "second"], ["first", "second", "third"]]) {
+    await waitFor(() => expect(send.mock.calls.flat()).toEqual(sent));
+    // Never the next one before this one is answered.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(send.mock.calls.flat()).toEqual(sent);
+    act(() => answers.at(-1)?.());
+  }
+});
+
+test("one refused does not stop the next, and the refusal is said once", async () => {
+  const send = vi.fn((request: string) =>
+    request === "first" ? Promise.reject(refused()) : Promise.resolve(1),
+  );
+  renderWithProviders(<Sheet kind="fuel" send={send} />);
+  onlineManager.setOnline(false);
+  await save("fuel", "first");
+  await reopen("fuel");
+  await save("fuel", "second");
+  await press("toggle fuel");
+
+  onlineManager.setOnline(true);
+  await waitFor(() => expect(send.mock.calls.flat()).toEqual(["first", "second"]));
+  // Nobody was looking when it was refused, so the next opening says it.
+  await press("toggle fuel");
+  expect(
+    await screen.findByText("An earlier entry was not saved: July is closed"),
+  ).toBeInTheDocument();
+  await reopen("fuel");
+  expect(screen.queryByText(/July is closed/)).toBeNull();
+});
+
+test("a refusal read on the sheet it belongs to is not said again", async () => {
+  renderWithProviders(<Sheet kind="fuel" send={() => Promise.reject(refused())} />);
+  await save("fuel", "first");
+  expect(await screen.findByText("own: July is closed")).toBeInTheDocument();
+  await reopen("fuel");
+  expect(screen.queryByText(/July is closed/)).toBeNull();
+});
+
+test("a save whose answer was lost is said again at the next opening: it is still in doubt", async () => {
+  const lost = new NoAnswerError(undefined);
+  renderWithProviders(<Sheet kind="fuel" send={() => Promise.reject(lost)} />);
+  await save("fuel", "first");
+  expect(await screen.findByText(`own: ${lost.message}`)).toBeInTheDocument();
+  await reopen("fuel");
+  expect(screen.getByText(`About an earlier entry: ${lost.message}`)).toBeInTheDocument();
+});
+
+test("its answer may only act on the opening that sent it, and never after leaving", async () => {
+  const onSaved = vi.fn();
+  const send = () => Promise.resolve(1);
+  const { rerender } = renderWithProviders(<Sheet kind="fuel" send={send} onSaved={onSaved} />);
+  await save("fuel", "seen");
+  await waitFor(() => expect(onSaved).toHaveBeenLastCalledWith("seen", true));
+
+  onlineManager.setOnline(false);
+  await reopen("fuel");
+  await save("fuel", "reopened");
+  await reopen("fuel");
+  onlineManager.setOnline(true);
+  await waitFor(() => expect(onSaved).toHaveBeenLastCalledWith("reopened", false));
+
+  onlineManager.setOnline(false);
+  await save("fuel", "left");
+  rerender(<p>elsewhere</p>);
+  onlineManager.setOnline(true);
+  await waitFor(() => expect(onSaved).toHaveBeenLastCalledWith("left", false));
+  expect(onSaved).toHaveBeenCalledTimes(3);
+});
+
+test("the note is about this kind of entry only", async () => {
+  renderWithProviders(
+    <>
+      <Sheet kind="fuel" send={() => Promise.resolve(1)} />
+      <Sheet kind="advance" send={() => Promise.resolve(1)} />
+    </>,
+  );
+  onlineManager.setOnline(false);
+  await save("fuel", "first");
+  expect(screen.getAllByRole("status")).toHaveLength(1);
+  await reopen("advance");
+  expect(screen.getAllByRole("status")).toHaveLength(1);
+});

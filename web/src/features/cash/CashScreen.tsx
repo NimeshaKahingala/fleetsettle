@@ -4,7 +4,7 @@ import type {
   CashPositionResponse,
   recordBankingEventRequestSchema,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Banknote, ChevronRight, HandCoins, Landmark } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
@@ -25,6 +25,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { useRequestKey } from "../../lib/useRequestKey.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { useEntryMutation } from "../../lib/useEntryMutation.js";
 
 export interface CashScreenProps {
   today: BusinessDate;
@@ -74,13 +75,14 @@ function BankingEventSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
-  const mutation = useMutation({
+  const mutation = useEntryMutation(open, {
+    entry: "banking",
     mutationFn: (request: BankingEventWireRequest) =>
       api.post<BankingEventResponse>("/api/banking-event", request),
-    onSuccess: (_banked, { requestKey: savedKey }) => {
+    onSuccess: (_banked, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["reports", "cash-position"] });
       void queryClient.invalidateQueries({ queryKey: ["banking-event"] });
-      if (savedKey === requestKey()) onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
 
@@ -112,7 +114,7 @@ function BankingEventSheet({
           save();
         }}
       >
-        <LastEntryNote open={open} mutation={mutation} />
+        <LastEntryNote mutation={mutation} />
         <MoneyField
           label="Recorded amount"
           valueMinor={amountRecordedMinor}

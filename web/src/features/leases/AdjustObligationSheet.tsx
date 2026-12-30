@@ -4,7 +4,7 @@ import type {
   AdjustmentType,
   LeaseObligationRow,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { MoneyField } from "../../components/MoneyField.js";
 import { Button } from "../../design/primitives/Button.js";
@@ -13,6 +13,8 @@ import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface AdjustObligationSheetProps {
   open: boolean;
@@ -62,26 +64,35 @@ export function AdjustObligationSheet({
     }
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: (value: Minor) =>
-      api.post<AdjustmentResponse>("/api/adjustment", {
+  const mutation = useEntryMutation(open, {
+    entry: "adjust-due",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<AdjustmentResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "obligation"] });
+      if (onScreen) onOpenChange(false);
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(value: Minor) {
+    mutation.mutate({
+      path: "/api/adjustment",
+      body: {
         obligationId: due.id,
         adjustmentType,
         amountMinor: toWire(value),
         sign,
         ...(reason.trim() !== "" ? { reason: reason.trim() } : {}),
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "obligation"] });
-      onOpenChange(false);
-    },
-  });
+      },
+    });
+  }
 
   const isWaiver = adjustmentType === "waiver";
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Adjust or waive">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <div className="flex flex-col gap-2">
           <Label>Type</Label>
           <div className="flex flex-wrap gap-2">
@@ -151,7 +162,7 @@ export function AdjustObligationSheet({
           size="cta"
           disabled={amountMinor === null || mutation.isPending}
           onClick={() => {
-            if (amountMinor !== null) mutation.mutate(amountMinor);
+            if (amountMinor !== null) save(amountMinor);
           }}
         >
           Save adjustment

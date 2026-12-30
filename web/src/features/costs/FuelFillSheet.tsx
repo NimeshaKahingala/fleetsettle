@@ -1,6 +1,6 @@
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { ExpenseResponse, OdometerSource, VehicleResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
@@ -23,6 +23,7 @@ import {
   parseOdometerReadingKm,
 } from "./OdometerReadingField.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { useEntryMutation } from "../../lib/useEntryMutation.js";
 
 export interface FuelFillSheetProps {
   open: boolean;
@@ -125,9 +126,10 @@ export function FuelFillSheet({
         Number(litresText);
   const litresValid = litres === undefined || (Number.isFinite(litres) && litres > 0);
 
-  const mutation = useMutation({
+  const mutation = useEntryMutation(open, {
+    entry: "fuel",
     mutationFn: ({ request }: HeldFuelFill) => api.post<ExpenseResponse>("/api/expense", request),
-    onSuccess: (expense, { request, flushPhotos }) => {
+    onSuccess: (expense, { request, flushPhotos }, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["expenses"] });
       void queryClient.invalidateQueries({
         queryKey: ["vehicle", request.vehicleId, "expense"],
@@ -136,7 +138,7 @@ export function FuelFillSheet({
       // photo captured before Save was only ever held locally until now.
       // GAP-274: the sheet may hold the next entry by now. Its photos and
       // details stay with it.
-      if (request.requestKey !== requestKey()) {
+      if (!onScreen) {
         flushPhotos(expense.id);
         return;
       }
@@ -186,7 +188,7 @@ export function FuelFillSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Log a fuel fill">
       <div className="flex flex-col gap-4">
-        <LastEntryNote open={open} mutation={mutation} />
+        <LastEntryNote mutation={mutation} />
         {vehiclesState.kind === "error" ? (
           <QueryStateFailure
             error={vehiclesState.error}

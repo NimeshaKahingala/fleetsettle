@@ -4,7 +4,7 @@ import type {
   VehicleArrangementResponse,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { Button } from "../../design/primitives/Button.js";
@@ -14,6 +14,8 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { ARRANGEMENT_LABEL } from "../../lib/arrangementLabel.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 const ARRANGEMENT_CODES = ["A", "B", "C"] as const;
 
@@ -54,15 +56,20 @@ export function ChangeVehicleArrangementSheet({
     setEffectiveFrom(today);
   }, [currentArrangement, open, today]);
 
-  const mutation = useMutation({
-    mutationFn: (body: ChangeVehicleArrangementRequest) =>
-      api.post<VehicleArrangementResponse>(`/api/vehicle/${vehicleId}/arrangement`, body),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "change-arrangement",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<VehicleArrangementResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId] });
       void queryClient.invalidateQueries({ queryKey: ["vehicles"] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(body: ChangeVehicleArrangementRequest) {
+    mutation.mutate({ path: `/api/vehicle/${vehicleId}/arrangement`, body });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Change arrangement">
@@ -70,9 +77,10 @@ export function ChangeVehicleArrangementSheet({
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          mutation.mutate({ arrangement, effectiveFrom });
+          save({ arrangement, effectiveFrom });
         }}
       >
+        <LastEntryNote mutation={mutation} />
         <Field label="New arrangement" htmlFor="vehicleArrangement">
           <NativeSelect
             id="vehicleArrangement"

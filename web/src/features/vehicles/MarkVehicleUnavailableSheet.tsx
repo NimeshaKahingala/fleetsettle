@@ -1,6 +1,6 @@
 import type { BusinessDate } from "@fleetsettle/shared";
 import type { VehicleUnavailabilityResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { Button } from "../../design/primitives/Button.js";
@@ -13,6 +13,8 @@ import {
   type VehicleUnavailabilityReason,
 } from "../../lib/vehicleUnavailabilityReasonLabel.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface MarkVehicleUnavailableSheetProps {
   open: boolean;
@@ -46,20 +48,29 @@ export function MarkVehicleUnavailableSheet({
     setNote("");
   }, [open, today]);
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      api.post<VehicleUnavailabilityResponse>(`/api/vehicle/${vehicleId}/unavailability`, {
+  const mutation = useEntryMutation(open, {
+    entry: "mark-unavailable",
+    mutationFn: ({ path, body }: HeldRequest) =>
+      api.post<VehicleUnavailabilityResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "unavailability"] });
+      void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "calendar"] });
+      if (onScreen) onOpenChange(false);
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    mutation.mutate({
+      path: `/api/vehicle/${vehicleId}/unavailability`,
+      body: {
         reason,
         unavailableFrom,
         ...(ongoing ? {} : { unavailableTo }),
         ...(note.trim() !== "" ? { note: note.trim() } : {}),
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "unavailability"] });
-      void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "calendar"] });
-      onOpenChange(false);
-    },
-  });
+      },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Mark unavailable">
@@ -67,9 +78,10 @@ export function MarkVehicleUnavailableSheet({
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          mutation.mutate();
+          save();
         }}
       >
+        <LastEntryNote mutation={mutation} />
         <div className="grid grid-cols-3 gap-2">
           {(
             Object.entries(VEHICLE_UNAVAILABILITY_REASON_LABEL) as [
