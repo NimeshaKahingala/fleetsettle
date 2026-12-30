@@ -1,16 +1,16 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { get } from "../support/client.js";
 import {
   AROUND_TODAY,
   changeDriver,
   day,
   fleet,
+  homeToday,
   skipDay,
+  skipRecords,
   SLOW,
   startLease,
   undoSkip,
-  type Fleet,
 } from "../support/day-cards.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
 import { TestContext } from "../support/factories.js";
@@ -23,16 +23,6 @@ const db = writer(TEST_DATABASE_URL);
 afterAll(async () => {
   await db.$client.end();
 });
-
-async function homeToday(f: Fleet) {
-  const res = await get("/api/daily-lease", f.token);
-  expect(res.status).toBe(200);
-  const rows: { id: string; dailyLeaseAmountMinor: string }[] = await res.json();
-  return {
-    ids: rows.map((r) => r.id),
-    expected: rows.reduce((sum, r) => sum + BigInt(r.dailyLeaseAmountMinor), 0n),
-  };
-}
 
 describe.concurrent("GAP-336: a day skipped is neither offered nor expected on Home", SLOW, () => {
   it("only the vehicle skipped, only on that day, and only until it is undone", async () => {
@@ -63,6 +53,21 @@ describe.concurrent("GAP-336: a day skipped is neither offered nor expected on H
     await skipDay(f, id, day(0));
     await changeDriver(ctx, f, id, day(-1));
     expect(await homeToday(f)).toEqual({ ids: [], expected: 0n });
+    await ctx.cleanup();
+  });
+  it("matched by daily lease: the next driver's day comes back when only his skip is undone", async () => {
+    const ctx = new TestContext(db);
+    const f = await fleet(db, ctx, AROUND_TODAY);
+    const first = await startLease(db, ctx, f, day(-3), day(0));
+    await skipDay(f, first, day(0));
+    const next = await changeDriver(ctx, f, first, day(0));
+    const [copy] = await skipRecords(db, next);
+    expect(await homeToday(f)).toEqual({ ids: [], expected: 0n });
+
+    expect((await undoSkip(f, next, copy?.id ?? "")).status).toBe(200);
+    // The first driver's own skip of the same vehicle and day still stands.
+    expect(await skipRecords(db, first)).toMatchObject([{ voidedAt: null }]);
+    expect(await homeToday(f)).toEqual({ ids: [next], expected: 5_000_00n });
     await ctx.cleanup();
   });
 });
