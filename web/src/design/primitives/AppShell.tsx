@@ -15,6 +15,7 @@ import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useIsWide } from "../../lib/useIsWide.js";
 import { ToastViewport } from "./Toast.js";
+import { UpdatePrompt } from "./UpdatePrompt.js";
 
 /**
  * M-36 (21 Aug 2026): lets `Screen` know it's rendering directly beneath
@@ -330,6 +331,7 @@ export function AppShell({
         <div className="min-h-0 flex-1">
           <AppBarMergeContext.Provider value={topLevel}>{children}</AppBarMergeContext.Provider>
         </div>
+        <UpdatePrompt lowest={wide || nav === null} />
         {/* Inside the content column here: as a sibling of a row it would be a third column. */}
         {wide ? <ToastViewport /> : null}
       </div>

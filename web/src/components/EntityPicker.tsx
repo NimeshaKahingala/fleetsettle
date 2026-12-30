@@ -60,6 +60,7 @@ export function EntityPicker({
       <span className="text-label font-medium text-ink-secondary">{label}</span>
       <button
         type="button"
+        data-entry-field
         onClick={() => setOpen(true)}
         aria-label={value !== null ? `${label}: ${value.label}` : `Choose ${label.toLowerCase()}`}
         className="min-h-tap w-full rounded-sm border border-transparent bg-surface-sunken px-3 text-left text-body text-ink-primary"
