@@ -9,6 +9,7 @@ import {
 import type { OdometerSource } from "@fleetsettle/shared/schemas";
 import type { Tx, Writer } from "../db/client.js";
 import {
+  isAdvancesUnsettledViolation,
   isPartyArchivedViolation,
   isPeriodClosedViolation,
   isUniqueViolation,
@@ -829,7 +830,7 @@ export async function closeTrip(writer: Writer, input: CloseTripInput): Promise<
 
   try {
     return await writer.transaction(async (tx) => {
-      const unsettled = await findUnsettledAdvancesForTrip(tx, trip.id);
+      const unsettled = await findUnsettledAdvancesForTrip(tx, input.businessId, trip.id);
       if (unsettled.length > 0) {
         throw new TripAdvanceUnsettledError(
           "An advance against this trip must be settled (F-6.3) before it can be closed",
@@ -908,6 +909,9 @@ export async function closeTrip(writer: Writer, input: CloseTripInput): Promise<
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
+    // INV-17's trigger counts every advance naming this trip, without looking
+    // at its business (GAP-353), so it can refuse what the read above allowed.
+    if (isAdvancesUnsettledViolation(err)) throw new TripAdvanceUnsettledError();
     throw err;
   }
 }
@@ -1114,7 +1118,7 @@ export async function cancelTrip(writer: Writer, input: CancelTripInput): Promis
   let restoreResult: RestoreDailyLeaseOccupancyResult | undefined;
   try {
     const cancelled = await writer.transaction(async (tx) => {
-      const unsettled = await findUnsettledAdvancesForTrip(tx, trip.id);
+      const unsettled = await findUnsettledAdvancesForTrip(tx, input.businessId, trip.id);
 
       if (unsettled.length > 0) {
         if (input.advanceDisposition === undefined) {

@@ -25,6 +25,7 @@ import {
   voidAdvanceSettlementRow,
   type AdvanceRow,
 } from "../queries/driver-money.js";
+import { findTripForBusiness } from "../queries/trip.js";
 
 export interface IssueAdvanceInput {
   businessId: string;
@@ -61,6 +62,13 @@ export async function issueAdvance(
     // withActor (db/client.ts) also only attributes writes inside a real
     // transaction, which is why this was already wrapped (F-8.6).
     await writer.transaction(async (tx) => {
+      // GAP-353: `advance.trip_id` references `trip(id)` alone, so the database
+      // accepts another business's trip. Missing and not-yours are one answer.
+      if (input.tripId !== undefined) {
+        const trip = await findTripForBusiness(tx, input.businessId, input.tripId);
+        if (!trip) throw new NotFoundError("No such trip in this business");
+      }
+
       const linkage = await resolvePeriodLinkage(tx, input.businessId, input.issuedOn);
       if (!linkage)
         throw new PeriodClosedError("No accounting period covers this business date yet");

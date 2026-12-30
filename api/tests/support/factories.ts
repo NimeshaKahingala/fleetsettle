@@ -708,6 +708,8 @@ export class TestContext {
       amountMinor?: bigint;
       issuedOn?: string;
       status?: "open" | "part_settled" | "settled";
+      /** Any trip's id, another business's included: the column does not check (GAP-353). */
+      tripId?: string;
     } = {},
   ): Promise<string> {
     const id = newId();
@@ -715,6 +717,7 @@ export class TestContext {
       id,
       businessId,
       driverId,
+      tripId: overrides.tripId,
       amountMinor: overrides.amountMinor ?? 5_000n,
       issuedOn: overrides.issuedOn ?? "2026-07-05",
       status: overrides.status ?? "open",
