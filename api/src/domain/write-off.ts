@@ -88,6 +88,9 @@ async function findRecordedWriteOff(
   if (!saved) return undefined;
   assertSameEntry(saved, {
     obligationId: input.obligationId,
+    // A write-off can name both a customer and a driver, so the ids below do
+    // not say which of them it is for.
+    partyType: input.partyType,
     partyCustomerId: input.partyCustomerId,
     partyDriverId: input.partyDriverId,
     vehicleId: input.vehicleId,

@@ -90,6 +90,8 @@ async function findRecordedCharge(
   const saved = await findObligationByRequestKey(writer, input.businessId, requestKey);
   if (!saved) return undefined;
   const sent = saved.requestDetails;
+  // `partyType` is not listed: an obligation names exactly one party (a CHECK
+  // in migration 0001), so a different type is always a different id as well.
   assertSameEntry(
     {
       ...saved,

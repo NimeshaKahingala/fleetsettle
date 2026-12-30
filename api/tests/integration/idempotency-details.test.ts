@@ -26,6 +26,8 @@ interface Answer {
   obligationId?: string;
   deductedFromFeeOffsetId?: string | null;
   borneBy?: string;
+  borneByDriverId?: string | null;
+  borneByCustomerId?: string | null;
   code?: string;
   error?: string;
 }
@@ -426,8 +428,10 @@ describe("what counts as the same entry (GAP-279)", () => {
           path: "/api/write-off",
           body: {
             obligationId: await due(s),
+            // Both named, which is accepted: only partyType says whose it is.
             partyType: "customer",
             partyCustomerId: s.customerId,
+            partyDriverId: s.driverId,
             vehicleId: s.vehicleId,
             amountMinor: "20000",
             reason: "Left the country",
@@ -436,7 +440,8 @@ describe("what counts as the same entry (GAP-279)", () => {
           changes: {
             obligationId: { body: { obligationId: await due(s) } },
             partyCustomerId: { body: { partyCustomerId: s.other.customerId } },
-            partyDriverId: { body: { partyDriverId: s.driverId } },
+            partyDriverId: { body: { partyDriverId: s.other.driverId } },
+            partyType: { body: { partyType: "driver" } },
             vehicleId: { body: { vehicleId: s.other.vehicleId } },
             amountMinor: { body: { amountMinor: "10000" } },
             reason: { body: { reason: "Agreed" } },
@@ -1089,5 +1094,28 @@ describe("what counts as the same entry (GAP-279)", () => {
         });
       }),
     );
+
+    it("a cost: a driver or customer named without saying the cost is theirs", () =>
+      inBusiness(async (s) => {
+        const sent = {
+          category: "office",
+          amountMinor: "50000",
+          spentOn: "2026-07-15",
+          borneByDriverId: s.driverId,
+          requestKey: newId(),
+        };
+        const first = await send(s.token, "/api/expense", sent);
+        const second = await send(s.token, "/api/expense", {
+          ...sent,
+          borneByDriverId: s.other.driverId,
+          borneByCustomerId: s.customerId,
+        });
+
+        expect(first).toMatchObject({
+          status: 201,
+          body: { borneBy: "us", borneByDriverId: null, borneByCustomerId: null },
+        });
+        expect(second).toEqual(first);
+      }));
   });
 });
