@@ -25,7 +25,7 @@ export const listActiveDailyLeasesRoute = createRoute({
   responses: {
     200: {
       content: { "application/json": { schema: activeDailyLeasesResponseSchema } },
-      description: "Every daily lease still running",
+      description: "Every daily lease running today, at the amount in force today",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot read daily leases" },
@@ -90,11 +90,11 @@ export const changeDailyLeaseDriverRoute = createRoute({
   responses: {
     201: {
       content: { "application/json": { schema: dailyLeaseResponseSchema } },
-      description: "The new daily lease, open from effectiveFrom",
+      description: "The new daily lease, from effectiveFrom to the last day already agreed, if any",
     },
     400: {
       description:
-        "This daily lease has already ended, or effectiveFrom is not after its own start date",
+        "This daily lease's last day has passed, or effectiveFrom is not after its own start date, or is after its last day",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot change a daily lease's driver" },
@@ -159,7 +159,7 @@ export const changeDailyLeaseRateRoute = createRoute({
     },
     400: {
       description:
-        "This daily lease has already ended, or effectiveFrom is not after the current rate's own start date",
+        "This daily lease's last day has passed, or effectiveFrom is not after the current rate's own start date, or is after the lease's last day",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot change a daily lease's rate" },
@@ -185,6 +185,7 @@ export const createLeaseDayExceptionRoute = createRoute({
       content: { "application/json": { schema: leaseDayExceptionResponseSchema } },
       description: "The exception",
     },
+    400: { description: "exceptionDate is after this daily lease's last day" },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot manage this daily lease" },
     404: { description: "No such daily lease in this business" },

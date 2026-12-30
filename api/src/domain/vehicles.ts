@@ -14,9 +14,10 @@ import {
 } from "../errors/app-error.js";
 import {
   endDailyLeaseRow,
-  findCurrentDailyLeaseRowForVehicle,
   findRunningDailyLeaseForVehicle,
+  listDailyLeasesWithDaysFrom,
 } from "../queries/dailyLease.js";
+import { hasRecordedDayAfter } from "../queries/day-record.js";
 import { findLastMaintenanceOdometerKm } from "../queries/expense.js";
 import { findOpenLeaseForVehicle } from "../queries/lease.js";
 import { findLatestOdometerReadingForVehicle } from "../queries/odometer-reading.js";
@@ -147,8 +148,13 @@ export interface ChangedVehicleArrangement {
  * `daily_lease` automatically — it is bookkeeping-only, nothing money-
  * committing happens by leaving it open, and this is F-1.2's own "daily
  * cards stop" — `generate-day-cards` (P13) never reads `vehicle_arrangement`
- * at all, only whether a `daily_lease` row is still open, so closing it here
- * is the only thing that actually stops cards from continuing to generate.
+ * at all, only the `daily_lease` row's own dates, so closing it here is the
+ * only thing that actually stops cards from continuing to generate. A lease
+ * agreed to a last day is closed the same way when that day is on or after the
+ * move (GAP-292): missed, it went on billing days the next arrangement bills.
+ *
+ * Refused when a day from the move on is already recorded, last day or not:
+ * that day's money stands, and the next arrangement would bill it again.
  *
  * Ordering matters in both closes: the old row's `UPDATE` must land before
  * the new row's `INSERT` in the same transaction — `vehicle_arrangement`'s
@@ -185,26 +191,34 @@ export async function changeVehicleArrangement(
     }
 
     if (current.arrangement === "B" && input.arrangement !== "B") {
-      const openDailyLease = await findCurrentDailyLeaseRowForVehicle(tx, input.vehicleId);
-      if (openDailyLease) {
-        if (input.effectiveFrom <= openDailyLease.effectiveFrom) {
-          throw new ValidationError(
-            "effectiveFrom must be after the current daily lease's own start date",
-          );
-        }
-        const closesOn = addDays(input.effectiveFrom, -1);
-        await endDailyLeaseRow(tx, openDailyLease.id, closesOn);
+      const dailyLeases = await listDailyLeasesWithDaysFrom(
+        tx,
+        input.businessId,
+        input.vehicleId,
+        input.effectiveFrom,
+        true,
+      );
+      if (dailyLeases.some((lease) => lease.effectiveFrom >= input.effectiveFrom)) {
+        throw new ValidationError(
+          "This vehicle has a daily lease that starts on or after that date — choose a date after its first day",
+        );
+      }
+      // Two leases never overlap, so at most one is left.
+      const closesOn = addDays(input.effectiveFrom, -1);
+      for (const { id } of dailyLeases) {
+        await endDailyLeaseRow(tx, id, closesOn);
         // GAP-118: moving off B leaves this lease's future occupancy and
         // cards behind otherwise — no replacement lease follows here (unlike
         // changeDailyLeaseDriver's own materialise-back), so freeing them is
         // the entire fix for this side.
-        await freeLeaseDaysAfter(
-          tx,
-          openDailyLease.id,
-          closesOn,
-          "Vehicle moved off daily lease",
-          input.userId,
-        );
+        await freeLeaseDaysAfter(tx, id, closesOn, "Vehicle moved off daily lease", input.userId);
+        // After the freeing, which waits for a day being confirmed at this
+        // moment, so that day is seen here and undoes the whole move.
+        if (await hasRecordedDayAfter(tx, id, closesOn)) {
+          throw new ValidationError(
+            "A day on or after that date is already recorded on this vehicle's daily lease — choose a later date",
+          );
+        }
       }
     }
 
