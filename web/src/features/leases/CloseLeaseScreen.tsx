@@ -1,4 +1,11 @@
-import { format, parse, toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
+import {
+  format,
+  parse,
+  stillOwedOnWire,
+  toWire,
+  type BusinessDate,
+  type Minor,
+} from "@fleetsettle/shared";
 import type {
   ClosedLeaseFinalPeriodResponse,
   closeLeaseRequestSchema,
@@ -487,17 +494,11 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
                           </p>
                         </div>
                         {/* GAP-140 (19 Aug 2026 live QA pass, F-3): this must net
-                            settled/waived like `totalUnpaidMinor` above already
+                            settled, waived and written off like `totalUnpaidMinor` above already
                             does — the raw `amountMinor` overstates any
                             partially-paid due on the one screen that gates a
                             deposit release (INV-18). */}
-                        <Money
-                          value={
-                            (parse(row.amountMinor) -
-                              parse(row.settledMinor) -
-                              parse(row.waivedMinor)) as Minor
-                          }
-                        />
+                        <Money value={stillOwedOnWire(row)} />
                       </Card>
                     ))}
                   />

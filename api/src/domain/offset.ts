@@ -24,7 +24,7 @@ import {
   sumOutstandingByDirectionForDriver,
   updateObligationSettled,
 } from "../queries/obligation.js";
-import { computeAllocationStep, computeObligationStatus } from "./obligation-status.js";
+import { computeObligationStatus, splitAcrossDues } from "./obligation-status.js";
 
 export interface CreateOffsetInput {
   businessId: string;
@@ -267,13 +267,8 @@ async function allocateAgainstOldest(
     true,
   );
 
-  let remaining: bigint = amountMinor;
-  for (const ob of obligations) {
-    if (remaining <= 0n) break;
-    const step = computeAllocationStep(ob, remaining);
-    if (!step) continue;
-    const { takeMinor: take, newSettledMinor: newSettled, status } = step;
-
+  const { shares, leftMinor } = splitAcrossDues(amountMinor, obligations);
+  for (const { due: ob, takeMinor: take, newSettledMinor: newSettled, status } of shares) {
     await updateObligationSettled(tx, businessId, ob.id, { settledMinor: newSettled, status });
     await insertOffsetAllocation(tx, {
       id: newId(),
@@ -281,11 +276,9 @@ async function allocateAgainstOldest(
       obligationId: ob.id,
       amountMinor: take,
     });
-
-    remaining -= take;
   }
 
-  return remaining as Minor;
+  return leftMinor;
 }
 
 export interface VoidOffsetInput {

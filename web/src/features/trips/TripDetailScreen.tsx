@@ -11,6 +11,7 @@ import { useState } from "react";
 import { Money } from "../../components/Money.js";
 import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
+import { StillOwed } from "../../components/StillOwed.js";
 import { Badge } from "../../design/primitives/Badge.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Card } from "../../design/primitives/Card.js";
@@ -180,9 +181,8 @@ export function TripDetailScreen({ tripId, today, onBack }: TripDetailScreenProp
         {/* GAP-75: the amount owed, not what's been collected so far —
             `settledMinor` is 0 for every pending receivable by definition,
             which read as "nothing due" regardless of the real figure.
-            `LeaseHubScreen.tsx`'s identical `leaseObligationRowSchema` row
-            renders `amountMinor` for the same reason; mirrored here. */}
-        <Money value={parse(receivable.amountMinor)} />
+            GAP-263: and once part of it is paid, what is still owed. */}
+        <StillOwed due={receivable} />
       </div>
     ) : (
       <Money value={ZERO} />
@@ -357,7 +357,6 @@ export function TripDetailScreen({ tripId, today, onBack }: TripDetailScreenProp
               onOpenChange={setCollectOpen}
               customerId={trip.customerId}
               customerName={customerQuery.data.name}
-              dues={receivable !== null ? [receivable] : []}
               today={today}
               onCollected={() => {
                 void queryClient.invalidateQueries({ queryKey: ["trip", tripId] });
