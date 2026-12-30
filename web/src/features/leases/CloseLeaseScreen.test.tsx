@@ -743,3 +743,41 @@ test("GAP-346: a closing date over a booked trip says what is in the way, and no
   expect(screen.getByLabelText("Closing date")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Stop the clock" })).toBeEnabled();
 });
+
+test.each([
+  [1, "7000000", "Rs 70,000 of rent for the month after the closing date is no longer owed."],
+  [3, "9300000", "Rs 93,000 of rent for the 3 months after the closing date is no longer owed."],
+])(
+  "GAP-310: rent already raised for %i later month(s) is said to be gone",
+  async (periodCount, amountMinor, said) => {
+    const user = userEvent.setup();
+    const post = vi
+      .fn()
+      .mockResolvedValue({ finalPeriod, laterRentNotOwed: { periodCount, amountMinor } });
+    renderCloseLease(baseGet(), post);
+    await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(said);
+    expect(screen.getByText("Rs 9,000")).toBeVisible();
+  },
+);
+
+test("GAP-310: an ordinary close says nothing about later months", async () => {
+  const user = userEvent.setup();
+  renderCloseLease(baseGet(), vi.fn().mockResolvedValue({ finalPeriod }));
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+  expect(await screen.findByText("This final period")).toBeVisible();
+  expect(screen.queryByText(/no longer owed/)).not.toBeInTheDocument();
+});
+
+test("GAP-310: a close refused over money on a later month stays on the form, in the server's words", async () => {
+  const user = userEvent.setup();
+  const post = vi
+    .fn()
+    .mockRejectedValue(
+      new ApiError(400, "VALIDATION_ERROR", "Rs 5,000 has been recorded against rent", "r"),
+    );
+  renderCloseLease(baseGet(), post);
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+  expect(await screen.findByText(/Rs 5,000 has been recorded against rent/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Stop the clock" })).toBeEnabled();
+});

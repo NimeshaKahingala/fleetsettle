@@ -7,7 +7,7 @@ import {
   type Minor,
 } from "@fleetsettle/shared";
 import type {
-  ClosedLeaseFinalPeriodResponse,
+  CloseLeaseResponse,
   closeLeaseRequestSchema,
   CustomerResponse,
   LeaseClosureSummaryResponse,
@@ -95,6 +95,12 @@ function formatShortDate(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
+/** M-62: rent already asked for, for months after the closing date, is said to be gone rather than left to be missed. */
+function laterRentCopy(rent: NonNullable<CloseLeaseResponse["laterRentNotOwed"]>): string {
+  const months = rent.periodCount === 1 ? "the month" : `the ${rent.periodCount.toString()} months`;
+  return `Rs ${format(parse(rent.amountMinor))} of rent for ${months} after the closing date is no longer owed.`;
+}
+
 const FINISHED_STATUS_WORD: Record<string, string> = {
   released: "paid back",
   applied: "applied to unpaid dues",
@@ -144,7 +150,7 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
   const api = useApi();
   const queryClient = useQueryClient();
   const [step, setStep] = useState(0);
-  const [finalPeriod, setFinalPeriod] = useState<ClosedLeaseFinalPeriodResponse | null>(null);
+  const [closed, setClosed] = useState<CloseLeaseResponse | null>(null);
   // W-30: the return condition set. The lease already exists here, so these
   // are flushed against its id on leaving the Condition step (F-2.6 step 5).
   const returnPhotos = usePhotoUpload("condition_return", "lease");
@@ -213,24 +219,23 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
   const closeMutation = useMutation({
     mutationFn: () => {
       const km = Number.parseInt(closingOdometerKm, 10);
-      return api.post<{ finalPeriod: ClosedLeaseFinalPeriodResponse }>(
-        `/api/lease/${leaseId}/close`,
-        {
-          closingDate,
-          finalPeriodMode,
-          ...(finalPeriodMode === "agreed" && agreedAmountMinor !== null
-            ? { agreedAmountMinor: toWire(agreedAmountMinor) }
-            : {}),
-          ...(note.trim() !== "" ? { note: note.trim() } : {}),
-          ...(hasClosingReading && !Number.isNaN(km) && odometerSource !== null
-            ? { closingOdometerKm: km, odometerSource }
-            : {}),
-        } satisfies CloseLeaseWireRequest,
-      );
+      return api.post<CloseLeaseResponse>(`/api/lease/${leaseId}/close`, {
+        closingDate,
+        finalPeriodMode,
+        ...(finalPeriodMode === "agreed" && agreedAmountMinor !== null
+          ? { agreedAmountMinor: toWire(agreedAmountMinor) }
+          : {}),
+        ...(note.trim() !== "" ? { note: note.trim() } : {}),
+        ...(hasClosingReading && !Number.isNaN(km) && odometerSource !== null
+          ? { closingOdometerKm: km, odometerSource }
+          : {}),
+      } satisfies CloseLeaseWireRequest);
     },
     onSuccess: (result) => {
-      setFinalPeriod(result.finalPeriod);
+      setClosed(result);
       void queryClient.invalidateQueries({ queryKey: ["lease", leaseId] });
+      // GAP-310: Home's "Rent due" counts the months just taken off (GAP-144).
+      void queryClient.invalidateQueries({ queryKey: ["reports"] });
       setStep(1);
     },
   });
@@ -467,11 +472,16 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
 
         {step === 1 ? (
           <div className="flex flex-col gap-4">
-            {finalPeriod !== null ? (
+            {closed !== null ? (
               <Card className="flex items-center justify-between gap-4">
                 <p className="text-body text-ink-primary">This final period</p>
-                <Money value={parse(finalPeriod.amountMinor)} />
+                <Money value={parse(closed.finalPeriod.amountMinor)} />
               </Card>
+            ) : null}
+            {closed?.laterRentNotOwed !== undefined ? (
+              <p role="status" className="text-body text-ink-secondary">
+                {laterRentCopy(closed.laterRentNotOwed)}
+              </p>
             ) : null}
             {summaryQuery.data !== undefined ? (
               <>
