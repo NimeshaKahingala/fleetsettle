@@ -6,8 +6,15 @@
  * - `"dialog"`: a sheet or dialog is open.
  * - `"page"`: the screen itself takes an entry (starting a rental, closing a
  *   lease, booking a trip, settings).
+ * - `"refused"`: such a screen, whose last save the server refused as invalid.
  */
-export type EntryOnScreen = "dialog" | "page" | null;
+export type EntryOnScreen = "dialog" | "page" | "refused" | null;
+
+/**
+ * `data-entry-field` is for a field that is not one to the browser: a picker or
+ * an amount is a button that opens a sheet.
+ */
+const FIELD = "input, select, textarea, [data-entry-field]";
 
 /**
  * `data-view-fields`, put on a group of fields that only choose what a screen shows, such as a
@@ -25,8 +32,12 @@ const DIALOG = '[role="dialog"], [role="alertdialog"]';
  */
 let entryAddress: string | null = null;
 
+/** The address at which the server last refused a save as invalid. */
+let refusedAddress: string | null = null;
+const listeners = new Set<() => void>();
+
 function pageHasEntryField(): boolean {
-  return [...document.querySelectorAll("input, select, textarea")].some(
+  return [...document.querySelectorAll(FIELD)].some(
     (field) => field.closest(`${DIALOG}, ${VIEW_FIELDS}`) === null,
   );
 }
@@ -41,15 +52,30 @@ export function watchEntryFields(): void {
   document.addEventListener("input", rememberEntryField, true);
 }
 
-export function entryOnScreen(): EntryOnScreen {
-  if (document.querySelector(DIALOG) !== null) return "dialog";
-  if (entryAddress !== null && entryAddress !== window.location.pathname) entryAddress = null;
-  return entryAddress !== null || pageHasEntryField() ? "page" : null;
+/** Told of every save: a refusal is remembered for its address, until one there succeeds or the person leaves. */
+export function noteSave(refused: boolean): void {
+  refusedAddress = refused ? window.location.pathname : null;
+  for (const listener of listeners) listener();
 }
 
-/** Tells the listener whenever the page's elements change, which a sheet or a new screen always does. */
+export function entryOnScreen(): EntryOnScreen {
+  const address = window.location.pathname;
+  if (entryAddress !== address) entryAddress = null;
+  if (refusedAddress !== address) refusedAddress = null;
+  // Before the dialog: a sheet opened from a form is part of that form.
+  if (entryAddress !== null || pageHasEntryField()) {
+    return refusedAddress !== null ? "refused" : "page";
+  }
+  return document.querySelector(DIALOG) !== null ? "dialog" : null;
+}
+
+/** Tells the listener whenever the page's elements change, which a sheet or a new screen always does, and of a save. */
 export function subscribeToPage(listener: () => void): () => void {
   const observer = new MutationObserver(listener);
   observer.observe(document.body, { childList: true, subtree: true });
-  return () => observer.disconnect();
+  listeners.add(listener);
+  return () => {
+    observer.disconnect();
+    listeners.delete(listener);
+  };
 }

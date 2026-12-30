@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { expect, test as base, type Page } from "@playwright/test";
 import { openHomeWith, QUIET_DAY } from "./support/homeWorkload.js";
+import { mockJson, mockOperateDashboardEndpoints } from "./support/mocks.js";
+import { mockVehicles } from "./support/vehicles.js";
 
 /**
  * GAP-266 / M-55, against the real generated service worker in a real browser.
@@ -87,10 +89,22 @@ const version = (page: Page) => page.locator('meta[name="v"]').getAttribute("con
 const comeBackToTheTab = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 
+/** Waits for the browser's own answer: whether it could ask, and with nothing new left to install. */
+const askForNewVersion = (page: Page) =>
+  page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    return registration!.update().then(
+      (now) => (now.installing ?? now.waiting) === null,
+      () => "unreachable",
+    );
+  });
+const settled = (page: Page) =>
+  page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+
 /** Home, open and under the control of its own version's worker. */
 async function openTab(page: Page) {
   await openHomeWith(page, QUIET_DAY);
-  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  await settled(page);
 }
 
 test("a tab open across a deploy says so, stays as it is, and reloads into the new version", async ({
@@ -98,9 +112,8 @@ test("a tab open across a deploy says so, stays as it is, and reloads into the n
   site,
 }) => {
   await openTab(page);
-  await comeBackToTheTab(page);
+  expect(await askForNewVersion(page)).toBe(true);
   await expect(words(page)).toBeHidden();
-  expect(await version(page)).toBe("1");
 
   site.deploy();
   await comeBackToTheTab(page);
@@ -150,9 +163,164 @@ test("a phone that was offline across the deploy finds out when it is back", asy
   await context.setOffline(true);
   site.setReachable(false);
   site.deploy();
-  await comeBackToTheTab(page);
+  expect(await askForNewVersion(page)).toBe("unreachable");
   await expect(words(page)).toBeHidden();
   site.setReachable(true);
   await context.setOffline(false);
   await expect(reload(page)).toBeVisible();
+});
+
+/** `v2` is let by the month. */
+async function openStartRental(page: Page) {
+  await mockOperateDashboardEndpoints(page);
+  await mockVehicles(page);
+  await mockJson(page, "**/api/mileage-package", 200, []);
+  await mockJson(page, "**/api/customer", 200, [
+    { id: "c1", customerType: "person", name: "Nimal Perera", mobile: "0771234567" },
+  ]);
+  await page.goto("/vehicles/v2/lease/new");
+  await settled(page);
+  await page.getByRole("button", { name: "Choose customer" }).click();
+  await page.getByRole("button", { name: /Nimal Perera/ }).click();
+  await expect(page.getByRole("button", { name: "Customer: Nimal Perera" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
+/** The new worker is in control and the page has had time to draw what it would say. */
+async function deployAndTakeOver(page: Page, site: Site) {
+  await page.evaluate(() => {
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      document.documentElement.dataset["tookOver"] = "yes";
+    });
+  });
+  site.deploy();
+  await comeBackToTheTab(page);
+  await expect(page.locator("html[data-took-over]")).toBeAttached();
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+}
+
+test("a rental being started is never offered a reload, from its first step to its last", async ({
+  page,
+  site,
+}) => {
+  await openStartRental(page);
+  const next = page.getByRole("button", { name: "Next" });
+  const before = await next.boundingBox();
+  await deployAndTakeOver(page, site);
+  await expect(words(page)).toHaveCount(0);
+  expect(await next.boundingBox()).toEqual(before);
+
+  await next.click();
+  await page.getByRole("button", { name: "Enter monthly amount" }).click();
+  for (const key of ["5", "0", "0", "0"]) {
+    await page.getByRole("dialog").getByRole("button", { name: key, exact: true }).click();
+  }
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  for (let step = 2; step <= 6; step += 1) await next.click();
+  await expect(page.getByText("Ready to start this rental for Nimal Perera")).toBeVisible();
+  await expect(words(page)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Home" }).click();
+  await expect(reload(page)).toBeVisible();
+});
+
+test("a deploy on the last step of a rental says nothing, and a refused save there says why", async ({
+  page,
+  site,
+}) => {
+  await openStartRental(page);
+  const next = page.getByRole("button", { name: "Next" });
+  await next.click();
+  await page.getByRole("button", { name: "Enter monthly amount" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "5", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  for (let step = 2; step <= 6; step += 1) await next.click();
+  const start = page.getByRole("button", { name: "Start rental" });
+  const before = await start.boundingBox();
+  await deployAndTakeOver(page, site);
+  await expect(words(page)).toHaveCount(0);
+
+  await mockJson(page, "**/api/lease", 400, {
+    code: "VALIDATION_ERROR",
+    error: "Request failed validation",
+    requestId: "req-1",
+  });
+  await start.click();
+  await expect(page.getByText(/This may not save until you leave this screen/)).toBeVisible();
+  await expect(reload(page)).toHaveCount(0);
+  expect(await start.boundingBox()).toEqual(before);
+  await page.getByRole("button", { name: "Home" }).click();
+  await expect(reload(page)).toBeVisible();
+});
+
+test("a tap meant for a bottom button does not reload when the row takes its place", async ({
+  page,
+  site,
+}) => {
+  await openTab(page);
+  // As the button is drawn, at the very point it is drawn: a finger already on its way down.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const button = [...document.querySelectorAll("button")].find(
+        (one) => one.textContent === "Reload the app",
+      );
+      if (button === undefined) return;
+      observer.disconnect();
+      document.documentElement.dataset["tapped"] = "yes";
+      button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  await deployAndTakeOver(page, site);
+  await expect(page.locator("html[data-tapped]")).toBeAttached();
+  await page.waitForTimeout(600);
+  expect(await version(page)).toBe("1");
+  await reload(page).click();
+  await expect.poll(() => version(page)).toBe("2");
+});
+
+test("a receipt photo that failed to send is named before the reload that would lose it", async ({
+  page,
+  site,
+}) => {
+  await openTab(page);
+  await mockJson(page, "**/api/vehicle", 200, []);
+  await mockJson(page, "**/api/business-member", 200, []);
+  await mockJson(page, "**/api/expense", 201, { id: "e1" });
+  await mockJson(page, "**/api/attachment?**", 503, {
+    code: "INTERNAL_ERROR",
+    error: "Unavailable",
+    requestId: "req-1",
+  });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: /^Expense/ }).click();
+  const sheet = page.getByRole("dialog", { name: /expense/i });
+  await sheet.getByRole("button", { name: "Enter amount" }).click();
+  const pad = page.getByRole("dialog", { name: "Amount" });
+  await pad.getByRole("button", { name: "5", exact: true }).click();
+  await pad.getByRole("button", { name: "Save" }).click();
+  await sheet.getByRole("button", { name: /category/i }).click();
+  await page.getByRole("button", { name: "Servicing" }).click();
+  await sheet.getByRole("button", { name: /More/ }).click();
+  await sheet
+    .getByLabel("Add a photo file input")
+    .setInputFiles(join(DIST, "icons", "icon-192.png"));
+  await expect(sheet.getByRole("button", { name: "Retake photo photo" })).toBeVisible();
+  const failed = page.waitForResponse("**/api/attachment?**");
+  await sheet.getByRole("button", { name: "Record expense" }).click();
+  await failed;
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await deployAndTakeOver(page, site);
+  await expect(
+    page.getByText(/A receipt photo has not been sent, and reloading loses it\./),
+  ).toBeVisible();
+  await expect(reload(page)).toBeVisible();
+  for (const width of [360, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
 });

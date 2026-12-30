@@ -140,4 +140,8 @@ test.each([
     .catch(() => undefined);
   await vi.advanceTimersByTimeAsync(0);
   expect(container.update).toHaveBeenCalledTimes(times);
+  const { entryOnScreen } = await import("./entryOnScreen.js");
+  document.body.innerHTML = "<input>";
+  expect(entryOnScreen()).toBe(times === 1 ? "refused" : "page");
+  document.body.innerHTML = "";
 });

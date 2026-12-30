@@ -68,6 +68,12 @@ class AttachmentUploader {
     return [...this.#uploads.values()].some((upload) => upload.status === "uploading");
   }
 
+  failedSubject(): AttachmentSubjectType | null {
+    const failed = [...this.#uploads.values()].filter((upload) => upload.status === "error");
+    const receipt = failed.find((upload) => upload.request.subjectType === "expense");
+    return (receipt ?? failed[0])?.request.subjectType ?? null;
+  }
+
   enqueue(api: ApiClient, request: QueuedUpload): void {
     this.#uploads.set(request.id, { request, status: "uploading" });
     const key = subjectKey(request.subjectType, request.subjectId);
@@ -119,6 +125,9 @@ const attachmentUploader = new AttachmentUploader();
 export const subscribeToUploads = (listener: () => void): (() => void) =>
   attachmentUploader.subscribe(listener);
 export const hasUploadingPhoto = (): boolean => attachmentUploader.hasUploading();
+/** What a photo that failed to send belongs to, an expense first; `null` when none has. Its only copy is in this tab too. */
+export const failedPhotoSubject = (): AttachmentSubjectType | null =>
+  attachmentUploader.failedSubject();
 
 /** Re-renders the calling component whenever any upload's status changes — the bridge between the singleton's own state and React's, since nothing about the singleton is React state. */
 function useUploaderTick(): void {

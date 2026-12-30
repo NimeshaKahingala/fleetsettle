@@ -340,7 +340,10 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
         {leaseState.kind === "error" ? (
           <QueryStateFailure error={leaseState.error} retry={leaseState.retry} of="this lease" />
         ) : (
-          <p className="text-body-sm text-ink-muted">Loading…</p>
+          // The form is on its way: `UpdatePrompt` would otherwise come and go with it.
+          <p className="text-body-sm text-ink-muted" data-entry-field>
+            Loading…
+          </p>
         )}
       </Screen>
     );

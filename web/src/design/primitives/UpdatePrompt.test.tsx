@@ -1,12 +1,16 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import { onlineManager, useMutation } from "@tanstack/react-query";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { AgeingReportScreen } from "../../features/reports/AgeingReportScreen.js";
 import { ReportDateRangeFields } from "../../features/reports/ReportDateRangeFields.js";
 import { usePhotoUpload } from "../../lib/attachmentUploader.js";
-import { watchEntryFields } from "../../lib/entryOnScreen.js";
+import { EntityPicker } from "../../components/EntityPicker.js";
+import { MoneyField } from "../../components/MoneyField.js";
+import { VehicleReportControls } from "../../features/reports/VehicleReportControls.js";
+import { noteSave, watchEntryFields } from "../../lib/entryOnScreen.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { Sheet } from "./Sheet.js";
 import { UpdatePrompt } from "./UpdatePrompt.js";
@@ -35,6 +39,9 @@ function deploy() {
 
 const words = () => screen.queryByText(/A new version is ready/);
 const reload = () => screen.queryByRole("button", { name: "Reload the app", hidden: true });
+
+/** Past the moment in which a tap is taken to be meant for what stood there before. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 550));
 
 /** A promise the test answers itself. */
 function held() {
@@ -75,6 +82,7 @@ test("a new version is said politely, takes no focus, and the button reloads", a
   expect(words()?.closest("[aria-live]")).toHaveAttribute("aria-live", "polite");
   expect(elsewhere).toHaveFocus();
   expect(update.reload).not.toHaveBeenCalled();
+  await settle();
   await userEvent.click(screen.getByRole("button", { name: "Reload the app" }));
   expect(update.reload).toHaveBeenCalledTimes(1);
 });
@@ -239,4 +247,135 @@ test("no reload while a photo is on its way", async () => {
   expect(reload()).toBeNull();
   answer();
   await waitFor(() => expect(reload()).not.toBeNull());
+});
+
+test("a tap as the button appears is not taken; the next one is", async () => {
+  renderWithProviders(<UpdatePrompt lowest />);
+  deploy();
+  await userEvent.click(screen.getByRole("button", { name: "Reload the app" }));
+  expect(update.reload).not.toHaveBeenCalled();
+  await settle();
+  await userEvent.click(screen.getByRole("button", { name: "Reload the app" }));
+  expect(update.reload).toHaveBeenCalledTimes(1);
+});
+
+test("the keyboard is not held back", async () => {
+  renderWithProviders(<UpdatePrompt lowest />);
+  deploy();
+  await userEvent.tab();
+  await userEvent.keyboard("{Enter}");
+  expect(update.reload).toHaveBeenCalledTimes(1);
+});
+
+test("a save that starts just before the tap, with the button still drawn, stops the reload", async () => {
+  const { promise, answer } = held();
+  const { queryClient } = renderWithProviders(<UpdatePrompt lowest />);
+  deploy();
+  await settle();
+  const button = screen.getByRole("button", { name: "Reload the app" });
+  act(() => {
+    void queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationFn: () => promise })
+      .execute(undefined);
+    fireEvent.click(button, { detail: 1 });
+  });
+  expect(update.reload).not.toHaveBeenCalled();
+  answer();
+});
+
+const day = asBusinessDate("2026-12-29");
+
+test.each([
+  [
+    "a picker",
+    <EntityPicker key="p" label="Customer" options={[]} value={null} onChange={() => undefined} />,
+  ],
+  ["an amount", <MoneyField key="m" label="Amount" valueMinor={null} onChange={() => undefined} />],
+])("a screen whose only field is %s takes an entry", (_, field) => {
+  renderWithProviders(
+    <>
+      {field}
+      <UpdatePrompt lowest />
+    </>,
+  );
+  deploy();
+  expect(words()).toBeNull();
+});
+
+test.each([
+  [
+    "who is overdue",
+    <AgeingReportScreen
+      key="a"
+      asOfDate={day}
+      today={day}
+      onParamsChange={() => undefined}
+      onBack={() => undefined}
+    />,
+  ],
+  [
+    "one vehicle's report",
+    <VehicleReportControls
+      key="v"
+      from={day}
+      to={day}
+      today={day}
+      onParamsChange={() => undefined}
+    />,
+  ],
+])("the fields of %s are not an entry", async (_, report) => {
+  renderWithProviders(
+    <>
+      {report}
+      <UpdatePrompt lowest />
+    </>,
+    { get: <T,>() => Promise.resolve([] as T) },
+  );
+  deploy();
+  await waitFor(() => expect(reload()).not.toBeNull());
+});
+
+test("a save refused on an entry screen says why it may be, without a button, until one succeeds", () => {
+  renderWithProviders(
+    <>
+      <input aria-label="Due day" />
+      <UpdatePrompt lowest />
+    </>,
+  );
+  deploy();
+  expect(words()).toBeNull();
+  act(() => noteSave(true));
+  expect(words()).toHaveTextContent(
+    "A new version is ready. This may not save until you leave this screen and reload.",
+  );
+  expect(reload()).toBeNull();
+  // Above the content, so that the save button under it stays put.
+  expect(words()?.parentElement).toHaveClass("order-first");
+  act(() => noteSave(false));
+  expect(words()).toBeNull();
+});
+
+test("a photo that failed is named beside the button, until it is sent", async () => {
+  const postBinary = vi.fn().mockRejectedValueOnce(new TypeError("no network"));
+  postBinary.mockResolvedValue({});
+  renderWithProviders(
+    <>
+      <ReceiptPhoto />
+      <UpdatePrompt lowest />
+    </>,
+    { postBinary },
+  );
+  deploy();
+  await userEvent.click(screen.getByRole("button", { name: "Take" }));
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() =>
+    expect(words()).toHaveTextContent(
+      "A new version is ready. A receipt photo has not been sent, and reloading loses it. Send it again from the receipts on its vehicle or trip.",
+    ),
+  );
+  expect(reload()).not.toBeNull();
+  // The same photo again, as its own Retry does.
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(words()?.textContent).toBe("A new version is ready."));
 });
