@@ -19,6 +19,7 @@ import {
   VEHICLE_DOC_TYPE_LABEL,
   VEHICLE_DOC_TYPE_OPTIONS,
 } from "../../lib/vehicleDocumentLabel.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface RenewVehicleDocumentSheetProps {
   open: boolean;
@@ -44,9 +45,10 @@ export function RenewVehicleDocumentSheet({
   open,
   onOpenChange,
   vehicleId,
-  today,
+  today: todayNow,
   initialDocument,
 }: RenewVehicleDocumentSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const {

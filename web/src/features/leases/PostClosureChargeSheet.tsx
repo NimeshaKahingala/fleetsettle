@@ -8,6 +8,7 @@ import { Button } from "../../design/primitives/Button.js";
 import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface PostClosureChargeSheetProps {
   open: boolean;
@@ -25,8 +26,9 @@ export function PostClosureChargeSheet({
   source,
   customerId,
   vehicleId,
-  today,
+  today: todayNow,
 }: PostClosureChargeSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);

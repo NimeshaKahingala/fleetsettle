@@ -1,7 +1,9 @@
+import { businessToday } from "@fleetsettle/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, type AnyRouter } from "@tanstack/react-router";
 import type { ApiClient } from "../lib/api.js";
+import { BusinessClock } from "../lib/useBusinessToday.js";
 import { ApiProvider } from "../lib/ApiContext.js";
 import { AuthActionsProvider } from "../lib/AuthActionsContext.js";
 import { ToastProvider } from "../design/primitives/Toast.js";
@@ -25,14 +27,16 @@ export interface AppProps {
  */
 export function App({ router, queryClient, apiClient, signOut }: AppProps) {
   return (
-    <QueryClientProvider client={queryClient}>
-      <ApiProvider client={apiClient}>
-        <AuthActionsProvider queryClient={queryClient} rawSignOut={signOut}>
-          <ToastProvider>
-            <RouterProvider router={router} />
-          </ToastProvider>
-        </AuthActionsProvider>
-      </ApiProvider>
-    </QueryClientProvider>
+    <BusinessClock.Provider value={businessToday}>
+      <QueryClientProvider client={queryClient}>
+        <ApiProvider client={apiClient}>
+          <AuthActionsProvider queryClient={queryClient} rawSignOut={signOut}>
+            <ToastProvider>
+              <RouterProvider router={router} />
+            </ToastProvider>
+          </AuthActionsProvider>
+        </ApiProvider>
+      </QueryClientProvider>
+    </BusinessClock.Provider>
   );
 }

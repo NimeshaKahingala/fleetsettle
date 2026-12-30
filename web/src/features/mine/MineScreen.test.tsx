@@ -122,3 +122,15 @@ test("GAP-101: failed driver-view read shows a scoped failure", async () => {
   ).toBeInTheDocument();
   expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
 });
+
+test("M-58: the driver's own figures stay up while the new day's are read", async () => {
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce(populatedView)
+    .mockReturnValue(new Promise(() => undefined));
+  const { rerender } = renderWithProviders(<MineScreen today={today} />, { get });
+  expect(await screen.findByText("Rs 2,000")).toBeInTheDocument();
+  rerender(<MineScreen today={asBusinessDate("2026-08-12")} />);
+  await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  expect(screen.getByText("Rs 2,000")).toBeInTheDocument();
+});

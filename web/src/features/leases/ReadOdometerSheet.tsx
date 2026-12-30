@@ -16,6 +16,7 @@ import { Label } from "../../design/primitives/Label.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface ReadOdometerSheetProps {
   open: boolean;
@@ -51,7 +52,13 @@ function chipClass(selected: boolean): string {
  * screens. Which billing period(s) this closes out is derived server-side
  * (INV-26's combined-assessment case) — this sheet never picks one.
  */
-export function ReadOdometerSheet({ open, onOpenChange, leaseId, today }: ReadOdometerSheetProps) {
+export function ReadOdometerSheet({
+  open,
+  onOpenChange,
+  leaseId,
+  today: todayNow,
+}: ReadOdometerSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [readingKm, setReadingKm] = useState("");

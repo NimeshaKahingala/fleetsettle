@@ -10,6 +10,7 @@ import { Label } from "../../design/primitives/Label.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface SettleInsuranceClaimSheetProps {
   open: boolean;
@@ -44,9 +45,10 @@ export function SettleInsuranceClaimSheet({
   claimedAmountMinor,
   excessBorneMinor,
   receivedAmountMinor,
-  today,
+  today: todayNow,
   onSettled,
 }: SettleInsuranceClaimSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const recoverableMinor = subtract(claimedAmountMinor, excessBorneMinor);

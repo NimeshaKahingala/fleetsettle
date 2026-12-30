@@ -17,6 +17,7 @@ import { Label } from "../../design/primitives/Label.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface ReleaseDepositSheetProps {
   open: boolean;
@@ -90,10 +91,11 @@ export function ReleaseDepositSheet({
   onOpenChange,
   depositId,
   heldMinor,
-  today,
+  today: todayNow,
   settleThroughLeaseId,
   retainHint = "Anything you don't retain stays held, and stays on this list to refund.",
 }: Readonly<ReleaseDepositSheetProps>) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const {

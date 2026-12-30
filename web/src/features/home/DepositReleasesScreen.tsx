@@ -1,4 +1,4 @@
-import { businessToday, parse } from "@fleetsettle/shared";
+import { parse } from "@fleetsettle/shared";
 import type { DepositReleaseRow } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, HandCoins } from "lucide-react";
@@ -15,6 +15,7 @@ import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { ReleaseDepositSheet } from "./ReleaseDepositSheet.js";
+import { useBusinessToday } from "../../lib/useBusinessToday.js";
 
 export interface DepositReleasesScreenProps {
   onBack: () => void;
@@ -62,7 +63,7 @@ export function DepositReleasesScreen({
   // the lease hub and the vehicle overview do — never a date fixed when the
   // app opened, or a session left open past midnight would keep a deposit
   // that has just come due under "On hold, not due yet".
-  const today = businessToday();
+  const today = useBusinessToday();
   const query = useQuery({
     // Its own key under the shared prefix: Home caches the due-only list at
     // `["home", "deposit-releases"]`, and `ReleaseDepositSheet` invalidates

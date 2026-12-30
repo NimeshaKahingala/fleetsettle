@@ -11,6 +11,7 @@ import {
   payment,
   seedLoanReads,
 } from "../../test/loanFixtures.js";
+import { BusinessClock } from "../../lib/useBusinessToday.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { RecordLoanPaymentSheet } from "./RecordLoanPaymentSheet.js";
 
@@ -255,4 +256,19 @@ test("a loan settled while the sheet is open says so and offers only Done", asyn
   expect(screen.queryByRole("button", { name: "Record the payment" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Done" }));
   expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+test("M-58: open since yesterday, the new day is not refused as one to come", () => {
+  let clock = today;
+  renderWithProviders(
+    <BusinessClock.Provider value={() => clock}>
+      {sheet({ onOpenChange: vi.fn(), onSettleInstead: vi.fn() })}
+    </BusinessClock.Provider>,
+  );
+  clock = asBusinessDate("2026-08-16");
+  const paidOn = screen.getByLabelText(/^Date paid/);
+  fireEvent.change(paidOn, { target: { value: "2026-08-16" } });
+  expect(screen.queryByText("The date can't be after today.")).not.toBeInTheDocument();
+  fireEvent.change(paidOn, { target: { value: "2026-08-17" } });
+  expect(screen.getByText("The date can't be after today.")).toBeInTheDocument();
 });

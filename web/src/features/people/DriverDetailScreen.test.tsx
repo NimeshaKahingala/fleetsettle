@@ -4,7 +4,7 @@ import type {
   DriverResponse,
   DriverViewResponse,
 } from "@fleetsettle/shared/schemas";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
@@ -856,6 +856,34 @@ test("GAP-146 — a held driver deposit can record a later movement", async () =
   );
 });
 
+test("M-58: a deposit movement being entered across midnight keeps its date and its details", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T18:28:00Z") });
+  try {
+    const user = userEvent.setup();
+    const history: DriverViewResponse = {
+      ...emptyHistory,
+      deposit: { id: "dep1", status: "held", heldMinor: "250000", movements: [] },
+    };
+    const get = baseGet(history);
+    renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, { get });
+    await user.click(await screen.findByRole("button", { name: "Driver money" }));
+    await user.click(await screen.findByText("Record deposit movement"));
+    await user.type(await screen.findByLabelText(/Reason/), "Returned early");
+    vi.setSystemTime(new Date("2026-12-31T18:31:00Z"));
+    await user.click(screen.getByLabelText("Movement"));
+    const read = () => get.mock.calls.map(([path]) => String(path)).join();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(read()).not.toContain("to=2027-01-01");
+    expect(screen.getByLabelText(/^Date:/)).toHaveValue("2026-12-31");
+    expect(screen.getByLabelText(/Reason/)).toHaveValue("Returned early");
+    // Behind it the screen turns over only once the sheet has gone.
+    await user.keyboard("{Escape}");
+    await vi.waitFor(() => expect(read()).toContain("to=2027-01-01"));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("GAP-146 — a held driver deposit can be applied against selected arrears", async () => {
   const user = userEvent.setup();
   const obligationId = "11111111-1111-4111-8111-111111111111";
@@ -1439,3 +1467,135 @@ test("an archived driver's held deposit offers no new movement", async () => {
   expect(await screen.findByText("Pay the driver")).toBeInTheDocument();
   expect(screen.queryByText("Record deposit movement")).not.toBeInTheDocument();
 });
+
+test("M-58: a driver's advances stay up while the new day is read, and never on another driver's page", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T18:28:00Z") });
+  try {
+    const history: DriverViewResponse = {
+      ...emptyHistory,
+      advances: [{ id: "a1", amountMinor: "100000", issuedOn: "2026-12-20", status: "open" }],
+    };
+    const answer = baseGet(history);
+    let views = 0;
+    const get = vi.fn((path: string) => {
+      if (path.includes("/view?") && (views += 1) > 1) return new Promise(() => undefined);
+      return answer(path.replace("/d2", "/d1")) as Promise<unknown>;
+    }) as never;
+    const { rerender } = renderWithProviders(
+      <DriverDetailScreen driverId="d1" onBack={vi.fn()} />,
+      { get },
+    );
+    const settle = { name: /^Settle advance from/ };
+    expect(await screen.findByRole("button", settle)).toBeInTheDocument();
+    vi.setSystemTime(new Date("2026-12-31T18:31:00Z"));
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await vi.waitFor(() => expect(views).toBe(2));
+    expect(screen.getByRole("button", settle)).toBeInTheDocument();
+    rerender(<DriverDetailScreen driverId="d2" onBack={vi.fn()} />);
+    await vi.waitFor(() => expect(views).toBe(3));
+    // Everything else about them has been read.
+    expect(await screen.findByText("He owes you")).toBeInTheDocument();
+    expect(screen.queryByRole("button", settle)).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each(["movement", "void"])(
+  "M-58: the new day's read failing behind an open deposit sheet (%s) takes nothing from it",
+  async (kind) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T18:28:00Z") });
+    try {
+      const user = userEvent.setup();
+      const obligationId = "11111111-1111-4111-8111-111111111111";
+      const answer = baseGet({
+        ...emptyHistory,
+        deposit: {
+          id: "dep1",
+          status: "held",
+          heldMinor: "250000",
+          movements: [
+            {
+              id: "m1",
+              movementType: "topped_up",
+              amountMinor: "1000",
+              occurredOn: "2026-12-20",
+              reason: null,
+              voidedAt: null,
+              voidedReason: null,
+              belongsToPeriodStart: null,
+            },
+          ],
+        },
+        owedToUsObligations: [
+          {
+            id: obligationId,
+            kind: "damage",
+            dueOn: "2026-12-12",
+            effectiveDueOn: "2026-12-12",
+            amountMinor: "50000",
+            settledMinor: "0",
+            waivedMinor: "0",
+            writtenOffMinor: "0",
+            status: "pending",
+          },
+        ],
+      });
+      let fail: ((err: Error) => void) | undefined;
+      let views = 0;
+      const get = vi.fn((path: string) => {
+        if (isDriverHistoryPath(path) && (views += 1) > 1) {
+          return new Promise((_resolve, reject) => {
+            fail = reject;
+          });
+        }
+        return answer(path) as Promise<unknown>;
+      }) as never;
+      const post = vi.fn(() => new Promise<never>(() => undefined));
+      renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, { get, post });
+      await screen.findByRole("button", { name: /^Void/ });
+      vi.setSystemTime(new Date("2026-12-31T18:31:00Z"));
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await vi.waitFor(() => expect(views).toBe(2));
+
+      if (kind === "void") {
+        await user.click(screen.getByRole("button", { name: /^Void/ }));
+      } else {
+        await user.click(screen.getByRole("button", { name: "Driver money" }));
+        await user.click(await screen.findByText("Record deposit movement"));
+        await user.selectOptions(await screen.findByLabelText("Movement"), "applied");
+        await user.selectOptions(await screen.findByLabelText("Arrears"), obligationId);
+        await user.click(screen.getByRole("button", { name: "Enter amount" }));
+        await user.click(screen.getByRole("button", { name: "5" }));
+        await user.click(screen.getByRole("button", { name: "Save" }));
+      }
+      fail?.(new ApiError(500, "INTERNAL_ERROR", "Internal error", "r"));
+      const page = { hidden: true } as const;
+      await screen.findByRole("button", { name: "Try again", ...page });
+
+      if (kind === "void") {
+        await user.type(screen.getByLabelText(/Reason/), "Twice");
+        await user.click(screen.getByRole("button", { name: "Void movement" }));
+        expect(post).toHaveBeenCalledWith("/api/deposit/dep1/movement/m1/void", {
+          reason: "Twice",
+        });
+        return;
+      }
+      expect(screen.getByLabelText("Arrears")).toHaveValue(obligationId);
+      expect(screen.getByLabelText("Arrears")).toHaveDisplayValue(/Rs 500/);
+      await user.click(screen.getByRole("button", { name: "Record movement" }));
+      await vi.waitFor(() =>
+        expect(post).toHaveBeenCalledWith(
+          "/api/deposit/dep1/movement",
+          expect.objectContaining({ movementType: "applied", obligationId }),
+        ),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

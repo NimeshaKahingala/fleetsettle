@@ -32,6 +32,7 @@ import {
   OdometerReadingField,
   parseOdometerReadingKm,
 } from "./OdometerReadingField.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 const US: EntityOption = { id: "us", label: "Us (the business)" };
 
@@ -104,13 +105,14 @@ export interface RecordExpenseSheetProps {
 export function RecordExpenseSheet({
   open,
   onOpenChange,
-  today,
+  today: todayNow,
   vehicleId,
   tripId,
   incidentId,
   onRecorded,
   editing,
 }: RecordExpenseSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const requestKey = useRequestKey(open);
