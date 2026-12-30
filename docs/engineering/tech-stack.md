@@ -1,6 +1,8 @@
 # Tech Stack
 
-**Status:** v1.7 — **§9 says what a deploy does to a tab that is already open (GAP-266, 29 Dec 2026):** the service worker keeps `registerType: "autoUpdate"`, and why `"prompt"` was declined.
+**Status:** v1.8 — **§4: what makes `generate-billing-periods` safe to run twice (GAP-350, 30 Dec 2026).** §4 said a duplicate run hits a constraint. For this job it did not: a second run worked out the following month and billed it.
+
+**v1.7** — **§9 says what a deploy does to a tab that is already open (GAP-266, 29 Dec 2026):** the service worker keeps `registerType: "autoUpdate"`, and why `"prompt"` was declined.
 
 **v1.6** — **§4 and §8 updated for P14 messaging, 13 Sept 2026.** `dispatch-messages` becomes a recovery sweep rather than the send path — confirmations publish to the queue as soon as their write commits (`user-flows.md` F-10.3) — and a second cron expression means `scheduled()` must route on `event.cron`, which it ignores today. §8 gains the webhook's two secrets, records that the queue has a producer and no consumer, exempts the webhook route from `RATE_LIMITER`, and **corrects the `KV` row: the kill switch has always been `business_settings.messaging_kill_switch` in Postgres, never KV.** **Each business sends from its own number (`use-cases.md` W-74):** the phone-number id leaves the environment for `business_whatsapp_account`, and `WHATSAPP_TOKEN` becomes FleetSettle's system-user token acting for every connected business.
 
@@ -8,7 +10,7 @@
 
 **v1.4** — **the `email` scope added (§2.1), and self-registration's activation moved from an Asgardeo-console gate to the platform tier's own approval queue.** The `email` scope shipped 18 Aug 2026 (Track A, PR #70) — `middleware/auth.ts` has always read `payload.email`/`payload.name` off the access token; the client had simply never asked for it. Self-registration itself stays off pending the platform tier (`use-cases.md` Group L, W-63/W-64) — enabling it at the console before that queue exists would let anyone create a business with no approval step at all. Mechanises `PLATFORM-ADMIN-AND-MULTI-BUSINESS-DESIGN-2026-08-17.md` decision 28.
 **v1.3** — deployed. QA and production live on Cloudflare Workers; real binding values, both Neon branches migrated (§8, §9, §10)
-**Date:** 29 December 2026
+**Date:** 30 December 2026
 **Companion:** `data-model.md` (schema) · `use-cases.md` (intent) · `user-flows.md` (mechanics)
 
 This document exists for one reason beyond inventory: **four platform constraints change the data model**, and they are listed in §7. Read that section before reviewing the schema.
@@ -129,6 +131,8 @@ Everything the system does "without being asked" lives here. All of it is **idem
 | `deposit-hold-release` | daily | Surfaces deposits whose hold window has expired (UC-16, W-29) |
 
 **Idempotency is a schema property, not a code habit** — `day_record` is unique on `(daily_lease_id, business_date)`, `billing_period` on `(lease_id, seq)`, and `message` on `(trigger, subject, stage)`. A duplicate run hits a constraint and stops.
+
+**`generate-billing-periods` needs one thing more** *(GAP-350)*. Its key is a sequence number, not a date, so a second run that starts from the first one's result asks for the next number and meets no constraint. It adds a period only when the latest one has ended, checked under a lock on the lease (DM §6). Nothing stops two runs from overlapping, and nothing has to.
 
 **Two cron expressions need routing.** Until P14 every job fired from one daily expression, and `scheduled()` ignores which expression fired. Adding the 15-minute one without branching on `event.cron` would run day-card generation and billing-period rolls 96 times a day — harmless to the numbers, since both are idempotent, and wrong all the same. **The part that actually sends is a Queues consumer** (`queue()` beside `scheduled` on the Worker's default export), with a dead-letter queue for observation only: a job that exhausts its retries leaves its row `queued` in Postgres, and the sweep publishes it again.
 

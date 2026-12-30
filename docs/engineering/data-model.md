@@ -1,6 +1,8 @@
 # Data Model
 
-**Status:** v1.1.38 — **§4.1, §7: a driver change does not copy a skip of a day the vehicle ran (GAP-341), and what Home's list asks (GAP-340), 30 Dec 2026.** No migration. **Declined: a constraint that refuses a skip on such a day** — it would have to look across daily leases, so it could only be a trigger, and the lock on the lease already leaves no race to close (§7). Version 1.1.37 belongs to a change made alongside this one.
+**Status:** v1.1.41 — **§6: what keeps a month from being billed early, and the lock it takes (GAP-350), 30 Dec 2026.** `UNIQUE (lease_id, seq)` stops one period being written twice and not the next one being written too soon. No migration. **Declined: a constraint or trigger for it** — the rule turns on the business's today, which the database is never asked for (§13.2 takes a date from the application for the same reason). Versions 1.1.39 and 1.1.40 belong to changes made alongside this one.
+
+**v1.1.38** — **§4.1, §7: a driver change does not copy a skip of a day the vehicle ran (GAP-341), and what Home's list asks (GAP-340), 30 Dec 2026.** No migration. **Declined: a constraint that refuses a skip on such a day** — it would have to look across daily leases, so it could only be a trigger, and the lock on the lease already leaves no race to close (§7). Version 1.1.37 belongs to a change made alongside this one.
 
 **v1.1.36** — **§7: a copied skip names its original (GAP-337, migration `0048`, 30 Dec 2026).** `lease_day_exception.copied_from_id`, nullable and unique, set by a driver change. An undo follows it and nothing else; matching by vehicle and date also voided a separate skip on a later lease. This reverses v1.1.35's "a column linking the copy to its original — nothing reads it": the undo does. §4.1 gains the undo's lock order. **Declined: a backfill** — nothing stored tells an earlier copy from a separate skip, so those rows stay unlinked and are undone one at a time. **Declined: naming the column `replaces_id`** — a copy replaces nothing; both rows stand (D-16). **Declined: one recursive query for the whole chain** — each lease has to be locked before the next copy is looked for. Version 1.1.34 belongs to a change made alongside this one.
 
@@ -826,6 +828,8 @@ CREATE TABLE billing_period (
 ```
 
 > `days_count` is a **generated column**, so `12 Jan – 11 Feb = 31` is arithmetic the database does, not arithmetic anyone can get wrong. It is the single line that makes §7.3's 31 / 28 / 31 / 30 reproducible.
+
+> **`UNIQUE (lease_id, seq)` does not stop a period being created early** *(GAP-350)*. The next `seq` is worked out from the latest row, so a second call that begins after the first has committed asks for a new one, and the constraint has nothing to refuse. `generateNextBillingPeriodTx` therefore locks the `lease` row, reads the latest period, and answers with that one when its `period_end` is on or after the business date it was given (FL F-2.1). The lock makes a second call wait and then read what the first wrote; the constraint stays as the backstop. **Lock order:** the lease row first, holding nothing; then what the inserts take, a share of the customer and a key share of the vehicle; then the customer's payments. Closing, cancelling, renewing and extending a rental reach the lease row holding none of these in a way it would have to wait for, and a starting rental (§13.3) locks only its own new row.
 
 ```sql
 -- INV-19, W-18. How a reading was obtained is part of the reading.

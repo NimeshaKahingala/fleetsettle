@@ -126,6 +126,7 @@ async function recordLease(
     const firstBillingPeriod = await generateNextBillingPeriodTx(tx, {
       businessId: input.businessId,
       leaseId,
+      today: input.today,
     });
 
     let depositId: string | null = null;
