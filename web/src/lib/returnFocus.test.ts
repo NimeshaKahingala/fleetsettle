@@ -1,5 +1,5 @@
-import { beforeEach, expect, test } from "vitest";
-import { rememberOpener, returnFocus } from "./returnFocus.js";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { focusNewScreen, rememberOpener, returnFocus } from "./returnFocus.js";
 
 function el(selector: string): HTMLElement {
   const found = document.querySelector<HTMLElement>(selector);
@@ -143,4 +143,213 @@ test("a new path does not send focus behind a sheet that is still open", () => {
   window.history.replaceState(null, "", "/vehicles/v2");
   close(picker);
   expect(el("#choose")).toHaveFocus();
+});
+
+/** Mutation observers report after the current task's script has finished. */
+const refreshed = () => new Promise((done) => setTimeout(done));
+
+const IN_A_SECTION = `
+  <div id="screen">
+    <h1 id="title">CAB-1001</h1>
+    <section><h2 id="other">Documents · 2</h2></section>
+    <div id="costs">
+      <section id="section"><h2 id="heading">Payments · 1</h2><button id="opener">Repairs</button></section>
+    </div>
+    <button id="elsewhere">Vehicle actions</button>
+  </div>`;
+
+describe("a refresh that lands after focus has gone back", () => {
+  beforeEach(() => {
+    document.body.innerHTML = IN_A_SECTION;
+    close(openFrom("#opener", "form"));
+    expect(el("#opener")).toHaveFocus();
+  });
+
+  test.each([
+    { name: "removes the opener", refresh: () => el("#opener").remove(), goesTo: "#heading" },
+    {
+      name: "disables the opener",
+      refresh: () => el("#opener").setAttribute("disabled", ""),
+      goesTo: "#heading",
+    },
+    {
+      name: "removes the opener's whole section",
+      refresh: () => el("#section").remove(),
+      goesTo: "#title",
+    },
+    {
+      name: "changes something else",
+      refresh: () => el("#other").remove(),
+      goesTo: "#opener",
+    },
+  ])("$name: focus is on $goesTo", async ({ refresh, goesTo }) => {
+    refresh();
+    await refreshed();
+    expect(el(goesTo)).toHaveFocus();
+  });
+
+  test("one refresh after another is followed each time", async () => {
+    el("#opener").remove();
+    await refreshed();
+    el("#section").remove();
+    await refreshed();
+    expect(el("#title")).toHaveFocus();
+  });
+
+  test("someone who has moved on is left where they are", async () => {
+    el("#elsewhere").focus();
+    el("#opener").remove();
+    await refreshed();
+    expect(el("#elsewhere")).toHaveFocus();
+  });
+
+  test("someone who pressed a blank part of the page is not pulled back", async () => {
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    el("#opener").blur();
+    el("#opener").remove();
+    await refreshed();
+    expect(document.body).toHaveFocus();
+  });
+});
+
+test("a refresh that removes a thumbnail leaves focus in the sheet it was in", async () => {
+  const receipts = openFrom("#opener", "receipts", `<button id="thumbnail">Receipt 1</button>`);
+  close(openFrom("#thumbnail", "remove"));
+  el("#thumbnail").remove();
+  await refreshed();
+  expect(receipts).toHaveFocus();
+});
+
+describe("arriving at a new screen", () => {
+  beforeEach(() => {
+    document.body.dispatchEvent(new Event("keydown", { bubbles: true }));
+  });
+
+  test("focus leaves a control that stayed, for the heading", () => {
+    document.body.innerHTML = `<nav><button id="tab">More</button></nav><h1>More</h1>`;
+    el("#tab").focus();
+    focusNewScreen();
+    expect(el("h1")).toHaveFocus();
+  });
+
+  test("beside its list, the chosen record's heading", () => {
+    el("#detail").dataset["chosenPane"] = "";
+    focusNewScreen();
+    expect(el("#detail-title")).toHaveFocus();
+  });
+
+  test("a heading that is still loading gets focus when it comes, unless the person moved on", async () => {
+    document.body.innerHTML = `<button id="tab">Reports</button><main></main>`;
+    focusNewScreen();
+    el("main").innerHTML = "<h1>Reports</h1>";
+    await refreshed();
+    expect(el("h1")).toHaveFocus();
+
+    document.body.innerHTML = `<button id="tab">Reports</button><main></main>`;
+    focusNewScreen();
+    el("#tab").focus();
+    el("main").innerHTML = "<h1>Reports</h1>";
+    await refreshed();
+    expect(el("#tab")).toHaveFocus();
+  });
+
+  test("a sheet the new screen opened keeps focus", () => {
+    openFrom("#opener", "form");
+    focusNewScreen();
+    expect(el("#form-close")).toHaveFocus();
+  });
+
+  test("a sheet from the last screen, on its way out, does not keep it", async () => {
+    const sheet = openFrom("#opener", "menu");
+    window.history.replaceState(null, "", "/vehicles/v2");
+    focusNewScreen();
+    expect(el("#menu-close")).toHaveFocus();
+    sheet.remove();
+    await refreshed();
+    expect(el("h1")).toHaveFocus();
+  });
+});
+
+describe("a control that saves does not get focus back", () => {
+  /** What `Dialog` does. */
+  function closeDialog(dialog: HTMLElement) {
+    dialog.remove();
+    returnFocus(dialog, { onlyToDialogOpener: true });
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = IN_A_SECTION;
+  });
+
+  test("from a dialog, only a button that says it opens one does", () => {
+    closeDialog(openFrom("#opener", "refusal"));
+    expect(el("#heading")).toHaveFocus();
+
+    el("#opener").setAttribute("aria-haspopup", "dialog");
+    closeDialog(openFrom("#opener", "confirm"));
+    expect(el("#opener")).toHaveFocus();
+  });
+
+  test("from a dialog over a sheet, the sheet does", () => {
+    const sheet = openFrom("#opener", "form", `<button id="save">Close trip</button>`);
+    closeDialog(openFrom("#save", "refusal"));
+    expect(sheet).toHaveFocus();
+  });
+
+  test("a submit button does not, even from a sheet", () => {
+    el("#section").innerHTML =
+      `<h2 id="heading">Costs</h2><form><button id="opener">Save</button></form>`;
+    close(openFrom("#opener", "sheet"));
+    expect(el("#heading")).toHaveFocus();
+  });
+});
+
+describe("following a refresh for someone on the keyboard", () => {
+  // jsdom has no layout, so everything is out of view; what is asked is whether it scrolls.
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test.each([
+    { name: "nothing", act: () => undefined, times: 1 },
+    {
+      name: "the wheel",
+      act: () => document.body.dispatchEvent(new Event("wheel", { bubbles: true })),
+      times: 0,
+    },
+    {
+      name: "a scrolling key",
+      act: () =>
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })),
+      times: 0,
+    },
+    {
+      name: "another key",
+      act: () =>
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", bubbles: true })),
+      times: 1,
+    },
+  ])("after $name, focus moves on and scrolls $times times", async ({ act, times }) => {
+    document.body.innerHTML = IN_A_SECTION;
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+    vi.spyOn(HTMLElement.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selector,
+    ) {
+      return selector === ":focus-visible" || Element.prototype.matches.call(this, selector);
+    });
+    close(openFrom("#opener", "form"));
+    scrolled.mockClear();
+    act();
+    el("#opener").remove();
+    await refreshed();
+    expect(el("#heading")).toHaveFocus();
+    expect(scrolled).toHaveBeenCalledTimes(times);
+    // Still so for a second refresh after the same scroll.
+    scrolled.mockClear();
+    el("#section").remove();
+    await refreshed();
+    expect(el("#title")).toHaveFocus();
+    expect(scrolled).toHaveBeenCalledTimes(times);
+  });
 });

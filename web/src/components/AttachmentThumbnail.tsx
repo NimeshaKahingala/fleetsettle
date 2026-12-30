@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "../design/primitives/Button.js";
 import { useApi } from "../lib/ApiContext.js";
 import { cn } from "../lib/cn.js";
+import { rememberOpener, returnFocus } from "../lib/returnFocus.js";
 import { useCloseWatcherDismiss } from "../lib/useCloseWatcherDismiss.js";
 
 /**
@@ -200,7 +201,8 @@ export function AttachmentThumbnail({
  * `Sheet`, and only Radix's own dialog stack keeps the topmost one
  * interactive while marking everything outside it inert. Registers a
  * close-watcher the same way `Sheet` does (§3.3), so the Android back
- * button closes it rather than leaving the app. `onRemove` is optional:
+ * button closes it rather than leaving the app, and gives focus back to the
+ * thumbnail the same way too (GAP-265). `onRemove` is optional:
  * receipts offer a void action, condition photos are evidence and do not.
  */
 export function AttachmentLightbox({
@@ -226,7 +228,16 @@ export function AttachmentLightbox({
     <DialogPrimitive.Root open onOpenChange={(next) => (next ? undefined : onClose())}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/95" />
-        <DialogPrimitive.Content className="fixed inset-0 z-50 flex flex-col outline-none">
+        <DialogPrimitive.Content
+          onOpenAutoFocus={(event) => {
+            rememberOpener(event.currentTarget as HTMLElement);
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            returnFocus(event.currentTarget as HTMLElement);
+          }}
+          className="fixed inset-0 z-50 flex flex-col outline-none"
+        >
           <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
           <DialogPrimitive.Description className="sr-only" />
           <div className="flex justify-end p-4">

@@ -1,5 +1,7 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { ApiError } from "./api.js";
+import { checkForUpdate } from "./appUpdate.js";
+import { currentVisit, noteSave } from "./entryOnScreen.js";
 import { shouldRetryQuery } from "./queryRetry.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
@@ -31,21 +33,34 @@ async function markReportsStale(queryClient: QueryClient): Promise<void> {
 // use until they happen to reload. One handler here covers every screen,
 // rather than each mutation remembering to invalidate it on its own 403.
 export function createAppQueryClient(): QueryClient {
+  /** The screen each write was sent from (GAP-266). */
+  const sentOn = new WeakMap<object, number>();
   const queryClient = new QueryClient({
     mutationCache: new MutationCache({
-      // Not returned: a sheet closes on its write, never on a report being read again.
-      onSuccess: () => {
-        void markReportsStale(queryClient);
+      onMutate: (_variables, mutation) => {
+        sentOn.set(mutation, currentVisit());
       },
-      // GAP-274: this refusal sends the person to look at what was recorded,
-      // and everything read since is missing it. Not the session: if that read
-      // failed, FirstRunGate would replace the app, and this message with it.
-      onError: (err) => {
-        if (err instanceof ApiError && err.code === "REQUEST_KEY_REUSED") {
+      // Not returned: a sheet closes on its write, never on a report being read again.
+      onSuccess: (_data, _variables, _result, mutation) => {
+        void markReportsStale(queryClient);
+        noteSave(false, sentOn.get(mutation));
+      },
+      onError: (err, _variables, _result, mutation) => {
+        if (!(err instanceof ApiError)) return;
+        // GAP-274: this refusal sends the person to look at what was recorded,
+        // and everything read since is missing it. Not the session: if that read
+        // failed, FirstRunGate would replace the app, and this message with it.
+        if (err.code === "REQUEST_KEY_REUSED") {
           void queryClient.invalidateQueries({
             predicate: (query) => query.queryKey[0] !== "session",
           });
         }
+        // GAP-266: a refused body may mean this tab is older than the server.
+        // Not a claim that it is: it only looks for a new version now rather
+        // than at the next hourly check.
+        if (err.status !== 400) return;
+        noteSave(true, sentOn.get(mutation));
+        checkForUpdate();
       },
     }),
     queryCache: new QueryCache({

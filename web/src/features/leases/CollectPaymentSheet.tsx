@@ -85,10 +85,32 @@ export function CollectPaymentSheet({
   const [amountMinor, setAmountMinor] = useState<Minor | null>(initialAmountMinor ?? null);
   const [occurredOn, setOccurredOn] = useState<BusinessDate>(today);
 
+  // GAP-274: the answer to an earlier entry never leaves the next one on its
+  // preview. It can settle the due that preview names, and Confirm, which was
+  // waiting for it, would go live under the thumb pointing at another due.
+  const mutation = useMutation({
+    mutationFn: (request: CollectPaymentWireRequest) =>
+      api.post<PaymentResponse>("/api/payment", request),
+    onSuccess: (_payment, { requestKey: savedKey }) => {
+      onCollected();
+      if (savedKey === requestKey()) {
+        onOpenChange(false);
+      } else if (step === "preview") {
+        setAmountMinor(null);
+        setStep("enter");
+      }
+    },
+    onError: (_err, { requestKey: failedKey }) => {
+      if (failedKey !== requestKey()) setStep("enter");
+    },
+  });
+
   useEffect(() => {
     if (open) {
       setStep("enter");
-      setAmountMinor(initialAmountMinor ?? null);
+      // Not refilled while the last entry is unanswered: its answer may settle
+      // this very due, and the same amount would then go to the next one.
+      setAmountMinor(mutation.isPending ? null : (initialAmountMinor ?? null));
       setOccurredOn(today);
     }
     // Sync on open, not close — this sheet stays mounted continuously
@@ -99,15 +121,6 @@ export function CollectPaymentSheet({
     // due's own pre-fill invisible — the bug this fixes.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only, see above
   }, [open]);
-
-  const mutation = useMutation({
-    mutationFn: (request: CollectPaymentWireRequest) =>
-      api.post<PaymentResponse>("/api/payment", request),
-    onSuccess: (_payment, { requestKey: savedKey }) => {
-      onCollected();
-      if (savedKey === requestKey()) onOpenChange(false);
-    },
-  });
 
   // GAP-274: the whole request is fixed here, at the tap (see `useRequestKey`).
   function collect(value: Minor) {
@@ -122,24 +135,23 @@ export function CollectPaymentSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Collect payment">
-      {step === "enter" ? (
-        <div className="flex flex-col gap-4">
-          <LastEntryNote open={open} mutation={mutation} />
-          <DateField label="Date" value={occurredOn} onChange={setOccurredOn} today={today} />
-          <AmountPad
-            title="Amount received"
-            {...(amountMinor !== null ? { initialValueMinor: amountMinor } : {})}
-            onSave={(value) => {
-              if (value > 0n) {
-                setAmountMinor(value);
-                setStep("preview");
-              }
-            }}
-          />
-        </div>
-      ) : amountMinor !== null ? (
-        <div className="flex flex-col gap-3">
-          <LastEntryNote open={open} mutation={mutation} />
+      <div className="flex flex-col gap-4">
+        <LastEntryNote open={open} mutation={mutation} />
+        {step === "enter" ? (
+          <>
+            <DateField label="Date" value={occurredOn} onChange={setOccurredOn} today={today} />
+            <AmountPad
+              title="Amount received"
+              {...(amountMinor !== null ? { initialValueMinor: amountMinor } : {})}
+              onSave={(value) => {
+                if (value > 0n) {
+                  setAmountMinor(value);
+                  setStep("preview");
+                }
+              }}
+            />
+          </>
+        ) : amountMinor !== null ? (
           <AllocationPreview
             totalMinor={amountMinor}
             partyLabel={customerName}
@@ -148,11 +160,11 @@ export function CollectPaymentSheet({
             onConfirm={() => collect(amountMinor)}
             confirmPending={mutation.isPending}
           />
-          {mutation.isError ? (
-            <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
-          ) : null}
-        </div>
-      ) : null}
+        ) : null}
+        {mutation.isError ? (
+          <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
+        ) : null}
+      </div>
     </Sheet>
   );
 }

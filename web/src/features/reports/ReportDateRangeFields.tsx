@@ -16,7 +16,7 @@ export function ReportDateRangeFields({
   onParamsChange,
 }: ReportDateRangeFieldsProps) {
   return (
-    <div className="flex gap-3">
+    <div className="flex gap-3" data-view-fields>
       <DateField
         label="From"
         value={from}
