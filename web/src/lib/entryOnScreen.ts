@@ -96,3 +96,16 @@ export function subscribeToPage(listener: () => void): () => void {
     listeners.delete(listener);
   };
 }
+
+/** Now if no sheet or dialog is open, otherwise when the last one has gone. */
+export function whenNoDialog(then: () => void): void {
+  if (!isDialogOpen()) {
+    then();
+    return;
+  }
+  const stop = subscribeToPage(() => {
+    if (isDialogOpen()) return;
+    stop();
+    then();
+  });
+}

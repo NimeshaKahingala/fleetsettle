@@ -133,6 +133,9 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
     queryKey: ["driver", driverId, "view", from, today],
     queryFn: () =>
       api.get<DriverViewResponse>(`/api/driver/${driverId}/view?from=${from}&to=${today}`),
+    // The window ends today, so at midnight it is a new read. The last one stays up
+    // while it is made (M-58), but never another driver's.
+    placeholderData: (previous, query) => (query?.queryKey[1] === driverId ? previous : undefined),
   });
   const session = queryClient.getQueryData<SessionResponse>(["session"]);
   const selectedRole = session !== undefined ? resolveSelectedMembership(session)?.role : undefined;

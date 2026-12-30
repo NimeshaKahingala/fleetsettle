@@ -22,6 +22,7 @@ import {
   OdometerReadingField,
   parseOdometerReadingKm,
 } from "./OdometerReadingField.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface FuelFillSheetProps {
   open: boolean;
@@ -62,7 +63,13 @@ interface HeldFuelFill {
  * comparison, so without this the prompt only ever updates at the next
  * service. Trip-link stays out; nothing in this sheet's own flow implies one.
  */
-export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFillSheetProps) {
+export function FuelFillSheet({
+  open,
+  onOpenChange,
+  today: todayNow,
+  onRecorded,
+}: FuelFillSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const requestKey = useRequestKey(open);

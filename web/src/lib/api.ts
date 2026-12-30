@@ -51,8 +51,9 @@ export const MAY_HAVE_BEEN_SAVED =
 
 /**
  * GAP-271: a write that was sent and never answered — the connection failed,
- * or was lost part-way through a reply that said it had worked. The server may
- * have saved it. Never used for a read, for a refusal (`ApiError`), or for a
+ * or was lost part-way through a reply that said it had worked, or something in
+ * between the two gave up waiting (a 5xx not in the API's own words). The
+ * server may have saved it. Never used for a read, for a refusal (`ApiError`), or for a
  * write that was never sent. Its message is the sentence itself, because every
  * sheet already shows the message of a save that failed.
  */
@@ -77,6 +78,10 @@ export interface ApiClient {
   /** Fetches an attachment's bytes through the Worker — never a public or presigned URL (A7's plan, decisions 1-2), so this always carries the bearer token. */
   getBlob(path: string): Promise<BlobResponse>;
 }
+
+/** The API words every error it sends, its own 500 included (`errorHandler`). A gateway's page is not one. */
+const isErrorBody = (body: Partial<ErrorBody> | null): body is ErrorBody =>
+  typeof body?.code === "string" && typeof body.error === "string";
 
 /** `/api/` and plain segments, then at most one query. */
 const PLAIN_PATH = /^\/api(?:\/[A-Za-z0-9_-]+)+(?:\?[^?#\\\s\p{Cc}]*)?$/u;
@@ -141,6 +146,9 @@ export function createApiClient(
 
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as Partial<ErrorBody> | null;
+      if (res.status >= 500 && !isErrorBody(body) && init?.method !== undefined) {
+        noAnswer(new Error(`HTTP ${res.status.toString()} from in front of the API`));
+      }
       throw new ApiError(
         res.status,
         body?.code ?? "INTERNAL_ERROR",

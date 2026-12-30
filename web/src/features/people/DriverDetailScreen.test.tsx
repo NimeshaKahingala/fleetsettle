@@ -4,7 +4,7 @@ import type {
   DriverResponse,
   DriverViewResponse,
 } from "@fleetsettle/shared/schemas";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
@@ -871,11 +871,14 @@ test("M-58: a deposit movement being entered across midnight keeps its date and 
     await user.type(await screen.findByLabelText(/Reason/), "Returned early");
     vi.setSystemTime(new Date("2026-12-31T18:31:00Z"));
     await user.click(screen.getByLabelText("Movement"));
-    await vi.waitFor(() =>
-      expect(get.mock.calls.map(([path]) => String(path)).join()).toContain("to=2027-01-01"),
-    );
+    const read = () => get.mock.calls.map(([path]) => String(path)).join();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(read()).not.toContain("to=2027-01-01");
     expect(screen.getByLabelText(/^Date:/)).toHaveValue("2026-12-31");
     expect(screen.getByLabelText(/Reason/)).toHaveValue("Returned early");
+    // Behind it the screen turns over only once the sheet has gone.
+    await user.keyboard("{Escape}");
+    await vi.waitFor(() => expect(read()).toContain("to=2027-01-01"));
   } finally {
     vi.useRealTimers();
   }
@@ -1463,4 +1466,39 @@ test("an archived driver's held deposit offers no new movement", async () => {
   await user.click(screen.getByRole("button", { name: "Driver money" }));
   expect(await screen.findByText("Pay the driver")).toBeInTheDocument();
   expect(screen.queryByText("Record deposit movement")).not.toBeInTheDocument();
+});
+
+test("M-58: a driver's advances stay up while the new day is read, and never on another driver's page", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T18:28:00Z") });
+  try {
+    const history: DriverViewResponse = {
+      ...emptyHistory,
+      advances: [{ id: "a1", amountMinor: "100000", issuedOn: "2026-12-20", status: "open" }],
+    };
+    const answer = baseGet(history);
+    let views = 0;
+    const get = vi.fn((path: string) => {
+      if (path.includes("/view?") && (views += 1) > 1) return new Promise(() => undefined);
+      return answer(path.replace("/d2", "/d1")) as Promise<unknown>;
+    }) as never;
+    const { rerender } = renderWithProviders(
+      <DriverDetailScreen driverId="d1" onBack={vi.fn()} />,
+      { get },
+    );
+    const settle = { name: /^Settle advance from/ };
+    expect(await screen.findByRole("button", settle)).toBeInTheDocument();
+    vi.setSystemTime(new Date("2026-12-31T18:31:00Z"));
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await vi.waitFor(() => expect(views).toBe(2));
+    expect(screen.getByRole("button", settle)).toBeInTheDocument();
+    rerender(<DriverDetailScreen driverId="d2" onBack={vi.fn()} />);
+    await vi.waitFor(() => expect(views).toBe(3));
+    // Everything else about them has been read.
+    expect(await screen.findByText("He owes you")).toBeInTheDocument();
+    expect(screen.queryByRole("button", settle)).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });

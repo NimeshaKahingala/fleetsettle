@@ -97,7 +97,7 @@ These are not design decisions — they are the off-by-one bugs, and they belong
 | Rule | Value |
 |---|---|
 | Business timezone | **Single fixed timezone for the whole business** (`Asia/Colombo`, UTC+05:30). Not per-user, not per-device |
-| "Today" | The current **local business date**. The daily card, the sending window and period boundaries all use it. **Read when a screen or an entry is opened, never once for the life of the app** *(v1.1.48)*: it turns over at midnight without a reload. An entry open across midnight keeps the date it shows, and is saved on that date |
+| "Today" | The current **local business date**. The daily card, the sending window and period boundaries all use it. **Read when a screen or an entry is opened, never once for the life of the app** *(v1.1.48)*: it turns over at midnight without a reload, and never between a tap and what the tap does. An entry open across midnight keeps the date it shows and what was chosen in it, and is saved on that date |
 | Storage | Timestamps in **UTC**; pure dates (due dates, period ends, lease start/end) as **date-only**, never as a timestamp — a timestamp date silently shifts under timezone conversion |
 | A "day" | Midnight-to-midnight local. A charter departing 18:00 consumes the **whole** vehicle-day (INV-1) |
 | Period boundaries | **Inclusive start, inclusive end.** `days_in_period = end − start + 1` |
@@ -708,7 +708,7 @@ F-8.5 already said "non-money fields may be edited with the change captured in t
 · **Two months together** — one receipt covering both dues, oldest first with a preview (§6.5)
 · **Overpayment** — surplus held as customer credit against the next due.
 · **Tried again** *(added v1.1.42)* — a second tap, or another try after no answer came, records nothing new and shows the first as saved. If the details were changed in between, it is refused: *"already saved, with different details"*. If the first was cancelled or corrected away in between, it is refused too: *"saved, then changed or cancelled"*, so nobody is told it is saved when it no longer counts. The same holds for F-3.1, F-3.3, F-6.1 and F-7.4. ⚑ Closing the sheet and entering the payment again is a new entry and is recorded as one.
-· **No answer came** *(added v1.1.48)* — the person is told it may have been saved and to check what is recorded before saving it again, and what is on screen is read again. This holds for every entry, not only a payment. An answer that did come, whether a refusal or a fault, is shown as it was.
+· **No answer came** *(added v1.1.48)* — the person is told it may have been saved and to check what is recorded before saving it again, and what is on screen is read again once the server can be reached; until then nothing on screen is replaced. This holds for every entry, not only a payment, and for closing a month. A fault reported by something between the person and the service is no answer. An answer that did come, whether a refusal or the service's own fault, is shown as it was.
 **System** stops the reminder (UC-81) — INV-12.
 **Accept** · Recording payment cancels a queued reminder and logs the cancellation with its reason · a part payment leaves the due `part_paid` and the reminder armed · the receiver's held cash increases (feeds UC-75 and F-7.4). · **the receipt states any credit held** — its credit version is used only when a surplus is held (UC-82)
 

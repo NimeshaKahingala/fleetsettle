@@ -42,7 +42,7 @@ import { VoidWriteOffSheet } from "./VoidWriteOffSheet.js";
 import { WriteOffBalanceSheet } from "./WriteOffBalanceSheet.js";
 import { WriteOffRecoveriesSheet } from "./WriteOffRecoveriesSheet.js";
 import { WriteOffRecoverySheet } from "./WriteOffRecoverySheet.js";
-import { useBusinessToday } from "../../lib/useBusinessToday.js";
+import { useBusinessToday, useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface CustomerDetailScreenProps {
   customerId: string;
@@ -101,6 +101,7 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
   const queryClient = useQueryClient();
   const today = useBusinessToday();
   const [collectOpen, setCollectOpen] = useState(false);
+  const collectDate = useDateAtOpening(collectOpen, today);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiveReason, setArchiveReason] = useState("");
@@ -489,7 +490,7 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
             customerId={customerId}
             customerName={customer.name}
             dues={dues}
-            today={today}
+            today={collectDate}
             onCollected={() => {
               void queryClient.invalidateQueries({
                 queryKey: ["customer", customerId, "obligation"],

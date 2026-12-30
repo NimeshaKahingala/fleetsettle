@@ -12,6 +12,7 @@ import { ChangeDailyLeaseDriverSheet } from "../features/vehicles/ChangeDailyLea
 import { ChangeVehicleArrangementSheet } from "../features/vehicles/ChangeVehicleArrangementSheet.js";
 import { MarkVehicleUnavailableSheet } from "../features/vehicles/MarkVehicleUnavailableSheet.js";
 import { SkipDailyLeaseDaySheet } from "../features/vehicles/SkipDailyLeaseDaySheet.js";
+import { BusinessClock } from "../lib/useBusinessToday.js";
 import { renderWithProviders } from "../test/renderWithProviders.js";
 
 const OLD = asBusinessDate("2026-12-31");
@@ -89,6 +90,21 @@ test.each(Object.keys(SHEETS))(
     expect(date()).toHaveValue(OLD);
     rerender(sheet(false, NEW));
     rerender(sheet(true, NEW));
+    expect(date()).toHaveValue(NEW);
+  },
+);
+
+test.each(Object.keys(SHEETS))(
+  "M-58: %s opened by the first tap after midnight, from a screen still on the old day, has the new date",
+  (name) => {
+    const sheet = (open: boolean) => (
+      <BusinessClock.Provider value={() => NEW}>
+        {SHEETS[name]?.({ open, onOpenChange: vi.fn(), today: OLD })}
+      </BusinessClock.Provider>
+    );
+    const get = vi.fn(() => Promise.resolve([])) as never;
+    const { rerender } = renderWithProviders(sheet(false), { get });
+    rerender(sheet(true));
     expect(date()).toHaveValue(NEW);
   },
 );

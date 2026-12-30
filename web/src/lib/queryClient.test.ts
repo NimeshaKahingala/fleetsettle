@@ -6,8 +6,8 @@ import { createAppQueryClient } from "./queryClient.js";
 const MONTH = ["reports", "vehicle-month", "p1"];
 const FRESH_MS = 5 * 60 * 1000;
 
-function setUp() {
-  const client = createAppQueryClient();
+function setUp(ask: () => Promise<unknown> = () => Promise.resolve()) {
+  const client = createAppQueryClient(ask);
   client.mount();
   const write = (mutationFn: () => Promise<unknown>) =>
     client.getMutationCache().build(client, { mutationFn, retry: false }).execute(undefined);
@@ -32,6 +32,7 @@ function held<T>() {
 afterEach(() => {
   onlineManager.setOnline(true);
   document.body.innerHTML = "";
+  vi.useRealTimers();
 });
 
 test("a write that succeeds has the report on screen read again, once", async () => {
@@ -125,44 +126,119 @@ test("GAP-274: 'already saved, with different details' has every list read again
   expect(client.getQueryState(["session"])?.isInvalidated).toBe(false);
 });
 
-const unanswered = () => Promise.reject(new NoAnswerError(new TypeError("Failed to fetch")));
+const down = () => new NoAnswerError(new TypeError("Failed to fetch"));
+const unanswered = () => Promise.reject(down());
 
-test("GAP-271: a write with no answer has what is on screen read again, reports included, but not the session", async () => {
-  const { client, write, show, settled } = setUp();
+/** A report on screen and a write that was never answered, with the clock in the test's hands. */
+async function lostWrite(ask: () => Promise<unknown>) {
+  vi.useFakeTimers();
+  const { client, write, show } = setUp(ask);
   client.setQueryData(["driver", "d1"], {});
   client.setQueryData(["session"], {});
   const read = vi.fn(() => Promise.resolve("report"));
   show(read);
-  await settled();
-  await write(unanswered).catch(() => undefined);
-  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-  expect(client.getQueryState(["driver", "d1"])?.isInvalidated).toBe(true);
-  expect(client.getQueryState(["session"])?.isInvalidated).toBe(false);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(read).toHaveBeenCalledTimes(1);
+  const lose = () => write(unanswered).catch(() => undefined);
+  await lose();
+  return { client, read, lose, stale: (key: string[]) => client.getQueryState(key)?.isInvalidated };
+}
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+test("GAP-271: after a write with no answer, what is on screen is read again once the server answers, but not the session", async () => {
+  const { read, stale } = await lostWrite(() => Promise.resolve());
+  expect(stale(["driver", "d1"])).toBe(true);
+  expect(stale(["session"])).toBe(false);
+  await pass(2_000);
+  expect(read).toHaveBeenCalledTimes(2);
+  await pass(120_000);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("GAP-271: while the connection is down nothing on screen is read, and the asking slows", async () => {
+  let up = false;
+  const ask = vi.fn(() => (up ? Promise.resolve() : Promise.reject(new TypeError("down"))));
+  const { read, lose } = await lostWrite(ask);
+  await lose();
+  await pass(60_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  // After 1, 2, 4, 8, 16 and then every 30 seconds, however many writes were lost.
+  expect(ask).toHaveBeenCalledTimes(5);
+  await pass(600_000);
+  expect(ask).toHaveBeenCalledTimes(25);
+  up = true;
+  window.dispatchEvent(new Event("online"));
+  await pass(0);
+  expect(read).toHaveBeenCalledTimes(2);
+  await pass(120_000);
+  expect(ask).toHaveBeenCalledTimes(26);
+});
+
+test("GAP-271: a refusal is an answer; a gateway's error and one that never comes are not", async () => {
+  const ask = vi
+    .fn<() => Promise<unknown>>()
+    .mockRejectedValueOnce(new ApiError(502, "INTERNAL_ERROR", "Bad Gateway", ""))
+    .mockReturnValueOnce(new Promise(() => undefined))
+    .mockRejectedValueOnce(new ApiError(401, "INVALID_TOKEN", "no", "r"));
+  const { read } = await lostWrite(ask);
+  await pass(1_000 + 2_000 + 10_000);
+  expect(ask).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(1);
+  await pass(4_000);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 test("GAP-271: a write the server refused, or that was never sent, has nothing read again", async () => {
-  const { client, write } = setUp();
+  const ask = vi.fn(() => Promise.resolve());
+  const { client, write } = setUp(ask);
   client.setQueryData(["driver", "d1"], {});
+  vi.useFakeTimers();
   for (const err of [new ApiError(500, "INTERNAL_ERROR", "no", "r"), new Error("signed out")]) {
     await write(() => Promise.reject(err)).catch(() => undefined);
   }
+  await pass(60_000);
+  expect(ask).not.toHaveBeenCalled();
   expect(client.getQueryState(["driver", "d1"])?.isInvalidated).toBe(false);
 });
 
-test("GAP-271: with a sheet open it waits until the sheet closes, then reads once", async () => {
-  const { client, write, show, settled } = setUp();
+test("GAP-271: with a sheet open nothing is asked or read until it closes, then once", async () => {
   document.body.innerHTML = '<div role="dialog"></div>';
-  const read = vi.fn(() => Promise.resolve("report"));
-  show(read);
-  await settled();
-  await write(unanswered).catch(() => undefined);
-  await write(unanswered).catch(() => undefined);
+  const ask = vi.fn(() => Promise.resolve());
+  const { read, lose, stale } = await lostWrite(ask);
+  await lose();
   document.body.append(document.createElement("p"));
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(client.getQueryState(MONTH)?.isInvalidated).toBe(true);
+  await pass(60_000);
+  expect(stale(MONTH)).toBe(true);
+  expect(ask).not.toHaveBeenCalled();
   expect(read).toHaveBeenCalledTimes(1);
   document.body.innerHTML = "";
-  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-  await settled();
+  await pass(60_000);
   expect(read).toHaveBeenCalledTimes(2);
+  expect(ask).toHaveBeenCalledTimes(1);
+});
+
+test("GAP-271: the connection going again during the re-read leaves the screen as it was, and it is read later", async () => {
+  vi.useFakeTimers();
+  const { client, write, show } = setUp();
+  let up = true;
+  const read = vi.fn(() =>
+    up ? Promise.resolve("report") : Promise.reject(new TypeError("down")),
+  );
+  show(read);
+  await pass(0);
+  const seen = new Set<string>();
+  client.getQueryCache().subscribe(() => {
+    setTimeout(() => seen.add(client.getQueryState(MONTH)?.status ?? "gone"), 0);
+  });
+  up = false;
+  await write(unanswered).catch(() => undefined);
+  await pass(20_000);
+  expect(read.mock.calls.length).toBeGreaterThan(1);
+  expect(seen).toEqual(new Set(["success"]));
+  up = true;
+  await pass(120_000);
+  const reads = read.mock.calls.length;
+  await pass(300_000);
+  expect(read).toHaveBeenCalledTimes(reads);
+  expect(client.getQueryState(MONTH)?.isInvalidated).toBe(false);
 });

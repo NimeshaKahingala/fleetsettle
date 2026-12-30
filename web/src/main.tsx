@@ -33,8 +33,8 @@ const signOut = stubbed ? createStubSignOut() : createAsgardeoSignOutGetter();
 watchForUpdates();
 watchEntryFields();
 
-const queryClient = createAppQueryClient();
 const apiClient = createApiClient(apiBaseUrl, getToken, getSelectedBusinessId);
+const queryClient = createAppQueryClient(() => apiClient.get("/api/session"));
 const router = createAppRouteTree();
 router.subscribe("onBeforeNavigate", ({ pathChanged }) => {
   if (pathChanged) leaveScreen();

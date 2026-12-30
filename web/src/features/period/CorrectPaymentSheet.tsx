@@ -22,6 +22,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { paymentAuditEntryToTimeline } from "./auditEntryToTimeline.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface CorrectPaymentSheetProps {
   open: boolean;
@@ -55,9 +56,10 @@ export function CorrectPaymentSheet({
   open,
   onOpenChange,
   payment,
-  today,
+  today: todayNow,
   onCorrected,
 }: CorrectPaymentSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [differenceMinor, setDifferenceMinor] = useState<Minor | null>(null);

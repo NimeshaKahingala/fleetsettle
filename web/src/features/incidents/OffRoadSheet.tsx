@@ -8,6 +8,7 @@ import { Label } from "../../design/primitives/Label.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface OffRoadSheetProps {
   open: boolean;
@@ -36,9 +37,10 @@ export function OffRoadSheet({
   open,
   onOpenChange,
   incidentId,
-  today,
+  today: todayNow,
   onRecorded,
 }: OffRoadSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [offRoadFrom, setOffRoadFrom] = useState<BusinessDate>(today);

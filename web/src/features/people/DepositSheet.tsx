@@ -9,6 +9,7 @@ import { MoneyField } from "../../components/MoneyField.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface DepositSheetProps {
   open: boolean;
@@ -33,7 +34,8 @@ type TakeDriverDepositWireRequest = z.input<typeof takeDriverDepositRequestSchem
  * apply against arrears / top up) is a separate, deliberate action this
  * screen does not offer, matching F-6.7's own "never automatic" rule.
  */
-export function DepositSheet({ open, onOpenChange, driverId, today }: DepositSheetProps) {
+export function DepositSheet({ open, onOpenChange, driverId, today: todayNow }: DepositSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const { control, handleSubmit, reset } = useForm<DepositFormValues>({

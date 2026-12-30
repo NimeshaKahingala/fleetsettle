@@ -36,8 +36,9 @@ const vehicle: VehicleResponse = {
   arrangement: "B",
 };
 
-function open(address: string) {
+function open(address: string, reads: Record<string, unknown> = {}) {
   const get = vi.fn((path: string) => {
+    if (path in reads) return Promise.resolve(reads[path]);
     if (path === "/api/session") return Promise.resolve(session);
     if (path === "/api/vehicle") return Promise.resolve([vehicle]);
     if (path.startsWith("/api/home/") || path === "/api/trip" || path === "/api/daily-lease") {
@@ -90,6 +91,64 @@ test("dates chosen for a report are left as they were chosen", async () => {
   vi.setSystemTime(AFTER);
   comeBack();
   expect(asked(get, "lost-days").join()).not.toContain("2027");
+});
+
+test("Deposits to release, left open, has the one due on the new day as due", async () => {
+  const row = {
+    depositId: "dep1",
+    partyType: "customer",
+    partyId: "c1",
+    partyName: "Perera Tours",
+    holdReleaseDate: "2027-01-01",
+    heldMinor: "20000",
+  };
+  open("/deposits-to-release", { "/api/home/deposit-releases?include=upcoming": [row] });
+  expect(await screen.findByText("Due back 1 Jan")).toBeInTheDocument();
+  vi.setSystemTime(AFTER);
+  comeBack();
+  expect(await screen.findByText("Due back since 1 Jan")).toBeInTheDocument();
+});
+
+test("a vehicle left open no longer offers to end a daily lease whose last day has gone", async () => {
+  const lease = {
+    id: "dl1",
+    effectiveFrom: "2026-06-01",
+    effectiveTo: "2027-01-01",
+    dailyLeaseAmountMinor: "1500000",
+    driverId: "d1",
+    driverName: "Sunil",
+  };
+  open("/vehicles/v1", {
+    "/api/vehicle/v1": vehicle,
+    "/api/vehicle/v1/daily-lease": [lease],
+    ...Object.fromEntries(
+      ["document", "expense", "lease", "incident"].map((of) => [`/api/vehicle/v1/${of}`, []]),
+    ),
+  });
+  const actions = await screen.findByRole("button", { name: "Vehicle actions" });
+  await user.click(actions);
+  expect(await screen.findByText("End daily lease")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  vi.setSystemTime(AFTER);
+  comeBack();
+  await user.click(actions);
+  expect(await screen.findByText("Record expense")).toBeInTheDocument();
+  expect(screen.queryByText("End daily lease")).not.toBeInTheDocument();
+});
+
+test("the first tap after midnight on Cash opens banking on the new day", async () => {
+  open("/cash", {
+    "/api/reports/cash-position": {
+      partners: [],
+      depositsHeldMinor: "0",
+      banked: [],
+      driverAdvances: [],
+    },
+  });
+  const record = await screen.findByRole("button", { name: "Record banking" });
+  vi.setSystemTime(AFTER);
+  await user.click(record);
+  expect(await screen.findByLabelText(/^Banked on: Fri,? 1 Jan/)).toHaveValue("2027-01-01");
 });
 
 async function quickAdd(what: RegExp) {

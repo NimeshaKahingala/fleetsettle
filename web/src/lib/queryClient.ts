@@ -1,7 +1,7 @@
 import { MutationCache, QueryCache, QueryClient, type Query } from "@tanstack/react-query";
 import { ApiError, NoAnswerError } from "./api.js";
 import { checkForUpdate } from "./appUpdate.js";
-import { currentVisit, isDialogOpen, noteSave, subscribeToPage } from "./entryOnScreen.js";
+import { currentVisit, isDialogOpen, noteSave, whenNoDialog } from "./entryOnScreen.js";
 import { shouldRetryQuery } from "./queryRetry.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
@@ -27,37 +27,113 @@ async function markReportsStale(queryClient: QueryClient): Promise<void> {
  */
 const notSession = (query: Query): boolean => query.queryKey[0] !== "session";
 
+const FIRST_ASK_MS = 1_000;
+const SLOWEST_ASK_MS = 30_000;
+const ASK_TIMEOUT_MS = 10_000;
+
 /**
  * GAP-271: a write with no answer may have been saved, so everything read
  * before it is in doubt. Which reads it would have changed is known only to
  * each sheet's `onSuccess`, so all of them are read again.
  *
- * With a sheet open that waits until the sheet closes. The connection has just
- * failed, and a screen whose read fails puts an error in place of its content,
- * the open sheet and what was typed in it included.
+ * Not at once. The connection has just failed, and a screen whose read fails
+ * puts an error in place of its content: the form that was filled in, or the
+ * message that this may have been saved. So the server is first asked, quietly
+ * and with one small request at a time, until it answers: soon, then less and
+ * less often, and whenever the browser says the connection or the person is
+ * back. Only then is anything on screen read.
+ *
+ * Nor behind an open sheet, whose choices may come from those reads: there it
+ * starts when the sheet has closed.
+ *
+ * If the connection goes again meanwhile, a screen keeps what it was showing
+ * and the asking starts over.
  */
-function refreshAfterNoAnswer(queryClient: QueryClient): () => void {
-  let waiting = false;
-  const refresh = () => {
-    void queryClient.invalidateQueries({
-      predicate: (query) => notSession(query) && query.queryKey[0] !== "reports",
+function rereadWhenAnswered(queryClient: QueryClient, ask: () => Promise<unknown>): () => void {
+  let running = false;
+  /** A write was lost since the last time everything was read again. */
+  let inDoubt = false;
+
+  const saidNo = (err: unknown) => err instanceof ApiError && err.status < 500;
+
+  const answered = async (): Promise<boolean> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("no answer")), ASK_TIMEOUT_MS);
     });
-    void markReportsStale(queryClient);
-  };
-  return () => {
-    if (!isDialogOpen()) {
-      refresh();
-      return;
+    try {
+      await Promise.race([ask(), tooLong]);
+      return true;
+    } catch (err) {
+      return saidNo(err);
+    } finally {
+      clearTimeout(timer);
     }
-    void queryClient.invalidateQueries({ predicate: notSession, refetchType: "none" });
-    if (waiting) return;
-    waiting = true;
-    const stop = subscribeToPage(() => {
-      if (isDialogOpen()) return;
-      stop();
-      waiting = false;
-      refresh();
+  };
+
+  /** Until `ms` have passed, or the connection or the person comes back. */
+  const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        if (document.visibilityState === "hidden" || !navigator.onLine) return;
+        clearInterval(timer);
+        window.removeEventListener("online", done);
+        document.removeEventListener("visibilitychange", done);
+        resolve();
+      };
+      const timer = setInterval(done, ms);
+      window.addEventListener("online", done);
+      document.addEventListener("visibilitychange", done);
     });
+  const noDialog = () => new Promise<void>((resolve) => whenNoDialog(resolve));
+
+  /** False if a read of it got no answer, and what was on screen before was put back. */
+  const reread = async (): Promise<boolean> => {
+    const cache = queryClient.getQueryCache();
+    const shown = new Set<unknown>(
+      cache
+        .findAll({ type: "active", predicate: notSession })
+        .filter((query) => query.state.status === "success"),
+    );
+    let complete = true;
+    const stop = cache.subscribe((event) => {
+      if (event.type !== "updated" || event.action.type !== "error") return;
+      if (!shown.has(event.query) || saidNo(event.action.error)) return;
+      complete = false;
+      event.query.setState({ status: "success", error: null, isInvalidated: true });
+    });
+    await Promise.all([
+      queryClient.invalidateQueries({
+        predicate: (query) => notSession(query) && query.queryKey[0] !== "reports",
+      }),
+      markReportsStale(queryClient),
+    ]);
+    stop();
+    return complete;
+  };
+
+  const run = async () => {
+    let wait = FIRST_ASK_MS;
+    for (;;) {
+      await noDialog();
+      await pause(wait);
+      if (isDialogOpen()) continue;
+      if ((await answered()) && !isDialogOpen()) {
+        inDoubt = false;
+        if ((await reread()) && !inDoubt) break;
+      }
+      wait = Math.min(wait * 2, SLOWEST_ASK_MS);
+    }
+    running = false;
+  };
+
+  return () => {
+    // For a screen opened before then: it reads for itself.
+    void queryClient.invalidateQueries({ predicate: notSession, refetchType: "none" });
+    inDoubt = true;
+    if (running) return;
+    running = true;
+    void run();
   };
 }
 
@@ -72,7 +148,8 @@ function refreshAfterNoAnswer(queryClient: QueryClient): () => void {
 // without this, a demoted user keeps seeing affordances they can no longer
 // use until they happen to reload. One handler here covers every screen,
 // rather than each mutation remembering to invalidate it on its own 403.
-export function createAppQueryClient(): QueryClient {
+/** `ask` is a small read whose only use is to learn whether the server can be reached. */
+export function createAppQueryClient(ask: () => Promise<unknown>): QueryClient {
   /** The screen each write was sent from (GAP-266). */
   const sentOn = new WeakMap<object, number>();
   const queryClient = new QueryClient({
@@ -86,7 +163,7 @@ export function createAppQueryClient(): QueryClient {
         noteSave(false, sentOn.get(mutation));
       },
       onError: (err, _variables, _result, mutation) => {
-        if (err instanceof NoAnswerError) refreshInDoubt();
+        if (err instanceof NoAnswerError) rereadInDoubt();
         if (!(err instanceof ApiError)) return;
         // GAP-274: this refusal sends the person to look at what was recorded,
         // and everything read since is missing it.
@@ -124,6 +201,6 @@ export function createAppQueryClient(): QueryClient {
     // backoff before isError ever turns true, on every read in the client.
     defaultOptions: { queries: { retry: shouldRetryQuery } },
   });
-  const refreshInDoubt = refreshAfterNoAnswer(queryClient);
+  const rereadInDoubt = rereadWhenAnswered(queryClient, ask);
   return queryClient;
 }
