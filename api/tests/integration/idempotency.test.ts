@@ -211,7 +211,7 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
       expect(second.status).toBe(409);
       expect(secondBody).toMatchObject({
         code: "REQUEST_KEY_REUSED",
-        message: expect.stringContaining("changed or cancelled") as string,
+        error: expect.stringContaining("changed or cancelled") as string,
       });
       expect(rows).toEqual([{ id: first.id }]);
     });

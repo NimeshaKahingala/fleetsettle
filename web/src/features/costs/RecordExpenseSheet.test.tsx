@@ -11,7 +11,15 @@ import { expect, test, vi } from "vitest";
 import type { ApiClient } from "../../lib/api.js";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
-import { expectOneKeyPerEntry, unansweredPost, UUID_RE } from "../../test/requestKey.js";
+import { ReopenableSheet } from "../../test/ReopenableSheet.js";
+import {
+  expectHeldEntryKeptApart,
+  expectOneKeyPerEntry,
+  HELD_ENDINGS,
+  reopenSheet,
+  unansweredPost,
+  UUID_RE,
+} from "../../test/requestKey.js";
 import { RecordExpenseSheet, type RecordExpenseSheetProps } from "./RecordExpenseSheet.js";
 
 // PhotoCapture's own boundary mock (PhotoCapture.test.tsx) — createImageBitmap/
@@ -686,3 +694,69 @@ test("Copilot review, PR 182: editing a servicing expense preserves its odometer
     ),
   );
 });
+
+test.each(HELD_ENDINGS)(
+  "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
+  async (ending) => {
+    const user = userEvent.setup();
+    const unanswered = unansweredPost();
+    const vehicle = (id: string, registration: string): VehicleResponse => ({
+      id,
+      registration,
+      vehicleType: "car",
+      lifecycle: "active",
+      serviceIntervalKm: null,
+      arrangement: "A",
+    });
+    const postBinary = vi.fn().mockResolvedValue({ id: "att-1" });
+    renderWithProviders(
+      <ReopenableSheet>
+        {(open, setOpen) => (
+          <RecordExpenseSheet
+            open={open}
+            onOpenChange={setOpen}
+            today={today}
+            onRecorded={() => setOpen(false)}
+          />
+        )}
+      </ReopenableSheet>,
+      {
+        get: vi.fn().mockResolvedValue([vehicle("v1", "NC-1234"), vehicle("v2", "CAR-5678")]),
+        post: unanswered.post,
+        postBinary,
+      },
+    );
+    const enter = async (digit: string, category: string, registration: string) => {
+      await user.click(screen.getByRole("button", { name: "Enter amount" }));
+      await user.click(screen.getByRole("button", { name: digit }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await user.click(screen.getByRole("button", { name: "Choose category" }));
+      await user.click(screen.getByRole("button", { name: category }));
+      await user.click(await screen.findByRole("button", { name: /^(Choose vehicle|Vehicle)/ }));
+      await user.click(await screen.findByRole("button", { name: registration }));
+    };
+
+    await enter("5", "Fuel", "NC-1234");
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.upload(
+      screen.getByLabelText("Add a photo file input"),
+      new File(["fake"], "receipt.jpg", { type: "image/jpeg" }),
+    );
+    await screen.findByRole("button", { name: "Add a photo" });
+
+    await expectHeldEntryKeptApart(user, "Record expense", unanswered, {
+      ending,
+      fillSecond: async () => {
+        await reopenSheet();
+        await enter("9", "Repairs", "CAR-5678");
+      },
+      first: { vehicleId: "v1", category: "fuel", amountMinor: "5", spentOn: today },
+      second: { vehicleId: "v2", category: "repairs", amountMinor: "9", spentOn: today },
+    });
+    // The first entry's receipt goes to the first entry's record, and nowhere else.
+    if (ending === "saved") {
+      await vi.waitFor(() => expect(postBinary).toHaveBeenCalledTimes(1));
+      expect(postBinary.mock.calls[0]?.[0]).toContain("subjectId=first");
+    }
+  },
+);

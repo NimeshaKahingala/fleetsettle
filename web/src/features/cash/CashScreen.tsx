@@ -1,8 +1,13 @@
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
-import type { BankingEventResponse, CashPositionResponse } from "@fleetsettle/shared/schemas";
+import type {
+  BankingEventResponse,
+  CashPositionResponse,
+  recordBankingEventRequestSchema,
+} from "@fleetsettle/shared/schemas";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Banknote, ChevronRight, HandCoins, Landmark } from "lucide-react";
 import { useState } from "react";
+import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
 import { MoneyField } from "../../components/MoneyField.js";
@@ -29,6 +34,8 @@ function partnerName(name: string | null): string {
   return name ?? "Unnamed partner";
 }
 
+type BankingEventWireRequest = z.input<typeof recordBankingEventRequestSchema>;
+
 function BankingEventSheet({
   open,
   onOpenChange,
@@ -51,26 +58,12 @@ function BankingEventSheet({
   );
 
   const mutation = useMutation({
-    mutationFn: (key: string) => {
-      if (amountRecordedMinor === null || amountCountedMinor === null) {
-        throw new Error("Enter both banking amounts");
-      }
-      const hasDiscrepancy = amountCountedMinor !== amountRecordedMinor;
-      return api.post<BankingEventResponse>("/api/banking-event", {
-        amountRecordedMinor: toWire(amountRecordedMinor),
-        amountCountedMinor: toWire(amountCountedMinor),
-        bankedOn,
-        destination: destination.trim(),
-        ...(reference.trim().length > 0 ? { reference: reference.trim() } : {}),
-        ...(hasDiscrepancy ? { discrepancyBearer } : {}),
-        // GAP-274/GAP-271: same key for every Save banking of this one entry,
-        // so a double-tap or a retry after a lost reply records it once.
-        requestKey: key,
-      });
-    },
-    onSuccess: () => {
+    mutationFn: (request: BankingEventWireRequest) =>
+      api.post<BankingEventResponse>("/api/banking-event", request),
+    onSuccess: (_banked, { requestKey: savedKey }) => {
       void queryClient.invalidateQueries({ queryKey: ["reports", "cash-position"] });
       void queryClient.invalidateQueries({ queryKey: ["banking-event"] });
+      if (savedKey !== requestKey()) return;
       setAmountRecordedMinor(null);
       setAmountCountedMinor(null);
       setDestination("");
@@ -85,13 +78,27 @@ function BankingEventSheet({
     amountCountedMinor !== null &&
     amountRecordedMinor !== amountCountedMinor;
 
+  // GAP-274: the whole request is fixed here, at the tap (see `useRequestKey`).
+  function save() {
+    if (amountRecordedMinor === null || amountCountedMinor === null) return;
+    mutation.mutate({
+      amountRecordedMinor: toWire(amountRecordedMinor),
+      amountCountedMinor: toWire(amountCountedMinor),
+      bankedOn,
+      destination: destination.trim(),
+      ...(reference.trim().length > 0 ? { reference: reference.trim() } : {}),
+      ...(hasDiscrepancy ? { discrepancyBearer } : {}),
+      requestKey: requestKey(),
+    });
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Record banking">
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          mutation.mutate(requestKey());
+          save();
         }}
       >
         <MoneyField

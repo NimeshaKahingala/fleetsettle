@@ -4,7 +4,7 @@ import type {
   DriverResponse,
   DriverViewResponse,
 } from "@fleetsettle/shared/schemas";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
@@ -16,7 +16,12 @@ import {
   withHistory,
 } from "../../test/entityActions.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
-import { expectOneKeyPerEntry, unansweredPost } from "../../test/requestKey.js";
+import {
+  expectHeldEntryKeptApart,
+  expectOneKeyPerEntry,
+  HELD_ENDINGS,
+  unansweredPost,
+} from "../../test/requestKey.js";
 import { DriverDetailScreen } from "./DriverDetailScreen.js";
 
 const owner = { userId: "u1", businessId: "b1", role: "owner" as const };
@@ -287,6 +292,40 @@ test("GAP-274: every try of one entry carries the key taken at the first tap", a
   await user.click(screen.getByRole("button", { name: "Save" }));
   await expectOneKeyPerEntry(user, "Pay driver", unanswered);
 });
+
+test.each(HELD_ENDINGS)(
+  "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
+  async (ending) => {
+    const user = userEvent.setup();
+    const unanswered = unansweredPost();
+    renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, {
+      get: baseGet(),
+      post: unanswered.post,
+    });
+    const enter = async (amountButton: string | RegExp, digit: string) => {
+      await user.click(await screen.findByRole("button", { name: "Driver money" }));
+      await user.click(await screen.findByText("Pay the driver"));
+      await user.click(await screen.findByRole("button", { name: amountButton }));
+      await user.click(screen.getByRole("button", { name: digit }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+    };
+    const paid = { direction: "paid", partyType: "driver", partyId: "d1" };
+
+    await enter("Enter amount", "5");
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-07-14" } });
+    await expectHeldEntryKeptApart(user, "Pay driver", unanswered, {
+      ending,
+      fillSecond: async () => {
+        await user.click(screen.getByRole("button", { name: "Close" }));
+        // This sheet keeps what was typed until it is saved: 5 becomes 59.
+        await enter(/^Rs/, "9");
+        fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-07-15" } });
+      },
+      first: { ...paid, amountMinor: "5", occurredOn: "2026-07-14" },
+      second: { ...paid, amountMinor: "59", occurredOn: "2026-07-15" },
+    });
+  },
+);
 
 test("GAP-64 — Record an advance posts to /api/advance", async () => {
   const user = userEvent.setup();

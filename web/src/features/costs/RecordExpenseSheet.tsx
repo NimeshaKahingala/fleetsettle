@@ -39,6 +39,14 @@ const CATEGORY_REASONS = Object.entries(EXPENSE_CATEGORY_LABEL)
   .filter(([key]) => key !== "finance")
   .map(([key, label]) => ({ key, label }));
 
+/** One entry as it stood when Save was tapped. `fields` is sent as it is; `flushPhotos` sends the photos taken for it. */
+interface HeldExpense {
+  fields: { vehicleId?: string; tripId?: string; incidentId?: string; amountMinor: string };
+  edit?: { id: string; reason: string };
+  key: string;
+  flushPhotos: (expenseId: string) => void;
+}
+
 export interface RecordExpenseSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -212,105 +220,109 @@ export function RecordExpenseSheet({
   }, [open, editing, membersQuery.data]);
 
   const mutation = useMutation({
-    mutationFn: (key: string) => {
-      if (amountMinor === null || category === null) {
-        throw new Error("Amount and category are required");
-      }
-      // Copilot review, PR #180: `canSave` already blocks a malformed
-      // reading from reaching here — re-checked rather than trusted, the
-      // same defence-in-depth this codebase's other guarded mutations use.
-      const parsedReading = parseOdometerReadingKm(odometerReadingKm);
-      const fields = {
-        ...(effectiveVehicleId !== undefined ? { vehicleId: effectiveVehicleId } : {}),
-        ...(tripId !== undefined ? { tripId } : {}),
-        ...(incidentId !== undefined ? { incidentId } : {}),
-        category,
-        amountMinor: toWire(amountMinor),
-        spentOn,
-        // Copilot review, PR #182: omitting `borneBy` here let the server
-        // recompute its *current* default, which can differ from the
-        // original fact — silently reassigning who bore a driver/customer
-        // cost just from correcting its amount or note. `borneByUs` can
-        // only ever move false→true through this form (`borneByOptions`
-        // collapses to a single already-selected `[US]` once true, with no
-        // way back to "automatic" in the same session), so `!borneByUs`
-        // during an edit always means the original was never "us" — the
-        // original party is preserved unless explicitly overridden to Us,
-        // the one override this form offers (same documented limit as the
-        // vehicle it's filed against).
-        ...(borneByUs
-          ? { borneBy: "us" as const }
-          : editing !== undefined
-            ? {
-                borneBy: editing.borneBy,
-                ...(editing.borneByDriverId !== null
-                  ? { borneByDriverId: editing.borneByDriverId }
-                  : {}),
-                ...(editing.borneByCustomerId !== null
-                  ? { borneByCustomerId: editing.borneByCustomerId }
-                  : {}),
-              }
-            : {}),
-        ...(paidBy.id !== "you" ? { paidByUserId: paidBy.id } : {}),
-        ...(note.trim() !== "" ? { note: note.trim() } : {}),
-        // Copilot review, PR #182: this sheet has no litres input at all
-        // (fuel litres are only ever captured by `FuelFillSheet`) — without
-        // this, editing any field on a fuel expense silently dropped its
-        // litres, since the domain stores whatever this omits as null.
-        ...(editing !== undefined && editing.litres !== null ? { litres: editing.litres } : {}),
-        ...(parsedReading !== undefined && odometerSource !== null
-          ? { odometerReadingKm: parsedReading, odometerSource }
-          : {}),
-      };
-      // GAP-224: "Edit" is one request either way — void-and-replace
-      // happens inside this one PATCH (domain/expense.ts), never a second
-      // call from here. A reason is required for a money correction
-      // (F-8.5's own Accept clause), never optional the way a plain
-      // create's own note is.
-      if (editing !== undefined) {
-        if (reason.trim() === "") throw new Error("A reason is required to edit an expense");
-        return api.patch<ExpenseResponse>(`/api/expense/${editing.id}`, {
-          ...fields,
-          reason: reason.trim(),
-        });
-      }
-      // GAP-274/GAP-271: create only — same key for every Save of this one
-      // cost, so a double-tap or a retry after a lost reply books it once. An
-      // edit (the PATCH above) is void-and-replace with its own guard.
-      return api.post<ExpenseResponse>("/api/expense", {
-        ...fields,
-        requestKey: key,
-      });
-    },
-    onSuccess: (expense) => {
+    // GAP-224: "Edit" is one request either way — void-and-replace
+    // happens inside this one PATCH (domain/expense.ts), never a second
+    // call from here. It has its own guard, so only a create sends the key.
+    mutationFn: ({ fields, edit, key }: HeldExpense) =>
+      edit !== undefined
+        ? api.patch<ExpenseResponse>(`/api/expense/${edit.id}`, { ...fields, reason: edit.reason })
+        : api.post<ExpenseResponse>("/api/expense", { ...fields, requestKey: key }),
+    onSuccess: (expense, { fields, key, flushPhotos }) => {
       void queryClient.invalidateQueries({ queryKey: ["expenses"] });
-      if (effectiveVehicleId !== undefined) {
+      if (fields.vehicleId !== undefined) {
         void queryClient.invalidateQueries({
-          queryKey: ["vehicle", effectiveVehicleId, "expense"],
+          queryKey: ["vehicle", fields.vehicleId, "expense"],
         });
       }
-      if (tripId !== undefined) {
-        void queryClient.invalidateQueries({ queryKey: ["trip", tripId, "expense"] });
+      if (fields.tripId !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: ["trip", fields.tripId, "expense"] });
       }
-      if (incidentId !== undefined) {
-        void queryClient.invalidateQueries({ queryKey: ["incident", incidentId, "expense"] });
+      if (fields.incidentId !== undefined) {
+        void queryClient.invalidateQueries({
+          queryKey: ["incident", fields.incidentId, "expense"],
+        });
         // Gitar review, PR #128: "Total repairs"/"Net cost to you" live on
         // the incident *detail* query (`bottomLine`), a separate key from
         // its expense list — invalidating only the list left the bottom
         // line stale after recording a cost, exactly the symptom GAP-172
         // was filed to fix. The trip side needs no equivalent: "Costs so
         // far" is computed client-side from the expense list alone.
-        void queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
+        void queryClient.invalidateQueries({ queryKey: ["incident", fields.incidentId] });
       }
       // The record saves first and the photos follow it (UI §6.3) — any
       // photo captured before Save was only ever held locally until now.
       // On an edit, `expense.id` is the *replacement*'s id — a photo
       // captured during this edit belongs to the corrected record, not the
       // one just voided underneath it.
+      // GAP-274: the sheet may hold the next entry by now. Its photos and
+      // details stay with it.
+      if (key !== requestKey()) {
+        flushPhotos(expense.id);
+        return;
+      }
       photoUpload.flush(expense.id);
       onRecorded(expense);
     },
   });
+
+  // GAP-274: the whole request is fixed here, at the tap (see `useRequestKey`).
+  function save() {
+    if (amountMinor === null || category === null) return;
+    // Copilot review, PR #180: `canSave` already blocks a malformed
+    // reading from reaching here — re-checked rather than trusted, the
+    // same defence-in-depth this codebase's other guarded mutations use.
+    const parsedReading = parseOdometerReadingKm(odometerReadingKm);
+    const fields = {
+      ...(effectiveVehicleId !== undefined ? { vehicleId: effectiveVehicleId } : {}),
+      ...(tripId !== undefined ? { tripId } : {}),
+      ...(incidentId !== undefined ? { incidentId } : {}),
+      category,
+      amountMinor: toWire(amountMinor),
+      spentOn,
+      // Copilot review, PR #182: omitting `borneBy` here let the server
+      // recompute its *current* default, which can differ from the
+      // original fact — silently reassigning who bore a driver/customer
+      // cost just from correcting its amount or note. `borneByUs` can
+      // only ever move false→true through this form (`borneByOptions`
+      // collapses to a single already-selected `[US]` once true, with no
+      // way back to "automatic" in the same session), so `!borneByUs`
+      // during an edit always means the original was never "us" — the
+      // original party is preserved unless explicitly overridden to Us,
+      // the one override this form offers (same documented limit as the
+      // vehicle it's filed against).
+      ...(borneByUs
+        ? { borneBy: "us" as const }
+        : editing !== undefined
+          ? {
+              borneBy: editing.borneBy,
+              ...(editing.borneByDriverId !== null
+                ? { borneByDriverId: editing.borneByDriverId }
+                : {}),
+              ...(editing.borneByCustomerId !== null
+                ? { borneByCustomerId: editing.borneByCustomerId }
+                : {}),
+            }
+          : {}),
+      ...(paidBy.id !== "you" ? { paidByUserId: paidBy.id } : {}),
+      ...(note.trim() !== "" ? { note: note.trim() } : {}),
+      // Copilot review, PR #182: this sheet has no litres input at all
+      // (fuel litres are only ever captured by `FuelFillSheet`) — without
+      // this, editing any field on a fuel expense silently dropped its
+      // litres, since the domain stores whatever this omits as null.
+      ...(editing !== undefined && editing.litres !== null ? { litres: editing.litres } : {}),
+      ...(parsedReading !== undefined && odometerSource !== null
+        ? { odometerReadingKm: parsedReading, odometerSource }
+        : {}),
+    };
+    mutation.mutate({
+      fields,
+      // A reason is required for a money correction (F-8.5's own Accept
+      // clause), never optional the way a plain create's own note is.
+      ...(editing !== undefined ? { edit: { id: editing.id, reason: reason.trim() } } : {}),
+      key: requestKey(),
+      flushPhotos: photoUpload.flush,
+    });
+  }
 
   const vehicleOptions: EntityOption[] = (vehiclesQuery.data ?? []).map((v) => ({
     id: v.id,
@@ -472,11 +484,7 @@ export function RecordExpenseSheet({
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
         ) : null}
-        <Button
-          size="cta"
-          disabled={!canSave || mutation.isPending}
-          onClick={() => mutation.mutate(requestKey())}
-        >
+        <Button size="cta" disabled={!canSave || mutation.isPending} onClick={save}>
           {editing !== undefined ? "Save changes" : "Record expense"}
         </Button>
       </div>

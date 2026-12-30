@@ -6,7 +6,14 @@ import { expect, test, vi } from "vitest";
 import type { ApiClient } from "../../lib/api.js";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
-import { expectOneKeyPerEntry, unansweredPost } from "../../test/requestKey.js";
+import { ReopenableSheet } from "../../test/ReopenableSheet.js";
+import {
+  expectHeldEntryKeptApart,
+  expectOneKeyPerEntry,
+  HELD_ENDINGS,
+  reopenSheet,
+  unansweredPost,
+} from "../../test/requestKey.js";
 import { FuelFillSheet } from "./FuelFillSheet.js";
 
 // PhotoCapture's own boundary mock (PhotoCapture.test.tsx) — createImageBitmap/
@@ -230,3 +237,63 @@ test("GAP-274: every try of one entry carries the key taken at the first tap", a
   await user.click(screen.getByRole("button", { name: "Save" }));
   await expectOneKeyPerEntry(user, "Log fuel fill", unanswered);
 });
+
+test.each(HELD_ENDINGS)(
+  "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
+  async (ending) => {
+    const user = userEvent.setup();
+    const unanswered = unansweredPost();
+    const second: VehicleResponse = {
+      id: "v2",
+      registration: "CAR-5678",
+      vehicleType: "car",
+      lifecycle: "active",
+      serviceIntervalKm: null,
+      arrangement: "A",
+    };
+    const postBinary = vi.fn().mockResolvedValue({ id: "att-1" });
+    renderWithProviders(
+      <ReopenableSheet>
+        {(open, setOpen) => (
+          <FuelFillSheet
+            open={open}
+            onOpenChange={setOpen}
+            today={today}
+            onRecorded={() => setOpen(false)}
+          />
+        )}
+      </ReopenableSheet>,
+      { get: vi.fn().mockResolvedValue([...vehicles, second]), post: unanswered.post, postBinary },
+    );
+    const enter = async (digit: string, litres: string) => {
+      await user.click(await screen.findByRole("button", { name: "Enter amount" }));
+      await user.click(screen.getByRole("button", { name: digit }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await user.click(screen.getByRole("button", { name: "More" }));
+      await user.type(screen.getByLabelText(/^Litres/), litres);
+    };
+
+    await enter("5", "20");
+    await user.upload(
+      screen.getByLabelText("Add a photo file input"),
+      new File(["fake"], "receipt.jpg", { type: "image/jpeg" }),
+    );
+    await screen.findByRole("button", { name: "Add a photo" });
+
+    await expectHeldEntryKeptApart(user, "Log fuel fill", unanswered, {
+      ending,
+      fillSecond: async () => {
+        await reopenSheet();
+        await user.click(await screen.findByRole("button", { name: "Choose vehicle" }));
+        await user.click(await screen.findByRole("button", { name: "CAR-5678" }));
+        await enter("9", "7");
+      },
+      first: { vehicleId: "v1", category: "fuel", amountMinor: "5", spentOn: today, litres: 20 },
+      second: { vehicleId: "v2", category: "fuel", amountMinor: "9", spentOn: today, litres: 7 },
+    });
+    if (ending === "saved") {
+      await vi.waitFor(() => expect(postBinary).toHaveBeenCalledTimes(1));
+      expect(postBinary.mock.calls[0]?.[0]).toContain("subjectId=first");
+    }
+  },
+);

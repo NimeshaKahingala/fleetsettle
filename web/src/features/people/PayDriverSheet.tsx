@@ -51,31 +51,32 @@ export function PayDriverSheet({ open, onOpenChange, driverId, today }: PayDrive
   });
 
   const mutation = useMutation({
-    mutationFn: ({ values, key }: { values: PayDriverFormValues; key: string }) =>
-      api.post<PaymentResponse>("/api/payment", {
-        direction: "paid",
-        partyType: "driver",
-        partyId: driverId,
-        amountMinor: toWire(values.amountMinor),
-        occurredOn: values.occurredOn,
-        requestKey: key,
-      } satisfies PayDriverWireRequest),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
-      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "view"] });
+    mutationFn: (request: PayDriverWireRequest) =>
+      api.post<PaymentResponse>("/api/payment", request),
+    onSuccess: (_payment, { partyId, requestKey: savedKey }) => {
+      void queryClient.invalidateQueries({ queryKey: ["driver", partyId, "balances"] });
+      void queryClient.invalidateQueries({ queryKey: ["driver", partyId, "view"] });
+      if (savedKey !== requestKey()) return;
       reset({ occurredOn: today });
       onOpenChange(false);
     },
   });
 
+  // GAP-274: the whole request is fixed here, at the tap (see `useRequestKey`).
+  function save(values: PayDriverFormValues) {
+    mutation.mutate({
+      direction: "paid",
+      partyType: "driver",
+      partyId: driverId,
+      amountMinor: toWire(values.amountMinor),
+      occurredOn: values.occurredOn,
+      requestKey: requestKey(),
+    });
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Pay the driver">
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) =>
-          void handleSubmit((values) => mutation.mutate({ values, key: requestKey() }))(e)
-        }
-      >
+      <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
         <Controller
           control={control}
           name="amountMinor"

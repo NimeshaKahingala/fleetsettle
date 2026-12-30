@@ -4,13 +4,20 @@ import type {
   DriverResponse,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
-import { expectOneKeyPerEntry, unansweredPost, UUID_RE } from "../../test/requestKey.js";
+import { ReopenableSheet } from "../../test/ReopenableSheet.js";
+import {
+  expectHeldEntryKeptApart,
+  expectOneKeyPerEntry,
+  HELD_ENDINGS,
+  unansweredPost,
+  UUID_RE,
+} from "../../test/requestKey.js";
 import { QuickAddSheet } from "./QuickAddSheet.js";
 
 const today = asBusinessDate("2026-08-04");
@@ -316,3 +323,54 @@ test("GAP-274: every try of one entry carries the key taken at the first tap", a
   await enterAmount(user, "5");
   await expectOneKeyPerEntry(user, "Record payment", unanswered);
 });
+
+test.each(HELD_ENDINGS)(
+  "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
+  async (ending) => {
+    const user = userEvent.setup();
+    const unanswered = unansweredPost();
+    // A phone's Close goes through history; a mouse's does not (GAP-104).
+    mockCoarsePointer(false);
+    renderWithProviders(
+      <ReopenableSheet>
+        {(open, setOpen) => (
+          <QuickAddSheet open={open} onOpenChange={setOpen} today={today} onBookTrip={vi.fn()} />
+        )}
+      </ReopenableSheet>,
+      { get: baseGet, post: unanswered.post },
+    );
+
+    await user.click(screen.getByRole("button", { name: /^Payment received/ }));
+    await user.click(await screen.findByRole("button", { name: "Customer - Nimal" }));
+    await enterAmount(user, "5");
+    // Both directions share a sheet, and its button changes with the direction.
+    await expectHeldEntryKeptApart(user, /^Record payment/, unanswered, {
+      ending,
+      fillSecond: async () => {
+        await user.click(screen.getByRole("button", { name: "Close" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        fireEvent.click(screen.getByText("toggle"));
+        await user.click(await screen.findByRole("button", { name: /^Payment made/ }));
+        await user.click(await screen.findByRole("button", { name: "Driver - Sunil" }));
+        // This sheet keeps what was typed until it is saved: 5 becomes 59.
+        await user.click(await screen.findByRole("button", { name: /^Rs/ }));
+        await user.click(screen.getByRole("button", { name: "9" }));
+        await user.click(screen.getByRole("button", { name: "Save" }));
+      },
+      first: {
+        direction: "received",
+        partyType: "customer",
+        partyId: "c1",
+        amountMinor: "5",
+        occurredOn: today,
+      },
+      second: {
+        direction: "paid",
+        partyType: "driver",
+        partyId: "d1",
+        amountMinor: "59",
+        occurredOn: today,
+      },
+    });
+  },
+);

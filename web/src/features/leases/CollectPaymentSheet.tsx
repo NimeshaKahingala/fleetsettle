@@ -1,7 +1,12 @@
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
-import type { LeaseObligationRow, PaymentResponse } from "@fleetsettle/shared/schemas";
+import type {
+  LeaseObligationRow,
+  PaymentResponse,
+  recordPaymentRequestSchema,
+} from "@fleetsettle/shared/schemas";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import type { z } from "zod";
 import { AllocationPreview, type AllocationLine } from "../../components/AllocationPreview.js";
 import { AmountPad } from "../../components/AmountPad.js";
 import { DateField } from "../../components/DateField.js";
@@ -9,6 +14,8 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { OPEN_OBLIGATION_STATUSES } from "../../lib/obligationStatusLabel.js";
 import { useRequestKey } from "../../lib/useRequestKey.js";
+
+type CollectPaymentWireRequest = z.input<typeof recordPaymentRequestSchema>;
 
 export interface CollectPaymentSheetProps {
   open: boolean;
@@ -93,21 +100,24 @@ export function CollectPaymentSheet({
   }, [open]);
 
   const mutation = useMutation({
-    mutationFn: ({ value, key }: { value: Minor; key: string }) =>
-      api.post<PaymentResponse>("/api/payment", {
-        partyType: "customer",
-        partyId: customerId,
-        amountMinor: toWire(value),
-        occurredOn,
-        // GAP-274/GAP-271: same key for every Confirm of this one collection,
-        // so a double-tap or a retry after a lost reply collects it once.
-        requestKey: key,
-      }),
-    onSuccess: () => {
+    mutationFn: (request: CollectPaymentWireRequest) =>
+      api.post<PaymentResponse>("/api/payment", request),
+    onSuccess: (_payment, { requestKey: savedKey }) => {
       onCollected();
-      onOpenChange(false);
+      if (savedKey === requestKey()) onOpenChange(false);
     },
   });
+
+  // GAP-274: the whole request is fixed here, at the tap (see `useRequestKey`).
+  function collect(value: Minor) {
+    mutation.mutate({
+      partyType: "customer",
+      partyId: customerId,
+      amountMinor: toWire(value),
+      occurredOn,
+      requestKey: requestKey(),
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Collect payment">
@@ -132,7 +142,7 @@ export function CollectPaymentSheet({
             partyLabel={customerName}
             lines={buildAllocationPreview(amountMinor, dues)}
             onChangeAllocation={() => setStep("enter")}
-            onConfirm={() => mutation.mutate({ value: amountMinor, key: requestKey() })}
+            onConfirm={() => collect(amountMinor)}
             confirmPending={mutation.isPending}
           />
           {mutation.isError ? (

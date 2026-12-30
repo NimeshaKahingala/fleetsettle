@@ -28,6 +28,12 @@ export interface FuelFillSheetProps {
   onRecorded: (expense: ExpenseResponse) => void;
 }
 
+/** One fill as it stood when Save was tapped. `request` is sent as it is; `flushPhotos` sends the photos taken for it. */
+interface HeldFuelFill {
+  request: { vehicleId: string; amountMinor: string; requestKey: string };
+  flushPhotos: (expenseId: string) => void;
+}
+
 /**
  * F-3.3/UC-34/W-20, UI §7.3 — "the ten-second flow": reached from `＋` →
  * Fuel. Level 1 is vehicle (pre-filled, U-3) and amount; litres, borne-by
@@ -104,38 +110,46 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
   const litresValid = litres === undefined || (Number.isFinite(litres) && litres > 0);
 
   const mutation = useMutation({
-    mutationFn: (key: string) => {
-      if (amountMinor === null || selectedVehicle === null) {
-        throw new Error("Vehicle and amount are required");
-      }
-      // Copilot review, PR #180: `canSave` already blocks a malformed
-      // reading from reaching here — re-checked rather than trusted, the
-      // same defence-in-depth this codebase's other guarded mutations use.
-      const parsedReading = parseOdometerReadingKm(odometerReadingKm);
-      return api.post<ExpenseResponse>("/api/expense", {
-        vehicleId: selectedVehicle.id,
-        category: "fuel" as const,
-        amountMinor: toWire(amountMinor),
-        spentOn: today,
-        ...(borneByUs ? { borneBy: "us" as const } : {}),
-        ...(litres !== undefined ? { litres } : {}),
-        ...(parsedReading !== undefined && odometerSource !== null
-          ? { odometerReadingKm: parsedReading, odometerSource }
-          : {}),
-        requestKey: key,
-      });
-    },
-    onSuccess: (expense) => {
+    mutationFn: ({ request }: HeldFuelFill) => api.post<ExpenseResponse>("/api/expense", request),
+    onSuccess: (expense, { request, flushPhotos }) => {
       void queryClient.invalidateQueries({ queryKey: ["expenses"] });
       void queryClient.invalidateQueries({
-        queryKey: ["vehicle", selectedVehicle?.id, "expense"],
+        queryKey: ["vehicle", request.vehicleId, "expense"],
       });
       // The record saves first and the photos follow it (UI §6.3) — any
       // photo captured before Save was only ever held locally until now.
+      // GAP-274: the sheet may hold the next entry by now. Its photos and
+      // details stay with it.
+      if (request.requestKey !== requestKey()) {
+        flushPhotos(expense.id);
+        return;
+      }
       photoUpload.flush(expense.id);
       onRecorded(expense);
     },
   });
+
+  // GAP-274: the whole request is fixed here, at the tap (see `useRequestKey`).
+  function save() {
+    if (amountMinor === null || selectedVehicle === null) return;
+    // Copilot review, PR #180: `canSave` already blocks a malformed
+    // reading from reaching here — re-checked rather than trusted, the
+    // same defence-in-depth this codebase's other guarded mutations use.
+    const parsedReading = parseOdometerReadingKm(odometerReadingKm);
+    const request = {
+      vehicleId: selectedVehicle.id,
+      category: "fuel" as const,
+      amountMinor: toWire(amountMinor),
+      spentOn: today,
+      ...(borneByUs ? { borneBy: "us" as const } : {}),
+      ...(litres !== undefined ? { litres } : {}),
+      ...(parsedReading !== undefined && odometerSource !== null
+        ? { odometerReadingKm: parsedReading, odometerSource }
+        : {}),
+      requestKey: requestKey(),
+    };
+    mutation.mutate({ request, flushPhotos: photoUpload.flush });
+  }
 
   // GAP-216: same both-or-neither gate as `RecordExpenseSheet` — a typed km
   // with no source picked would 400 against the schema's own refine.
@@ -234,11 +248,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
         ) : null}
-        <Button
-          size="cta"
-          disabled={!canSave || mutation.isPending}
-          onClick={() => mutation.mutate(requestKey())}
-        >
+        <Button size="cta" disabled={!canSave || mutation.isPending} onClick={save}>
           Log fuel fill
         </Button>
       </div>

@@ -64,20 +64,9 @@ export function QuickPaymentSheet({
   });
 
   const mutation = useMutation({
-    mutationFn: ({ values, key }: { values: QuickPaymentFormValues; key: string }) => {
-      if (party === null) throw new Error("Choose who this payment is for");
-      return api.post<PaymentResponse>("/api/payment", {
-        direction,
-        partyType: party.partyType,
-        partyId: party.partyId,
-        amountMinor: toWire(values.amountMinor),
-        occurredOn: values.occurredOn,
-        // GAP-274/GAP-271: same key for every retry of this one press, so a
-        // double-tap or a retry after a lost reply records the payment once.
-        requestKey: key,
-      } satisfies QuickPaymentWireRequest);
-    },
-    onSuccess: () => {
+    mutationFn: (request: QuickPaymentWireRequest) =>
+      api.post<PaymentResponse>("/api/payment", request),
+    onSuccess: (_payment, { partyType, partyId, requestKey: savedKey }) => {
       void queryClient.invalidateQueries({ queryKey: ["payment"] });
       void queryClient.invalidateQueries({ queryKey: ["home"] });
       // GAP-144 (19 Aug 2026 live QA pass, F-7): Home's own "Rent due" list
@@ -86,29 +75,38 @@ export function QuickPaymentSheet({
       // allocated correctly server-side while Home kept showing the
       // pre-payment amount until a hard reload.
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
-      if (party?.partyType === "customer") {
-        void queryClient.invalidateQueries({ queryKey: ["customer", party.partyId] });
+      if (partyType === "customer") {
+        void queryClient.invalidateQueries({ queryKey: ["customer", partyId] });
       }
-      if (party?.partyType === "driver") {
-        void queryClient.invalidateQueries({ queryKey: ["driver", party.partyId] });
-        void queryClient.invalidateQueries({ queryKey: ["driver", party.partyId, "balances"] });
-        void queryClient.invalidateQueries({ queryKey: ["driver", party.partyId, "view"] });
+      if (partyType === "driver") {
+        void queryClient.invalidateQueries({ queryKey: ["driver", partyId] });
+        void queryClient.invalidateQueries({ queryKey: ["driver", partyId, "balances"] });
+        void queryClient.invalidateQueries({ queryKey: ["driver", partyId, "view"] });
         void queryClient.invalidateQueries({ queryKey: ["driver-view"] });
       }
+      if (savedKey !== requestKey()) return;
       reset({ occurredOn: today });
       onRecorded();
       onOpenChange(false);
     },
   });
 
+  // GAP-274: the whole request is fixed here, at the tap (see `useRequestKey`).
+  function save(values: QuickPaymentFormValues) {
+    if (party === null) return;
+    mutation.mutate({
+      direction,
+      partyType: party.partyType,
+      partyId: party.partyId,
+      amountMinor: toWire(values.amountMinor),
+      occurredOn: values.occurredOn,
+      requestKey: requestKey(),
+    });
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={titleFor(direction)}>
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) =>
-          void handleSubmit((values) => mutation.mutate({ values, key: requestKey() }))(e)
-        }
-      >
+      <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
         {party !== null ? (
           <p className="text-body-sm text-ink-secondary">{party.label}</p>
         ) : (
