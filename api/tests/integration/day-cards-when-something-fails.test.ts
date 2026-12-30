@@ -1,12 +1,13 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { writer, type Tx } from "../../src/db/client.js";
+import { writer, type Tx, type Writer } from "../../src/db/client.js";
 import {
   accountingPeriod,
   dailyLease,
   dayRecord,
   driver,
   leaseDayException,
+  trip as tripTable,
   vehicleDayAllocation,
 } from "../../src/db/schema.js";
 import { confirmDay } from "../../src/domain/confirmDay.js";
@@ -14,9 +15,12 @@ import {
   generateDayCards,
   materializeDailyLeaseHorizon,
 } from "../../src/domain/day-card-generation.js";
+import { changeDailyLeaseDriver } from "../../src/domain/dailyLease.js";
 import { newId, type Minor } from "@fleetsettle/shared";
+import type * as DailyLeaseQueries from "../../src/queries/dailyLease.js";
 import type * as DayRecordQueries from "../../src/queries/day-record.js";
 import type * as ScheduledQueries from "../../src/queries/scheduled.js";
+import { post } from "../support/client.js";
 import {
   AROUND_TODAY,
   closeMonth,
@@ -30,6 +34,7 @@ import {
   moneyOf,
   nothing,
   SLOW,
+  startLease,
   unconfirmedAtClose,
   type Fleet,
 } from "../support/day-cards.js";
@@ -47,6 +52,8 @@ const hooks = vi.hoisted(() => ({
   leasesListed: undefined as (() => Promise<unknown>) | undefined,
   /** After a lease's days are planned, before the days are locked. */
   daysPlanned: undefined as ((tx: Tx) => Promise<unknown>) | undefined,
+  /** After a move has read and locked the vehicle's daily leases. */
+  leasesLocked: undefined as ((tx: Tx) => Promise<unknown>) | undefined,
   /** In place of writing a lease's cards. */
   writingCards: undefined as ((dailyLeaseId: string) => void) | undefined,
   /** The next read of a day's card finds nothing. */
@@ -78,6 +85,19 @@ vi.mock("../../src/queries/scheduled.js", async (importActual) => {
     },
   };
 });
+vi.mock("../../src/queries/dailyLease.js", async (importActual) => {
+  const real = await importActual<typeof DailyLeaseQueries>();
+  return {
+    ...real,
+    listDailyLeasesWithDaysFrom: async (
+      ...args: Parameters<typeof real.listDailyLeasesWithDaysFrom>
+    ) => {
+      const found = await real.listDailyLeasesWithDaysFrom(...args);
+      if (args[4]) await hooks.leasesLocked?.(args[0] as Tx);
+      return found;
+    },
+  };
+});
 vi.mock("../../src/queries/day-record.js", async (importActual) => {
   const real = await importActual<typeof DayRecordQueries>();
   return {
@@ -100,6 +120,7 @@ vi.mock("../../src/queries/day-record.js", async (importActual) => {
 afterEach(() => {
   hooks.leasesListed = undefined;
   hooks.daysPlanned = undefined;
+  hooks.leasesLocked = undefined;
   hooks.writingCards = undefined;
   hooks.cardNotSeenYet = false;
   hooks.recordingCard = undefined;
@@ -312,6 +333,70 @@ describe("something changes after the leases are listed", SLOW, () => {
     };
     await earlierDays(f);
     expect(await cardDates(dailyLeaseId)).toEqual([day(-3), day(-1), day(0)]);
+    await ctx.cleanup();
+  });
+});
+
+describe("GAP-292, GAP-293: a move or a cancellation meets something else", SLOW, () => {
+  it("the driver was changed while the move waited for the daily lease: the new driver's is ended too", async () => {
+    const ctx = new TestContext(db);
+    const f = await fleet(db, ctx, AROUND_TODAY);
+    ctx.trackCreatedVehicle(f.vehicleId);
+    const before = await startLease(db, ctx, f, day(-5), day(0));
+    const driverId = await ctx.createDriver(f.businessId, { name: "Next Driver" });
+    let after = "";
+    // What the wait lets in: the move's first read is from before this.
+    hooks.leasesLocked = async (tx) => {
+      hooks.leasesLocked = undefined;
+      const changed = await changeDailyLeaseDriver(tx as unknown as Writer, {
+        businessId: f.businessId,
+        dailyLeaseId: before,
+        newDriverId: driverId,
+        effectiveFrom: day(-2),
+        today: day(0),
+        userId: f.userId,
+      });
+      after = changed.id;
+    };
+    const moved = await post(`/api/vehicle/${f.vehicleId}/arrangement`, f.token, {
+      arrangement: "A",
+      effectiveFrom: day(1),
+    });
+    expect(moved.status).toBe(201);
+    ctx.trackCreatedDailyLease(after);
+    const lastDays = await db
+      .select({ id: dailyLease.id, effectiveTo: dailyLease.effectiveTo })
+      .from(dailyLease)
+      .where(eq(dailyLease.vehicleId, f.vehicleId))
+      .orderBy(dailyLease.effectiveFrom);
+    expect(lastDays).toEqual([
+      { id: before, effectiveTo: day(-3) },
+      { id: after, effectiveTo: day(0) },
+    ]);
+    await ctx.cleanup();
+  });
+
+  it("giving a trip's days back fails: the cancellation fails with it, and the trip stands", async () => {
+    const ctx = new TestContext(db);
+    const f = await fleet(db, ctx, AROUND_TODAY);
+    await leaseWithNoCards(ctx, f, day(-5));
+    const booked = await post("/api/trip", f.token, {
+      vehicleId: f.vehicleId,
+      startDate: day(-3),
+      endDate: day(-2),
+    });
+    expect(booked.status).toBe(201);
+    const { id: tripId }: { id: string } = await booked.json();
+    ctx.trackCreatedTrip(tripId);
+    hooks.writingCards = () => {
+      throw new Error("the cards could not be written");
+    };
+    expect((await post(`/api/trip/${tripId}/cancel`, f.token, {})).status).toBe(500);
+    const [row] = await db
+      .select({ status: tripTable.status })
+      .from(tripTable)
+      .where(eq(tripTable.id, tripId));
+    expect(row?.status).toBe("booked");
     await ctx.cleanup();
   });
 });
