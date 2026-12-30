@@ -13,7 +13,7 @@ import {
   insertPayment,
   insertPaymentAllocation,
 } from "../queries/payment.js";
-import { computeAllocationStep } from "./obligation-status.js";
+import { splitAcrossDues } from "./obligation-status.js";
 
 export interface RecordPaymentInput {
   businessId: string;
@@ -173,14 +173,10 @@ async function allocateAgainstOldest(
     true,
   );
 
+  // The client previews this payment with the same call (GAP-263).
+  const { shares, leftMinor } = splitAcrossDues(amountMinor, obligations);
   const allocations: PaymentAllocationResult[] = [];
-  let remaining: bigint = amountMinor;
-  for (const ob of obligations) {
-    if (remaining <= 0n) break;
-    const step = computeAllocationStep(ob, remaining);
-    if (!step) continue;
-    const { takeMinor: take, newSettledMinor: newSettled, status } = step;
-
+  for (const { due: ob, takeMinor: take, newSettledMinor: newSettled, status } of shares) {
     await updateObligationSettled(tx, businessId, ob.id, { settledMinor: newSettled, status });
     await insertPaymentAllocation(tx, {
       id: newId(),
@@ -190,9 +186,8 @@ async function allocateAgainstOldest(
       allocatedOn: occurredOn,
     });
 
-    allocations.push({ obligationId: ob.id, amountMinor: take as Minor });
-    remaining -= take;
+    allocations.push({ obligationId: ob.id, amountMinor: take });
   }
 
-  return { allocations, remaining: remaining as Minor };
+  return { allocations, remaining: leftMinor };
 }

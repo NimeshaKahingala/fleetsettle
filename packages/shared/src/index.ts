@@ -1,6 +1,7 @@
 export * from "./wire-format-error.js";
 export * from "./money.js";
 export * from "./split.js";
+export * from "./still-owed.js";
 export * from "./csv.js";
 export * from "./dates.js";
 export * from "./errors.js";

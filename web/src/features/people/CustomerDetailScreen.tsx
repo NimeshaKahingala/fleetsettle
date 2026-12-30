@@ -1,4 +1,4 @@
-import { businessToday, parse, type Minor } from "@fleetsettle/shared";
+import { add, businessToday, parse, stillOwedOnWire, ZERO, type Minor } from "@fleetsettle/shared";
 import type {
   CustomerResponse,
   LeaseObligationRow,
@@ -57,16 +57,8 @@ function formatShortDate(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
-/** GAP-203/H-1/D2: see `LeaseHubScreen`'s own copy — a partial write-off is gone from outstanding just as a waiver is, and this figure feeds the customer's total. */
-function outstandingMinor(due: LeaseObligationRow): Minor {
-  return (BigInt(due.amountMinor) -
-    BigInt(due.settledMinor) -
-    BigInt(due.waivedMinor) -
-    BigInt(due.writtenOffMinor)) as Minor;
-}
-
 function totalOutstandingMinor(dues: LeaseObligationRow[]): Minor {
-  return dues.reduce<Minor>((total, due) => (total + outstandingMinor(due)) as Minor, 0n as Minor);
+  return dues.reduce((total, due) => add(total, stillOwedOnWire(due)), ZERO);
 }
 
 function detailRows(customer: CustomerResponse): Array<{ label: string; value: string }> {
@@ -349,7 +341,7 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
                     </div>
                     <div className="flex flex-col items-end gap-4">
                       <div className="flex flex-col items-end gap-1">
-                        <Money value={outstandingMinor(due)} />
+                        <Money value={stillOwedOnWire(due)} />
                         {/* §7.11: "dues as work queues with due-age chips" */}
                         <Badge variant={AGEING_BUCKET_VARIANT[bucket]}>
                           {AGEING_BUCKET_LABEL[bucket]}
@@ -487,12 +479,9 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
             onOpenChange={setCollectOpen}
             customerId={customerId}
             customerName={customer.name}
-            dues={dues}
             today={today}
             onCollected={() => {
-              void queryClient.invalidateQueries({
-                queryKey: ["customer", customerId, "obligation"],
-              });
+              // The dues are the sheet's own to read again.
               void queryClient.invalidateQueries({ queryKey: ["customer", customerId, "payment"] });
               void queryClient.invalidateQueries({ queryKey: ["payment"] });
               void queryClient.invalidateQueries({ queryKey: ["home"] });
