@@ -4,7 +4,7 @@ A resume note for the next session, written when the work moved from a local Cla
 
 This branch (`docs/session-handoff-2026-12-30`) is never merged. It also carries `handoff/pglite/`, a harness that runs the integration suite on an in-memory database; see section 6.
 
-**Check live state before trusting any table here.** The local session left three watchers running that merge pull requests as their checks pass, so some of what section 2 lists as open may already be merged:
+**The local session has ended (30 December, 19:30 UTC).** It has no agents, watchers or test servers running and will make no further pushes or merges, so the cloud session is the only coordinator. A cloud session was already working when this was last updated: it merged #237, opened #240 and filed tracker rows GAP-348 to GAP-352. **Check live state before trusting any table here:**
 
 ```bash
 gh pr list --state open --json number,title,headRefName,mergeable
@@ -20,39 +20,31 @@ Starting from the 24 December handoff, everything below is merged to `develop` a
 - The queued pull requests #194 to #200, then GAP-242 (migration `0042`) and the desktop shell GAP-243.
 - Desktop layout slices GAP-244 to GAP-248; the owner dashboard GAP-261; report downloads (CSV and print) GAP-260.
 - Gap fixes GAP-249 to GAP-258, GAP-262, GAP-263, GAP-264, GAP-265, GAP-266, GAP-270, GAP-274, GAP-275, GAP-276, GAP-277, GAP-278, GAP-281, GAP-282, GAP-290, GAP-292, GAP-293, GAP-309, GAP-312.
-- Merged on 30 December: #229, #227, #231, #233, #234, #232, #235, #236, #238, #230. `develop` was at `0520db8` (the #230 merge) when this was last updated.
-- **#238 (GAP-340, GAP-341) was merged at 18:34 UTC by the owner's GitHub account, not by the local session, which had it down as not yet reviewed.** If no independent review ran before that merge, it still needs one, on `develop`; anything it finds is a follow-up pull request. Section 2 says what the review must cover.
+- Merged on 30 December: #229, #227, #231, #233, #234, #232, #235, #236, #238, #230 and #237. `develop` was at `b5a19af` (the #237 merge, made from the cloud session) when this was last updated; QA deploys had succeeded through `0520db8` and the one for `b5a19af` was running.
+- **#238 (GAP-340, GAP-341) was merged at 18:34 UTC by the owner's GitHub account, not by the local session, which never reviewed it.** Tracker row GAP-349 ("GAP-340 and GAP-341 lack three tests"), filed after that merge, reads like the outcome of a review by the cloud session. The local session could not confirm that. If no independent review ran, it still needs one, on `develop`; the brief is at the end of section 2.
 
-Every fix was built by one subagent, reviewed by a different one that ran the change instead of reading it, and merged only on green checks and a clear review. About sixty new defects found by those reviews are filed as tracker rows up to **GAP-347**.
+Every fix was built by one subagent, reviewed by a different one that ran the change instead of reading it, and merged only on green checks and a clear review. About sixty new defects found by those reviews are filed as tracker rows up to **GAP-347**; the cloud session has added GAP-348 to GAP-352.
 
 ---
 
 ## 2. Open pull requests
 
-All target `develop`. "Review clear" means an independent reviewer found no must-fix on the head named.
+Both target `develop`. State at 19:26 UTC on 30 December.
 
-| PR | Gap | Branch | Head | Review | Contains |
+| PR | Gap | Branch | Head | Review | Checks |
 |---|---|---|---|---|---|
-| #237 | GAP-334 trip over a closed rental's days (high) | `fix/gap-334-trip-over-closed-rental` | `7d81aba` | **Needs a short re-check** of commit `c99ed35` | develop as of #236 |
-| #239 | GAP-280 offline save keeps its entry (high) | `fix/gap-280-offline-save-keeps-entry` | `1ccfe0f` | **Not reviewed** — 82 files | #230 |
+| #239 | GAP-280 offline save keeps its entry (high) | `fix/gap-280-offline-save-keeps-entry` | `44cd7ce` | **Not reviewed by the local session** — 83 files | **SonarCloud quality gate failed**; gate, browser and verify running |
+| #240 | GAP-350 rent billed for a month not begun | `fix/gap-350-rent-billed-early` | `c611eab` | Built and reviewed in the cloud session; its description says the re-check was clear | gate and SonarCloud passed; browser and verify running |
 
-### Merge order
+The local session built #239 to commit `1ccfe0f`; the two merges of `develop` on top of it (`2cd4315`, `44cd7ce`) are the cloud session's. Its SonarCloud failure appeared on `44cd7ce` and has not been looked at. #240 is entirely the cloud session's work.
 
-1. **#230** first; it is reviewed, up to date with `develop`, and changes no `api/` or `packages/` file, so gate, browser and SonarCloud are enough for it.
-2. **#237 and #238** are siblings cut from the same commit. Whichever merges second needs its document Status lines reconciled (section 3) and a tracker conflict resolved (both edit rows GAP-340 to GAP-346). Each also needs `develop` merged in once #230 is in, because #230 adds tracker row GAP-343 between rows they touch; keep the rows in number order.
-3. **#239** after #230. It adds tracker row GAP-347 after GAP-343, so expect the same tracker conflict.
-
-`verify` took over an hour for two of these on 30 December because the runner landed far from the test database. #235 was merged by merging #236, which contained it and had passed all four checks; that is a legitimate way out when a contained branch's own run is stuck.
-
-### What #237's re-check must cover
-
-The first review of #237 was clear of must-fixes but found that a rental that ran for one day and was closed could then have a trip booked on that day, charging the day twice (rent 70,000 and a fare 7,000 in the reviewer's run). Commit `c99ed35` fixes it: such a rental keeps its day against a trip and against confirming a hold (`RAN_FOR_ONE_DAY`, `api/src/queries/lease.ts`). The same commit stops "next free date" offering a day that will be refused, for running rentals as well as closed ones, and changed an existing test in `api/tests/integration/trip.test.ts` (the GAP-44 case) to match. A reviewer should run those and confirm nothing legitimate is now refused.
+`verify` took over an hour for some runs on 30 December because the runner landed far from the test database. A branch with no `api/` or `packages/` change relative to code `verify` has already passed can merge on gate, browser and SonarCloud; anything else waits for `verify`.
 
 ### What #239's review must cover
 
 It is the largest change open: one new hook, `web/src/lib/useEntryMutation.ts`, and about eighty sheets and screens moved onto it, so that each builds its whole request when Save is tapped. The builder found that an advance settled offline was being sent against a different advance. The review should run, in a browser with the connection dropped: two entries of different kinds saved offline and both sent in order with their own details; an entry refused while its sheet is closed; an answer arriving after the person moved to another record or screen; the six sheets that carry a repeat key (GAP-274) still sending the same key on a retry; Collect payment and the opening balance, which deliberately keep their button off while an earlier entry waits; and the phone layout at 360 × 640. Amounts must stay strings and never pass through `number`. It must not change what GAP-271 does after a save with no answer.
 
-### What #238's review must cover
+### What a review of #238 must cover, if none has run
 
 Home's list (`listActiveDailyLeasesForBusiness`, `dayIsItsLeasesOwn` in `api/src/queries/day-record.ts`) now leaves out days nobody can confirm; a skip is refused on a day the vehicle already ran for another driver. The review should attack: a day legitimately confirmable that Home no longer shows; the lost-days figures (`ran + lost`); the business date at the Colombo midnight; a linked driver and another business; and that a driver change does not fail because of a skip it no longer carries.
 
@@ -62,16 +54,14 @@ Home's list (`listActiveDailyLeasesForBusiness`, `dayIsItsLeasesOwn` in `api/src
 
 Every document's `**Status:** vX` line must match its row in `docs/README.md`; `npm run guard` checks it. The highest version holds the Status line and older ones sit below it as `**vX** — …` in descending order. Several branches were cut before others merged, so the numbers below were reserved by hand.
 
-**On `develop` at `98e1c65`:** `user-flows.md` v1.1.53, `data-model.md` v1.1.36, `ui-ux-guidelines.md` v1.29 (decisions to M-60), `tech-stack.md` v1.7, `implementation-guidelines.md` v1.11. Latest migration `0048`.
+**On `develop` at `b5a19af`:** `user-flows.md` v1.1.56, `data-model.md` v1.1.38, `ui-ux-guidelines.md` v1.29 (decisions to M-60), `tech-stack.md` v1.7, `implementation-guidelines.md` v1.11. Latest migration `0048`. Tracker rows to GAP-350.
 
-| Branch | user-flows | data-model | ui-ux | Migration | Tracker rows it adds |
-|---|---|---|---|---|---|
-| #230 | v1.1.48 (sits below v1.1.49) | — | v1.27, M-58 (sits below v1.29) | — | GAP-343 |
-| #237 | v1.1.54 | v1.1.37 | — | — | GAP-344, GAP-345, GAP-346 |
-| #238 | v1.1.56 | v1.1.38 | — | — | none (closes GAP-340, GAP-341) |
-| #239 | v1.1.55 | — | v1.30, M-61 | — | GAP-347 |
+| Branch | user-flows | data-model | ui-ux | Other documents | Migration | Tracker rows it adds |
+|---|---|---|---|---|---|---|
+| #239 | v1.1.55 (sits below v1.1.56) | — | v1.30, M-61 | — | — | GAP-347 |
+| #240 | up to v1.1.59 | up to v1.1.41 | — | tech-stack v1.8, implementation-guidelines v1.12 | none | GAP-351, GAP-352 |
 
-**Next free:** migration `0049`; `user-flows.md` v1.1.57; `data-model.md` v1.1.39; `ui-ux-guidelines.md` v1.31 and M-62; tracker row **GAP-348**.
+**Next free, as far as the pushed branches show:** migration `0049`; `user-flows.md` v1.1.60; `data-model.md` v1.1.42; `ui-ux-guidelines.md` v1.31 and M-62; `tech-stack.md` v1.9; `implementation-guidelines.md` v1.13; tracker row **GAP-353**. **The cloud session assigns these now** and may have reserved numbers for branches it has not pushed (GAP-348 names `fix/gap-346-rental-days-over-trip`), so its own record wins over this line.
 
 **Deliberately unused:** migration `0046`, `ui-ux-guidelines.md` v1.28 and M-59, `data-model.md` v1.1.32. Do not reuse them; the gaps are harmless.
 
@@ -118,12 +108,12 @@ Each is marked ⚑ in the document that owns it.
 
 ## 5. What remains, in order
 
-1. Merge the open pull requests as section 2 describes, with #237's re-check and the reviews of #238 and #239 first.
-2. **GAP-280** (high, #239): review, merge.
+1. **GAP-280** (high, #239): look at the SonarCloud failure on `44cd7ce`, run the independent review section 2 describes, then merge. **#240** (GAP-350): merge when its checks pass.
+2. Confirm that #238 had an independent review; run one on `develop` if it did not.
 3. **GAP-279** (high): other money entries that can be recorded twice after a lost answer. Needs migration `0049` and the same repeat key as migration `0043`. It follows GAP-280 because both rework the same save sheets; after #239 a repeat key is added in one place per sheet, its `save()`.
-4. **GAP-346** (high if it reproduces): a rental closed late over days a trip was booked on. Run it a second time first.
+4. **GAP-346** (high if it reproduces): a rental closed late over days a trip was booked on. The cloud session has run it a second time and is building it with GAP-348 on `fix/gap-346-rental-days-over-trip` (per the GAP-348 tracker row).
 5. **GAP-343 with GAP-321**: after a save with no answer, leaving the app and coming back can wipe the form, which invites a second entry.
-6. Mediums and lows with no owner decision needed: GAP-313 to GAP-324 (read each row; some need a decision), GAP-338, GAP-342, GAP-345, GAP-347.
+6. Mediums and lows with no owner decision needed: GAP-313 to GAP-324 (read each row; some need a decision), GAP-338, GAP-342, GAP-345, GAP-347, GAP-349, and GAP-351 and GAP-352 once #240 merges.
 7. From the 24 December handoff, still not started: the practical-usage entry-correction fixes, and a real-device check of the desktop layout in Safari, Firefox and on a tablet with real sign-in on QA.
 8. A dependency update (`npm audit fix`, without `--force`) was proposed at the start of the session and never approved.
 
@@ -184,5 +174,5 @@ git worktree add ../fs-handoff origin/docs/session-handoff-2026-12-30
 
 ### Unknown for a cloud session
 
-- Whether it can **merge** pull requests, or only push branches and open them. That depends on what the Claude GitHub app is allowed on this repository. If it cannot merge, prepare each pull request to the point of "green and clear" and tell the owner, whose local `gh` login can merge.
+- Merging: answered. #237 was merged from the cloud session on 30 December, so it can merge.
 - Whether cloud agents draw on the same usage allowance. The local session was stopped by the limit about every two hours with five to seven agents running.
