@@ -6,9 +6,8 @@ import { billingPeriod, lease, vehicleDayAllocation } from "../../src/db/schema.
 import { generateDayCards } from "../../src/domain/day-card-generation.js";
 import { isLeaseDaysTakenViolation } from "../../src/db/pg-error.js";
 import { findActiveLeaseForVehicle, findLeaseClaimingDates } from "../../src/queries/lease.js";
-import { findVehicleCalendar } from "../../src/queries/vehicle.js";
 import { mintLinkedDriver, signAccessToken } from "../support/auth.js";
-import { post } from "../support/client.js";
+import { get, post } from "../support/client.js";
 import { day, idOf, SLOW } from "../support/day-cards.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
 import { TestContext } from "../support/factories.js";
@@ -322,6 +321,14 @@ describe("the nightly job, for a rental whose days are not reserved yet", SLOW, 
   });
 });
 
+/** Who the vehicle's calendar names on a date, in the order the client reads them. */
+async function calendarOn(f: RentalSetup, date: string) {
+  const res = await get(`/api/vehicle/${f.vehicleId}/calendar?from=${date}&to=${date}`, f.token);
+  expect(res.status).toBe(200);
+  const rows: { sourceId: string }[] = await res.json();
+  return rows.map((r) => r.sourceId);
+}
+
 it("the calendar gives a hold before the booking that shares its day", SLOW, async () => {
   const f = await setup();
   const rental = await start(f, f.nimal, day(1), day(3));
@@ -331,8 +338,18 @@ it("the calendar gives a hold before the booking that shares its day", SLOW, asy
     .update(vehicleDayAllocation)
     .set({ isHold: true, businessDate: day(2) })
     .where(eq(vehicleDayAllocation.sourceId, hold));
-  const rows = await findVehicleCalendar(db, f.businessId, f.vehicleId, day(2), day(2));
-  expect(rows.map((r) => r.sourceId)).toEqual([hold, rental]);
+  expect(await calendarOn(f, day(2))).toEqual([hold, rental]);
+});
+
+it("the calendar shows nothing for a rental cancelled before it started", SLOW, async () => {
+  const f = await setup();
+  const rental = await start(f, f.nimal, day(1), day(3));
+  expect(await calendarOn(f, day(2))).toEqual([rental]);
+  const res = await post(`/api/lease/${rental}/cancel`, f.token, { reason: "Entered twice" });
+  expect(res.status, await res.text()).toBe(200);
+  for (const date of [day(0), day(1), day(2), day(3)]) {
+    expect(await calendarOn(f, date)).toEqual([]);
+  }
 });
 
 describe("two rentals that overlapped before migration 0047", SLOW, () => {

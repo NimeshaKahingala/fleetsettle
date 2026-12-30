@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lte, or, gte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, lte, or, gte, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   dailyLease,
@@ -166,6 +166,8 @@ export interface NewLeaseDayException {
   dailyLeaseId: string;
   exceptionDate: string;
   reason?: string;
+  /** GAP-337: the skip a driver change copied this one from. */
+  copiedFromId?: string;
   createdBy: string;
 }
 
@@ -229,35 +231,20 @@ export async function voidLeaseDayExceptionRow(
 }
 
 /**
- * GAP-312: the same day's skip on the vehicle's later daily leases, where a
- * driver change carried it. Each day has one lease, so a skip there for this
- * date is this one's copy, or made since for the same vehicle and day.
+ * GAP-337: the copy a driver change made of this skip, live or already undone.
+ * One at most (migration 0048). Found by the link alone: a skip somebody made
+ * for the same vehicle and day on a later lease is theirs.
  */
-export async function voidCarriedLeaseDayExceptions(
+export async function findCopyOfLeaseDayException(
   tx: Tx,
-  from: Pick<DailyLeaseRow, "vehicleId" | "effectiveFrom">,
-  exceptionDate: string,
-  values: { voidedReason: string; voidedBy: string },
-): Promise<void> {
-  const laterLeases = tx
-    .select({ id: dailyLease.id })
-    .from(dailyLease)
-    .where(
-      and(
-        eq(dailyLease.vehicleId, from.vehicleId),
-        gt(dailyLease.effectiveFrom, from.effectiveFrom),
-      ),
-    );
-  await tx
-    .update(leaseDayException)
-    .set({ voidedAt: sql`now()`, voidedReason: values.voidedReason, voidedBy: values.voidedBy })
-    .where(
-      and(
-        inArray(leaseDayException.dailyLeaseId, laterLeases),
-        eq(leaseDayException.exceptionDate, exceptionDate),
-        isNull(leaseDayException.voidedAt),
-      ),
-    );
+  id: string,
+): Promise<{ id: string; dailyLeaseId: string } | undefined> {
+  const rows = await tx
+    .select({ id: leaseDayException.id, dailyLeaseId: leaseDayException.dailyLeaseId })
+    .from(leaseDayException)
+    .where(eq(leaseDayException.copiedFromId, id))
+    .limit(1);
+  return rows[0];
 }
 
 /**
@@ -502,7 +489,8 @@ export interface ActiveDailyLeaseRow {
  *
  * A vehicle that already ran `today` for the driver before is left out: a
  * confirm would refuse it (F-4.7). One recorded as "did not run" for that
- * driver is still offered, and can be recorded for this one.
+ * driver is still offered, and can be recorded for this one. A day skipped is
+ * left out too (GAP-336): Home adds these amounts up as today's expected.
  */
 export async function listActiveDailyLeasesForBusiness(
   db: ReadDb,
@@ -539,6 +527,10 @@ export async function listActiveDailyLeasesForBusiness(
            WHERE o.vehicle_id = ${dailyLease.vehicleId} AND o.business_date = ${today}::date
              AND o.daily_lease_id <> ${dailyLease.id}
              AND o.voided_at IS NULL AND o.state LIKE 'ran_%')`,
+        sql`NOT EXISTS (
+          SELECT 1 FROM lease_day_exception e
+           WHERE e.daily_lease_id = ${dailyLease.id} AND e.exception_date = ${today}::date
+             AND e.voided_at IS NULL)`,
       ),
     )
     .orderBy(asc(vehicle.registration));

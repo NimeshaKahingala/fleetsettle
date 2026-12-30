@@ -3,6 +3,7 @@ import type { BorneBy, ExpenseCategory, OdometerSource } from "@fleetsettle/shar
 import type { Reader, Writer } from "../db/client.js";
 import { findActiveLeaseForVehicle } from "../queries/lease.js";
 import { findCurrentDailyLeaseForVehicle } from "../queries/dailyLease.js";
+import { cardThatRan, listLiveCardsForVehicle } from "../queries/day-record.js";
 import { resolvePeriodLinkage, type PeriodLinkage } from "../queries/accounting-period.js";
 import {
   findExpenseByRequestKey,
@@ -67,9 +68,15 @@ export interface ResolvedBorneBy {
  * general fallback applied to every category defaulting to `customer`/`driver`:
  * no active lease or daily lease as of `spentOn` to name means nobody held
  * the vehicle then, so the cost can only sensibly default to `us`.
+ *
+ * GAP-314: a day the vehicle ran is the driver's it was recorded for, even
+ * when a driver change dated back has since moved the lease's end before it
+ * (F-4.7). Only a day that did not run, or is not recorded, is asked of the
+ * daily leases' own dates.
  */
 export async function resolveBorneByDefault(
   reader: Reader,
+  businessId: string,
   vehicleId: string,
   category: ExpenseCategory,
   spentOn: BusinessDate,
@@ -84,7 +91,9 @@ export async function resolveBorneByDefault(
     return { borneBy: "customer", borneByCustomerId: active.customerId };
   }
 
-  const current = await findCurrentDailyLeaseForVehicle(reader, vehicleId, spentOn);
+  const cards = await listLiveCardsForVehicle(reader, businessId, vehicleId, spentOn, spentOn);
+  const current =
+    cardThatRan(cards) ?? (await findCurrentDailyLeaseForVehicle(reader, vehicleId, spentOn));
   if (!current) return { borneBy: "us" };
   return { borneBy: "driver", borneByDriverId: current.driverId };
 }

@@ -1,8 +1,8 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import type { BusinessDate } from "@fleetsettle/shared";
 import { writer, type Writer } from "../../src/db/client.js";
-import { leaseDayException, vehicleDayAllocation } from "../../src/db/schema.js";
+import { vehicleDayAllocation } from "../../src/db/schema.js";
 import { fillDayCardsForBusiness } from "../../src/domain/day-card-generation.js";
 import { createLeaseDayException, voidLeaseDayException } from "../../src/domain/dailyLease.js";
 import { get, post } from "../support/client.js";
@@ -17,9 +17,12 @@ import {
   liveCards,
   moneyOf,
   nothing,
+  skipDay as skip,
+  skipRecords,
   SLOW,
   startLease,
   unconfirmedAtClose,
+  undoSkip as undo,
   type Fleet,
 } from "../support/day-cards.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -30,8 +33,9 @@ import { TestContext } from "../support/factories.js";
  * change starts a new daily lease, and the skip was left on the old one, so
  * the day came back as one waiting to be recorded.
  *
- * **Not covered:** two people really waiting for each other's lock. The two
- * tests at the end put the other person's write in the gap instead.
+ * The two tests at the end put another person's write just before this one.
+ * Two people writing at once, and what an undo reaches, are in
+ * `undo-carried-skip.test.ts`.
  */
 const db = writer(TEST_DATABASE_URL);
 afterAll(async () => {
@@ -47,17 +51,6 @@ const setUp = async (month = MONTH) => {
   ctx.trackCreatedVehicle(f.vehicleId);
   return { ctx, f };
 };
-async function skip(f: Fleet, id: string, exceptionDate: BusinessDate, reason?: string) {
-  const res = await post(`/api/daily-lease/${id}/exception`, f.token, {
-    exceptionDate,
-    ...(reason !== undefined ? { reason } : {}),
-  });
-  if (res.status !== 201) throw new Error(`the skip was refused: ${await res.text()}`);
-  return idOf(res);
-}
-const undo = (f: Fleet, id: string, exceptionId: string) =>
-  post(`/api/daily-lease/${id}/exception/${exceptionId}/void`, f.token, { reason: "It ran" });
-
 /** What the nightly job does for each daily lease, for this business alone. */
 const makeCards = (f: Fleet) =>
   fillDayCardsForBusiness(db, f.businessId, { id: f.periodId, ...MONTH }, day(0));
@@ -69,12 +62,7 @@ async function skippedDays(f: Fleet, id: string) {
   const rows: { id: string; exceptionDate: string; reason: string | null }[] = await res.json();
   return rows.reverse();
 }
-const recordsOf = (id: string) =>
-  db
-    .select()
-    .from(leaseDayException)
-    .where(eq(leaseDayException.dailyLeaseId, id))
-    .orderBy(asc(leaseDayException.exceptionDate));
+const recordsOf = (id: string) => skipRecords(db, id);
 const cardDays = async (id: string) => (await liveCards(db, id)).map((c) => c.businessDate);
 async function reservedDays(id: string) {
   const rows = await db
@@ -169,18 +157,26 @@ describe.concurrent("GAP-312: skipped days follow the vehicle to the next driver
     await ctx.cleanup();
   });
 
-  it("two changes in a row, on a lease with an agreed last day", async () => {
+  it("two changes in a row, on a lease with an agreed last day, itself skipped", async () => {
     const { ctx, f } = await setUp();
     const id = await startLease(db, ctx, f, day(-5), day(0), day(9));
     await skip(f, id, day(2), "Service");
     await skip(f, id, day(6), "Poya");
+    await skip(f, id, day(9), "Last day");
     const second = await changeDriver(ctx, f, id, day(1));
     const third = await changeDriver(ctx, f, second, day(4));
 
-    expect((await skippedDays(f, second)).map((r) => r.exceptionDate)).toEqual([day(2), day(6)]);
-    expect(await skippedDays(f, third)).toMatchObject([{ exceptionDate: day(6), reason: "Poya" }]);
+    expect((await skippedDays(f, second)).map((r) => r.exceptionDate)).toEqual([
+      day(2),
+      day(6),
+      day(9),
+    ]);
+    expect(await skippedDays(f, third)).toMatchObject([
+      { exceptionDate: day(6), reason: "Poya" },
+      { exceptionDate: day(9), reason: "Last day" },
+    ]);
     expect(await cardDays(second)).toEqual([day(1), day(3)]);
-    expect(await cardDays(third)).toEqual(without(daysBetween(day(4), day(9)), day(6)));
+    expect(await cardDays(third)).toEqual(without(daysBetween(day(4), day(8)), day(6)));
     await ctx.cleanup();
   });
 

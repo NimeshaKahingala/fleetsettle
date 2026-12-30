@@ -1,7 +1,7 @@
 import { addDays, businessToday, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import type { Writer } from "../../src/db/client.js";
-import { dayRecord, obligation, payment } from "../../src/db/schema.js";
+import { dayRecord, leaseDayException, obligation, payment } from "../../src/db/schema.js";
 import { startDailyLease } from "../../src/domain/dailyLease.js";
 import { mintUser, signAccessToken } from "./auth.js";
 import { get, post } from "./client.js";
@@ -126,6 +126,30 @@ export async function changeDriver(
   ctx.trackCreatedDailyLease(next);
   return next;
 }
+
+export async function skipDay(
+  f: Fleet,
+  dailyLeaseId: string,
+  exceptionDate: BusinessDate,
+  reason?: string,
+) {
+  const res = await post(`/api/daily-lease/${dailyLeaseId}/exception`, f.token, {
+    exceptionDate,
+    ...(reason !== undefined ? { reason } : {}),
+  });
+  if (res.status !== 201) throw new Error(`the skip was refused: ${await res.text()}`);
+  return idOf(res);
+}
+export const undoSkip = (f: Fleet, dailyLeaseId: string, exceptionId: string, reason = "It ran") =>
+  post(`/api/daily-lease/${dailyLeaseId}/exception/${exceptionId}/void`, f.token, { reason });
+
+/** Every skip ever made on this daily lease, undone ones too, by day and then oldest first. */
+export const skipRecords = (db: Writer, dailyLeaseId: string) =>
+  db
+    .select()
+    .from(leaseDayException)
+    .where(eq(leaseDayException.dailyLeaseId, dailyLeaseId))
+    .orderBy(asc(leaseDayException.exceptionDate), asc(leaseDayException.createdAt));
 
 /** What Home lists under "Earlier days". */
 export async function earlierDays(f: Fleet) {
