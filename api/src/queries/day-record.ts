@@ -56,7 +56,7 @@ export const VOIDED_BY_A_SKIP_SINCE_UNDONE = sql`EXISTS (
  * calendar's reservation says. Written once and used twice, so Home offers
  * exactly the days a confirm accepts.
  */
-interface DayKey {
+export interface DayKey {
   dailyLeaseId: SQL;
   vehicleId: SQL;
   businessDate: SQL;
@@ -83,18 +83,23 @@ const ranUnderAnotherLease = (k: DayKey) => sql`EXISTS (
      AND o.daily_lease_id <> ${k.dailyLeaseId}
      AND o.voided_at IS NULL AND o.state LIKE 'ran_%')`;
 
-const CARD: DayKey = {
+/**
+ * Whether a confirm would accept the day, as far as who has the vehicle goes.
+ * A day only on hold is still the lease's (ST-5).
+ */
+export const dayIsItsLeasesOwn = (k: DayKey) => sql`NOT (
+  ${outsideItsLease(k)} OR ${onARental(k)} OR ${ranUnderAnotherLease(k)}
+  OR EXISTS (
+    SELECT 1 FROM vehicle_day_allocation a
+     WHERE a.vehicle_id = ${k.vehicleId} AND a.business_date = ${k.businessDate}
+       AND a.voided_at IS NULL AND NOT a.is_hold AND a.source_id <> ${k.dailyLeaseId}))`;
+
+/** An open card a confirm would accept: neither Home nor the close asks about any other. */
+export const CARD_IS_ITS_LEASES_OWN = dayIsItsLeasesOwn({
   dailyLeaseId: sql`day_record.daily_lease_id`,
   vehicleId: sql`day_record.vehicle_id`,
   businessDate: sql`day_record.business_date`,
-};
-/** An open card a confirm would accept: neither Home nor the close asks about any other. */
-export const CARD_IS_ITS_LEASES_OWN = sql`NOT (
-  ${outsideItsLease(CARD)} OR ${onARental(CARD)} OR ${ranUnderAnotherLease(CARD)}
-  OR EXISTS (
-    SELECT 1 FROM vehicle_day_allocation a
-     WHERE a.vehicle_id = day_record.vehicle_id AND a.business_date = day_record.business_date
-       AND a.voided_at IS NULL AND NOT a.is_hold AND a.source_id <> day_record.daily_lease_id))`;
+});
 
 export interface DayConflicts {
   outsideItsLease: boolean;
@@ -319,6 +324,16 @@ export async function resumeDayRecordsForTrip(
 const RAN: DayRecordRow["state"][] = ["ran_paid_full", "ran_paid_short", "ran_unpaid"];
 /** What a card says once somebody has answered for the day: it ran, or it did not. */
 const RECORDED: DayRecordRow["state"][] = [...RAN, "did_not_run"];
+
+/** Whether the lease has a live card for the day that already says what happened. */
+export const dayIsRecorded = (k: DayKey) => sql`EXISTS (
+  SELECT 1 FROM day_record r
+   WHERE r.daily_lease_id = ${k.dailyLeaseId} AND r.business_date = ${k.businessDate}
+     AND r.voided_at IS NULL
+     AND r.state IN (${sql.join(
+       RECORDED.map((state) => sql`${state}`),
+       sql`, `,
+     )}))`;
 
 /** Voiding leaves `state` as it was, so a caller that can be handed a voided card asks about that itself. */
 export const isRecorded = (card: Pick<DayRecordRow, "state">): boolean =>

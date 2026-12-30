@@ -18,14 +18,15 @@ import { z } from "zod";
 const dailyLeaseIdParams = z.object({ id: z.string().uuid() });
 const leaseDayExceptionParams = z.object({ id: z.string().uuid(), exceptionId: z.string().uuid() });
 
-/** Home item 3 (UI §3.2): every active daily lease, so the caller can render a day card per vehicle without a follow-up lookup. */
+/** Home item 3 (UI §3.2): today's daily leases, so the caller can render a day card per vehicle without a follow-up lookup. */
 export const listActiveDailyLeasesRoute = createRoute({
   method: "get",
   path: "/",
   responses: {
     200: {
       content: { "application/json": { schema: activeDailyLeasesResponseSchema } },
-      description: "Every daily lease running today, at the amount in force today",
+      description:
+        "Every daily lease whose day today can be recorded, or already is, at the amount in force today",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot read daily leases" },
@@ -191,7 +192,7 @@ export const createLeaseDayExceptionRoute = createRoute({
     404: { description: "No such daily lease in this business" },
     409: {
       description:
-        "That accounting period is closed (PERIOD_CLOSED), this date is already skipped (LEASE_DAY_ALREADY_EXCEPTED), or this day has already been confirmed and cannot be skipped retroactively (LEASE_DAY_ALREADY_CONFIRMED)",
+        "That accounting period is closed (PERIOD_CLOSED), this date is already skipped (LEASE_DAY_ALREADY_EXCEPTED), this day has already been confirmed and cannot be skipped retroactively (LEASE_DAY_ALREADY_CONFIRMED), or the vehicle already ran that day under another daily lease (DAY_ALREADY_RECORDED)",
     },
   },
 });
