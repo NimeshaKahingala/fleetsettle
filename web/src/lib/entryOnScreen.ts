@@ -32,8 +32,10 @@ const DIALOG = '[role="dialog"], [role="alertdialog"]';
  */
 let entryAddress: string | null = null;
 
-/** The address at which the server last refused a save as invalid. */
-let refusedAddress: string | null = null;
+/** Counts up each time the person goes to another address, so that coming back to one is not the same visit. */
+let visit = 0;
+/** Whether the last save sent on this visit was refused as invalid. */
+let refusedHere = false;
 const listeners = new Set<() => void>();
 
 function pageHasEntryField(): boolean {
@@ -52,19 +54,32 @@ export function watchEntryFields(): void {
   document.addEventListener("input", rememberEntryField, true);
 }
 
-/** Told of every save: a refusal is remembered for its address, until one there succeeds or the person leaves. */
-export function noteSave(refused: boolean): void {
-  refusedAddress = refused ? window.location.pathname : null;
+function tellListeners(): void {
   for (const listener of listeners) listener();
+}
+
+/** Told by the router, whatever took the person there: a refusal belongs to the form it was sent from, and that one is gone. */
+export function leaveScreen(): void {
+  visit += 1;
+  refusedHere = false;
+  tellListeners();
+}
+
+export const currentVisit = (): number => visit;
+
+/** The answer to a save, and the visit it was sent on. One that comes after the person has left says nothing about the screen they are on now. */
+export function noteSave(refused: boolean, sentOn: number | undefined): void {
+  if (sentOn !== visit) return;
+  refusedHere = refused;
+  tellListeners();
 }
 
 export function entryOnScreen(): EntryOnScreen {
   const address = window.location.pathname;
   if (entryAddress !== address) entryAddress = null;
-  if (refusedAddress !== address) refusedAddress = null;
   // Before the dialog: a sheet opened from a form is part of that form.
   if (entryAddress !== null || pageHasEntryField()) {
-    return refusedAddress !== null ? "refused" : "page";
+    return refusedHere ? "refused" : "page";
   }
   return document.querySelector(DIALOG) !== null ? "dialog" : null;
 }

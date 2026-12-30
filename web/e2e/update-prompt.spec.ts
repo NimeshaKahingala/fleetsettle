@@ -83,6 +83,12 @@ const test = base.extend<{ site: Site }>({
   baseURL: async ({ site }, use) => use(site.origin),
 });
 
+const REFUSED = {
+  code: "VALIDATION_ERROR",
+  error: "Request failed validation",
+  requestId: "req-1",
+};
+
 const words = (page: Page) => page.getByText("A new version is ready.");
 const reload = (page: Page) => page.getByRole("button", { name: "Reload the app" });
 const version = (page: Page) => page.locator('meta[name="v"]').getAttribute("content");
@@ -244,11 +250,7 @@ test("a deploy on the last step of a rental says nothing, and a refused save the
   await deployAndTakeOver(page, site);
   await expect(words(page)).toHaveCount(0);
 
-  await mockJson(page, "**/api/lease", 400, {
-    code: "VALIDATION_ERROR",
-    error: "Request failed validation",
-    requestId: "req-1",
-  });
+  await mockJson(page, "**/api/lease", 400, REFUSED);
   await start.click();
   await expect(page.getByText(/This may not save until you leave this screen/)).toBeVisible();
   await expect(reload(page)).toHaveCount(0);
@@ -323,4 +325,112 @@ test("a receipt photo that failed to send is named before the reload that would 
     await page.setViewportSize({ width, height: 640 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
+});
+
+/** A daily lease filled in on `v1`, ready for "Start daily lease". */
+async function fillDailyLease(page: Page) {
+  await mockOperateDashboardEndpoints(page);
+  await mockVehicles(page);
+  await mockJson(page, "**/api/driver", 200, [
+    { id: "d1", name: "Sunil Perera", mobile: "0771234567" },
+  ]);
+  await page.goto("/vehicles/v1/daily-lease/new");
+  await settled(page);
+  await page.getByRole("button", { name: "Choose driver" }).click();
+  await page.getByRole("button", { name: /Sunil Perera/ }).click();
+  await page.getByRole("button", { name: "Enter daily lease amount" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "5", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+const startDailyLease = (page: Page) => page.getByRole("button", { name: "Start daily lease" });
+
+test("a refusal from an earlier visit says nothing on the same form opened afresh", async ({
+  page,
+  site,
+}) => {
+  await fillDailyLease(page);
+  await mockJson(page, "**/api/daily-lease", 400, REFUSED);
+  await startDailyLease(page).click();
+  await expect(page.getByText("Request failed validation")).toBeVisible();
+  await page.getByRole("button", { name: "Home" }).click();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Choose driver" })).toBeVisible();
+  // The refusal set off a check of its own; the deploy must come after it, not during.
+  await askForNewVersion(page);
+  await deployAndTakeOver(page, site);
+  await expect(words(page)).toHaveCount(0);
+});
+
+test("a refusal that arrives after the person has moved on does not mark the next form", async ({
+  page,
+  site,
+}) => {
+  await fillDailyLease(page);
+  await mockJson(page, "**/api/customer", 200, []);
+  await mockJson(page, "**/api/mileage-package", 200, []);
+  let answer: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/daily-lease", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await held;
+    await route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify(REFUSED),
+    });
+  });
+  await startDailyLease(page).click();
+  await page.evaluate(() => {
+    history.pushState(null, "", "/vehicles/v2/lease/new");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(page.getByRole("button", { name: "Choose customer" })).toBeVisible();
+  const refused = page.waitForResponse((response) => response.status() === 400);
+  answer();
+  await (await refused).finished();
+  // The refusal set off a check of its own; the deploy must come after it, not during.
+  await askForNewVersion(page);
+  await deployAndTakeOver(page, site);
+  await expect(words(page)).toHaveCount(0);
+});
+
+test("a lease already being closed is held back from the step it resumes at", async ({
+  page,
+  site,
+}) => {
+  await mockOperateDashboardEndpoints(page);
+  await mockVehicles(page);
+  await mockJson(page, "**/api/lease/l1", 200, {
+    id: "l1",
+    vehicleId: "v2",
+    customerId: "c1",
+    status: "closing",
+    startDate: "2026-01-12",
+    endDate: null,
+    billingDay: 12,
+    rentAmountMinor: "7000000",
+    mileageDailyLimitKm: null,
+    mileageExcessRateMinor: null,
+    reminderDaysBefore: 3,
+  });
+  await mockJson(page, "**/api/customer/c1", 200, { id: "c1", name: "Nimal Perera" });
+  await mockJson(page, "**/api/lease/l1/closure-summary", 200, {
+    unpaidObligations: [],
+    totalUnpaidMinor: "0",
+    openIncidents: [],
+  });
+  await mockJson(page, "**/api/lease/l1/deposit", 200, null);
+  await page.goto("/leases/l1/close");
+  await settled(page);
+  await expect(page.getByText("Step 2 of 5")).toBeVisible();
+  await expect(page.getByText("Total unpaid")).toBeVisible();
+  const next = page.getByRole("button", { name: "Next" });
+  const before = await next.boundingBox();
+  await deployAndTakeOver(page, site);
+  await expect(words(page)).toHaveCount(0);
+  expect(await next.boundingBox()).toEqual(before);
 });

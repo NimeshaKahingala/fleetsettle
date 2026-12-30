@@ -13,7 +13,7 @@ import {
   createAsgardeoTokenGetter,
 } from "./lib/auth-asgardeo.js";
 import { createStubSignOut, createStubTokenGetter, isStubAuthEnabled } from "./lib/auth-stub.js";
-import { watchEntryFields } from "./lib/entryOnScreen.js";
+import { leaveScreen, watchEntryFields } from "./lib/entryOnScreen.js";
 import { createAppQueryClient } from "./lib/queryClient.js";
 import { getSelectedBusinessId } from "./lib/storage.js";
 import "./design/tokens.css";
@@ -37,6 +37,9 @@ watchEntryFields();
 const queryClient = createAppQueryClient();
 const apiClient = createApiClient(apiBaseUrl, getToken, getSelectedBusinessId);
 const router = createAppRouteTree(businessToday());
+router.subscribe("onBeforeNavigate", ({ pathChanged }) => {
+  if (pathChanged) leaveScreen();
+});
 const app = (
   <App router={router} queryClient={queryClient} apiClient={apiClient} signOut={signOut} />
 );

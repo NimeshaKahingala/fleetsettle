@@ -69,7 +69,7 @@ function ReloadWhenIdle() {
 /** A photo that failed can be sent again only from this tab, so the person is told and chooses. */
 function photoWords(subject: AttachmentSubjectType): string {
   return subject === "expense"
-    ? "A receipt photo has not been sent, and reloading loses it. Send it again from the receipts on its vehicle or trip."
+    ? "A receipt photo has not been sent, and reloading loses it. If the cost is on a vehicle, trip or incident, you can send it again from there."
     : "A photo has not been sent, and reloading loses it.";
 }
 

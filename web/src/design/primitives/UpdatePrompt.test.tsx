@@ -10,7 +10,7 @@ import { usePhotoUpload } from "../../lib/attachmentUploader.js";
 import { EntityPicker } from "../../components/EntityPicker.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { VehicleReportControls } from "../../features/reports/VehicleReportControls.js";
-import { noteSave, watchEntryFields } from "../../lib/entryOnScreen.js";
+import { currentVisit, leaveScreen, noteSave, watchEntryFields } from "../../lib/entryOnScreen.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { Sheet } from "./Sheet.js";
 import { UpdatePrompt } from "./UpdatePrompt.js";
@@ -345,14 +345,14 @@ test("a save refused on an entry screen says why it may be, without a button, un
   );
   deploy();
   expect(words()).toBeNull();
-  act(() => noteSave(true));
+  act(() => noteSave(true, currentVisit()));
   expect(words()).toHaveTextContent(
     "A new version is ready. This may not save until you leave this screen and reload.",
   );
   expect(reload()).toBeNull();
   // Above the content, so that the save button under it stays put.
   expect(words()?.parentElement).toHaveClass("order-first");
-  act(() => noteSave(false));
+  act(() => noteSave(false, currentVisit()));
   expect(words()).toBeNull();
 });
 
@@ -371,11 +371,34 @@ test("a photo that failed is named beside the button, until it is sent", async (
   await userEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() =>
     expect(words()).toHaveTextContent(
-      "A new version is ready. A receipt photo has not been sent, and reloading loses it. Send it again from the receipts on its vehicle or trip.",
+      "A new version is ready. A receipt photo has not been sent, and reloading loses it. If the cost is on a vehicle, trip or incident, you can send it again from there.",
     ),
   );
   expect(reload()).not.toBeNull();
   // The same photo again, as its own Retry does.
   await userEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(words()?.textContent).toBe("A new version is ready."));
+});
+
+test("a refusal goes with the form it was sent from, and a late one does not mark the next form", () => {
+  renderWithProviders(
+    <>
+      <input aria-label="Due day" />
+      <UpdatePrompt lowest />
+    </>,
+  );
+  const sentOn = currentVisit();
+  // Before there is a new version, so nothing on the page is being read yet.
+  noteSave(true, sentOn);
+  leaveScreen();
+  deploy();
+  expect(words()).toBeNull();
+  act(() => noteSave(true, sentOn));
+  expect(words()).toBeNull();
+  act(() => noteSave(true, currentVisit()));
+  expect(words()).toHaveTextContent(/This may not save/);
+  // Nor does a late success from before unsay it.
+  act(() => noteSave(false, sentOn));
+  expect(words()).not.toBeNull();
+  act(() => leaveScreen());
 });
