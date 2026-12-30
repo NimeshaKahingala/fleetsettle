@@ -631,6 +631,8 @@ export const advance = pgTable("advance", {
   id: uuid("id").primaryKey(),
   businessId: uuid("business_id").notNull(),
   driverId: uuid("driver_id").notNull(),
+  // GAP-353, migration 0051: with `business_id`, a composite FK to `trip (id,
+  // business_id)`. NOT VALID, so a row older than it may still break the rule.
   tripId: uuid("trip_id"),
   amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
   issuedOn: date("issued_on", { mode: "string" }).notNull(),
