@@ -184,6 +184,27 @@ export async function resumeDayRecordsForTrip(db: WriteDb, tripId: string): Prom
     );
 }
 
+/** F-4.8 (GAP-264): whether a day after `afterDate` already says what happened — confirmed, or did not run. A card still open, or paused for a trip, does not. */
+export async function hasRecordedDayAfter(
+  db: ReadDb,
+  dailyLeaseId: string,
+  afterDate: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: dayRecord.id })
+    .from(dayRecord)
+    .where(
+      and(
+        eq(dayRecord.dailyLeaseId, dailyLeaseId),
+        gt(dayRecord.businessDate, afterDate),
+        inArray(dayRecord.state, ["ran_paid_full", "ran_paid_short", "ran_unpaid", "did_not_run"]),
+        isNull(dayRecord.voidedAt),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
 /**
  * GAP-118: the day_record half of freeing a closed lease's future
  * occupancy — `releaseDailyLeaseAllocationsAfter` (queries/dailyLease.ts)

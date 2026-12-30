@@ -271,7 +271,7 @@ export const archiveVehicleRoute = createRoute({
     // N5 (evaluation, GAP-190): an open loan finances this vehicle. GAP-264: it is still out.
     409: {
       description:
-        "This vehicle has an open loan (VEHICLE_HAS_OPEN_LOAN), or a rental or daily lease still running (VEHICLE_HAS_RUNNING_LEASE)",
+        "This vehicle has an open loan (VEHICLE_HAS_OPEN_LOAN), a rental or daily lease still running (VEHICLE_HAS_RUNNING_LEASE), or a trip booked or under way (VEHICLE_HAS_OPEN_TRIP)",
     },
   },
 });

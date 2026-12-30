@@ -7,6 +7,7 @@ import {
   VehicleAlreadyExistsError,
   VehicleArrangementChangeBlockedError,
   VehicleHasOpenLoanError,
+  VehicleHasOpenTripError,
   VehicleHasRunningLeaseError,
   VehicleUnavailabilityAlreadyVoidedError,
   VehicleUnavailabilityOverlapsError,
@@ -21,7 +22,7 @@ import {
 import { findLastMaintenanceOdometerKm } from "../queries/expense.js";
 import { findOpenLeaseForVehicle } from "../queries/lease.js";
 import { findLatestOdometerReadingForVehicle } from "../queries/odometer-reading.js";
-import { findOpenTripForVehicle } from "../queries/trip.js";
+import { findOpenTripForVehicle, hasUnclosedTripForVehicle } from "../queries/trip.js";
 import {
   endVehicleArrangementRow,
   findCurrentVehicleArrangementRow,
@@ -250,10 +251,11 @@ export async function changeVehicleArrangement(
  * own comment for the race this does and does not close.
  *
  * GAP-264: refuses while the vehicle is still out, on a rental not yet
- * `closed` or a daily lease with days after today. `lockVehicleForUpdate`
- * comes first and is what makes those reads mean anything: migration 0044's
- * guard takes `FOR SHARE` on the same row, so a rental being started at the
- * same moment either commits first and is seen here, or waits and is refused.
+ * `closed`, a daily lease with days after today, or a trip not yet closed.
+ * `lockVehicleForUpdate` comes first and is what makes those reads mean
+ * anything: migration 0044's guard takes `FOR SHARE` on the same row, so a
+ * rental being started at the same moment either commits first and is seen
+ * here, or waits and is refused.
  *
  * Archiving twice is a no-op. Moving `archived_on` forward on a second tap
  * would quietly widen the window for late entries.
@@ -281,14 +283,12 @@ export async function archiveVehicle(
         "This vehicle has a rental that is not closed yet — close the rental first, then archive it",
       );
     }
-    const dailyLease = await findRunningDailyLeaseForVehicle(tx, vehicleId, today);
-    if (dailyLease) {
+    if (await findRunningDailyLeaseForVehicle(tx, vehicleId, today)) {
       throw new VehicleHasRunningLeaseError(
-        dailyLease.effectiveTo === null
-          ? "This vehicle has a daily lease that is still running — end the daily lease first, then archive it"
-          : "This vehicle has a daily lease with days still to run — archive it once the last day has come",
+        "This vehicle has a daily lease with days still to run — end the daily lease first, then archive it",
       );
     }
+    if (await hasUnclosedTripForVehicle(tx, vehicleId)) throw new VehicleHasOpenTripError();
 
     await setVehicleLifecycle(tx, businessId, vehicleId, {
       lifecycle: "archived",

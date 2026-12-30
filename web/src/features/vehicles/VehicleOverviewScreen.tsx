@@ -207,6 +207,13 @@ export function VehicleOverviewScreen({
   const activeDailyLease = (dailyLeaseHistoryQuery.data ?? []).find(
     (row) => row.effectiveTo === null,
   );
+  // GAP-264: one agreed with a last day still to come can be ended sooner, and
+  // has to be before its vehicle can be archived.
+  const endableDailyLease =
+    activeDailyLease ??
+    (dailyLeaseHistoryQuery.data ?? []).find(
+      (row) => row.effectiveTo !== null && row.effectiveTo > today,
+    );
   const activeDailyLeaseId = activeDailyLease?.id;
   const leaseDayExceptionsQuery = useQuery({
     queryKey: ["daily-lease", activeDailyLeaseId, "exception"],
@@ -348,6 +355,10 @@ export function VehicleOverviewScreen({
             icon: CalendarOff,
             onSelect: () => setSkipDailyLeaseDayOpen(true),
           },
+        ]
+      : []),
+    ...(endableDailyLease !== undefined
+      ? [
           {
             key: "end-daily-lease",
             label: "End daily lease",
@@ -688,12 +699,12 @@ export function VehicleOverviewScreen({
               today={today}
             />
           ) : null}
-          {activeDailyLease !== undefined ? (
+          {endableDailyLease !== undefined ? (
             <EndDailyLeaseSheet
               open={endDailyLeaseOpen}
               onOpenChange={setEndDailyLeaseOpen}
               vehicleId={vehicleId}
-              dailyLeaseId={activeDailyLease.id}
+              dailyLeaseId={endableDailyLease.id}
               today={today}
             />
           ) : null}

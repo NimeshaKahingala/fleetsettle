@@ -9,6 +9,8 @@
 --   late entries        expense, incident, day_record      allowed when dated on
 --                                                          or before the day the
 --                                                          vehicle was archived
+--   the bills of an incident    expense with incident_id   allowed whatever its
+--   already on the record                                  date
 --
 -- The shape is 0031/0034's archived-party guard, one table over: a BEFORE
 -- INSERT trigger, so a write path added next year is covered without anybody
@@ -60,6 +62,12 @@ UPDATE vehicle v
 -- by hand before the Worker that writes this column is deployed, and in that
 -- gap a CHECK would turn every archive into a 500. The function below reads
 -- a missing day as "no late entries", so the gap fails closed instead.
+--
+-- Not handled here: a vehicle archived earlier with a trip still booked. From
+-- now on that archive is refused (domain/vehicles.ts), but changing the state
+-- of a vehicle somebody chose to archive is not a migration's decision. The
+-- trip can be closed or cancelled as it is; a cost of it dated after the
+-- archive needs the vehicle unarchived first, which the refusal says.
 
 -- ---------------------------------------------------------------------------
 -- With no argument: new work, refused outright (FS002).
@@ -79,6 +87,7 @@ DECLARE
   fact_date     date;
   prior_vehicle uuid;
   prior_date    date;
+  incident_ref  uuid  := (row_json ->> 'incident_id')::uuid;
 BEGIN
   -- An overhead cost names no vehicle (UC-66).
   IF ref IS NULL THEN
@@ -101,6 +110,21 @@ BEGIN
 
   fact_date := (row_json ->> TG_ARGV[0])::date;
   IF since IS NOT NULL AND fact_date <= since THEN
+    RETURN NEW;
+  END IF;
+
+  -- An incident stays open for weeks and its repair bills arrive over them
+  -- (F-3.4). The incident has to be this business's, on this vehicle, and have
+  -- happened by the day it was archived: 0015's foreign key would refuse
+  -- another vehicle's anyway, but this function must not lean on a check that
+  -- runs after it. `since` NULL compares as NULL, so a vehicle with no
+  -- recorded day gets no exemption.
+  IF incident_ref IS NOT NULL AND EXISTS (
+       SELECT 1 FROM incident i
+        WHERE i.id = incident_ref
+          AND i.vehicle_id = ref
+          AND i.business_id = (row_json ->> 'business_id')::uuid
+          AND i.occurred_on <= since) THEN
     RETURN NEW;
   END IF;
 

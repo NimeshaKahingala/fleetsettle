@@ -16,7 +16,11 @@ import { insertOdometerReading } from "../queries/odometer-reading.js";
 import { findVehicleArrangementAsOf } from "../queries/vehicle.js";
 import { insertAttachment, listLiveAttachmentsForCopy } from "../queries/attachment.js";
 import { findLiveLoanPaymentByExpenseId } from "../queries/vehicle-loan.js";
-import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
+import {
+  isDatedAfterVehicleArchivedViolation,
+  isPeriodClosedViolation,
+  isUniqueViolation,
+} from "../db/pg-error.js";
 import {
   ExpenseAlreadyVoidedError,
   NotFoundError,
@@ -290,10 +294,14 @@ export async function createExpense(
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
     const alreadyReplaced = isUniqueViolation(err, "expense_replaces_id_key");
     // GAP-274: a repeat that also carries `replacesId` breaks both indexes, and
-    // Postgres names only one, so the key is looked up for either.
+    // Postgres names only one, so the key is looked up for either. GAP-264: and
+    // for a vehicle archived between the two tries, whose guard runs before the
+    // index and would answer "refused" about a cost that was saved.
     if (
       input.requestKey !== undefined &&
-      (alreadyReplaced || isUniqueViolation(err, "expense_request_key_key"))
+      (alreadyReplaced ||
+        isUniqueViolation(err, "expense_request_key_key") ||
+        isDatedAfterVehicleArchivedViolation(err))
     ) {
       const existing = await findExpenseByRequestKey(writer, input.businessId, input.requestKey);
       if (existing) {

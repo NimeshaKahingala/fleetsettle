@@ -2,7 +2,7 @@ import { addDays, businessToday } from "@fleetsettle/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { dayRecord, obligation, vehicleDayAllocation } from "../../src/db/schema.js";
+import { dailyLease, dayRecord, obligation, vehicleDayAllocation } from "../../src/db/schema.js";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -874,6 +874,65 @@ describe("end a daily lease (F-4.8/UC-101, GAP-25)", () => {
     expect(body).toMatchObject({ code: "VALIDATION_ERROR" });
 
     await ctx.cleanup();
+  });
+
+  describe("GAP-264 — a lease agreed with a last day still to come", () => {
+    async function fixedTerm() {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const today = businessToday();
+      const periodId = await ctx.createOpenPeriod(businessId, {
+        periodStart: addDays(today, -10),
+        periodEnd: addDays(today, 20),
+      });
+      const vehicleId = await ctx.createVehicle(businessId);
+      const driverId = await ctx.createDriver(businessId);
+      const agreedEnd = addDays(today, 90);
+      const id = await ctx.createDailyLease(businessId, vehicleId, driverId, {
+        effectiveFrom: addDays(today, -10),
+        effectiveTo: agreedEnd,
+      });
+      const card = (date: string, state: "open" | "did_not_run") =>
+        ctx.createDayRecord(businessId, periodId, id, vehicleId, driverId, date, {
+          state,
+          ...(state === "did_not_run" ? { lostReason: "breakdown" } : {}),
+        });
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+      const lastDay = async () =>
+        (await db.select().from(dailyLease).where(eq(dailyLease.id, id)))[0]?.effectiveTo;
+      return { ctx, today, agreedEnd, id, card, token, lastDay };
+    }
+
+    it("is ended sooner, and its open cards after that day are voided", async () => {
+      const { ctx, today, id, card, token, lastDay } = await fixedTerm();
+      const cardId = await card(addDays(today, 5), "open");
+      const res = await postEndDailyLease(token, id, { effectiveTo: today });
+      expect(res.status).toBe(200);
+      expect(await lastDay()).toBe(today);
+      const [row] = await db.select().from(dayRecord).where(eq(dayRecord.id, cardId));
+      expect(row?.voidedAt).not.toBeNull();
+      await ctx.cleanup();
+    });
+
+    it("400 — never the same day again, and never later", async () => {
+      const { ctx, agreedEnd, id, token, lastDay } = await fixedTerm();
+      for (const effectiveTo of [agreedEnd, addDays(agreedEnd, 1)]) {
+        expect((await postEndDailyLease(token, id, { effectiveTo })).status).toBe(400);
+      }
+      expect(await lastDay()).toBe(agreedEnd);
+      await ctx.cleanup();
+    });
+
+    it("400 — never before a day already recorded; that day itself is fine", async () => {
+      const { ctx, today, id, card, token } = await fixedTerm();
+      const recordedDay = addDays(today, -2);
+      await card(recordedDay, "did_not_run");
+      const end = (effectiveTo: string) => postEndDailyLease(token, id, { effectiveTo });
+      expect((await end(addDays(recordedDay, -1))).status).toBe(400);
+      expect((await end(recordedDay)).status).toBe(200);
+      await ctx.cleanup();
+    });
   });
 
   it("400 — effectiveTo is before this assignment's own start date", async () => {

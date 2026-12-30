@@ -120,6 +120,8 @@ export const ERROR_CODES = [
   // because the vehicle is still out on a rental or a daily lease.
   "DATED_AFTER_VEHICLE_ARCHIVED",
   "VEHICLE_HAS_RUNNING_LEASE",
+  // GAP-264: the same refusal for a trip that is booked or under way.
+  "VEHICLE_HAS_OPEN_TRIP",
   // M-10, 31 Aug 2026: a second `taken` deposit while one is already `held`
   // — closer to DM §10.4's one-deposit-per-party-per-lease shape than
   // summing across two rows, and the actual bug it closes: the driver's own

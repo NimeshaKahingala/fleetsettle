@@ -267,12 +267,22 @@ export async function listLeaseDayExceptionsForLease(
 export async function findCurrentDailyLeaseRowForVehicle(
   db: ReadDb,
   vehicleId: string,
-): Promise<{ id: string; effectiveFrom: string; vehicleInUse: boolean } | undefined> {
+): Promise<
+  | {
+      id: string;
+      effectiveFrom: string;
+      vehicleInUse: boolean;
+      /** GAP-264: null while the vehicle is in use. */
+      vehicleArchivedOn: string | null;
+    }
+  | undefined
+> {
   const rows = await db
     .select({
       id: dailyLease.id,
       effectiveFrom: dailyLease.effectiveFrom,
       vehicleLifecycle: vehicle.lifecycle,
+      vehicleArchivedOn: vehicle.archivedOn,
     })
     .from(dailyLease)
     .innerJoin(vehicle, eq(vehicle.id, dailyLease.vehicleId))
@@ -285,6 +295,7 @@ export async function findCurrentDailyLeaseRowForVehicle(
         id: row.id,
         effectiveFrom: row.effectiveFrom,
         vehicleInUse: row.vehicleLifecycle === "active",
+        vehicleArchivedOn: row.vehicleArchivedOn,
       };
 }
 
@@ -318,12 +329,14 @@ export async function findDailyLeaseForBusiness(
   db: ReadDb,
   businessId: string,
   dailyLeaseId: string,
+  forUpdate = false,
 ): Promise<DailyLeaseRow | undefined> {
-  const rows = await db
+  const query = db
     .select(COLUMNS)
     .from(dailyLease)
     .where(and(eq(dailyLease.id, dailyLeaseId), eq(dailyLease.businessId, businessId)))
     .limit(1);
+  const rows = await (forUpdate ? query.for("update") : query);
   return rows[0] as DailyLeaseRow | undefined;
 }
 

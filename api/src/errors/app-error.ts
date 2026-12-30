@@ -448,6 +448,17 @@ export class VehicleHasRunningLeaseError extends AppError {
   }
 }
 
+// GAP-264: a trip's later costs would be refused once its vehicle is archived,
+// so it would close with costs missing and its profit too high.
+export class VehicleHasOpenTripError extends AppError {
+  constructor(
+    message = "This vehicle has a trip that is not closed yet — close or cancel the trip first, " +
+      "then archive it",
+  ) {
+    super(409, "VEHICLE_HAS_OPEN_TRIP", message);
+  }
+}
+
 // GAP-204/H-2/D3 (decided 30 Aug 2026: refuse, require the prior treatment be
 // voided first): recordOffRoad had no guard against being called twice on
 // the same incident — a second 'credit_days' silently applied a second

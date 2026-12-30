@@ -7,7 +7,7 @@ import type {
 } from "@fleetsettle/shared/schemas";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { ApiClient } from "../../lib/api.js";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
@@ -747,4 +747,23 @@ test("GAP-264: an archived vehicle is listed as Archived, states the date rule o
   await user.click(screen.getByRole("button", { name: "Repairs" }));
   await user.click(screen.getByRole("button", { name: "Record expense" }));
   expect(await screen.findByText(refusal)).toBeInTheDocument();
+});
+
+describe("GAP-264: opened for one vehicle that is archived", () => {
+  const get = vi.fn((path: string) =>
+    Promise.resolve(path === "/api/vehicle/v1" ? { id: "v1", lifecycle: "archived" } : []),
+  ) as unknown as ApiClient["get"];
+  const dateRule = /only a cost dated on or before the day it was archived/;
+
+  test("the date rule is shown before anything is refused", async () => {
+    renderSheet({}, { get });
+    expect(await screen.findByText(dateRule)).toBeVisible();
+  });
+
+  test("a bill for an incident is not told a rule it does not have", async () => {
+    renderSheet({ incidentId: "i1" }, { get });
+    await vi.waitFor(() => expect(get).toHaveBeenCalledWith("/api/vehicle/v1"));
+    await screen.findByRole("button", { name: "Record expense" });
+    expect(screen.queryByText(dateRule)).not.toBeInTheDocument();
+  });
 });

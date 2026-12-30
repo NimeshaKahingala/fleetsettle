@@ -899,12 +899,17 @@ export async function restoreDailyLeaseOccupancy(
     const currentDailyLease = await findCurrentDailyLeaseRowForVehicle(tx, vehicleId);
     if (!currentDailyLease) continue;
     // GAP-264: a vehicle archived before 0044 could still carry a running
-    // daily lease. Its new days are refused by that migration's guard, and
-    // this runs inside a cancellation and inside the nightly release of every
-    // business's expired holds — neither may fail because of one of them.
-    if (!currentDailyLease.vehicleInUse) continue;
-    const fullLease = await findDailyLeaseForBusiness(tx, businessId, currentDailyLease.id);
-    if (!fullLease) continue;
+    // daily lease. The freed days up to the archive go back to it; a later one
+    // is new work, which that migration's guard refuses, and this runs inside
+    // a cancellation and inside the nightly release of every business's
+    // expired holds, neither of which may fail because of it. The days left
+    // out are not `unrestorable`: that list is for driver money that will
+    // never be raised, and no money was due on a vehicle already put away.
+    const { vehicleInUse, vehicleArchivedOn } = currentDailyLease;
+    if (!vehicleInUse && vehicleArchivedOn === null) continue;
+    const found = await findDailyLeaseForBusiness(tx, businessId, currentDailyLease.id);
+    if (!found) continue;
+    const fullLease = vehicleInUse ? found : { ...found, effectiveTo: vehicleArchivedOn };
     const rates = await listDailyLeaseRatesForLease(tx, fullLease.id);
     const openPeriod = (await findOpenPeriodRow(tx, businessId)) ?? null;
 

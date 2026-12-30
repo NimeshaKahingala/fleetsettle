@@ -1403,3 +1403,28 @@ test("GAP-264: a refused archive says why in the server's own words", async () =
   await user.click(await screen.findByRole("button", { name: "Archive vehicle" }));
   expect(await screen.findByText(why)).toBeInTheDocument();
 });
+
+test("GAP-264: a daily lease agreed with a last day still to come can be ended, but not re-priced or skipped", async () => {
+  const user = userEvent.setup();
+  const row = {
+    id: "dl-fixed",
+    effectiveFrom: "2026-06-01",
+    effectiveTo: "2099-12-31",
+    dailyLeaseAmountMinor: "450000",
+    driverId: "d1",
+    driverName: "Sunil Perera",
+  };
+  const over = { ...row, id: "dl-over", effectiveFrom: "2020-01-01", effectiveTo: "2020-12-31" };
+  const post = vi.fn().mockResolvedValue({});
+  renderOverview({ get: baseGet({ "/api/vehicle/v1/daily-lease": [over, row] }), post });
+
+  await screen.findAllByText(/^Sunil Perera/);
+  await expectActionsAbsent(user, "Vehicle actions", "End daily lease", [
+    "Skip daily lease day",
+    "Change the daily lease amount",
+  ]);
+  await user.click(screen.getByRole("button", { name: "End daily lease" }));
+  await user.click(await screen.findByRole("button", { name: "End daily lease" }));
+  await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
+  expect(post.mock.calls[0]?.[0]).toBe("/api/daily-lease/dl-fixed/end");
+});

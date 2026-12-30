@@ -292,6 +292,20 @@ export async function findOpenTripForVehicle(
   return rows[0];
 }
 
+/**
+ * GAP-264: a trip that still has to be closed or cancelled, whatever its
+ * dates — a trip that ended last week and was never closed is still taking
+ * costs. Not a hold: it holds no money and expires by itself (ST-5).
+ */
+export async function hasUnclosedTripForVehicle(db: ReadDb, vehicleId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: trip.id })
+    .from(trip)
+    .where(and(eq(trip.vehicleId, vehicleId), inArray(trip.status, ["booked", "in_progress"])))
+    .limit(1);
+  return rows.length > 0;
+}
+
 export interface VehicleTripHistoryRow {
   id: string;
   status: "hold" | "booked" | "in_progress" | "closed" | "cancelled";
