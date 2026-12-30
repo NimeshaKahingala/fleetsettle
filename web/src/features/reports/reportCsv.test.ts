@@ -1,56 +1,10 @@
 import type { Minor } from "@fleetsettle/shared";
-import { describe, expect, test } from "vitest";
-import { reportFileStem, toCsv, toFileTable, type FileCell } from "./reportCsv.js";
+import { expect, test } from "vitest";
+import { reportFileStem, toCsv, toFileTable } from "./reportCsv.js";
 import type { ReportFileColumn } from "./ReportTable.js";
 
-/** One cell as it lies in the file, without the mark and the line ends around it. */
-const written = (cell: FileCell) =>
-  toCsv({ headers: ["H"], rows: [[cell]] }).slice("\uFEFFH\r\n".length, -"\r\n".length);
-
-describe("a cell", () => {
-  test.each([
-    ["plain", "plain"],
-    ["Repairs, tyres", '"Repairs, tyres"'],
-    ['the "big" bus', '"the ""big"" bus"'],
-    ["two\nlines", '"two\nlines"'],
-    ["two\r\nlines", '"two\r\nlines"'],
-    ["", ""],
-    ["Kamal = driver", "Kamal = driver"],
-    [" Kamal", " Kamal"],
-    ["නිමල් පෙරේරා", "නිමල් පෙරේරා"],
-    ["சுனில், பெர்னாண்டோ", '"சுனில், பெர்னாண்டோ"'],
-  ])("quotes %j only where it must", (words, field) => {
-    expect(written(words)).toBe(field);
-  });
-
-  test.each([
-    ["=1+1", "'=1+1"],
-    ["+94771234567", "'+94771234567"],
-    ["-2+3", "'-2+3"],
-    ["@SUM(A1)", "'@SUM(A1)"],
-    ["\t=1+1", "'\t=1+1"],
-    ["\r=1+1", '"\'\r=1+1"'],
-    ["\n=1+1", '"\'\n=1+1"'],
-    ['=HYPERLINK("http://x","y")', '"\'=HYPERLINK(""http://x"",""y"")"'],
-    [" =1+1", "' =1+1"],
-    ["\u00A0\t @SUM(A1)", "'\u00A0\t @SUM(A1)"],
-    ["＝1+1", "'＝1+1"],
-    ["＋1", "'＋1"],
-    ["－1", "'－1"],
-    [" ＠SUM(A1)", "' ＠SUM(A1)"],
-  ])("%j typed by a person never runs as a formula", (words, field) => {
-    expect(written(words)).toBe(field);
-  });
-
-  test("a figure this app wrote stays a number, a minus included", () => {
-    expect(written({ number: "-3000.00" })).toBe("-3000.00");
-    expect(written({ number: "0.00" })).toBe("0.00");
-  });
-
-  test("only digits pass as a number, whatever a column calls itself", () => {
-    expect(written({ number: "-1+cmd|' /C calc'!A0" })).toBe("'-1+cmd|' /C calc'!A0");
-  });
-});
+// The rules for one cell (quoting, the formula guard, figures) are tested where they live:
+// `packages/shared/src/csv.test.ts`. What stays here is the file as this client writes it.
 
 test("the file is marked as UTF-8 and ends every row, the last included, with CRLF", () => {
   expect(toCsv({ headers: ["A", "B"], rows: [["x", { number: "1" }]] })).toBe(

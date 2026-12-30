@@ -9,6 +9,9 @@ describe("words", () => {
   test.each([
     ["", ""],
     ["WP CAB-1234", "WP CAB-1234"],
+    ["plain", "plain"],
+    ["Repairs, tyres", '"Repairs, tyres"'],
+    ["නිමල් පෙරේරා", "නිමල් පෙරේරා"],
     [" Kamal", " Kamal"],
     ["2026-03-15", "2026-03-15"],
     ["Kamal = driver", "Kamal = driver"],
@@ -29,6 +32,11 @@ describe("words", () => {
     ["-2+3", "'-2+3"],
     ["@SUM(A1)", "'@SUM(A1)"],
     ["\tx", "'\tx"],
+    ["\t=1+1", "'\t=1+1"],
+    ["\r=1+1", '"\'\r=1+1"'],
+    ["\n=1+1", '"\'\n=1+1"'],
+    ["\u00A0\t @SUM(A1)", "'\u00A0\t @SUM(A1)"],
+    [" ＠SUM(A1)", "' ＠SUM(A1)"],
     ["\rx", '"\'\rx"'],
     ["\nx", '"\'\nx"'],
     ["＝1+1", "'＝1+1"],
@@ -47,9 +55,12 @@ describe("words", () => {
 });
 
 describe("figures this app wrote", () => {
-  test.each(["0.00", "25.50", "-500.00", "90071992547409.93"])("%s stays a number", (number) => {
-    expect(written({ number })).toBe(number);
-  });
+  test.each(["0.00", "25.50", "-500.00", "-3000.00", "90071992547409.93"])(
+    "%s stays a number",
+    (number) => {
+      expect(written({ number })).toBe(number);
+    },
+  );
 
   test("only digits pass as a number, whatever a column calls itself", () => {
     expect(written({ number: "-1+cmd|' /C calc'!A0" })).toBe("'-1+cmd|' /C calc'!A0");
