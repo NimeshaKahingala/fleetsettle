@@ -247,7 +247,7 @@ export const confirmTripHoldHandler: RouteHandler<typeof confirmTripHoldRoute, E
 
   const { receivableId, receivableSettledMinor, receivableStatus } = await confirmTripHold(
     c.get("writer"),
-    { businessId, trip, confirmedOn },
+    { businessId, trip, confirmedOn, userId: requireUserId(c) },
   );
 
   const receivable: ObligationRow | null =

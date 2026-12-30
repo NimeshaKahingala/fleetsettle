@@ -26,7 +26,12 @@ import { applyCreditForward } from "./credit-forward.js";
 import { HORIZON_DAYS, materializeDailyLeaseHorizon } from "./day-card-generation.js";
 import { listDailyLeasesWithDaysFrom, findDailyLeaseForBusiness } from "../queries/dailyLease.js";
 import { findDriverForBusiness } from "../queries/driver.js";
-import { findLeaseForBusiness, findLeaseOverlappingRange } from "../queries/lease.js";
+import {
+  findLeaseForBusiness,
+  findLeaseOverlappingRange,
+  listHandoverDaysFreeForTrip,
+  releaseHandoverDaysForTrip,
+} from "../queries/lease.js";
 import { listOccupiedDaysForVehicle } from "../queries/vehicle.js";
 import { pauseDayRecordsForTrip, resumeDayRecordsForTrip } from "../queries/day-record.js";
 import {
@@ -262,13 +267,10 @@ async function buildDoubleBookedErrorDetails(
 ): Promise<VehicleDoubleBookedError> {
   const requestedDays = dateRange(startDate, endDate);
   const lookaheadTo = addDays(endDate, DOUBLE_BOOKED_LOOKAHEAD_DAYS);
-  const occupied = await listOccupiedDaysForVehicle(
-    writer,
-    businessId,
-    vehicleId,
-    startDate,
-    lookaheadTo,
-  );
+  const handoverDays = await listHandoverDaysFreeForTrip(writer, vehicleId, startDate, lookaheadTo);
+  const occupied = (
+    await listOccupiedDaysForVehicle(writer, businessId, vehicleId, startDate, lookaheadTo)
+  ).filter((row) => row.sourceType !== "lease" || !handoverDays.has(row.businessDate));
   const occupiedByDate = new Map(occupied.map((row) => [row.businessDate, row]));
 
   const firstConflictDate = requestedDays.find((d) => occupiedByDate.has(d));
@@ -328,9 +330,13 @@ async function buildDoubleBookedErrorDetails(
   const scanUntil = addDays(lookaheadTo, -(requestedLength - 1));
   let nextFreeFrom: string | null = null;
   for (const candidate of dateRange(startDate, scanUntil)) {
-    const window = dateRange(candidate, addDays(candidate, requestedLength - 1));
-    if (window.every((d) => !occupiedByDate.has(d))) {
-      nextFreeFrom = candidate;
+    const last = addDays(candidate, requestedLength - 1);
+    if (dateRange(candidate, last).every((d) => !occupiedByDate.has(d))) {
+      // GAP-334: a rental can have days the calendar does not hold, and booking
+      // them is refused. Past the first of those the scan cannot know, so it
+      // offers nothing.
+      const rental = await findLeaseOverlappingRange(writer, vehicleId, candidate, last, true);
+      nextFreeFrom = rental === undefined ? candidate : null;
       break;
     }
   }
@@ -346,13 +352,21 @@ async function buildDoubleBookedErrorDetails(
  * own dates because its days are not all on the calendar (`bookTrip` below says
  * when). Used by both writes that turn days into a booking, so the two cannot
  * come to disagree about what stands in the way. Reads only, locks nothing.
+ * Which days a rental has, closed ones included (GAP-334), is the query's.
  */
 async function findRentalInTheWay(
   tx: Tx,
   businessId: string,
   days: { vehicleId: string; startDate: string; endDate: string },
+  closedToo: boolean,
 ): Promise<VehicleDoubleBookedDetails | undefined> {
-  const rental = await findLeaseOverlappingRange(tx, days.vehicleId, days.startDate, days.endDate);
+  const rental = await findLeaseOverlappingRange(
+    tx,
+    days.vehicleId,
+    days.startDate,
+    days.endDate,
+    closedToo,
+  );
   if (rental === undefined) return undefined;
   const customer = await findCustomerForBusiness(tx, businessId, rental.customerId);
   return {
@@ -366,8 +380,13 @@ async function findRentalInTheWay(
     // The rental's own end is the only honest answer here: the days past the
     // calendar's horizon are not on it, so there is nothing to search for a
     // free date. `null` for an open-ended rental is not a missing feature:
-    // there is no known next free date, and the client shows a plain OK.
-    nextFreeFrom: rental.endDate !== null ? addDays(asBusinessDate(rental.endDate), 1) : null,
+    // there is no known next free date, and the client shows a plain OK. The
+    // same after a closed one: the next rental usually follows it, and a trip
+    // entered late has the dates it had.
+    nextFreeFrom:
+      rental.endDate !== null && rental.status !== "closed"
+        ? addDays(asBusinessDate(rental.endDate), 1)
+        : null,
   };
 }
 
@@ -443,6 +462,19 @@ export async function bookTrip(writer: Writer, input: BookTripInput): Promise<Bo
         ...(holdExpiresOn !== null ? { holdExpiresOn } : {}),
       });
 
+      // GAP-334: after `insertTrip`, whose guard takes the vehicle row, so the
+      // vehicle comes before the day here as it does in a starting rental. A
+      // hold shares a day, so it frees none until it is confirmed.
+      if (!asHold) {
+        await releaseHandoverDaysForTrip(
+          tx,
+          input.vehicleId,
+          input.startDate,
+          input.endDate,
+          input.userId,
+        );
+      }
+
       const days = dateRange(input.startDate, input.endDate).map((businessDate) => ({
         id: newId(),
         businessId: input.businessId,
@@ -457,9 +489,10 @@ export async function bookTrip(writer: Writer, input: BookTripInput): Promise<Bo
 
       // GAP-160 (review of GAP-158): a lease materialises `vehicle_day_
       // allocation` rows only through day-card-generation's 90-day rolling
-      // horizon, so `one_arrangement_per_vehicle_day` has nothing to catch
-      // a trip booked against a genuinely active lease whose own dates
-      // reach past it — the exact false-negative INV-1 exists to prevent.
+      // horizon, and none before the month open when it was entered, so
+      // `one_arrangement_per_vehicle_day` has nothing to catch a trip booked
+      // against a lease whose own dates reach outside that — the exact
+      // false-negative INV-1 exists to prevent.
       // Runs *after* the insert above, not before: within the horizon,
       // `insertAllocationDays` already either succeeded (nothing occupied
       // these exact days) or threw (caught below, `buildDoubleBookedError`'s
@@ -469,8 +502,8 @@ export async function bookTrip(writer: Writer, input: BookTripInput): Promise<Bo
       // this line at all means every requested day was actually free — so
       // any lease still overlapping the range now must be one whose
       // relevant days were never materialised in the first place, which is
-      // exactly, and only, the horizon gap this exists to close.
-      const rental = await findRentalInTheWay(tx, input.businessId, input);
+      // exactly, and only, the gap this exists to close.
+      const rental = await findRentalInTheWay(tx, input.businessId, input, !asHold);
       if (rental !== undefined) throw new VehicleDoubleBookedError(undefined, rental);
 
       // ST-5/F-5.1 Accept: "a hold reserves the calendar but does not
@@ -538,6 +571,8 @@ export interface ConfirmTripHoldInput {
   trip: TripRow;
   /** Injected — `businessToday()` (IG §4.5). Also the obligation's own posting date (W-35): the fare becomes a real receivable the moment it is confirmed, not when the hold was first taken. */
   confirmedOn: BusinessDate;
+  /** Named on a closed rental's handover day that this trip takes (GAP-334). */
+  userId: string;
 }
 
 export interface ConfirmedTripHold {
@@ -570,9 +605,10 @@ export interface ConfirmedTripHold {
  * been cancelled. The second transaction in either race now finds
  * `status !== 'hold'` on its locked read and refuses instead.
  *
- * **Locks, in this order:** the trip row; its reservations; the day cards it
- * pauses; then what raising the fare takes. The look for a rental comes after
- * the first and locks nothing, as in `bookTrip`.
+ * **Locks, in this order:** the trip row; a closed rental's handover day; the
+ * trip's reservations; the day cards it pauses; then what raising the fare
+ * takes. The look for a rental comes after the first and locks nothing, as in
+ * `bookTrip`.
  */
 export async function confirmTripHold(
   writer: Writer,
@@ -593,7 +629,7 @@ export async function confirmTripHold(
       // GAP-309: a hold does not stop a rental being started over its days.
       // Before the reservation is touched, so that the answer names the rental
       // whether or not its days have reached the calendar.
-      const rental = await findRentalInTheWay(tx, input.businessId, live);
+      const rental = await findRentalInTheWay(tx, input.businessId, live, true);
       if (rental !== undefined) {
         throw new VehicleDoubleBookedError(
           `This vehicle is on a rental to ${rental.conflict.holderLabel} on one or more of these ` +
@@ -601,6 +637,15 @@ export async function confirmTripHold(
           rental,
         );
       }
+
+      // GAP-334: or the handover day below would be refused by the calendar.
+      await releaseHandoverDaysForTrip(
+        tx,
+        live.vehicleId,
+        live.startDate,
+        live.endDate,
+        input.userId,
+      );
 
       // The reservation before the cards (GAP-276): a day card being made for
       // one of these days holds a lock on it, so this waits, then pauses it.
