@@ -234,18 +234,21 @@ export const createExpenseHandler: RouteHandler<typeof createExpenseRoute, Env> 
   const spentOn = asBusinessDate(body.spentOn);
   assertNotFutureBusinessDate(c, spentOn, "spentOn");
 
-  await assertExpensePartiesExist(reader, businessId, body);
   const resolved = await resolveExpenseBorneBy(reader, businessId, body, spentOn);
 
-  const { expenseId, odometerReadingId } = await createExpense(c.get("writer"), {
-    ...(body.vehicleId !== undefined ? { vehicleId: body.vehicleId } : {}),
-    ...(body.tripId !== undefined ? { tripId: body.tripId } : {}),
-    ...(body.incidentId !== undefined ? { incidentId: body.incidentId } : {}),
-    businessId,
-    ...buildExpenseWriteFields(body, resolved, spentOn, userId),
-    ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
-    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
-  });
+  const { expenseId, odometerReadingId } = await createExpense(
+    c.get("writer"),
+    {
+      ...(body.vehicleId !== undefined ? { vehicleId: body.vehicleId } : {}),
+      ...(body.tripId !== undefined ? { tripId: body.tripId } : {}),
+      ...(body.incidentId !== undefined ? { incidentId: body.incidentId } : {}),
+      businessId,
+      ...buildExpenseWriteFields(body, resolved, spentOn, userId),
+      ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+      ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
+    },
+    () => assertExpensePartiesExist(reader, businessId, body),
+  );
 
   return c.json(
     buildExpenseResponseBody(

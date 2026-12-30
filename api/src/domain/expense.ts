@@ -10,18 +10,14 @@ import {
   findExpenseForBusiness,
   insertExpense,
   voidExpenseRow,
-  type ExpenseByRequestKeyRow,
   type NewExpense,
 } from "../queries/expense.js";
 import { insertOdometerReading } from "../queries/odometer-reading.js";
 import { findVehicleArrangementAsOf } from "../queries/vehicle.js";
 import { insertAttachment, listLiveAttachmentsForCopy } from "../queries/attachment.js";
 import { findLiveLoanPaymentByExpenseId } from "../queries/vehicle-loan.js";
-import {
-  isDatedAfterVehicleArchivedViolation,
-  isPeriodClosedViolation,
-  isUniqueViolation,
-} from "../db/pg-error.js";
+import { assertSameEntry, noChecks, saveOnce } from "./request-key.js";
+import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
 import {
   ExpenseAlreadyVoidedError,
   NotFoundError,
@@ -218,34 +214,56 @@ function buildNewExpenseValues(
   };
 }
 
-/** GAP-274: whether a repeated request asks for the expense already recorded under its key. Answering a different one as saved would lose the difference silently. */
-function isSameExpense(existing: ExpenseByRequestKeyRow, input: CreateExpenseInput): boolean {
+/** GAP-274: what the first request recorded, for a repeat of it. */
+async function findCreatedExpense(
+  writer: Writer,
+  input: CreateExpenseInput,
+  requestKey: string,
+): Promise<CreatedExpense | undefined> {
+  const saved = await findExpenseByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(saved, {
+    vehicleId: input.vehicleId,
+    tripId: input.tripId,
+    incidentId: input.incidentId,
+    category: input.category,
+    amountMinor: input.amountMinor,
+    spentOn: input.spentOn,
+    borneBy: input.borneBy,
+    borneByDriverId: input.borneByDriverId,
+    borneByCustomerId: input.borneByCustomerId,
+    paidByUserId: input.paidByUserId,
+    note: input.note,
+    replacesId: input.replacesId,
+    odometerReadingKm: input.odometerReadingKm,
+    odometerSource: input.odometerSource,
+  });
   // `litres` is stored to two decimals, so it is compared to that precision.
   const sameLitres =
-    existing.litres === null || input.litres === undefined
-      ? existing.litres === (input.litres ?? null)
+    saved.litres === null || input.litres === undefined
+      ? saved.litres === (input.litres ?? null)
       : // eslint-disable-next-line no-restricted-syntax -- litres of fuel, not money
-        Math.abs(existing.litres - input.litres) < 0.006;
-  return (
-    sameLitres &&
-    existing.vehicleId === (input.vehicleId ?? null) &&
-    existing.tripId === (input.tripId ?? null) &&
-    existing.incidentId === (input.incidentId ?? null) &&
-    existing.category === input.category &&
-    existing.amountMinor === input.amountMinor &&
-    existing.spentOn === input.spentOn &&
-    existing.borneBy === input.borneBy &&
-    existing.borneByDriverId === (input.borneByDriverId ?? null) &&
-    existing.borneByCustomerId === (input.borneByCustomerId ?? null) &&
-    existing.paidByUserId === input.paidByUserId &&
-    existing.note === (input.note ?? null) &&
-    existing.replacesId === (input.replacesId ?? null) &&
-    existing.odometerReadingKm === (input.odometerReadingKm ?? null) &&
-    existing.odometerSource === (input.odometerSource ?? null)
-  );
+        Math.abs(saved.litres - input.litres) < 0.006;
+  if (!sameLitres) throw new RequestKeyReusedError();
+  return { expenseId: saved.id, odometerReadingId: saved.odometerReadingId };
 }
 
 export async function createExpense(
+  writer: Writer,
+  input: CreateExpenseInput,
+  checks = noChecks,
+): Promise<CreatedExpense> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findCreatedExpense(writer, input, requestKey),
+    async () => {
+      await checks();
+      return insertNewExpense(writer, input);
+    },
+  );
+}
+
+async function insertNewExpense(
   writer: Writer,
   input: CreateExpenseInput,
 ): Promise<CreatedExpense> {
@@ -301,25 +319,9 @@ export async function createExpense(
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
-    const alreadyReplaced = isUniqueViolation(err, "expense_replaces_id_key");
-    // GAP-274: a repeat that also carries `replacesId` breaks both indexes, and
-    // Postgres names only one, so the key is looked up for either. GAP-264: and
-    // for a vehicle archived between the two tries, whose guard runs before the
-    // index and would answer "refused" about a cost that was saved.
-    if (
-      input.requestKey !== undefined &&
-      (alreadyReplaced ||
-        isUniqueViolation(err, "expense_request_key_key") ||
-        isDatedAfterVehicleArchivedViolation(err))
-    ) {
-      const existing = await findExpenseByRequestKey(writer, input.businessId, input.requestKey);
-      if (existing) {
-        if (existing.voidedAt !== null) throw RequestKeyReusedError.sinceCancelled();
-        if (!isSameExpense(existing, input)) throw new RequestKeyReusedError();
-        return { expenseId: existing.id, odometerReadingId: existing.odometerReadingId };
-      }
+    if (isUniqueViolation(err, "expense_replaces_id_key")) {
+      throw new ReplacesTargetAlreadyReplacedError();
     }
-    if (alreadyReplaced) throw new ReplacesTargetAlreadyReplacedError();
     throw err;
   }
 

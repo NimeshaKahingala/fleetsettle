@@ -18,21 +18,25 @@ import {
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
+  RequestKeyReusedError,
   ValidationError,
   VoidBlockedError,
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import { principalRepaidBy, splitLoanPayment } from "./loan-split.js";
-import { insertCapitalContribution } from "../queries/partner.js";
 import { insertExpense, voidExpenseRow } from "../queries/expense.js";
 import {
+  findCapitalContributionByRequestKey,
+  insertCapitalContribution,
   insertPartnerPayout,
   voidPartnerPayoutRow,
   type NewPartnerPayout,
 } from "../queries/partner.js";
-import { setVehiclePurchaseCost } from "../queries/vehicle.js";
+import { findVehicleForBusiness, setVehiclePurchaseCost } from "../queries/vehicle.js";
 import {
+  findLoanPaymentByRequestKey,
   findLoanPaymentForBusiness,
+  findVehicleLoanByRequestKey,
   findVehicleLoanForBusiness,
   insertLoanPayment,
   insertVehicleLoan,
@@ -43,6 +47,7 @@ import {
   type LoanPaymentRow,
   type VehicleLoanRow,
 } from "../queries/vehicle-loan.js";
+import { assertSameEntry, noChecks, saveOnce } from "./request-key.js";
 
 export interface RecordVehicleLoanInput {
   businessId: string;
@@ -58,6 +63,8 @@ export interface RecordVehicleLoanInput {
   liabilityOwnerUserId?: string;
   purchaseCostMinor?: Minor;
   startedOn: BusinessDate;
+  /** GAP-279: a repeat with the same key returns the first loan (migration 0049). */
+  requestKey?: string;
 }
 
 export interface RecordedVehicleLoan {
@@ -71,6 +78,65 @@ export interface RecordedVehicleLoan {
  * vehicle — all three are level 2+ (U-2) and any may be absent.
  */
 export async function recordVehicleLoan(
+  writer: Writer,
+  input: RecordVehicleLoanInput,
+  checks = noChecks,
+): Promise<RecordedVehicleLoan> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedLoan(writer, input, requestKey),
+    async () => {
+      await checks();
+      return insertNewLoan(writer, input);
+    },
+  );
+}
+
+/**
+ * GAP-279: what the first request recorded, for a repeat of it. The down
+ * payment's contribution carries the same key, so the two are answered as the
+ * one entry they were; if it has been cancelled since, the entry no longer
+ * stands as it was saved.
+ */
+async function findRecordedLoan(
+  writer: Writer,
+  input: RecordVehicleLoanInput,
+  requestKey: string,
+): Promise<RecordedVehicleLoan | undefined> {
+  const saved = await findVehicleLoanByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  const contribution =
+    saved.downPaymentMinor !== null
+      ? await findCapitalContributionByRequestKey(writer, input.businessId, requestKey)
+      : undefined;
+  assertSameEntry(
+    { ...saved, voidedAt: contribution?.voidedAt ?? null },
+    {
+      vehicleId: input.vehicleId,
+      lender: input.lender,
+      liabilityOwner: input.liabilityOwnerUserId,
+      principalMinor: input.principalMinor,
+      totalRepayableMinor: input.totalRepayableMinor,
+      termMonths: input.termMonths,
+      monthlyPaymentMinor: input.monthlyPaymentMinor,
+      paymentDay: input.paymentDay,
+      downPaymentMinor: input.downPaymentMinor,
+      downPaymentByUserId: input.downPaymentByUserId,
+      startedOn: input.startedOn,
+    },
+  );
+  // Kept on the vehicle, not the loan: a price that is not the one there now
+  // was never saved, or has been changed since.
+  if (input.purchaseCostMinor !== undefined) {
+    const vehicleRow = await findVehicleForBusiness(writer, input.businessId, input.vehicleId);
+    if (vehicleRow?.purchaseCostMinor !== input.purchaseCostMinor) {
+      throw new RequestKeyReusedError();
+    }
+  }
+  return { loanId: saved.id };
+}
+
+async function insertNewLoan(
   writer: Writer,
   input: RecordVehicleLoanInput,
 ): Promise<RecordedVehicleLoan> {
@@ -98,6 +164,7 @@ export async function recordVehicleLoan(
           ? { downPaymentByUserId: input.downPaymentByUserId }
           : {}),
         startedOn: input.startedOn,
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
 
       if (input.purchaseCostMinor !== undefined) {
@@ -123,6 +190,7 @@ export async function recordVehicleLoan(
           ...(linkage.belongsToPeriodId !== null
             ? { belongsToPeriodId: linkage.belongsToPeriodId }
             : {}),
+          ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
         });
       }
     });
@@ -263,6 +331,8 @@ export interface RecordLoanPaymentInput {
   paidOn: BusinessDate;
   note?: string;
   replacesId?: string;
+  /** GAP-279: a repeat with the same key returns the first payment (migration 0049). */
+  requestKey?: string;
 }
 
 export interface RecordedLoanPayment {
@@ -278,6 +348,35 @@ export interface RecordedLoanPayment {
  * principal share (INV-43).
  */
 export async function recordLoanPayment(
+  writer: Writer,
+  input: RecordLoanPaymentInput,
+): Promise<RecordedLoanPayment> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedLoanPayment(writer, input, requestKey),
+    () => insertNewLoanPayment(writer, input),
+  );
+}
+
+/** GAP-279: what the first request recorded, for a repeat of it. */
+async function findRecordedLoanPayment(
+  writer: Writer,
+  input: RecordLoanPaymentInput,
+  requestKey: string,
+): Promise<RecordedLoanPayment | undefined> {
+  const saved = await findLoanPaymentByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(saved, {
+    loanId: input.loanId,
+    amountMinor: input.amountMinor,
+    paidOn: input.paidOn,
+    note: input.note,
+    replacesId: input.replacesId,
+  });
+  return { paymentId: saved.id };
+}
+
+async function insertNewLoanPayment(
   writer: Writer,
   input: RecordLoanPaymentInput,
 ): Promise<RecordedLoanPayment> {
@@ -377,6 +476,7 @@ export async function recordLoanPayment(
           : {}),
         ...(input.note !== undefined ? { note: input.note } : {}),
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
         ...(expenseId !== undefined ? { expenseId } : {}),
         ...(partnerPayoutId !== undefined ? { partnerPayoutId } : {}),
       });

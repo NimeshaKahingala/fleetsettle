@@ -1,7 +1,7 @@
 import { addDays, inclusiveDays, split, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { OdometerSource } from "@fleetsettle/shared/schemas";
 import type { Reader, Writer } from "../db/client.js";
-import { NotFoundError, ValidationError } from "../errors/app-error.js";
+import { NotFoundError, RequestKeyReusedError, ValidationError } from "../errors/app-error.js";
 import {
   findBillingPeriodCoveringDate,
   truncateBillingPeriodForClosure,
@@ -28,7 +28,12 @@ import {
 import { applyAdjustmentTx } from "./adjustment.js";
 import { assessMileage } from "./mileage.js";
 import { stillOwed } from "./obligation-status.js";
-import { recordDepositMovement, recordDepositMovementTx } from "./deposit.js";
+import {
+  findRecordedDisposal,
+  recordDepositMovementTx,
+  type RecordDepositMovementInput,
+} from "./deposit.js";
+import { saveOnce } from "./request-key.js";
 
 /**
  * F-2.6/UC-16 "Close the lease" — a wizard with a running order (W-26), so
@@ -275,6 +280,8 @@ export interface SettleLeaseDepositInput {
   reason?: string;
   occurredOn: BusinessDate;
   userId: string;
+  /** GAP-279: a repeat with the same key returns the first settlement (migration 0049). Nothing carries it for "hold", which moves no money. */
+  requestKey?: string;
 }
 
 export interface SettledLeaseDeposit {
@@ -315,6 +322,27 @@ export interface SettledLeaseDeposit {
  * off the lease's own state rather than a second flag.
  */
 export async function settleLeaseDeposit(
+  writer: Writer,
+  input: SettleLeaseDepositInput,
+): Promise<SettledLeaseDeposit> {
+  return saveOnce(
+    input.requestKey,
+    async (requestKey) => {
+      const saved = await findRecordedDisposal(writer, input, requestKey);
+      if (!saved) return undefined;
+      if (saved.deposit.leaseId !== input.leaseId) throw new RequestKeyReusedError();
+      return {
+        depositId: saved.deposit.id,
+        status: saved.deposit.status,
+        heldMinor: saved.heldMinor,
+        holdReleaseDate: saved.deposit.holdReleaseDate,
+      };
+    },
+    () => disposeOfLeaseDeposit(writer, input),
+  );
+}
+
+async function disposeOfLeaseDeposit(
   writer: Writer,
   input: SettleLeaseDepositInput,
 ): Promise<SettledLeaseDeposit> {
@@ -381,6 +409,7 @@ export async function settleLeaseDeposit(
         amountMinor: heldBefore as Minor,
         occurredOn: input.occurredOn,
         userId: input.userId,
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
     });
     return {
@@ -437,6 +466,9 @@ export async function settleLeaseDeposit(
           occurredOn: input.occurredOn,
           obligationId: ob.id,
           userId: input.userId,
+          ...(last === undefined && input.requestKey !== undefined
+            ? { requestKey: input.requestKey }
+            : {}),
         });
         remaining -= take;
       }
@@ -458,7 +490,7 @@ export async function settleLeaseDeposit(
   if (input.amountMinor === undefined) {
     throw new ValidationError("amountMinor is required to retain part of a deposit");
   }
-  const result = await recordDepositMovement(writer, {
+  const retained: RecordDepositMovementInput = {
     businessId: input.businessId,
     depositId: dep.id,
     movementType: "retained",
@@ -466,7 +498,9 @@ export async function settleLeaseDeposit(
     occurredOn: input.occurredOn,
     ...(input.reason !== undefined ? { reason: input.reason } : {}),
     userId: input.userId,
-  });
+    ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
+  };
+  const result = await writer.transaction((tx) => recordDepositMovementTx(tx, retained));
   return {
     depositId: dep.id,
     status: result.deposit.status,

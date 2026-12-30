@@ -16,9 +16,12 @@ import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import { applyWriteOffToObligation, findObligationForDepositApply } from "../queries/obligation.js";
 import { insertPayment, markPaymentReversed } from "../queries/payment.js";
 import { computeObligationStatus } from "./obligation-status.js";
+import { assertSameEntry, saveOnce } from "./request-key.js";
 import {
   findLiveRecoveriesForWriteOff,
+  findWriteOffByRequestKey,
   findWriteOffForBusiness,
+  findWriteOffRecoveryByRequestKey,
   findWriteOffRecoveryForBusiness,
   insertWriteOff,
   insertWriteOffRecovery,
@@ -38,6 +41,8 @@ export interface RecordWriteOffInput {
   writtenOffOn: BusinessDate;
   userId: string;
   replacesId?: string;
+  /** GAP-279: a repeat with the same key returns the first write-off (migration 0049). */
+  requestKey?: string;
 }
 
 export interface RecordedWriteOff {
@@ -63,6 +68,39 @@ export interface RecordedWriteOff {
  * `settled + waived + written_off` reaches the full amount.
  */
 export async function recordWriteOff(
+  writer: Writer,
+  input: RecordWriteOffInput,
+): Promise<RecordedWriteOff> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedWriteOff(writer, input, requestKey),
+    () => insertNewWriteOff(writer, input),
+  );
+}
+
+/** GAP-279: what the first request recorded, for a repeat of it. */
+async function findRecordedWriteOff(
+  writer: Writer,
+  input: RecordWriteOffInput,
+  requestKey: string,
+): Promise<RecordedWriteOff | undefined> {
+  const saved = await findWriteOffByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(saved, {
+    obligationId: input.obligationId,
+    partyType: input.partyType,
+    partyCustomerId: input.partyCustomerId,
+    partyDriverId: input.partyDriverId,
+    vehicleId: input.vehicleId,
+    amountMinor: input.amountMinor,
+    reason: input.reason,
+    writtenOffOn: input.writtenOffOn,
+    replacesId: input.replacesId,
+  });
+  return { writeOffId: saved.id };
+}
+
+async function insertNewWriteOff(
   writer: Writer,
   input: RecordWriteOffInput,
 ): Promise<RecordedWriteOff> {
@@ -159,6 +197,7 @@ export async function recordWriteOff(
           : {}),
         createdBy: input.userId,
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
 
       return { writeOffId };
@@ -179,6 +218,8 @@ export interface RecordWriteOffRecoveryInput {
   occurredOn: BusinessDate;
   userId: string;
   replacesId?: string;
+  /** GAP-279: a repeat with the same key returns the first recovery (migration 0049). */
+  requestKey?: string;
 }
 
 export interface RecordedWriteOffRecovery {
@@ -199,6 +240,34 @@ export interface RecordedWriteOffRecovery {
  * convention P8's incident recoveries and P7's banking discrepancy both use).
  */
 export async function recordWriteOffRecovery(
+  writer: Writer,
+  input: RecordWriteOffRecoveryInput,
+): Promise<RecordedWriteOffRecovery> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedRecovery(writer, input, requestKey),
+    () => insertNewRecovery(writer, input),
+  );
+}
+
+/** GAP-279: what the first request recorded, for a repeat of it. */
+async function findRecordedRecovery(
+  writer: Writer,
+  input: RecordWriteOffRecoveryInput,
+  requestKey: string,
+): Promise<RecordedWriteOffRecovery | undefined> {
+  const saved = await findWriteOffRecoveryByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(saved, {
+    writeOffId: input.writeOffId,
+    amountMinor: input.amountMinor,
+    occurredOn: input.occurredOn,
+    replacesId: input.replacesId,
+  });
+  return { recoveryId: saved.id, paymentId: saved.paymentId };
+}
+
+async function insertNewRecovery(
   writer: Writer,
   input: RecordWriteOffRecoveryInput,
 ): Promise<RecordedWriteOffRecovery> {
@@ -272,6 +341,7 @@ export async function recordWriteOffRecovery(
           ? { belongsToPeriodId: linkage.belongsToPeriodId }
           : {}),
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
 
       return { recoveryId, paymentId };

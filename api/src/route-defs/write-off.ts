@@ -51,7 +51,7 @@ export const recordWriteOffRoute = createRoute({
     },
     409: {
       description:
-        "That accounting period is closed, replacesId names a write-off that isn't voided yet, or it has already been replaced (GAP-60)",
+        "That accounting period is closed, replacesId names a write-off that isn't voided yet, it has already been replaced (GAP-60), or requestKey already recorded something different or since voided (GAP-279)",
     },
   },
 });
@@ -75,7 +75,7 @@ export const recordWriteOffRecoveryRoute = createRoute({
     404: { description: "No such write-off or replacesId recovery in this business" },
     409: {
       description:
-        "That accounting period is closed, replacesId names a recovery that isn't voided yet, or it has already been replaced (GAP-60)",
+        "That accounting period is closed, replacesId names a recovery that isn't voided yet, it has already been replaced (GAP-60), or requestKey already recorded something different or since voided (GAP-279)",
     },
   },
 });

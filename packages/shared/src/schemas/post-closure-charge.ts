@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { businessDateSchema, moneyWireSchema, uuidSchema } from "./common.js";
+import { businessDateSchema, moneyWireSchema, requestKeySchema, uuidSchema } from "./common.js";
 
 const positiveMoneyWireSchema = moneyWireSchema.refine((v) => v > 0n, {
   message: "amountMinor must be greater than zero",
@@ -34,6 +34,8 @@ export const recordPostClosureChargeRequestSchema = z
     // applies to (INV-36), so the only one this ever names. The target must
     // belong to this business and already be voided, checked server-side.
     replacesId: uuidSchema.optional(),
+    // GAP-279 (migration 0049): see requestKeySchema.
+    requestKey: requestKeySchema.optional(),
   })
   .refine((v) => v.partyType !== "customer" || v.partyCustomerId !== undefined, {
     message: "partyCustomerId is required when partyType is 'customer'",

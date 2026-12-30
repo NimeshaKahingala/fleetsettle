@@ -8,10 +8,17 @@ import {
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
+  RequestKeyReusedError,
   ValidationError,
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
-import { findObligationPartyForReplacesCheck, insertObligation } from "../queries/obligation.js";
+import { findOffsetByRequestKey } from "../queries/driver-money.js";
+import {
+  findObligationByRequestKey,
+  findObligationPartyForReplacesCheck,
+  insertObligation,
+} from "../queries/obligation.js";
+import { assertSameEntry, noChecks, saveOnce } from "./request-key.js";
 
 export interface RecordPostClosureChargeInput {
   businessId: string;
@@ -28,6 +35,8 @@ export interface RecordPostClosureChargeInput {
   deductFromFee?: boolean;
   userId: string;
   replacesId?: string;
+  /** GAP-279: a repeat with the same key returns the first charge (migration 0049). */
+  requestKey?: string;
 }
 
 export interface RecordedPostClosureCharge {
@@ -52,6 +61,59 @@ export interface RecordedPostClosureCharge {
  * trip's own period is routinely long settled by the time this arrives.
  */
 export async function recordPostClosureCharge(
+  writer: Writer,
+  input: RecordPostClosureChargeInput,
+  checks = noChecks,
+): Promise<RecordedPostClosureCharge> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedCharge(writer, input, requestKey),
+    async () => {
+      await checks();
+      return insertNewCharge(writer, input);
+    },
+  );
+}
+
+/** GAP-279: what the first request recorded, for a repeat of it — with its status as it stands now. */
+async function findRecordedCharge(
+  writer: Writer,
+  input: RecordPostClosureChargeInput,
+  requestKey: string,
+): Promise<RecordedPostClosureCharge | undefined> {
+  const saved = await findObligationByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(saved, {
+    partyType: input.partyType,
+    partyCustomerId: input.partyCustomerId,
+    partyDriverId: input.partyDriverId,
+    vehicleId: input.vehicleId,
+    sourceType: input.sourceType,
+    sourceId: input.sourceId,
+    amountMinor: input.amountMinor,
+    dueOn: input.dueOn,
+    replacesId: input.replacesId,
+  });
+
+  const deduction = await findOffsetByRequestKey(writer, input.businessId, requestKey);
+  if (deduction !== undefined && deduction.voidedAt !== null) {
+    throw RequestKeyReusedError.sinceCancelled();
+  }
+  // Asked for and absent is still the same request when his credit covered the
+  // whole charge: nothing was left to deduct, and the charge reads paid.
+  const askedToDeduct = input.deductFromFee === true;
+  const sameDeduction =
+    deduction !== undefined ? askedToDeduct : !askedToDeduct || saved.status === "paid";
+  if (!sameDeduction) throw new RequestKeyReusedError();
+
+  return {
+    obligationId: saved.id,
+    status: saved.status,
+    deductedFromFeeOffsetId: deduction?.id ?? null,
+  };
+}
+
+async function insertNewCharge(
   writer: Writer,
   input: RecordPostClosureChargeInput,
 ): Promise<RecordedPostClosureCharge> {
@@ -104,6 +166,7 @@ export async function recordPostClosureCharge(
           ? { belongsToPeriodId: linkage.belongsToPeriodId }
           : {}),
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
 
       // GAP-5b: a fine or toll landing on a party who already carries
@@ -145,6 +208,7 @@ export async function recordPostClosureCharge(
           occurredOn: input.dueOn,
           note: "Deducted from driver fee (post-closure charge)",
           userId: input.userId,
+          ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
         });
         status = deduction.obligationStatus;
         deductedFromFeeOffsetId = deduction.offsetId;

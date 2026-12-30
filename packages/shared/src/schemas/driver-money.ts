@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   businessDateSchema,
   positiveMoneyWireSchema,
+  requestKeySchema,
   uuidSchema,
   voidedResponseSchema,
 } from "./common.js";
@@ -16,6 +17,8 @@ export const issueAdvanceRequestSchema = z.object({
   // for one already voided — the target must belong to this business and
   // already be voided, checked server-side.
   replacesId: uuidSchema.optional(),
+  // GAP-279 (migration 0049): see requestKeySchema.
+  requestKey: requestKeySchema.optional(),
 });
 export type IssueAdvanceRequest = z.infer<typeof issueAdvanceRequestSchema>;
 
@@ -40,6 +43,8 @@ export const settleAdvanceRequestSchema = z.object({
   // GAP-60/D-16/F-8.5: see issueAdvanceRequestSchema's own comment — this
   // one names the settlement being replaced, not the advance.
   replacesId: uuidSchema.optional(),
+  // GAP-279 (migration 0049): see requestKeySchema.
+  requestKey: requestKeySchema.optional(),
 });
 export type SettleAdvanceRequest = z.infer<typeof settleAdvanceRequestSchema>;
 
@@ -100,6 +105,8 @@ export const depositMovementRequestSchema = z
     // for one already voided — the target must belong to this business and
     // already be voided, checked server-side.
     replacesId: uuidSchema.optional(),
+    // GAP-279 (migration 0049): see requestKeySchema.
+    requestKey: requestKeySchema.optional(),
   })
   .refine((v) => (v.movementType === "applied") === (v.obligationId !== undefined), {
     message: "obligationId is required when movementType is 'applied', and only then",
@@ -171,6 +178,8 @@ export const releaseDepositRequestSchema = z
     amountMinor: positiveMoneyWireSchema.optional(),
     reason: z.string().trim().max(500).optional(),
     occurredOn: businessDateSchema,
+    // GAP-279 (migration 0049): see requestKeySchema.
+    requestKey: requestKeySchema.optional(),
   })
   .refine((v) => v.action !== "retain" || v.amountMinor !== undefined, {
     message: "amountMinor is required to retain part of a deposit",
@@ -199,6 +208,8 @@ export const createOffsetRequestSchema = z.object({
   // one already voided — the target must belong to this business and
   // already be voided, checked server-side.
   replacesId: uuidSchema.optional(),
+  // GAP-279 (migration 0049): see requestKeySchema.
+  requestKey: requestKeySchema.optional(),
 });
 export type CreateOffsetRequest = z.infer<typeof createOffsetRequestSchema>;
 

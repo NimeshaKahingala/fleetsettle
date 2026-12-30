@@ -1,6 +1,6 @@
 import { newId, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { Tx, Writer } from "../db/client.js";
-import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
+import { isPeriodClosedViolation } from "../db/pg-error.js";
 import { PeriodClosedError, RequestKeyReusedError } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import {
@@ -14,6 +14,7 @@ import {
   insertPaymentAllocation,
 } from "../queries/payment.js";
 import { splitAcrossDues } from "./obligation-status.js";
+import { noChecks, saveOnce } from "./request-key.js";
 
 export interface RecordPaymentInput {
   businessId: string;
@@ -62,6 +63,21 @@ export interface RecordedPayment {
 export async function recordPayment(
   writer: Writer,
   input: RecordPaymentInput,
+  checks = noChecks,
+): Promise<RecordedPayment> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedPayment(writer, input, requestKey),
+    async () => {
+      await checks();
+      return insertNewPayment(writer, input);
+    },
+  );
+}
+
+async function insertNewPayment(
+  writer: Writer,
+  input: RecordPaymentInput,
 ): Promise<RecordedPayment> {
   try {
     return await writer.transaction(async (tx) => {
@@ -104,19 +120,11 @@ export async function recordPayment(
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
-    if (input.requestKey !== undefined && isUniqueViolation(err, "payment_request_key_key")) {
-      const existing = await findRecordedPayment(writer, input, input.requestKey);
-      if (existing) return existing;
-    }
     throw err;
   }
 }
 
-/**
- * GAP-274: what the first request recorded, for a repeat of it. The index only
- * refuses the second insert once the first has committed, so the row is there
- * to read. A repeat whose details differ is refused, never answered as saved.
- */
+/** GAP-274: what the first request recorded, for a repeat of it. A repeat whose details differ is refused, never answered as saved. */
 async function findRecordedPayment(
   writer: Writer,
   input: RecordPaymentInput,
