@@ -724,3 +724,22 @@ test("a resumed closure has a way back, and a finished-status deposit with money
   ).toBeInTheDocument();
   expect(screen.queryByText("Nothing is left to settle on this deposit.")).not.toBeInTheDocument();
 });
+
+test("GAP-346: a closing date over a booked trip says what is in the way, and nothing is stopped", async () => {
+  const user = userEvent.setup();
+  const refusal =
+    "This vehicle has a trip from 2026-07-10 to 2026-07-11 for Kamala Silva, so the rental was " +
+    "not closed on 2026-07-15. Choose 2026-07-10 or earlier as the closing date, or cancel the " +
+    "trip first";
+  const post = vi
+    .fn()
+    .mockRejectedValue(new ApiError(409, "VEHICLE_DOUBLE_BOOKED", refusal, "req-1"));
+  renderCloseLease(baseGet(), post);
+
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+
+  expect(await screen.findByText(refusal)).toBeInTheDocument();
+  // Still on the first step, with the date there to be changed.
+  expect(screen.getByLabelText("Closing date")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Stop the clock" })).toBeEnabled();
+});
