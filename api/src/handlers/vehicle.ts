@@ -19,6 +19,7 @@ import {
   voidVehicleUnavailability,
 } from "../domain/vehicles.js";
 import { NotFoundError } from "../errors/app-error.js";
+import { readVehicleCalendar } from "../domain/vehicle-calendar.js";
 import { withDerivedFigures } from "../domain/vehicle-loan.js";
 import { listDailyLeasesForVehicle } from "../queries/dailyLease.js";
 import { listExpensesForVehicle } from "../queries/expense.js";
@@ -27,7 +28,6 @@ import { listLeasesForVehicle } from "../queries/lease.js";
 import { listTripsForVehicle } from "../queries/trip.js";
 import { listVehicleLoansForVehicle } from "../queries/vehicle-loan.js";
 import {
-  findVehicleCalendar,
   findVehicleForBusiness,
   listVehicleDocumentsForVehicle,
   listVehiclesForBusiness,
@@ -200,7 +200,7 @@ export const getVehicleCalendarHandler: RouteHandler<typeof getVehicleCalendarRo
   const vehicleRow = await findVehicleForBusiness(c.get("reader"), businessId, id);
   if (!vehicleRow) throw new NotFoundError();
 
-  const days = await findVehicleCalendar(c.get("reader"), businessId, id, from, to);
+  const days = await readVehicleCalendar(c.get("reader"), businessId, id, from, to);
   return c.json(
     days.map((day) => ({
       businessDate: day.businessDate,

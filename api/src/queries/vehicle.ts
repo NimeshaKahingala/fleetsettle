@@ -1,14 +1,12 @@
 import { and, asc, eq, gte, inArray, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
-  dayRecord,
   vehicle,
   vehicleArrangement,
   vehicleDayAllocation,
   vehicleDocument,
   vehicleUnavailability,
 } from "../db/schema.js";
-import type { DayRecordRow } from "./day-record.js";
 
 type WriteDb = Writer | Tx;
 /** Reads run from either the reader (the common case) or a writer/tx already open for a write in the same flow. */
@@ -358,45 +356,29 @@ export async function findVehicleArrangementAsOf(
   return (rows[0]?.arrangement as "A" | "B" | "C" | undefined) ?? null;
 }
 
-export interface VehicleCalendarDayRow {
+export interface VehicleOccupiedDayRow {
   businessDate: string;
   arrangement: "A" | "B" | "C";
   sourceType: string;
   sourceId: string;
   isHold: boolean;
-  /** Only ever set for arrangement B (`sourceType === 'daily_lease'`) — that date's `day_record` outcome, when a row exists yet. `null` for arrangement A/C (nothing to join) and, within arrangement B, for a date generation hasn't reached yet (day-card-generation.ts's 90-day rolling horizon still covers every occupied date this endpoint could return, so this is rare in practice, not absent by design). */
-  dayRecordState: DayRecordRow["state"] | null;
 }
-
-// isNull(dayRecord.voidedAt) is redundant given the current write paths — a
-// live vehicle_day_allocation row (already filtered below) and its
-// day_record always share the same daily_lease_id, and GAP-118 only ever
-// voids both together for a superseded lease — but included anyway so this
-// join's correctness never depends on that invariant holding forever.
-const CALENDAR_DAY_RECORD = and(
-  eq(dayRecord.dailyLeaseId, vehicleDayAllocation.sourceId),
-  eq(dayRecord.businessDate, vehicleDayAllocation.businessDate),
-  eq(dayRecord.businessId, vehicleDayAllocation.businessId),
-  isNull(dayRecord.voidedAt),
-);
 
 /**
  * UC-95, "a single indexed range scan" (DM §2 on `vehicle_day_allocation`) —
  * one row per occupied day; an absent date is not scheduled, the same
  * convention `day_record` already uses for an off-pattern day. This answers
  * "is the vehicle free," which is what booking a lease or a trip actually
- * needs before it can start. It also carries `day_record`'s own outcome
- * (Web-P5's calendar screen, UI §7.6, needs "ran" vs "lost" — occupancy
- * alone can't distinguish them) via a `LEFT JOIN` that only ever matches
- * arrangement-B rows, since `sourceId` is a `daily_lease_id` only for those.
+ * needs before it can start. What happened on each day, which the calendar
+ * screen shows as well, is `readVehicleCalendar` (domain/vehicle-calendar.ts).
  */
-export async function findVehicleCalendar(
+export async function listOccupiedDaysForVehicle(
   db: ReadDb,
   businessId: string,
   vehicleId: string,
   fromDate: string,
   toDate: string,
-): Promise<VehicleCalendarDayRow[]> {
+): Promise<VehicleOccupiedDayRow[]> {
   const rows = await db
     .select({
       businessDate: vehicleDayAllocation.businessDate,
@@ -404,10 +386,8 @@ export async function findVehicleCalendar(
       sourceType: vehicleDayAllocation.sourceType,
       sourceId: vehicleDayAllocation.sourceId,
       isHold: vehicleDayAllocation.isHold,
-      dayRecordState: dayRecord.state,
     })
     .from(vehicleDayAllocation)
-    .leftJoin(dayRecord, CALENDAR_DAY_RECORD)
     .where(
       and(
         eq(vehicleDayAllocation.businessId, businessId),
@@ -418,10 +398,7 @@ export async function findVehicleCalendar(
       ),
     )
     .orderBy(asc(vehicleDayAllocation.businessDate));
-  return rows.map((row) => ({
-    ...row,
-    dayRecordState: row.dayRecordState ?? null,
-  })) as VehicleCalendarDayRow[];
+  return rows as VehicleOccupiedDayRow[];
 }
 
 export interface VehicleDocumentRow {

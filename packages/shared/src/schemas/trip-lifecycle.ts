@@ -66,8 +66,9 @@ export const cancelledTripResponseSchema = z.object({
 export type CancelledTripResponse = z.infer<typeof cancelledTripResponseSchema>;
 
 /**
- * UC-95: one row per occupied day — an absent date is not scheduled (DM §2:
- * "a single indexed range scan"). `dayRecordState` is only ever set for
+ * UC-95: one row per occupied day — an absent date is not scheduled. A day the
+ * vehicle ran carries the daily lease it was recorded on, which can have ended
+ * since (F-1.5, GAP-314). `dayRecordState` is only ever set for
  * arrangement B (Web-P5's calendar screen, UI §7.6, needs "ran" vs "lost,"
  * which occupancy alone can't tell apart) — `null` for arrangement A/C, and
  * for a B day the 90-day generation horizon hasn't reached yet.

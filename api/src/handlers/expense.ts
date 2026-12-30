@@ -112,6 +112,7 @@ async function assertExpensePartiesExist(
  */
 async function resolveExpenseBorneBy(
   reader: Reader,
+  businessId: string,
   body: {
     borneBy?: BorneBy | undefined;
     borneByDriverId?: string | undefined;
@@ -131,7 +132,7 @@ async function resolveExpenseBorneBy(
     };
   }
   if (body.vehicleId !== undefined) {
-    return resolveBorneByDefault(reader, body.vehicleId, body.category, spentOn);
+    return resolveBorneByDefault(reader, businessId, body.vehicleId, body.category, spentOn);
   }
   return { borneBy: "us" };
 }
@@ -234,7 +235,7 @@ export const createExpenseHandler: RouteHandler<typeof createExpenseRoute, Env> 
   assertNotFutureBusinessDate(c, spentOn, "spentOn");
 
   await assertExpensePartiesExist(reader, businessId, body);
-  const resolved = await resolveExpenseBorneBy(reader, body, spentOn);
+  const resolved = await resolveExpenseBorneBy(reader, businessId, body, spentOn);
 
   const { expenseId, odometerReadingId } = await createExpense(c.get("writer"), {
     ...(body.vehicleId !== undefined ? { vehicleId: body.vehicleId } : {}),
@@ -295,7 +296,7 @@ export const replaceExpenseHandler: RouteHandler<typeof replaceExpenseRoute, Env
   assertNotFutureBusinessDate(c, spentOn, "spentOn");
 
   await assertExpensePartiesExist(reader, businessId, body);
-  const resolved = await resolveExpenseBorneBy(reader, body, spentOn);
+  const resolved = await resolveExpenseBorneBy(reader, businessId, body, spentOn);
 
   const { id: newExpenseId, odometerReadingId } = await replaceExpense(c.get("writer"), c.env.R2, {
     businessId,
@@ -368,6 +369,7 @@ export const resolveBorneByHandler: RouteHandler<typeof resolveBorneByRoute, Env
 
   const resolved = await resolveBorneByDefault(
     reader,
+    businessId,
     vehicleId,
     category,
     asBusinessDate(spentOn),
