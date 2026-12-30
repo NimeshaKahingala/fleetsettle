@@ -62,8 +62,8 @@ export async function issueAdvance(
     // withActor (db/client.ts) also only attributes writes inside a real
     // transaction, which is why this was already wrapped (F-8.6).
     await writer.transaction(async (tx) => {
-      // GAP-353: `advance.trip_id` references `trip(id)` alone, so the database
-      // accepts another business's trip. Missing and not-yours are one answer.
+      // GAP-353: missing and not-yours are one answer. Migration 0051's foreign
+      // key refuses both as well, but as an error the caller could not read.
       if (input.tripId !== undefined) {
         const trip = await findTripForBusiness(tx, input.businessId, input.tripId);
         if (!trip) throw new NotFoundError("No such trip in this business");

@@ -1,17 +1,31 @@
-import { and, eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { newId } from "@fleetsettle/shared";
+import { and, eq, sql } from "drizzle-orm";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writer } from "../../src/db/client.js";
 import { advance, advanceSettlement, obligation, trip } from "../../src/db/schema.js";
+import type * as DriverMoney from "../../src/queries/driver-money.js";
 import { findUnsettledAdvancesForTrip } from "../../src/queries/driver-money.js";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
 import { TestContext } from "../support/factories.js";
 
+/** While `on`, the close's own read of the trip's advances finds none. Everything else is real. */
+const readMisses = vi.hoisted(() => ({ on: false }));
+vi.mock("../../src/queries/driver-money.js", async (importOriginal) => {
+  const real = await importOriginal<typeof DriverMoney>();
+  return {
+    ...real,
+    findUnsettledAdvancesForTrip: (
+      ...args: Parameters<typeof real.findUnsettledAdvancesForTrip>
+    ) => (readMisses.on ? Promise.resolve([]) : real.findUnsettledAdvancesForTrip(...args)),
+  };
+});
+
 /**
- * GAP-353. `advance.trip_id` references `trip(id)` and nothing ties the trip to
- * the advance's own business, so business A could issue an advance on business
- * B's trip: B could then not close it, and cancelling it settled A's money.
+ * GAP-353. Business A could issue an advance on business B's trip: B could then
+ * not close it, and cancelling it settled A's money. The API refuses it now, and
+ * so does migration 0051's key, which does not look at rows older than itself.
  */
 const db = writer(TEST_DATABASE_URL);
 const UNKNOWN_ID = "11111111-1111-4111-8111-111111111111";
@@ -84,6 +98,7 @@ describe("an advance and a trip of another business (GAP-353)", () => {
     tripOfB = await bookTrip(ctx, b);
   });
   afterEach(async () => {
+    readMisses.on = false;
     await ctx.cleanup();
   });
   afterAll(async () => {
@@ -161,10 +176,29 @@ describe("an advance and a trip of another business (GAP-353)", () => {
     let planted: string;
 
     beforeEach(async () => {
-      planted = await ctx.createAdvance(a.businessId, a.periodId, a.driverId, {
-        tripId: tripOfB,
-        amountMinor: 77_777n,
-        issuedOn: "2026-07-10",
+      planted = newId();
+      ctx.trackCreatedAdvance(planted);
+      // The key is off only inside this transaction, and the lock ALTER TABLE
+      // takes keeps every other write to `advance` waiting until it is back.
+      await db.transaction(async (tx) => {
+        const key = await tx.execute<{ definition: string }>(
+          sql`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+               WHERE conname = 'advance_trip_business_fkey'`,
+        );
+        await tx.execute(sql`ALTER TABLE advance DROP CONSTRAINT advance_trip_business_fkey`);
+        await tx.insert(advance).values({
+          id: planted,
+          businessId: a.businessId,
+          driverId: a.driverId,
+          tripId: tripOfB,
+          amountMinor: 77_777n,
+          issuedOn: "2026-07-10",
+          postedPeriodId: a.periodId,
+        });
+        // Put back as the migration wrote it, so no test here can hide a wrong one.
+        const definition = (key.rows[0]?.definition ?? "").replace(/ NOT VALID$/, "");
+        const putBack = `ALTER TABLE advance ADD CONSTRAINT advance_trip_business_fkey ${definition} NOT VALID`;
+        await tx.execute(sql.raw(putBack)); // allow: the text is the database's own definition, read above
       });
     });
 
@@ -212,23 +246,160 @@ describe("an advance and a trip of another business (GAP-353)", () => {
       await expectPlantedUntouched();
     });
 
-    // Not yet what it should be. `assert_advances_settled()` (migration 0001)
-    // counts every advance naming the trip, whatever its business, so the
-    // database still refuses this close. Once a migration scopes it, the
-    // answer here becomes 200 and this test must say so.
-    it("closing is still refused by the database's own check, as a 409 that changes nothing", async () => {
+    it("closing goes through with the trip's own figures, and leaves it alone", async () => {
       const closed = await post(`/api/trip/${tripOfB}/close`, b.token, {
         closingDate: "2026-07-11",
       });
-      expect(closed).toMatchObject({ status: 409, body: { code: "TRIP_ADVANCE_UNSETTLED" } });
+      expect(closed).toMatchObject({
+        status: 200,
+        body: { status: "closed", driverFeeMinor: "90000", profitMinor: "910000" },
+      });
 
-      expect(await tripRow(tripOfB)).toMatchObject({ status: "booked", closingDate: null });
+      expect(await tripRow(tripOfB)).toMatchObject({
+        status: "closed",
+        closingDate: "2026-07-11",
+      });
       const fees = await db
         .select()
         .from(obligation)
         .where(and(eq(obligation.sourceId, tripOfB), eq(obligation.kind, "driver_fee")));
-      expect(fees).toHaveLength(0);
+      expect(fees).toHaveLength(1);
+      expect(fees[0]).toMatchObject({ businessId: b.businessId, amountMinor: 90_000n });
       await expectPlantedUntouched();
     });
+
+    it("can still be settled and voided by its own business", async () => {
+      const settled = await post(`/api/advance/${planted}/settle`, a.token, {
+        kind: "returned",
+        amountMinor: "77777",
+        occurredOn: "2026-07-11",
+      });
+      expect(settled).toMatchObject({
+        status: 200,
+        body: { status: "settled", settledMinor: "77777" },
+      });
+      const settlementId = settled.body["settlementId"] as string;
+      const undone = await post(
+        `/api/advance/${planted}/settlement/${settlementId}/void`,
+        a.token,
+        { reason: "Not returned" },
+      );
+      expect(undone.status).toBe(200);
+      const voided = await post(`/api/advance/${planted}/void`, a.token, { reason: "Wrong trip" });
+      expect(voided.status).toBe(200);
+      expect((await advancesOf(a.businessId))[0]).toMatchObject({
+        tripId: tripOfB,
+        status: "open",
+        voidedAt: expect.any(String) as string,
+      });
+    });
+  });
+
+  it("the database refuses a new one too, and takes an advance on the business's own trip or on none", async () => {
+    const refused = await ctx
+      .createAdvance(a.businessId, a.periodId, a.driverId, { tripId: tripOfB })
+      .then(
+        () => undefined,
+        (err: unknown) => (err as Error).cause,
+      );
+    expect(refused).toMatchObject({ code: "23503", constraint: "advance_trip_business_fkey" });
+    expect(await advancesOf(a.businessId)).toHaveLength(0);
+
+    await ctx.createAdvance(b.businessId, b.periodId, b.driverId, { tripId: tripOfB });
+    await ctx.createAdvance(b.businessId, b.periodId, b.driverId);
+    const taken = await advancesOf(b.businessId);
+    expect(taken).toHaveLength(2);
+    expect(new Set(taken.map((row) => row.tripId))).toEqual(new Set([tripOfB, null]));
+  });
+
+  // The close reads the trip's advances first and the database checks again as
+  // the trip is saved. Both ask the same thing, so only an advance issued in
+  // between reaches the second; hiding it from the read stands in for that.
+  it("409 — an open advance the close did not see is still refused by the database", async () => {
+    await issue(b.token, b.driverId, tripOfB);
+    readMisses.on = true;
+    const closed = await post(`/api/trip/${tripOfB}/close`, b.token, { closingDate: "2026-07-11" });
+    // Word for word what the close says when it sees the advance itself.
+    readMisses.on = false;
+    const usual = await post(`/api/trip/${tripOfB}/close`, b.token, { closingDate: "2026-07-11" });
+    expect(visible(closed)).toEqual(visible(usual));
+    expect(closed).toMatchObject({ status: 409, body: { code: "TRIP_ADVANCE_UNSETTLED" } });
+    expect(await tripRow(tripOfB)).toMatchObject({ status: "booked", closingDate: null });
+    const owed = await db.select().from(obligation).where(eq(obligation.sourceId, tripOfB));
+    expect(owed.filter((row) => row.kind === "driver_fee")).toHaveLength(0);
+  });
+
+  // One business, no foreign row: a voided advance cannot be settled, so while
+  // it counted, its trip could never be closed (INV-17, F-5.4, F-5.5).
+  describe("a voided advance", () => {
+    let voided: string;
+    const close = () => post(`/api/trip/${tripOfB}/close`, b.token, { closingDate: "2026-07-11" });
+    const expectVoidedLeftAlone = async () => {
+      const rows = await db.select().from(advance).where(eq(advance.id, voided));
+      expect(rows[0]).toMatchObject({ status: "open", voidedAt: expect.any(String) as string });
+      expect(await settlementsOf(voided)).toHaveLength(0);
+    };
+
+    beforeEach(async () => {
+      voided = (await issue(b.token, b.driverId, tripOfB)).body.id;
+      const res = await post(`/api/advance/${voided}/void`, b.token, { reason: "Wrong amount" });
+      expect(res.status).toBe(200);
+    });
+
+    it("does not stop the trip closing, with its full profit and fee", async () => {
+      expect(await close()).toMatchObject({
+        status: 200,
+        body: {
+          status: "closed",
+          incomeMinor: "1000000",
+          costsMinor: "0",
+          driverFeeMinor: "90000",
+          profitMinor: "910000",
+        },
+      });
+      await expectVoidedLeftAlone();
+    });
+
+    it("the one recorded in its place does, until it is settled", async () => {
+      const replacement = await post("/api/advance", b.token, {
+        driverId: b.driverId,
+        tripId: tripOfB,
+        amountMinor: "50000",
+        issuedOn: "2026-07-10",
+        replacesId: voided,
+      });
+      expect(replacement.status).toBe(201);
+      ctx.trackCreatedAdvance(replacement.body.id);
+      expect(await close()).toMatchObject({
+        status: 409,
+        body: { code: "TRIP_ADVANCE_UNSETTLED" },
+      });
+
+      const settled = await post(`/api/advance/${replacement.body.id}/settle`, b.token, {
+        kind: "returned",
+        amountMinor: "50000",
+        occurredOn: "2026-07-11",
+      });
+      expect(settled).toMatchObject({ status: 200, body: { status: "settled" } });
+      expect(await close()).toMatchObject({
+        status: 200,
+        body: { driverFeeMinor: "90000", profitMinor: "910000" },
+      });
+      await expectVoidedLeftAlone();
+    });
+
+    it.each([undefined, "refunded", "retained"] as const)(
+      "is not settled by cancelling the trip (decision: %s)",
+      async (advanceDisposition) => {
+        const cancelled = await post(`/api/trip/${tripOfB}/cancel`, b.token, {
+          ...(advanceDisposition !== undefined ? { advanceDisposition } : {}),
+        });
+        expect(cancelled).toMatchObject({
+          status: 200,
+          body: { status: "cancelled", advanceDisposition: advanceDisposition ?? null },
+        });
+        await expectVoidedLeftAlone();
+      },
+    );
   });
 });

@@ -784,6 +784,10 @@ async function buildTripPnL(
   };
 }
 
+/** INV-17's refusal, in the same words whether the read or the database's own check makes it. */
+const CLOSE_NEEDS_ADVANCE_SETTLED =
+  "An advance against this trip must be settled (F-6.3) before it can be closed";
+
 /**
  * F-5.4/UC-44, one transaction: the closing odometer reading (when taken),
  * the driver-fee `obligation` (owed_by_us — UC-70's cost query keys off
@@ -832,9 +836,7 @@ export async function closeTrip(writer: Writer, input: CloseTripInput): Promise<
     return await writer.transaction(async (tx) => {
       const unsettled = await findUnsettledAdvancesForTrip(tx, input.businessId, trip.id);
       if (unsettled.length > 0) {
-        throw new TripAdvanceUnsettledError(
-          "An advance against this trip must be settled (F-6.3) before it can be closed",
-        );
+        throw new TripAdvanceUnsettledError(CLOSE_NEEDS_ADVANCE_SETTLED);
       }
 
       const linkage = await resolvePeriodLinkage(tx, input.businessId, input.closingDate);
@@ -909,9 +911,11 @@ export async function closeTrip(writer: Writer, input: CloseTripInput): Promise<
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
-    // INV-17's trigger counts every advance naming this trip, without looking
-    // at its business (GAP-353), so it can refuse what the read above allowed.
-    if (isAdvancesUnsettledViolation(err)) throw new TripAdvanceUnsettledError();
+    // INV-17's trigger asks the same question as the read above, and is the
+    // truth: an advance issued in between is refused here (migration 0051).
+    if (isAdvancesUnsettledViolation(err)) {
+      throw new TripAdvanceUnsettledError(CLOSE_NEEDS_ADVANCE_SETTLED);
+    }
     throw err;
   }
 }

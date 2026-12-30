@@ -91,7 +91,7 @@ export async function findAdvanceForBusiness(
   return rows[0] as AdvanceRow | undefined;
 }
 
-/** F-5.4/UC-44, INV-17: an advance still `open`/`part_settled` against this trip is what blocks closing it. F-5.5/UC-45: the same set is what cancelling settles, one way or the other. GAP-353: scoped by `businessId` as well as the trip, because nothing in the database ties the two together — another business's row naming this trip must neither block it nor be settled by it. */
+/** F-5.4/UC-44, INV-17: an advance still `open`/`part_settled` against this trip is what blocks closing it. F-5.5/UC-45: the same set is what cancelling settles, one way or the other. GAP-353: scoped by `businessId` as well as the trip, because migration 0051's key does not cover rows written before it — another business's row naming this trip must neither block it nor be settled by it. */
 export async function findUnsettledAdvancesForTrip(
   db: ReadDb,
   businessId: string,
