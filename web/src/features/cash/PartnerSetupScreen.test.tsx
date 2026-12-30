@@ -293,3 +293,22 @@ test("M-22: a direct manager visit sees no owner-only Setup action", async () =>
   expect(await screen.findByText("You don't have access to vehicle sharing.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Setup" })).not.toBeInTheDocument();
 });
+
+test.each(["Set ownership shares", "Share vehicle"])(
+  "M-58: %s open across midnight keeps its date and what was chosen",
+  async (action) => {
+    const user = userEvent.setup();
+    const { rerender } = renderWithProviders(
+      <PartnerSetupScreen today={today} onBack={vi.fn()} />,
+      { get: makeGet() },
+      undefined,
+      ownerManager,
+    );
+    await user.click(await screen.findByRole("button", { name: "Setup" }));
+    await user.click(await screen.findByRole("button", { name: action }));
+    await user.selectOptions(await screen.findByLabelText("Vehicle"), "v2");
+    rerender(<PartnerSetupScreen today={asBusinessDate("2026-08-12")} onBack={vi.fn()} />);
+    expect(screen.getByLabelText(/opens a date picker$/)).toHaveValue(today);
+    expect(screen.getByLabelText("Vehicle")).toHaveValue("v2");
+  },
+);

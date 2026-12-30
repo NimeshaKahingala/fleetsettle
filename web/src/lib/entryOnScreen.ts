@@ -25,6 +25,8 @@ const VIEW_FIELDS = "[data-view-fields]";
 
 const DIALOG = '[role="dialog"], [role="alertdialog"]';
 
+export const isDialogOpen = (): boolean => document.querySelector(DIALOG) !== null;
+
 /**
  * The address of a screen that has shown an entry field. A form in steps can
  * end on one with no field at all ("Start rental"), where everything entered
@@ -81,7 +83,7 @@ export function entryOnScreen(): EntryOnScreen {
   if (entryAddress !== null || pageHasEntryField()) {
     return refusedHere ? "refused" : "page";
   }
-  return document.querySelector(DIALOG) !== null ? "dialog" : null;
+  return isDialogOpen() ? "dialog" : null;
 }
 
 /** Tells the listener whenever the page's elements change, which a sheet or a new screen always does, and of a save. */
@@ -93,4 +95,17 @@ export function subscribeToPage(listener: () => void): () => void {
     observer.disconnect();
     listeners.delete(listener);
   };
+}
+
+/** Now if no sheet or dialog is open, otherwise when the last one has gone. */
+export function whenNoDialog(then: () => void): void {
+  if (!isDialogOpen()) {
+    then();
+    return;
+  }
+  const stop = subscribeToPage(() => {
+    if (isDialogOpen()) return;
+    stop();
+    then();
+  });
 }

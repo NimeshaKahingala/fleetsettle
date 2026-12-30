@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { ApiError, createApiClient } from "./api.js";
+import { ApiError, createApiClient, MAY_HAVE_BEEN_SAVED, NoAnswerError } from "./api.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -346,4 +346,63 @@ test.each([
   );
   await client.get(path);
   expect(fetchMock.mock.calls[0]?.[0]).toBe(`https://api.example${path}`);
+});
+
+/** What a request ends in, given what `fetch` does. */
+function outcome(
+  method: "get" | "post" | "put" | "patch",
+  fetchMock: () => Promise<Response>,
+  getToken = () => Promise.resolve("t"),
+): Promise<unknown> {
+  vi.stubGlobal("fetch", vi.fn(fetchMock));
+  const client = createApiClient("https://api.example", getToken, () => null);
+  const sent = method === "get" ? client.get("/api/x") : client[method]("/api/x", {});
+  return sent.catch((err: unknown) => err);
+}
+const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+
+test.each(["post", "put", "patch"] as const)(
+  "GAP-271: a %s that was never answered says it may have been saved",
+  async (method) => {
+    const err = await outcome(method, lost);
+    expect(err).toBeInstanceOf(NoAnswerError);
+    expect((err as Error).message).toBe(MAY_HAVE_BEEN_SAVED);
+  },
+);
+
+test("GAP-271: a reply lost part-way through is no answer either", async () => {
+  const cut = () => Promise.resolve(new Response('{"id":"p', { status: 201 }));
+  expect(await outcome("post", cut)).toBeInstanceOf(NoAnswerError);
+});
+
+const replies = (status: number, body: string) => () =>
+  Promise.resolve(new Response(body, { status }));
+const OWN_WORDS = '{"code":"INTERNAL_ERROR","error":"Internal error","requestId":"r"}';
+
+test.each([400, 409, 500, 503])(
+  "GAP-271: a %i in the API's own words is an answer",
+  async (status) => {
+    expect(await outcome("post", replies(status, OWN_WORDS))).toBeInstanceOf(ApiError);
+  },
+);
+
+test.each([500, 502, 504, 522, 524])(
+  "GAP-271: a %i from something in front of the API is no answer to a write",
+  async (status) => {
+    for (const body of ["<html>timeout</html>", "", "null", '{"error":"no code"}']) {
+      expect(await outcome("post", replies(status, body))).toBeInstanceOf(NoAnswerError);
+    }
+    // A read has saved nothing, and is told as it always was.
+    expect(await outcome("get", replies(status, "<html>"))).toBeInstanceOf(ApiError);
+  },
+);
+
+test("GAP-271: a 4xx is a refusal whoever sent it", async () => {
+  expect(await outcome("post", replies(403, "<html>"))).toBeInstanceOf(ApiError);
+});
+
+test("GAP-271: a read that fails, and a write that was never sent, cannot have been saved", async () => {
+  expect(await outcome("get", lost)).toBeInstanceOf(TypeError);
+  const signedOut = new Error("signed out");
+  expect(await outcome("post", lost, () => Promise.reject(signedOut))).toBe(signedOut);
 });

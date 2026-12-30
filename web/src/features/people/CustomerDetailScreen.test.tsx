@@ -907,6 +907,24 @@ test("GAP-231 review: a deposit on hold with money in it is released from here t
   expect(screen.getAllByRole("button", { name: /^Settle deposit/ })).toHaveLength(1);
 });
 
+test("M-58: a top-up being entered across midnight keeps its date and its details", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T18:28:00Z") });
+  try {
+    const { user } = renderCustomerDeposits([heldDeposit("active")]);
+    await user.click(await screen.findByRole("button", { name: /^Top up deposit/ }));
+    await user.type(await screen.findByLabelText(/Reason/), "Second half");
+    vi.setSystemTime(new Date("2026-12-31T18:31:00Z"));
+    await user.click(screen.getByLabelText("Movement"));
+    expect(screen.getByLabelText(/^Date:/)).toHaveValue("2026-12-31");
+    expect(screen.getByLabelText(/Reason/)).toHaveValue("Second half");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(await screen.findByRole("button", { name: /^Top up deposit/ }));
+    expect(await screen.findByLabelText(/^Date:/)).toHaveValue("2027-01-01");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("GAP-231 review (B1b): a deposit on a running lease is never settled from here — closure owns that — but can be topped up", async () => {
   const { post, user } = renderCustomerDeposits([heldDeposit("active")]);
   post.mockResolvedValue({});

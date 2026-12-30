@@ -3,7 +3,7 @@ import { asBusinessDate } from "@fleetsettle/shared";
 import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { ApiError } from "../../lib/api.js";
+import { ApiError, MAY_HAVE_BEEN_SAVED, NoAnswerError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { ConfirmDayCard } from "./ConfirmDayCard.js";
 
@@ -278,16 +278,25 @@ test("a day excused for a trip is not called confirmed and states no earned figu
   expect(screen.queryByText(/Confirmed|Earned|Rs 0/)).not.toBeInTheDocument();
 });
 
-test("no answer from the server: the app's own sentence, never the browser's", async () => {
+test.each([
+  [
+    "a save that was never answered",
+    new NoAnswerError(new TypeError("Failed to fetch")),
+    MAY_HAVE_BEEN_SAVED,
+  ],
+  [
+    "a save that never left",
+    new Error("no token"),
+    "Couldn't reach the server. Check your connection.",
+  ],
+])("%s: the app's own sentence, never the browser's", async (_what, error, words) => {
   const user = userEvent.setup();
   const get = vi.fn().mockImplementation((path: string) => {
     if (path === `/api/daily-lease/${dailyLeaseId}`) return Promise.resolve(lease);
     return Promise.reject(new ApiError(404, "NOT_FOUND", "not found", "req-1"));
   });
-  const post = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+  const post = vi.fn().mockRejectedValue(error);
   renderWithProviders(<ConfirmDayCard {...props()} />, { get, post });
   await user.click(await screen.findByRole("button", { name: "Paid in full" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Couldn't reach the server. Check your connection.",
-  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(words);
 });

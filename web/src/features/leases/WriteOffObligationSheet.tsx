@@ -9,6 +9,7 @@ import { Field } from "../../design/primitives/Field.js";
 import { Input } from "../../design/primitives/Input.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface WriteOffObligationSheetProps {
   open: boolean;
@@ -30,8 +31,9 @@ export function WriteOffObligationSheet({
   vehicleId,
   due,
   outstandingMinor,
-  today,
+  today: todayNow,
 }: WriteOffObligationSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [amountMinor, setAmountMinor] = useState<Minor | null>(outstandingMinor);

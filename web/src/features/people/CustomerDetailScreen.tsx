@@ -1,4 +1,4 @@
-import { add, businessToday, parse, stillOwedOnWire, ZERO, type Minor } from "@fleetsettle/shared";
+import { add, parse, stillOwedOnWire, ZERO, type Minor } from "@fleetsettle/shared";
 import type {
   CustomerResponse,
   LeaseObligationRow,
@@ -42,6 +42,7 @@ import { VoidWriteOffSheet } from "./VoidWriteOffSheet.js";
 import { WriteOffBalanceSheet } from "./WriteOffBalanceSheet.js";
 import { WriteOffRecoveriesSheet } from "./WriteOffRecoveriesSheet.js";
 import { WriteOffRecoverySheet } from "./WriteOffRecoverySheet.js";
+import { useBusinessToday, useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface CustomerDetailScreenProps {
   customerId: string;
@@ -90,8 +91,9 @@ function detailRows(customer: CustomerResponse): Array<{ label: string; value: s
 export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScreenProps) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const today = businessToday();
+  const today = useBusinessToday();
   const [collectOpen, setCollectOpen] = useState(false);
+  const collectDate = useDateAtOpening(collectOpen, today);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiveReason, setArchiveReason] = useState("");
@@ -479,7 +481,7 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
             onOpenChange={setCollectOpen}
             customerId={customerId}
             customerName={customer.name}
-            today={today}
+            today={collectDate}
             onCollected={() => {
               void queryClient.invalidateQueries({
                 queryKey: ["customer", customerId, "obligation"],

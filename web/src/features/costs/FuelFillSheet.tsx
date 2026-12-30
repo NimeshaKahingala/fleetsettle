@@ -2,6 +2,7 @@ import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { ExpenseResponse, OdometerSource, VehicleResponse } from "@fleetsettle/shared/schemas";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { DateField } from "../../components/DateField.js";
 import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { MoneyField } from "../../components/MoneyField.js";
@@ -21,6 +22,7 @@ import {
   OdometerReadingField,
   parseOdometerReadingKm,
 } from "./OdometerReadingField.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface FuelFillSheetProps {
   open: boolean;
@@ -37,7 +39,8 @@ interface HeldFuelFill {
 
 /**
  * F-3.3/UC-34/W-20, UI §7.3 — "the ten-second flow": reached from `＋` →
- * Fuel. Level 1 is vehicle (pre-filled, U-3) and amount; litres, borne-by
+ * Fuel. Level 1 is vehicle (pre-filled, U-3), amount and the date (today
+ * unless changed); litres, borne-by
  * and an optional odometer reading are level 2, and litres must stay
  * optional (W-20 — a daily-lease driver buys his own fuel and has no reason
  * to report it, and a report built on a field nobody fills is an empty
@@ -47,9 +50,8 @@ interface HeldFuelFill {
  * tracks which vehicle a manager last touched.
  *
  * GAP-264: archived vehicles are not in this list at all, so none can be the
- * pre-filled one. This sheet always records today, and a cost on an archived
- * vehicle must be dated on or before the day it was archived; a late fuel
- * bill goes through Record expense, which has a date.
+ * pre-filled one. A late fuel bill for one goes through Record expense,
+ * which lists it and says what dates it takes.
  *
  * **Odometer, added GAP-216.** This doc comment previously said odometer
  * had no domain/query wiring at all — stale since GAP-30 closed 14 Aug
@@ -61,12 +63,19 @@ interface HeldFuelFill {
  * comparison, so without this the prompt only ever updates at the next
  * service. Trip-link stays out; nothing in this sheet's own flow implies one.
  */
-export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFillSheetProps) {
+export function FuelFillSheet({
+  open,
+  onOpenChange,
+  today: todayNow,
+  onRecorded,
+}: FuelFillSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const requestKey = useRequestKey(open);
   const [selectedVehicle, setSelectedVehicle] = useState<EntityOption | null>(null);
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
+  const [spentOn, setSpentOn] = useState<BusinessDate>(today);
   const [litresText, setLitresText] = useState("");
   const [borneByUs, setBorneByUs] = useState(false);
   // GAP-216: string, parsed at submit — the same idiom as `RecordExpenseSheet`.
@@ -88,6 +97,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
   useEffect(() => {
     if (open) {
       setAmountMinor(null);
+      setSpentOn(today);
       setLitresText("");
       setBorneByUs(false);
       setSelectedVehicle(null);
@@ -146,7 +156,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
       vehicleId: selectedVehicle.id,
       category: "fuel" as const,
       amountMinor: toWire(amountMinor),
-      spentOn: today,
+      spentOn,
       ...(borneByUs ? { borneBy: "us" as const } : {}),
       ...(litres !== undefined ? { litres } : {}),
       ...(parsedReading !== undefined && odometerSource !== null
@@ -191,6 +201,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
           onChange={setSelectedVehicle}
         />
         <MoneyField label="Amount" valueMinor={amountMinor} onChange={setAmountMinor} />
+        <DateField label="Date" value={spentOn} today={today} onChange={setSpentOn} />
 
         <Disclosure
           sectionName="Litres, borne by, odometer and photo"

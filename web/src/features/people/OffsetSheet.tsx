@@ -10,6 +10,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { DateField } from "../../components/DateField.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface OffsetSheetProps {
   open: boolean;
@@ -37,7 +38,8 @@ type CreateOffsetWireRequest = z.input<typeof createOffsetRequestSchema>;
  * read of either balance would make a client-side check just as capable of
  * being wrong as no check at all.
  */
-export function OffsetSheet({ open, onOpenChange, driverId, today }: OffsetSheetProps) {
+export function OffsetSheet({ open, onOpenChange, driverId, today: todayNow }: OffsetSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const { control, handleSubmit, reset } = useForm<OffsetFormValues>({

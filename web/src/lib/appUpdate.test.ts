@@ -128,7 +128,7 @@ test.each([
   const { createAppQueryClient } = await import("./queryClient.js");
   // The module was reset, so this is the ApiError that queryClient compares with.
   const { ApiError: CurrentApiError } = (await import("./api.js")) as { ApiError: typeof ApiError };
-  const client = createAppQueryClient();
+  const client = createAppQueryClient(() => Promise.resolve());
   await client
     .getMutationCache()
     .build(client, {

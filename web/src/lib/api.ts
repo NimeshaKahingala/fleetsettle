@@ -45,6 +45,24 @@ export class ApiError extends Error {
   }
 }
 
+/** M-58: what every sheet says when its save got no answer. Not that it failed: nobody here can know. */
+export const MAY_HAVE_BEEN_SAVED =
+  "The server didn't answer, so this may have been saved. Check what is recorded before saving it again.";
+
+/**
+ * GAP-271: a write that was sent and never answered — the connection failed,
+ * or was lost part-way through a reply that said it had worked, or something in
+ * between the two gave up waiting (a 5xx not in the API's own words). The
+ * server may have saved it. Never used for a read, for a refusal (`ApiError`), or for a
+ * write that was never sent. Its message is the sentence itself, because every
+ * sheet already shows the message of a save that failed.
+ */
+export class NoAnswerError extends Error {
+  constructor(cause: unknown) {
+    super(MAY_HAVE_BEEN_SAVED, { cause });
+  }
+}
+
 export interface BlobResponse {
   blob: Blob;
   contentType: string;
@@ -60,6 +78,17 @@ export interface ApiClient {
   /** Fetches an attachment's bytes through the Worker — never a public or presigned URL (A7's plan, decisions 1-2), so this always carries the bearer token. */
   getBlob(path: string): Promise<BlobResponse>;
 }
+
+/** The API words every error it sends, its own 500 included (`errorHandler`). A gateway's page is not one. */
+const isErrorBody = (body: Partial<ErrorBody> | null): body is ErrorBody =>
+  typeof body?.code === "string" &&
+  typeof body.error === "string" &&
+  typeof body.requestId === "string" &&
+  body.requestId !== "";
+
+/** Whether an error came from the API: any 4xx, or a 5xx in its own words, which always carry a request id. */
+export const isFromApi = (err: unknown): err is ApiError =>
+  err instanceof ApiError && (err.status < 500 || err.requestId !== "");
 
 /** `/api/` and plain segments, then at most one query. */
 const PLAIN_PATH = /^\/api(?:\/[A-Za-z0-9_-]+)+(?:\?[^?#\\\s\p{Cc}]*)?$/u;
@@ -106,6 +135,9 @@ export function createApiClient(
   getBusinessId: BusinessIdGetter,
 ): ApiClient {
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    const noAnswer = (cause: unknown): never => {
+      throw init?.method === undefined ? cause : new NoAnswerError(cause);
+    };
     refuseAlteredPath(path);
     const token = await getToken();
     const businessId = getBusinessId();
@@ -117,10 +149,13 @@ export function createApiClient(
         ...(businessId !== null ? { "X-Business-Id": businessId } : {}),
         ...init?.headers,
       },
-    });
+    }).catch(noAnswer);
 
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as Partial<ErrorBody> | null;
+      if (res.status >= 500 && !isErrorBody(body) && init?.method !== undefined) {
+        noAnswer(new Error(`HTTP ${res.status.toString()} from in front of the API`));
+      }
       throw new ApiError(
         res.status,
         body?.code ?? "INTERNAL_ERROR",
@@ -131,7 +166,7 @@ export function createApiClient(
     }
 
     if (res.status === 204) return undefined as T;
-    return (await res.json()) as T;
+    return (await res.json().catch(noAnswer)) as T;
   }
 
   /**

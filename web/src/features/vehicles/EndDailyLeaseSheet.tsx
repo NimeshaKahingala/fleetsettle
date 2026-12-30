@@ -9,6 +9,7 @@ import { DateField } from "../../components/DateField.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface EndDailyLeaseSheetProps {
   open: boolean;
@@ -35,9 +36,10 @@ export function EndDailyLeaseSheet({
   onOpenChange,
   vehicleId,
   dailyLeaseId,
-  today,
+  today: todayNow,
   onEnded,
 }: EndDailyLeaseSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const {

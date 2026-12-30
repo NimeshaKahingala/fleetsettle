@@ -28,6 +28,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { can } from "../../lib/capabilities.js";
 import { resolveSelectedMembership } from "../../lib/selectedMembership.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface PartnerDetailScreenProps {
   userId: string;
@@ -73,13 +74,14 @@ function CapitalContributionSheet({
   open,
   onOpenChange,
   userId,
-  today,
+  today: todayNow,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   userId: string;
   today: BusinessDate;
 }) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
@@ -138,13 +140,14 @@ function PartnerPayoutSheet({
   open,
   onOpenChange,
   userId,
-  today,
+  today: todayNow,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   userId: string;
   today: BusinessDate;
 }) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);

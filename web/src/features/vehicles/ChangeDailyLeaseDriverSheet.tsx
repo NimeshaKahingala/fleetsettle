@@ -14,6 +14,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CreateDriverForm } from "../people/CreateDriverForm.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface ChangeDailyLeaseDriverSheetProps {
   open: boolean;
@@ -31,8 +32,9 @@ export function ChangeDailyLeaseDriverSheet({
   vehicleId,
   dailyLeaseId,
   currentDriverId,
-  today,
+  today: todayNow,
 }: ChangeDailyLeaseDriverSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [driver, setDriver] = useState<EntityOption | null>(null);
