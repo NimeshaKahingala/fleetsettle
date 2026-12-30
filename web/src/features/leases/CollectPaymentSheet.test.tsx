@@ -1,19 +1,22 @@
 import { asBusinessDate, parse } from "@fleetsettle/shared";
 import type { LeaseObligationRow } from "@fleetsettle/shared/schemas";
-import { onlineManager } from "@tanstack/react-query";
 import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
-import { expectOneKeyPerEntry, sentKeys, unansweredPost, UUID_RE } from "../../test/requestKey.js";
+import { ReopenableSheet } from "../../test/ReopenableSheet.js";
+import {
+  expectHeldEntryKeptApart,
+  expectNothingLeftToSave,
+  expectOneKeyPerEntry,
+  HELD_ENDINGS,
+  reopenSheet,
+  unansweredPost,
+  UUID_RE,
+} from "../../test/requestKey.js";
 import { CollectPaymentSheet } from "./CollectPaymentSheet.js";
 
 const today = asBusinessDate("2026-07-15");
-
-afterEach(() => {
-  onlineManager.setOnline(true);
-});
 
 const olderDue: LeaseObligationRow = {
   id: "o1",
@@ -98,36 +101,12 @@ test("allocates oldest-first before writing, and shows any remainder as held cre
   expect(onCollected).toHaveBeenCalled();
 });
 
-test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
-  const user = userEvent.setup();
+/** The sheet as a screen opens it, with a request the test answers itself. */
+function renderCollect() {
   const unanswered = unansweredPost();
   renderWithProviders(
-    <CollectPaymentSheet
-      open
-      onOpenChange={() => {}}
-      customerId="c1"
-      customerName="Acme Traders"
-      dues={dues}
-      today={today}
-      onCollected={() => {}}
-    />,
-    { post: unanswered.post },
-  );
-
-  await typeAmount(user, "500000");
-  await expectOneKeyPerEntry(user, "Confirm", unanswered);
-});
-
-test("GAP-274: a collection tapped offline keeps its own key when the sheet is reopened before it is sent", async () => {
-  const user = userEvent.setup();
-  const post = vi.fn().mockRejectedValue(new Error("network"));
-  function Harness() {
-    const [open, setOpen] = useState(true);
-    return (
-      <>
-        <button type="button" onClick={() => setOpen((o) => !o)}>
-          toggle
-        </button>
+    <ReopenableSheet>
+      {(open, setOpen) => (
         <CollectPaymentSheet
           open={open}
           onOpenChange={setOpen}
@@ -137,30 +116,49 @@ test("GAP-274: a collection tapped offline keeps its own key when the sheet is r
           today={today}
           onCollected={() => {}}
         />
-      </>
-    );
-  }
-  renderWithProviders(<Harness />, { post });
-  const toggle = screen.getByText("toggle");
+      )}
+    </ReopenableSheet>,
+    { post: unanswered.post },
+  );
+  return { user: userEvent.setup(), unanswered };
+}
 
+test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
+  const { user, unanswered } = renderCollect();
   await typeAmount(user, "500000");
-  onlineManager.setOnline(false);
-  await user.click(screen.getByRole("button", { name: "Confirm" }));
-  // `fireEvent`: the open sheet covers the rest of the page to a real pointer.
-  fireEvent.click(toggle);
-  await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull());
-  fireEvent.click(toggle);
-  await typeAmount(user, "500000");
-  onlineManager.setOnline(true);
-  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-  await vi.waitFor(() => expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled());
-  await user.click(screen.getByRole("button", { name: "Confirm" }));
-  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  await expectOneKeyPerEntry(user, "Confirm", unanswered);
+});
 
-  const [first, second] = sentKeys(post);
-  expect(first).toMatch(UUID_RE);
-  expect(second).toMatch(UUID_RE);
-  expect(second).not.toBe(first);
+test.each(HELD_ENDINGS)(
+  "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
+  async (ending) => {
+    const { user, unanswered } = renderCollect();
+    const collected = { partyType: "customer", partyId: "c1" };
+
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-07-14" } });
+    await typeAmount(user, "500000");
+    await expectHeldEntryKeptApart(user, "Confirm", unanswered, {
+      ending,
+      fillSecond: async () => {
+        await reopenSheet();
+        await typeAmount(user, "900");
+      },
+      first: { ...collected, amountMinor: "500000", occurredOn: "2026-07-14" },
+      second: { ...collected, amountMinor: "900", occurredOn: today },
+    });
+  },
+);
+
+test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
+  const { user, unanswered } = renderCollect();
+  await typeAmount(user, "500000");
+  await expectNothingLeftToSave(user, "Confirm", unanswered, {
+    reopen: reopenSheet,
+    expectEmpty: () => {
+      expect(screen.getByRole("textbox", { name: "Amount received" })).toHaveTextContent("Rs 0");
+      expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    },
+  });
 });
 
 test("a due already settled or waived is skipped by the client-side preview", async () => {

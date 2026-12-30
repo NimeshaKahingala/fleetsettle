@@ -3244,7 +3244,7 @@ describe("reports (P11)", () => {
 
       const res = await getReport("/export?from=2026-01-01&to=2026-12-31", token);
       expect(res.status).toBe(200);
-      expect(res.headers.get("content-type")).toMatch(/^text\/csv/);
+      expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8");
       expect(res.headers.get("content-disposition")).toContain("attachment");
       const csv = await res.text();
       const lines = csv.trim().split("\r\n");
@@ -3292,6 +3292,47 @@ describe("reports (P11)", () => {
       // posted into the period its own date falls in, so it is not a late fact.
       expect(lines[1]).toBe("2026-03-15,'=SUM(A1:A9),Rent,In,500.00,");
       expect(lines[1]).not.toMatch(/^2026-03-15,=/);
+
+      await ctx.cleanup();
+    });
+
+    it("GAP-270 — the file is marked as UTF-8, and a full-width formula sign is neutralised too", async () => {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const periodId = await ctx.createOpenPeriod(businessId);
+      const customerId = await ctx.createCustomer(businessId);
+      const charges = [
+        { registration: "ශ්‍රී 1234", dueOn: "2026-03-01" },
+        { registration: "＝SUM(A1:A9)", dueOn: "2026-03-02" },
+        { registration: " =SUM(A1:A9)", dueOn: "2026-03-03" },
+      ];
+      for (const { registration, dueOn } of charges) {
+        const vehicleId = await ctx.createVehicle(businessId, { registration });
+        await ctx.createObligation(businessId, periodId, {
+          direction: "owed_to_us",
+          partyType: "customer",
+          customerId,
+          vehicleId,
+          kind: "rent",
+          amountMinor: 50_000n,
+          dueOn,
+        });
+      }
+
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+
+      const res = await getReport("/export?from=2026-01-01&to=2026-12-31", token);
+      expect(res.status).toBe(200);
+      // The bytes, not `res.text()`: decoding drops the mark.
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+      expect(new TextDecoder().decode(bytes).split("\r\n").slice(1)).toEqual([
+        "2026-03-01,ශ්‍රී 1234,Rent,In,500.00,",
+        "2026-03-02,'＝SUM(A1:A9),Rent,In,500.00,",
+        "2026-03-03,' =SUM(A1:A9),Rent,In,500.00,",
+        "",
+      ]);
 
       await ctx.cleanup();
     });

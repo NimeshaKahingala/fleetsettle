@@ -4,7 +4,14 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
-import { expectOneKeyPerEntry, unansweredPost, UUID_RE } from "../../test/requestKey.js";
+import {
+  expectHeldEntryKeptApart,
+  expectNothingLeftToSave,
+  expectOneKeyPerEntry,
+  HELD_ENDINGS,
+  unansweredPost,
+  UUID_RE,
+} from "../../test/requestKey.js";
 import { CashScreen } from "./CashScreen.js";
 
 const today = asBusinessDate("2026-08-11");
@@ -28,11 +35,15 @@ async function enterMoney(
   await user.click(screen.getByRole("button", { name: "Save" }));
 }
 
-async function fillBanking(user: ReturnType<typeof userEvent.setup>) {
+async function fillBanking(
+  user: ReturnType<typeof userEvent.setup>,
+  digits = "50000",
+  destination = "BOC",
+) {
   await user.click(await screen.findByRole("button", { name: "Record banking" }));
-  await enterMoney(user, "Enter recorded amount", "50000");
-  await enterMoney(user, "Enter counted amount", "50000");
-  await user.type(screen.getByLabelText("Destination"), "BOC");
+  await enterMoney(user, "Enter recorded amount", digits);
+  await enterMoney(user, "Enter counted amount", digits);
+  await user.type(screen.getByLabelText("Destination"), destination);
 }
 
 test("B2: Cash shows partner-held cash, deposits and banked destinations", async () => {
@@ -87,14 +98,62 @@ test("B2: Cash records a banking event", async () => {
   );
 });
 
-test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
+/** Record banking filled in, with a request the test answers itself. */
+async function filledBanking() {
   const user = userEvent.setup();
   const unanswered = unansweredPost();
   renderWithProviders(<CashScreen today={today} onSelectPartner={vi.fn()} onBack={vi.fn()} />, {
     get: vi.fn().mockResolvedValue(cash),
     post: unanswered.post,
   });
-
   await fillBanking(user);
+  return { user, unanswered };
+}
+
+test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
+  const { user, unanswered } = await filledBanking();
   await expectOneKeyPerEntry(user, "Save banking", unanswered);
+});
+
+test.each(HELD_ENDINGS)(
+  "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
+  async (ending) => {
+    const { user, unanswered } = await filledBanking();
+    await expectHeldEntryKeptApart(user, "Save banking", unanswered, {
+      ending,
+      fillSecond: async () => {
+        await user.click(screen.getByRole("button", { name: "Close" }));
+        await fillBanking(user, "900", "HNB");
+        await user.type(screen.getByLabelText("Reference (optional)"), "slip 7");
+      },
+      first: {
+        amountRecordedMinor: "50000",
+        amountCountedMinor: "50000",
+        bankedOn: today,
+        destination: "BOC",
+      },
+      second: {
+        amountRecordedMinor: "900",
+        amountCountedMinor: "900",
+        bankedOn: today,
+        destination: "HNB",
+        reference: "slip 7",
+      },
+    });
+  },
+);
+
+test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
+  const { user, unanswered } = await filledBanking();
+  await expectNothingLeftToSave(user, "Save banking", unanswered, {
+    reopen: async () => {
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      await user.click(await screen.findByRole("button", { name: "Record banking" }));
+    },
+    expectEmpty: () => {
+      expect(screen.getByText("Enter recorded amount")).toBeInTheDocument();
+      expect(screen.getByText("Enter counted amount")).toBeInTheDocument();
+      expect(screen.getByLabelText("Destination")).toHaveValue("");
+    },
+  });
 });
