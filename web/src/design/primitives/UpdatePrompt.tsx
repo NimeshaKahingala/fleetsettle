@@ -27,7 +27,7 @@ function subscribeToOnline(listener: () => void): () => void {
 /**
  * A tap sooner than this after the button appears was aimed at what stood there
  * before: the row lifts a screen's bottom button, and lands where it was. Half
- * a second is what Chrome and Firefox hold back their own permission buttons.
+ * a second is a judgement, not a measurement.
  */
 const TAP_GUARD_MS = 500;
 
