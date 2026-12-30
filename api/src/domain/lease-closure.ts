@@ -27,6 +27,7 @@ import {
 } from "../queries/obligation.js";
 import { applyAdjustmentTx } from "./adjustment.js";
 import { assessMileage } from "./mileage.js";
+import { stillOwed } from "./obligation-status.js";
 import { recordDepositMovement, recordDepositMovementTx } from "./deposit.js";
 
 /**
@@ -249,10 +250,7 @@ export async function getLeaseClosureSummary(
     "owed_to_us",
   );
   // GAP-203/H-1/D2: a written-off portion is never collectible.
-  const totalUnpaidMinor = unpaidObligations.reduce(
-    (sum, o) => sum + (o.amountMinor - o.settledMinor - o.waivedMinor - o.writtenOffMinor),
-    0n,
-  ) as Minor;
+  const totalUnpaidMinor = unpaidObligations.reduce((sum, o) => sum + stillOwed(o), 0n) as Minor;
 
   const openIncidents = await listOpenIncidentsForLease(reader, businessId, leaseId);
 
@@ -427,7 +425,7 @@ export async function settleLeaseDeposit(
       for (const ob of unpaidObligations) {
         if (remaining <= 0n) break;
         // GAP-203/H-1/D2: a written-off portion is never collectible.
-        const outstanding = ob.amountMinor - ob.settledMinor - ob.waivedMinor - ob.writtenOffMinor;
+        const outstanding = stillOwed(ob);
         if (outstanding <= 0n) continue;
 
         const take = (remaining < outstanding ? remaining : outstanding) as Minor;

@@ -5,8 +5,8 @@ import { expect, test, vi } from "vitest";
 import { AllocationPreview } from "./AllocationPreview.js";
 
 const lines = [
-  { key: "1", dateLabel: "Tue 14 Jul", amountMinor: parse("500000") },
-  { key: "2", dateLabel: "Wed 15 Jul", amountMinor: parse("500000") },
+  { key: "1", dateLabel: "Tue 14 Jul", amountMinor: parse("500000"), clears: true },
+  { key: "2", dateLabel: "Wed 15 Jul", amountMinor: parse("500000"), clears: true },
 ];
 
 test("renders the header, every line oldest-first as given, and each marked settled", () => {
@@ -93,4 +93,19 @@ test("confirmPending disables Confirm and Change allocation", async () => {
   expect(screen.getByRole("button", { name: "Change allocation" })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Confirm" }));
   expect(onConfirm).not.toHaveBeenCalled();
+});
+
+test("GAP-263: a line that leaves something owed says part paid, not settled", () => {
+  render(
+    <AllocationPreview
+      totalMinor={parse("1000000")}
+      partyLabel="Sunil"
+      lines={lines.map((line, i) => ({ ...line, clears: i === 0 }))}
+      onChangeAllocation={vi.fn()}
+      onConfirm={vi.fn()}
+    />,
+  );
+  const [first, second] = screen.getAllByRole("listitem");
+  expect(first).toHaveTextContent(/settled$/);
+  expect(second).toHaveTextContent(/part paid$/);
 });

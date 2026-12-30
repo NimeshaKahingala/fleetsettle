@@ -576,6 +576,7 @@ export class TestContext {
       amountMinor?: bigint;
       settledMinor?: bigint;
       waivedMinor?: bigint;
+      writtenOffMinor?: bigint;
       dueOn?: string;
       status?: "pending" | "part_paid" | "paid" | "waived" | "written_off";
       sourceType?: string;
@@ -600,6 +601,7 @@ export class TestContext {
       amountMinor: overrides.amountMinor ?? 100_000n,
       settledMinor: overrides.settledMinor ?? 0n,
       waivedMinor: overrides.waivedMinor ?? 0n,
+      writtenOffMinor: overrides.writtenOffMinor ?? 0n,
       dueOn: overrides.dueOn ?? "2026-07-15",
       effectiveDueOn: overrides.dueOn ?? "2026-07-15",
       status: overrides.status ?? "pending",

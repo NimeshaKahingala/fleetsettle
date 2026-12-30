@@ -54,6 +54,8 @@ export const closureUnpaidObligationSchema = z.object({
   amountMinor: z.string(),
   settledMinor: z.string(),
   waivedMinor: z.string(),
+  /** GAP-263: without it a part-written-off due shows more than is still owed, on the screen that decides a deposit release. */
+  writtenOffMinor: z.string(),
 });
 export type ClosureUnpaidObligation = z.infer<typeof closureUnpaidObligationSchema>;
 

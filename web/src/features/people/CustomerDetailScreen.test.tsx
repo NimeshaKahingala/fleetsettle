@@ -16,6 +16,7 @@ import {
   linkedDriverMe,
   withHistory,
 } from "../../test/entityActions.js";
+import { duesServer, expectOneRequest } from "../../test/duesServer.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { CustomerDetailScreen } from "./CustomerDetailScreen.js";
 
@@ -1047,3 +1048,16 @@ function renderCustomer(
     me,
   );
 }
+
+test("GAP-290: on the customer screen, a due just collected cannot be collected again before the dues reload", async () => {
+  const user = userEvent.setup();
+  const server = duesServer(baseGet(), []);
+  renderWithProviders(<CustomerDetailScreen customerId="c1" onBack={vi.fn()} />, server.api);
+  const open = async () =>
+    user.click(await screen.findByRole("button", { name: "Collect payment" }));
+  await open();
+  await user.click(await screen.findByRole("button", { name: "7" }));
+  await user.click(screen.getByRole("button", { name: "0" }));
+  await user.click(screen.getByRole("button", { name: "0" }));
+  await expectOneRequest(user, server, open);
+});
