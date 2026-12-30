@@ -420,10 +420,11 @@ export async function releaseDaysNoLongerTheirLeases(
   from: string,
   to: string | null,
   voidedBy: string,
+  voidedReason = "The next rental started",
 ): Promise<void> {
   await db
     .update(vehicleDayAllocation)
-    .set({ voidedAt: sql`now()`, voidedReason: "The next rental started", voidedBy })
+    .set({ voidedAt: sql`now()`, voidedReason, voidedBy })
     .from(lease)
     .where(reservedButNotClaimed(vehicleId, from, to));
 }
@@ -432,7 +433,9 @@ export async function releaseDaysNoLongerTheirLeases(
 const handoverDayForTrip = (vehicleId: string, from: string, to: string) =>
   and(
     eq(lease.status, "closed"),
-    sql`NOT ${RAN_FOR_ONE_DAY}`,
+    // Only that rental's row for its one day; any other it still has is freed.
+    // IS NOT TRUE, because a closed rental may have no last day recorded.
+    sql`(${RAN_FOR_ONE_DAY} AND ${vehicleDayAllocation.businessDate} = lease.start_date) IS NOT TRUE`,
     reservedButNotClaimed(vehicleId, from, to),
   );
 
@@ -469,6 +472,8 @@ export async function listHandoverDaysFreeForTrip(
 export interface BookingOnDates {
   sourceType: "trip" | "daily_lease";
   sourceId: string;
+  /** The first of the dates asked about that it has. */
+  businessDate: string;
 }
 
 /**
@@ -488,6 +493,7 @@ export async function findBookingOnDates(
     .select({
       sourceType: vehicleDayAllocation.sourceType,
       sourceId: vehicleDayAllocation.sourceId,
+      businessDate: vehicleDayAllocation.businessDate,
     })
     .from(vehicleDayAllocation)
     .where(
@@ -506,7 +512,7 @@ export async function findBookingOnDates(
 
   if (to !== null && to <= horizonEnd) return undefined;
   const later = await db
-    .select({ id: dailyLease.id })
+    .select({ id: dailyLease.id, effectiveFrom: dailyLease.effectiveFrom })
     .from(dailyLease)
     .where(
       and(
@@ -520,5 +526,11 @@ export async function findBookingOnDates(
     )
     .orderBy(asc(dailyLease.effectiveFrom))
     .limit(1);
-  return later[0] !== undefined ? { sourceType: "daily_lease", sourceId: later[0].id } : undefined;
+  if (later[0] === undefined) return undefined;
+  const { id, effectiveFrom } = later[0];
+  return {
+    sourceType: "daily_lease",
+    sourceId: id,
+    businessDate: effectiveFrom > from ? effectiveFrom : from,
+  };
 }

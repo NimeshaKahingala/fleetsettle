@@ -360,6 +360,8 @@ export class TestContext {
       mileageExcessRateMinor: overrides.mileageExcessRateMinor,
     });
     this.track(async () => {
+      // GAP-320: extending it, or closing it late, reserves the days it adds.
+      await this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, id));
       await this.#db.delete(lease).where(eq(lease.id, id));
     });
     return id;
