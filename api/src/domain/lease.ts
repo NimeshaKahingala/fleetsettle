@@ -1,7 +1,9 @@
 import { newId, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { OdometerSource } from "@fleetsettle/shared/schemas";
 import type { Writer } from "../db/client.js";
+import { NotFoundError } from "../errors/app-error.js";
 import { generateNextBillingPeriodTx, type GeneratedBillingPeriod } from "./billing-period.js";
+import { assertRentalNotCancelled } from "./cancelled-rental.js";
 import { takeCustomerDepositTx } from "./deposit.js";
 import { explainRefusedStart, reserveLeaseDays, type RentalDates } from "./lease-days.js";
 import {
@@ -9,7 +11,12 @@ import {
   restoreDailyLeaseOccupancy,
   type RestoreDailyLeaseOccupancyResult,
 } from "./trip.js";
-import { insertLease, updateLeaseTerms, type LeaseRow } from "../queries/lease.js";
+import {
+  findLeaseForBusiness,
+  insertLease,
+  updateLeaseTerms,
+  type LeaseRow,
+} from "../queries/lease.js";
 import { insertOdometerReading } from "../queries/odometer-reading.js";
 import { releaseExpiredHolds } from "../queries/trip.js";
 
@@ -176,13 +183,18 @@ export interface RenewLeaseInput {
  * period `generateNextBillingPeriod` produces will pick up the new rent.
  */
 export async function renewLease(writer: Writer, input: RenewLeaseInput): Promise<void> {
-  await updateLeaseTerms(writer, input.businessId, input.leaseId, {
-    rentAmountMinor: input.rentAmountMinor,
-    ...(input.mileageDailyLimitKm !== undefined
-      ? { mileageDailyLimitKm: input.mileageDailyLimitKm }
-      : {}),
-    ...(input.mileageExcessRateMinor !== undefined
-      ? { mileageExcessRateMinor: input.mileageExcessRateMinor }
-      : {}),
+  await writer.transaction(async (tx) => {
+    const l = await findLeaseForBusiness(tx, input.businessId, input.leaseId, true);
+    if (!l) throw new NotFoundError("No such lease in this business");
+    assertRentalNotCancelled(l);
+    await updateLeaseTerms(tx, input.businessId, input.leaseId, {
+      rentAmountMinor: input.rentAmountMinor,
+      ...(input.mileageDailyLimitKm !== undefined
+        ? { mileageDailyLimitKm: input.mileageDailyLimitKm }
+        : {}),
+      ...(input.mileageExcessRateMinor !== undefined
+        ? { mileageExcessRateMinor: input.mileageExcessRateMinor }
+        : {}),
+    });
   });
 }
