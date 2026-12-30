@@ -893,11 +893,8 @@ describe("book a trip (P2, F-5.1/UC-20)", () => {
     // updateLeaseStatus call that moves status to "closing"
     // (lease-closure.ts) — so a genuinely closed lease's own endDate is
     // already accurate, in the past here, and this alone is enough to free
-    // the vehicle. The `status` filter in findLeaseOverlappingRange is
-    // belt-and-braces on top of that, not the thing doing the work in this
-    // particular case — this test locks in the ordinary shape, not a
-    // contrived "stale endDate" that the closure path doesn't actually
-    // produce.
+    // the vehicle. The days it did have are its own still (GAP-334,
+    // trip-over-closed-rental.test.ts).
     await ctx.createLease(businessId, vehicleId, customerId, {
       startDate: "2026-01-01",
       endDate: addDays(today, -30),

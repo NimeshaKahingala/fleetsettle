@@ -270,40 +270,44 @@ export async function findOpenLeaseForVehicle(
  */
 export const IS_A_RENTAL_WITH_DAYS = sql`(lease.status IN ('active', 'closing') OR (lease.status = 'closed' AND lease.end_date IS NOT NULL))`;
 
+/** Migration 0047's reading of which days are a rental's own (W-46), so nothing here restates it. Only for a query over `lease` unaliased. */
+const CLAIMED_DAYS = sql`lease_claimed_days(lease.status, lease.start_date, lease.end_date)`;
+
 /**
- * GAP-160 (review of GAP-158): a lease's own `vehicle_day_allocation` rows
- * only ever reach `generate-day-cards`'s 90-day rolling horizon
- * (`day-card-generation.ts`'s `rangeEnd`) — an open-ended lease, or a
- * fixed-term one whose own `end_date` is further out than that, has no
- * materialised row for a date past it, so `one_arrangement_per_vehicle_day`
- * has nothing to collide against there and a trip booked for it would
- * insert cleanly. `bookTrip` calls this *after* that insert already
- * succeeded, checking the lease's own `start_date`/`end_date` directly
- * rather than its calendar shadow, for exactly the dates the horizon
- * hasn't reached yet.
+ * GAP-160/GAP-334: the first rental with any of these days, for a trip. Asked
+ * of the rental's own dates, because the calendar holds its days only from the
+ * start of the open month it was entered in to 90 days ahead.
  *
- * `status IN ('active', 'closing')`, the identical filter
- * `findOpenLeaseForVehicle` above already uses — belt-and-braces, not load-
- * bearing on its own: `closeLease` already rewrites `endDate` to the real
- * closing date at the same `updateLeaseStatus` call that moves status to
- * `closing` (`lease-closure.ts`), so a `closed` lease's own date range is,
- * in the ordinary case, already accurate without needing `status` at all.
- * Kept anyway as the same defence-in-depth `findOpenLeaseForVehicle` reads
- * on, in case that invariant is ever broken by a future change to the
- * closure path — cheap to keep, expensive to be wrong about twice.
+ * Which days a rental has is migration 0047's answer, the one another rental
+ * gets: a closed one keeps its days up to its last, which is the handover day
+ * and is left to whatever comes next (W-46); one cancelled before it started
+ * has none. ⚑ Until a rental is closed its last day is its own against a trip
+ * as well: the vehicle may not be back, and more days can still be added.
+ *
+ * `closedToo` is false only for placing a hold, which bills nothing (ST-5).
  */
 export async function findLeaseOverlappingRange(
   db: ReadDb,
   vehicleId: string,
   startDate: string,
   endDate: string,
+  closedToo: boolean,
 ): Promise<
-  { id: string; customerId: string; startDate: string; endDate: string | null } | undefined
+  | {
+      id: string;
+      customerId: string;
+      status: "active" | "closing" | "closed";
+      startDate: string;
+      endDate: string | null;
+    }
+  | undefined
 > {
+  const notClosed = inArray(lease.status, ["active", "closing"]);
   const rows = await db
     .select({
       id: lease.id,
       customerId: lease.customerId,
+      status: sql<"active" | "closing" | "closed">`${lease.status}`,
       startDate: lease.startDate,
       endDate: lease.endDate,
     })
@@ -311,17 +315,17 @@ export async function findLeaseOverlappingRange(
     .where(
       and(
         eq(lease.vehicleId, vehicleId),
-        inArray(lease.status, ["active", "closing"]),
-        lte(lease.startDate, endDate),
-        or(isNull(lease.endDate), gte(lease.endDate, startDate)),
+        closedToo ? undefined : notClosed,
+        or(
+          sql`${CLAIMED_DAYS} && daterange(${startDate}::date, ${endDate}::date, '[]')`,
+          and(notClosed, gte(lease.endDate, startDate), lte(lease.endDate, endDate)),
+        ),
       ),
     )
+    .orderBy(asc(lease.startDate), asc(lease.createdAt))
     .limit(1);
   return rows[0];
 }
-
-/** Migration 0047's reading of which days are a rental's own (W-46), so nothing here restates it. Only for a query over `lease` unaliased. */
-const CLAIMED_DAYS = sql`lease_claimed_days(lease.status, lease.start_date, lease.end_date)`;
 
 export interface LeaseOnDates {
   id: string;
@@ -384,6 +388,18 @@ export async function isLastDayTakenByNextLease(
   return rows.length > 0;
 }
 
+/** Days on the calendar for a rental that no longer has them (0047). Only for a query that joins `lease`. */
+const reservedButNotClaimed = (vehicleId: string, from: string, to: string | null) =>
+  and(
+    eq(vehicleDayAllocation.sourceType, "lease"),
+    eq(vehicleDayAllocation.sourceId, lease.id),
+    eq(vehicleDayAllocation.vehicleId, vehicleId),
+    gte(vehicleDayAllocation.businessDate, from),
+    to !== null ? lte(vehicleDayAllocation.businessDate, to) : undefined,
+    isNull(vehicleDayAllocation.voidedAt),
+    sql`NOT ${CLAIMED_DAYS} @> ${vehicleDayAllocation.businessDate}`,
+  );
+
 /**
  * GAP-278: days still reserved for a rental that no longer has them, freed for
  * the one starting: the changeover day (W-46), and what a rental being closed
@@ -400,17 +416,37 @@ export async function releaseDaysNoLongerTheirLeases(
     .update(vehicleDayAllocation)
     .set({ voidedAt: sql`now()`, voidedReason: "The next rental started", voidedBy })
     .from(lease)
-    .where(
-      and(
-        eq(vehicleDayAllocation.sourceType, "lease"),
-        eq(vehicleDayAllocation.sourceId, lease.id),
-        eq(vehicleDayAllocation.vehicleId, vehicleId),
-        gte(vehicleDayAllocation.businessDate, from),
-        to !== null ? lte(vehicleDayAllocation.businessDate, to) : undefined,
-        isNull(vehicleDayAllocation.voidedAt),
-        sql`NOT ${CLAIMED_DAYS} @> ${vehicleDayAllocation.businessDate}`,
-      ),
-    );
+    .where(reservedButNotClaimed(vehicleId, from, to));
+}
+
+/** GAP-334: the same for a trip taking the vehicle, from closed rentals only: see `findLeaseOverlappingRange`. */
+export async function releaseHandoverDaysForTrip(
+  db: WriteDb,
+  vehicleId: string,
+  from: string,
+  to: string,
+  voidedBy: string,
+): Promise<void> {
+  await db
+    .update(vehicleDayAllocation)
+    .set({ voidedAt: sql`now()`, voidedReason: "A trip took the handover day", voidedBy })
+    .from(lease)
+    .where(and(eq(lease.status, "closed"), reservedButNotClaimed(vehicleId, from, to)));
+}
+
+/** GAP-334: the days `releaseHandoverDaysForTrip` would free, so a refusal does not blame them. */
+export async function listHandoverDaysFreeForTrip(
+  db: ReadDb,
+  vehicleId: string,
+  from: string,
+  to: string,
+): Promise<Set<string>> {
+  const rows = await db
+    .select({ businessDate: vehicleDayAllocation.businessDate })
+    .from(vehicleDayAllocation)
+    .innerJoin(lease, eq(vehicleDayAllocation.sourceId, lease.id))
+    .where(and(eq(lease.status, "closed"), reservedButNotClaimed(vehicleId, from, to)));
+  return new Set(rows.map((r) => r.businessDate));
 }
 
 export interface BookingOnDates {
