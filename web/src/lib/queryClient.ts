@@ -1,5 +1,7 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { ApiError } from "./api.js";
+import { checkForUpdate } from "./appUpdate.js";
+import { currentVisit, noteSave } from "./entryOnScreen.js";
 import { shouldRetryQuery } from "./queryRetry.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
@@ -31,11 +33,25 @@ async function markReportsStale(queryClient: QueryClient): Promise<void> {
 // use until they happen to reload. One handler here covers every screen,
 // rather than each mutation remembering to invalidate it on its own 403.
 export function createAppQueryClient(): QueryClient {
+  /** The screen each write was sent from (GAP-266). */
+  const sentOn = new WeakMap<object, number>();
   const queryClient = new QueryClient({
     mutationCache: new MutationCache({
+      onMutate: (_variables, mutation) => {
+        sentOn.set(mutation, currentVisit());
+      },
       // Not returned: a sheet closes on its write, never on a report being read again.
-      onSuccess: () => {
+      onSuccess: (_data, _variables, _result, mutation) => {
         void markReportsStale(queryClient);
+        noteSave(false, sentOn.get(mutation));
+      },
+      // GAP-266: a refused body may mean this tab is older than the server.
+      // Not a claim that it is: it only looks for a new version now rather
+      // than at the next hourly check.
+      onError: (err, _variables, _result, mutation) => {
+        if (!(err instanceof ApiError) || err.status !== 400) return;
+        noteSave(true, sentOn.get(mutation));
+        checkForUpdate();
       },
     }),
     queryCache: new QueryCache({

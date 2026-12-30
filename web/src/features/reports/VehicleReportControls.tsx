@@ -36,7 +36,7 @@ export function VehicleReportControls({
   }));
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3" data-view-fields>
       {vehiclesState.kind === "error" ? (
         <QueryStateFailure
           error={vehiclesState.error}

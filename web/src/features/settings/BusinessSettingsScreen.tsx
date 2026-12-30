@@ -146,7 +146,10 @@ function SettingsLoader({ onBack }: BusinessSettingsScreenProps) {
       {state.kind === "error" ? (
         <QueryStateFailure error={state.error} retry={state.retry} of="the business settings" />
       ) : (
-        <p className="text-body-sm text-ink-muted">Loading…</p>
+        // The form is on its way: `UpdatePrompt` would otherwise come and go with it.
+        <p className="text-body-sm text-ink-muted" data-entry-field>
+          Loading…
+        </p>
       )}
     </Screen>
   );
