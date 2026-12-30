@@ -56,7 +56,7 @@ export const bookTripRoute = createRoute({
     // INV-1 (UC-20): the vehicle is already allocated for one or more of these dates.
     409: {
       description:
-        "This vehicle is already allocated for one or more of these dates (VEHICLE_DOUBLE_BOOKED), or PERIOD_CLOSED (GAP-23)",
+        "This vehicle is already allocated for one or more of these dates (VEHICLE_DOUBLE_BOOKED), the vehicle is archived (VEHICLE_ARCHIVED), or PERIOD_CLOSED (GAP-23)",
     },
   },
 });
@@ -95,7 +95,10 @@ export const confirmTripHoldRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot confirm a trip" },
     404: { description: "No such trip in this business" },
-    409: { description: "PERIOD_CLOSED — no accounting period covers today yet" },
+    409: {
+      description:
+        "PERIOD_CLOSED — no accounting period covers today yet — or the vehicle has been archived since the hold was taken (VEHICLE_ARCHIVED)",
+    },
   },
 });
 

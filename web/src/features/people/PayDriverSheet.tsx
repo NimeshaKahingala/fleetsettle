@@ -2,13 +2,16 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { PaymentResponse, recordPaymentRequestSchema } from "@fleetsettle/shared/schemas";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { DateField } from "../../components/DateField.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface PayDriverSheetProps {
   open: boolean;
@@ -43,34 +46,45 @@ type PayDriverWireRequest = z.input<typeof recordPaymentRequestSchema>;
 export function PayDriverSheet({ open, onOpenChange, driverId, today }: PayDriverSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const { control, handleSubmit, reset } = useForm<PayDriverFormValues>({
     resolver: zodResolver(payDriverFormSchema),
     defaultValues: { occurredOn: today },
   });
 
+  useEffect(() => {
+    if (open) reset({ occurredOn: today });
+    // On opening, not after a save: the sheet may be opened again before the
+    // save is answered, and must not offer the same entry twice (GAP-274).
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
+  }, [open]);
+
   const mutation = useMutation({
-    mutationFn: (values: PayDriverFormValues) =>
-      api.post<PaymentResponse>("/api/payment", {
-        direction: "paid",
-        partyType: "driver",
-        partyId: driverId,
-        amountMinor: toWire(values.amountMinor),
-        occurredOn: values.occurredOn,
-      } satisfies PayDriverWireRequest),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
-      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "view"] });
-      reset({ occurredOn: today });
-      onOpenChange(false);
+    mutationFn: (request: PayDriverWireRequest) =>
+      api.post<PaymentResponse>("/api/payment", request),
+    onSuccess: (_payment, { partyId, requestKey: savedKey }) => {
+      void queryClient.invalidateQueries({ queryKey: ["driver", partyId, "balances"] });
+      void queryClient.invalidateQueries({ queryKey: ["driver", partyId, "view"] });
+      if (savedKey === requestKey()) onOpenChange(false);
     },
   });
 
+  // GAP-274: the whole request is fixed here, at the tap (see `useRequestKey`).
+  function save(values: PayDriverFormValues) {
+    mutation.mutate({
+      direction: "paid",
+      partyType: "driver",
+      partyId: driverId,
+      amountMinor: toWire(values.amountMinor),
+      occurredOn: values.occurredOn,
+      requestKey: requestKey(),
+    });
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Pay the driver">
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => void handleSubmit((values) => mutation.mutate(values))(e)}
-      >
+      <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
+        <LastEntryNote open={open} mutation={mutation} />
         <Controller
           control={control}
           name="amountMinor"

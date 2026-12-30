@@ -551,3 +551,23 @@ test("GAP-147: a manager can void an unavailable period, and it drops off the li
     }),
   );
 });
+
+test.each([
+  ["a trip", vehicle],
+  ["a rental", leaseVehicle],
+])("GAP-264: a free day on an archived vehicle does not offer %s", async (_what, base) => {
+  renderWithProviders(
+    <VehicleCalendarScreen
+      vehicleId="v1"
+      today={today}
+      onBack={() => {}}
+      onSelectFreeDay={() => {}}
+      onSelectFreeDayForTrip={() => {}}
+    />,
+    { get: baseGet([], { ...base, lifecycle: "archived" }) },
+  );
+
+  await screen.findByText("CAB-1234");
+  expect(await screen.findByTestId(`day-${today}`)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^(Book a trip|Start a rental) from/ })).toBeNull();
+});

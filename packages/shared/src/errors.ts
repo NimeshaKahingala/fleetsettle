@@ -96,6 +96,10 @@ export const ERROR_CODES = [
   // does — both are about the referenced row's own state.
   "REPLACES_TARGET_NOT_VOIDED",
   "REPLACES_TARGET_ALREADY_REPLACED",
+  // GAP-274: a repeated money write whose details differ from the one its
+  // request key already recorded, or whose first record has since been
+  // cancelled. Any other repeat is a success, not this.
+  "REQUEST_KEY_REUSED",
   // GAP-20: skippable individual daily-lease days.
   "LEASE_DAY_ALREADY_EXCEPTED",
   "LEASE_DAY_EXCEPTION_ALREADY_VOIDED",
@@ -116,6 +120,13 @@ export const ERROR_CODES = [
   // GAP-239/F-1.12: an edit to an archived (or disposed) vehicle's details.
   // The driver/customer equivalent reuses PARTY_ARCHIVED.
   "VEHICLE_ARCHIVED",
+  // GAP-264: a cost, incident or daily-lease day dated after its vehicle was
+  // archived (new work on one is VEHICLE_ARCHIVED), and an archive refused
+  // because the vehicle is still out on a rental or a daily lease.
+  "DATED_AFTER_VEHICLE_ARCHIVED",
+  "VEHICLE_HAS_RUNNING_LEASE",
+  // GAP-264: the same refusal for a trip that is booked or under way.
+  "VEHICLE_HAS_OPEN_TRIP",
   // M-10, 31 Aug 2026: a second `taken` deposit while one is already `held`
   // — closer to DM §10.4's one-deposit-per-party-per-lease shape than
   // summing across two rows, and the actual bug it closes: the driver's own

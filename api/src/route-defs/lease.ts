@@ -43,7 +43,8 @@ export const startLeaseRoute = createRoute({
     404: { description: "No such vehicle or customer in this business" },
     // GAP-84/F1: the vehicle's own standing arrangement isn't A, or the accounting period is closed.
     409: {
-      description: "This vehicle is not configured for arrangement A (GAP-84), or PERIOD_CLOSED",
+      description:
+        "This vehicle is not configured for arrangement A (GAP-84) or is archived (VEHICLE_ARCHIVED), or PERIOD_CLOSED",
     },
   },
 });

@@ -17,6 +17,13 @@ export interface AllocationPreviewProps {
   lines: AllocationLine[];
   onChangeAllocation: () => void;
   onConfirm: () => void;
+  /**
+   * GAP-274: true while the confirm write is in flight — disables Confirm so
+   * an ordinary second tap on a slow connection can't send a second payment.
+   * Defence in depth behind the server's idempotency key; defaults to false
+   * for the previews that only display an allocation and never write.
+   */
+  confirmPending?: boolean;
 }
 
 /**
@@ -33,6 +40,7 @@ export function AllocationPreview({
   lines,
   onChangeAllocation,
   onConfirm,
+  confirmPending = false,
 }: AllocationPreviewProps) {
   const allocatedMinor = lines.reduce((acc, line) => add(acc, line.amountMinor), ZERO);
   const remainingMinor = subtract(totalMinor, allocatedMinor);
@@ -73,10 +81,15 @@ export function AllocationPreview({
           )}
         </p>
         <div className="flex gap-2">
-          <Button variant="outline" className="flex-1" onClick={onChangeAllocation}>
+          <Button
+            variant="outline"
+            className="flex-1"
+            onClick={onChangeAllocation}
+            disabled={confirmPending}
+          >
             Change allocation
           </Button>
-          <Button className="flex-1" onClick={onConfirm}>
+          <Button className="flex-1" onClick={onConfirm} disabled={confirmPending}>
             Confirm
           </Button>
         </div>

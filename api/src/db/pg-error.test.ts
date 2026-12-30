@@ -5,12 +5,14 @@ import {
   isBusinessHasNoOwnerViolation,
   isExclusionViolation,
   isNumericOutOfRangeViolation,
+  isDatedAfterVehicleArchivedViolation,
   isPartyArchivedViolation,
   isPeriodClosedViolation,
   isPlatformHasNoAdminViolation,
   isSharesNotFullViolation,
   isUniqueViolation,
   isUnstorableTextViolation,
+  isVehicleArchivedViolation,
 } from "./pg-error.js";
 
 /**
@@ -133,6 +135,13 @@ describe("the other pg-error classifiers, for completeness — none had a test b
     expect(isPartyArchivedViolation(pgError("FS001"))).toBe(true);
     expect(isPartyArchivedViolation(pgError("FS001", "any message at all"))).toBe(true);
     expect(isPartyArchivedViolation(pgError("P0001", "irrelevant"))).toBe(false);
+  });
+
+  test("GAP-264: the two vehicle-archive codes are told apart by code alone", () => {
+    expect(isVehicleArchivedViolation(pgError("FS002", "any message"))).toBe(true);
+    expect(isVehicleArchivedViolation(pgError("FS003"))).toBe(false);
+    expect(isDatedAfterVehicleArchivedViolation(pgError("FS003", "any message"))).toBe(true);
+    expect(isDatedAfterVehicleArchivedViolation(pgError("FS002"))).toBe(false);
   });
 
   test("isUniqueViolation requires both the 23505 code and the named constraint", () => {

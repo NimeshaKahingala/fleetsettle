@@ -4,6 +4,10 @@
 
 **v1.1.45** — **F-9.3: the transactions file is written by the same rules as a report's file, 29 Dec 2026 (GAP-270).** It had no UTF-8 mark, so Excel could show a Sinhala or Tamil registration as noise, and its guard missed a formula sign typed full-width or behind spaces. One piece of code now writes both files, by UI M-51's "Safe to open". Every amount is written as it was before. No access rule and no figure moves; no golden-fixture figure moves. **Declined: fixing the server's own copy of the rule** — two copies are how the gap opened. **Declined: a leading `'` on a minus amount** — no amount in this file is negative today, and one that was would become text that a sum leaves out. **Declined: dropping the mark for programs that do not expect it** — such a program may read the first heading as `\uFEFFDate`; the file is for a person opening a spreadsheet.
 
+**v1.1.43** — **ST-1: an archived vehicle takes no new work, 29 Dec 2026 (GAP-264).** ST-1 has always said "no new allocations" and nothing enforced it: a rental, a daily lease or a trip could start on an archived vehicle, a vehicle could be archived in the middle of a rental, and the fuel sheet could fill one in by itself. The owner's decision: **block new work, allow late entries.** ST-1 now holds the whole rule, and marks with ⚑ what was decided while building it and **awaits the owner's confirmation** — chiefly that a booked trip stops the archive and that an incident's later bills are taken whatever their date. **INV-53** states it for testing, A-46 to A-50 are added, **F-4.8 lets a daily lease with an agreed last day be ended sooner** (without it such a vehicle could not be archived until that day), and F-1.1, F-1.5, F-1.7, F-2.1, F-3.1, F-3.3, F-3.4, F-4.2, F-5.1 and F-10.1 point at it. **Declined: refusing every entry on an archived vehicle** — the last repair bill and the last fine arrive after the vehicle has gone, and refusing them would leave its costs too low for good. **Declined: allowing any date with a warning** — a cost dated after the vehicle left is nearly always the wrong vehicle picked. **Declined: the same allowance for a trip's later costs as for an incident's** — a trip has to be closed before the archive, so none are left to arrive. **Declined: unarchiving, in the migration, a vehicle archived earlier with a trip still open** — somebody chose to archive it. No golden-fixture figure moves.
+
+**v1.1.42** — **F-2.2: one payment is recorded once, 29 Dec 2026 (GAP-274).** A second tap, or a second try after an answer that never came, recorded the same money twice. Trying again from the same sheet now finds the first record instead of adding another, for a payment, a cost (F-3.1, F-3.3), a driver's pay (F-6.1) and a banking (F-7.4). If the details were changed between tries, it is refused and says so. `data-model.md` §10.2 has the mechanism. No golden-fixture figure moves. **Declined: warning when a payment looks like an earlier one** — equal payments on one day are ordinary, and a warning seen often is tapped through. Versions 1.1.39 (GAP-260), 1.1.40 (GAP-275) and 1.1.41 (GAP-262) belong to changes made alongside this one.
+
 **v1.1.41** — **F-4.6: "Confirm all" names its days, 29 Dec 2026 (GAP-262).** The server used to record every open day before its own today, at the moment it handled the request. Tapped before midnight and handled after it, that included a day the person had not seen, recorded as paid in full: "Confirm all 2" came back as 3 days. The request now lists the days that were on screen and no other day is recorded. Naming a day that has not ended refuses the batch (409 `DAY_NOT_YET_ELIGIBLE`), and so does naming one that has no card (400). No schema change; no golden-fixture figure moves. **Declined**, with reasons in F-4.6: a "through" date, dropping a day that has not ended and recording the rest, creating a missing card, and still accepting a request that names no days.
 
 **v1.1.40** — **F-9.1: the close names the month it closes, 26 Dec 2026 (GAP-275).** Closing a month twice — an ordinary double-tap, or a retry after a lost reply — also closed the successor month, permanently, and nothing in the app could reopen it: the close acted on whichever period happened to be open when the request arrived, not on the month the screen was showing. The close request now carries that month's id, and the server refuses (409 `PERIOD_NOT_OPEN`) any close that does not name the currently open period. A repeat therefore names the month the first close already closed, so it is a safe, explained no-op (W-35: nothing reopens), never a silent close of the next month. The screen disables its confirm while the close is in flight (defence in depth) and shows the refusal if one comes back. Mechanics only; no schema change; no golden-fixture figure moves.
@@ -231,6 +235,31 @@ draft ──► active ──► disposed
              └─► archived        (kept for history, no new allocations)
 ```
 
+**What `archived` means** *(added v1.1.43, GAP-264 — INV-53)*. **The owner's decision, 29 Dec 2026: block new work, allow late entries.** Its four rules: no new rental, daily lease, trip or daily work on an archived vehicle; a late cost or incident is allowed when dated on or before the day it was archived; a vehicle with a running lease cannot be archived; what is already recorded stays readable, and paying and correcting it keep working. **A line marked ⚑ below is a choice made while building it, where those rules are silent, and awaits the owner's confirmation.**
+
+| On an archived vehicle | |
+|---|---|
+| A rental, a daily lease, a trip | **Refused**, whatever date it carries. Unarchive first |
+| ⚑ A new driver on a daily lease (it starts a new one, F-4.7); a hold; confirming a hold | **Refused**, as new work |
+| A cost (fuel included), an incident, a daily-lease day with no card yet | **Allowed when dated on or before the day it was archived**, refused after it. Both are business dates (§1), never a device's or a server's |
+| ⚑ A cost recorded against an incident that happened on or before that day | **Allowed whatever its date** — an incident's bills arrive over the following weeks (F-3.4). The incident must be this vehicle's own. An ordinary cost gets no such allowance, and nor does a trip's. **What this lets in, for the owner to weigh:** an incident already closed still counts; so does one entered after the archive but dated before it; and the cost may be of any category, not only a repair |
+| ⚑ Correcting a cost already recorded | Allowed, provided the correction does not move it to a date later than both the archive and the original |
+| Payments, waivers and write-offs on money already owed; closing or cancelling a trip; ending a daily lease; confirming a card already made; the later steps of an incident already open; voids | **Unchanged.** None of it is new work |
+| ⚑ The interest part of a loan payment | **Unchanged**, whatever its date: a payment on a loan that already exists |
+| ⚑ Home's paperwork warnings | Not raised (F-10.1) |
+
+**Archiving is refused while the vehicle is out**, and the refusal says what to do first:
+
+| | |
+|---|---|
+| A rental that is running | Refused. ⚑ One in `closing` counts as running |
+| A daily lease with days still to come | Refused. End it first (F-4.8) — ⚑ sooner than agreed, if it has a last day. ⚑ One whose last day is today does not count. **A limit:** one that has not started can end on its first day at the earliest, so the vehicle cannot be archived before then; the refusal says so |
+| ⚑ A trip that is booked or in progress, whatever its dates | Refused. Close or cancel it first: its later costs would be refused, so it would close with costs missing and its profit too high |
+| ⚑ A hold | Does not stand in the way. It holds no money and expires by itself (ST-5) |
+| An open loan | Refused, as before (F-12) |
+
+**Archiving twice changes nothing** — the day stays the first one. **Unarchiving** is always possible, clears the day, and opens the vehicle to new work again. **A vehicle archived before this rule with a trip still open** keeps it: the trip can be closed or cancelled as it is, and a cost of it dated after the archive needs the vehicle unarchived first.
+
 `active` is a *lifecycle* state. **Availability is not stored — it is derived** from the allocation calendar (F-1.5), because a stored "available" flag and a booking table will disagree within a month. Derived day-state per vehicle-day:
 
 ```
@@ -425,6 +454,7 @@ Each is a property test, not a unit test. Each cites its source.
 | **INV-50** | An attempt's snapshot — destination number, template and language, rendered text, transport, and the configuration that allowed it — never changes once written. Delivery reports only move an outcome forward, and a duplicate report changes nothing | UC-87, U-9 |
 | **INV-51** | A webhook event is applied only inside the business that owns the receiving number. The business is found from the receiving phone-number id against the stored connection, never from anything else in the payload, and a provider id that belongs to another business's attempt is recorded and ignored, not applied. A business with no connected account has no message rows written for it at all | W-74, W-49 |
 | **INV-52** *(added v1.1.32)* | A change to a business setting never rewrites a record already written. Each reader writes the setting's effect onto the record at the moment it is made — the deposit's release date, the hold's expiry, the excess's waived amount — and never re-reads the setting for a record that already exists. The paperwork warning window alone is read live, because it is a view of documents, not a record | W-75, UC-08 |
+| **INV-53** *(added v1.1.43)* | An archived vehicle takes no new rental, daily lease or trip, and no cost, incident or daily-lease day dated after the business date it was archived. The later bills of an incident that happened by that date are the one exception. A vehicle with a running rental or daily lease, or a trip not yet closed, cannot be archived. Nothing already recorded is affected (ST-1, which marks the parts awaiting the owner) | ST-1, UC-10, UC-05, UC-40, UC-60 |
 
 ---
 
@@ -503,7 +533,7 @@ Every real deployment starts on a Tuesday with a bus already leased, a car alrea
 **Steps** 1. Registration, type. 2. Default arrangement (A / B / C). 3. *While the documents are in your hand:* insurance and registration expiry.
 **Defaults** arrangement drives which cards the vehicle shows later.
 **Writes** `Vehicle`, `VehicleDocument[]`.
-**Accept** · A vehicle set to `daily lease` produces daily cards; one set to `lease out` does not · blank expiry dates produce a home-screen prompt, not an error.
+**Accept** · A vehicle set to `daily lease` produces daily cards; one set to `lease out` does not · blank expiry dates produce a home-screen prompt, not an error. · putting a vehicle away afterwards, and what it then refuses, is ST-1.
 
 #### F-1.2 Change a vehicle's arrangement
 *Actor:* Owner or manager · *Source:* UC-94 · *Phase:* 1
@@ -528,7 +558,7 @@ Every real deployment starts on a Tuesday with a bus already leased, a car alrea
 #### F-1.5 See a vehicle's calendar
 *Actor:* Manager · *Source:* UC-95 · *Phase:* 1
 **Steps** Open a vehicle → month view, each day coloured by its derived state (ST-1). Booking any new allocation starts here.
-**Accept** · Every day shows exactly one state · a `hold` (ST-5) is visually distinct from a `booked` trip · **an off-road outage (F-1.10) is its own visible state, distinct from a free day** — the calendar's whole promise is answering "is the bus free" honestly, and a vehicle in for repair is not free even though nothing has claimed it · the calendar is the screen that answers "is the bus free on the 12th" without opening the trip form · **tapping a free day opens F-5.1 or F-2.1 with that date filled in, and tapping to mark a vehicle off the road opens F-1.10** — otherwise the calendar answers the question and then makes you go somewhere else to act on it.
+**Accept** · Every day shows exactly one state · a `hold` (ST-5) is visually distinct from a `booked` trip · **an off-road outage (F-1.10) is its own visible state, distinct from a free day** — the calendar's whole promise is answering "is the bus free" honestly, and a vehicle in for repair is not free even though nothing has claimed it · the calendar is the screen that answers "is the bus free on the 12th" without opening the trip form · **tapping a free day opens F-5.1 or F-2.1 with that date filled in, and tapping to mark a vehicle off the road opens F-1.10** — otherwise the calendar answers the question and then makes you go somewhere else to act on it. · **an archived vehicle's calendar is still readable and offers neither F-5.1 nor F-2.1** (INV-53).
 
 #### F-1.6 Add a driver
 *Actor:* Manager · *Source:* UC-04 · *Phase:* 1
@@ -539,7 +569,7 @@ Every real deployment starts on a Tuesday with a bus already leased, a car alrea
 *Actor:* Manager · *Source:* UC-05, W-7 · *Phase:* 1
 **Steps** 1. Driver. 2. Pattern (every day / alternate / chosen weekdays), with individual days skippable. 3. Amount owed per operating day. 4. Effective date, optional end date.
 **Writes** `DailyLeaseArrangement`, `DailyRate` (effective-dated), a **skip exception** per individually-skipped date.
-**Accept** · Cards generate from the effective date forward, on pattern days only (§4.2) · borne-by defaults come from W-7 with no per-vehicle configuration · setting an end date stops generation without deleting past cards.
+**Accept** · Cards generate from the effective date forward, on pattern days only (§4.2) · borne-by defaults come from W-7 with no per-vehicle configuration · setting an end date stops generation without deleting past cards · refused on an archived vehicle, and no card is generated for one (INV-53).
 
 **GAP-20, resolved 12 Aug 2026 — "individual days skippable" had no mechanism.** UC-08's own promise (§8) and this flow's own step 2 both named it; nothing said where a skip lives. **A skip is an exception the card generator checks before it writes anything, never a state on a generated card.** This is the same principle §4.2 already applies to off-pattern days: `not_scheduled` is not written down, its absence is the record (data-model.md §7). An individually-skipped date behaves identically — it never becomes a `day_record` — so it cannot reach `lease_eligible_days = ran + lost` (§4.1) by any route, exactly as CLAUDE.md's "the lost-day denominator is `ran + lost`" requires. Un-skipping a date voids the exception (W-58) rather than deleting it, the same as every other correction in this document.
 
@@ -645,7 +675,7 @@ F-8.5 already said "non-money fields may be edited with the change captured in t
 
 #### F-2.1 Start a monthly rental
 *Actor:* Manager · *Source:* UC-10, W-15/16/19/24/30 · *Phase:* 1
-**Pre** vehicle active, arrangement A, free for the start date (F-1.5, INV-1).
+**Pre** vehicle active, arrangement A, free for the start date (F-1.5, INV-1). The server refuses an archived vehicle (INV-53).
 **Steps**
 1. **Customer** — pick existing or create: name, NIC, mobile, address.
 2. **Money** — monthly amount, due day-of-month, deposit.
@@ -677,6 +707,7 @@ F-8.5 already said "non-money fields may be edited with the change captured in t
 · **Late** — appears on the home screen from the due date
 · **Two months together** — one receipt covering both dues, oldest first with a preview (§6.5)
 · **Overpayment** — surplus held as customer credit against the next due.
+· **Tried again** *(added v1.1.42)* — a second tap, or another try after no answer came, records nothing new and shows the first as saved. If the details were changed in between, it is refused: *"already saved, with different details"*. If the first was cancelled or corrected away in between, it is refused too: *"saved, then changed or cancelled"*, so nobody is told it is saved when it no longer counts. The same holds for F-3.1, F-3.3, F-6.1 and F-7.4. ⚑ Closing the sheet and entering the payment again is a new entry and is recorded as one.
 **System** stops the reminder (UC-81) — INV-12.
 **Accept** · Recording payment cancels a queued reminder and logs the cancellation with its reason · a part payment leaves the due `part_paid` and the reminder armed · the receiver's held cash increases (feeds UC-75 and F-7.4). · **the receipt states any credit held** — its credit version is used only when a surplus is held (UC-82)
 
@@ -749,7 +780,7 @@ F-8.5 already said "non-money fields may be edited with the change captured in t
 *Actor:* Any partner or manager · *Source:* UC-60, §6.1, §6.7 · *Phase:* 1
 **Steps** Amount, vehicle *(optional)*, category, date, photo. **Two owner fields, both defaulted:** *paid by* (whoever is entering) and *borne by* (derived from arrangement + category per §6.7).
 **Writes** `Expense(paid_by, borne_by, vehicle_id nullable, business_id)`.
-**Accept** · **§6.7 matrix reproduces exactly**, including tolls flipping between B (driver) and C (us) · `borne_by = us` is the only case that touches profit (INV-5) · out-of-pocket spend increases what the business owes that person, with no extra step.
+**Accept** · **§6.7 matrix reproduces exactly**, including tolls flipping between B (driver) and C (us) · `borne_by = us` is the only case that touches profit (INV-5) · out-of-pocket spend increases what the business owes that person, with no extra step. · **an archived vehicle can still be chosen, is labelled "Archived", and takes a cost dated on or before the day it was archived** (INV-53); the form says so before saving, and a later date is refused with the reason · trying again after a lost answer returns the cost already saved, even if the vehicle was archived in between.
 
 #### F-3.2 Record a cost belonging to no vehicle
 *Actor:* Any partner or manager · *Source:* UC-66, W-32 · *Phase:* 1
@@ -759,7 +790,7 @@ Same screen as F-3.1 with the vehicle blank.
 #### F-3.3 Log a fuel fill
 *Actor:* Manager · *Source:* UC-34, W-20 · *Phase:* 1
 **Steps** Litres, odometer, amount if known, borne-by (defaulted).
-**Accept** · Arrangement B with `borne_by = driver`: cost excluded from profit, litres and odometer still recorded, shown below the line as "costs borne by the driver" · arrangement B **never prompts** for a reading (W-20) · arrangement C computes km/l per trip · a report with no litres says **"not available"**, never `0`.
+**Accept** · Arrangement B with `borne_by = driver`: cost excluded from profit, litres and odometer still recorded, shown below the line as "costs borne by the driver" · arrangement B **never prompts** for a reading (W-20) · arrangement C computes km/l per trip · a report with no litres says **"not available"**, never `0`. · **the fuel sheet lists only vehicles in use** — it carries no date, so on an archived vehicle every fill would be a late one; a late fill is entered through F-3.1 (INV-53).
 
 #### F-3.4 An accident — the incident container
 *Actor:* Manager · *Source:* UC-12, W-9/10/11 · *Phase:* 1
@@ -785,6 +816,7 @@ The incident is a **container** that stays open for weeks and gathers everything
 · Costs and recoveries land in different months and the incident still answers "what did this crash cost" years later (§9.2)
 · Choosing *extend* adds the days to the lease term and the allowance follows automatically (F-2.3)
 · Claims-per-vehicle-per-year is derivable (useful at renewal)
+· **On an archived vehicle**, an incident that happened on or before the day it was archived can still be opened, and one already open runs its course: its repair bills are taken whatever their date (INV-53)
 · **A customer's agreed contribution is payable through `POST /api/payment`** — the obligation `recordCustomerContribution` now opens is what the allocation resolves against. §7.2's `60,000`/`80,000`/`95,000`/`15,000` are unchanged: the obligation routes an existing amount to a payment, it does not create or duplicate one.
 
 #### F-3.5 Scheduled maintenance
@@ -822,6 +854,7 @@ Expected from [driver]: 5,000
 · **INV-2** — a cheap day (`earned` reduced) and an unpaid day (settled short) are distinguishable in storage and in reports forever
 · One tap writes all of it **in a single transaction**. This is four inserts, and it is the most frequent operation in the product (U-1); a partial write here leaves a day that is confirmed but unpaid, which is a debt the driver does not owe
 · The card is reachable without navigating (U-1).
+· **On an archived vehicle** a day dated on or before the archive can still be confirmed, whether or not its card exists; a later day with no card is refused (INV-53)
 
 **If today's card does not exist, confirming creates it.** The cards are generated by a scheduled job, and a job that fails or runs late would otherwise leave the manager with nothing to tap and no way to record the day — the single most-used screen in the app, dark, for a reason he cannot see or fix.
 So the day is derivable rather than dependent: the arrangement, the pattern and the rate in force are all known for any date, and confirming a day with no card generates it first. The scheduled job stops being a prerequisite and becomes an optimisation, which is the only safe relationship to have with something that runs unattended.
@@ -889,6 +922,8 @@ F-4 has run F-4.1 through F-4.7 with no closure flow at all — arrangement A ha
 **Writes** `DailyLease.effective_to` — and, in the same transaction, voids (W-58) every future `VehicleDayAllocation` and open `DayRecord` this assignment had already generated past that date. This is the identical GAP-118 write F-4.7 already makes on its own close-and-reopen; F-4.8 is that same write with nothing reopening behind it.
 **Accept**
 · **INV-37** — ending an assignment never refuses on an open driver balance. Past days, their figures, and whatever the driver still owes or is owed stay exactly where they were, on his own page and in every report that already includes him
+· ⚑ **A daily lease agreed with a last day can be ended sooner, until that day has passed** *(added v1.1.43, GAP-264; awaiting the owner's confirmation)* — on the last day itself too, never moved later, and never before a day already recorded as run or not run. One whose last day has passed has ended
+· **A last day is never before the first day.** So a lease that has not started cannot be cancelled outright: the earliest it can end is its first day
 · A future card or occupancy day already generated for a date past the end date is voided, never left standing to render a day that will now never happen
 · The driver's deposit (F-6.7), if any, is untouched — it belongs to him independent of any one assignment, and is settled on its own terms whenever that comes up separately.
 
@@ -941,7 +976,7 @@ Advance at booking, balance at the end, or the whole thing afterwards. Partial p
 
 #### F-5.5 Cancel a trip
 *Actor:* Manager · *Source:* UC-45 · *Phase:* 1
-**Accept** · Daily cards for those dates **come back automatically** · **if the vehicle was on daily lease before the trip, its allocation for those dates is re-materialised in the same transaction, not only the day records** (GAP-119) — the lease resumes owning the days, not merely showing them as no longer paused · any advance is refunded or retained as income (a choice, recorded) · a cancelled trip's costs already incurred remain as vehicle costs.
+**Accept** · Daily cards for those dates **come back automatically**, up to the daily lease's last day; if the lease has ended since, the cards after it are voided, never reopened *(GAP-264, v1.1.43)* · **if the vehicle was on daily lease before the trip, its allocation for those dates is re-materialised in the same transaction, not only the day records** (GAP-119) — the lease resumes owning the days, not merely showing them as no longer paused · any advance is refunded or retained as income (a choice, recorded) · a cancelled trip's costs already incurred remain as vehicle costs.
 
 > **OQ-4** — a trip spanning a month end (28 Jul – 3 Aug): does its income and profit belong to July, August, or split by days? §6.12 sets a recognition rule for rent and is silent on trips. **Blocks monthly reporting.** Recommendation: recognise on the **closing date**, with the trip's own P&L unaffected — simplest, and matches "the trip shows its own profit".
 
@@ -1200,6 +1235,7 @@ Insurance, registration, revenue licence, permits, emissions, plus the driver's 
 **Accept**
 · Warns 30 days ahead on the home screen — the business's own figure, changeable through F-1.13 — and **keeps warning until the new date is entered**
 · **Warns again where it counts** — at F-2.1 and F-5.1, when you are about to send out a vehicle whose insurance or registration has lapsed. A home-screen widget is easy to scroll past on the one morning it matters
+· **An archived vehicle raises no warning** — it is not going out; unarchiving brings the warning back (⚑ GAP-264, awaiting the owner, ST-1)
 · Per U-7 it warns, records that you proceeded anyway, and does not block
 · *Why it is the cheapest feature here:* an expired insurance converts the next accident from a claim into an absorbed loss, and F-3.4 will show exactly what the oversight cost.
 
@@ -1413,6 +1449,7 @@ The ordering principle: *things that are silently getting worse* come before *th
 | F-8.2 | UC-93 | W-73, INV-49 — *added v1.1.22* |
 | F-1.12 | UC-01, UC-04, UC-10, UC-96 | U-5, W-3, W-50, W-60 — *added v1.1.26* |
 | F-1.13 | UC-08, UC-03 | W-29, W-31, W-43, W-75, INV-52 — *added v1.1.32* |
+| F-1.5, F-1.7, F-2.1, F-3.1, F-3.3, F-3.4, F-4.2, F-4.8, F-5.1 on an archived vehicle | UC-95, UC-05, UC-10, UC-60, UC-34, UC-12, UC-31, UC-101, UC-40 | INV-53 — *added v1.1.43* |
 
 **Use cases with no flow:** none.
 **Flows with no use case:** none. In v1.0 there were nine; v1.2 of the use-case document wrote them all up, so both directions now close.
@@ -1528,6 +1565,11 @@ The last row is fully derivable and every step is an assertion: combined allowan
 | A-43 *(added v1.1.32)* | The owner shortens the deposit hold from 30 days to 10 while one deposit is already being held | The held deposit keeps its 30-day release date; the next deposit held gets 10 (INV-52) |
 | A-44 *(added v1.1.32)* | The owner raises the waiver limit to 5,000 after a 3,500 excess was already charged | The 3,500 stays charged; the next 3,500 excess is waived automatically and counts in goodwill given (INV-52, UC-77) |
 | A-45 *(added v1.1.32)* | A manager sends a crafted request to raise the waiver limit | Refused (§2.3); nothing written — otherwise he could raise his own waiver ceiling |
+| A-46 *(added v1.1.43)* | A repair bill dated the day before the vehicle was archived arrives a week later | Recorded on that vehicle; the same bill dated the day after the archive is refused, with the reason (INV-53) |
+| A-47 *(added v1.1.43)* | A rental is started on one phone while the vehicle is archived on another | Exactly one succeeds; the other is refused and says why (INV-53) |
+| A-48 *(added v1.1.43)* | A customer pays the last rent after the vehicle has been archived | Accepted and allocated as usual (INV-53) |
+| A-49 *(added v1.1.43)* | A repair bill for an accident of the 8th arrives on the 20th, the vehicle having been archived on the 10th | Recorded, when entered against that incident; the same bill entered without it, or against another vehicle's incident, is refused (INV-53) |
+| A-50 *(added v1.1.43)* | A daily lease agreed until June is no longer wanted in January, and the vehicle is to be archived | The archive is refused and says to end the daily lease; it is ended today; the archive then goes through (F-4.8) |
 
 ---
 

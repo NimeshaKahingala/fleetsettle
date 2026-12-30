@@ -9,6 +9,7 @@ import {
   driver,
   lease,
   leaseDayException,
+  vehicle,
   vehicleDayAllocation,
 } from "../db/schema.js";
 import type { NewAllocationDay } from "./trip.js";
@@ -86,6 +87,10 @@ export async function listActiveDailyLeasesForCalendar(
     // nightly failure for that business; the fix belongs here, where the
     // wrong number was.
     .innerJoin(driver, eq(driver.id, dailyLease.driverId))
+    // GAP-264: and an archived vehicle, for the same reason. Archiving now
+    // refuses while a daily lease runs, so this only ever leaves out one
+    // archived before migration 0044.
+    .innerJoin(vehicle, eq(vehicle.id, dailyLease.vehicleId))
     .where(
       and(
         or(
@@ -95,6 +100,7 @@ export async function listActiveDailyLeasesForCalendar(
         ),
         businessId === undefined ? undefined : eq(dailyLease.businessId, businessId),
         isNull(driver.voidedAt),
+        eq(vehicle.lifecycle, "active"),
       ),
     );
   return rows as ActiveDailyLeaseForCalendar[];

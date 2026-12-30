@@ -2,6 +2,10 @@
 
 **Status:** v1.1.31 — **§4.1: a reservation is not a card (GAP-276, GAP-277, GAP-282, 29 Dec 2026).** `generate-day-cards` was specified as working on "each pattern day with no live allocation row". The lease's own rows, written up to 90 days ahead, met that test, so no card was made for any month after the first. §4.1 now treats the two rows as two questions, says who may make a card and how it is kept from racing a booking, and §15's checklist query is paired with the days that have no card. §7 records that a voided card can now be met again under the same lease (GAP-281, open). No schema change, no migration; no golden fixture moves. **Declined: a partial unique index on `day_record`** — it is GAP-281's to decide. **Declined: replaying the pattern in SQL** — a second implementation of the pattern would drift from the first.
 
+**v1.1.30** — **§4: `vehicle.archived_on` and the archived-vehicle guard (GAP-264, migration `0044`, 29 Dec 2026).** The vehicle keeps the business date it was archived, and `assert_vehicle_not_archived()` refuses new work on it and late entries dated after that day (INV-53, §13, §14). It is `0031`'s archived-party guard applied to vehicles. **Declined: a `CHECK` tying `archived_on` to `lifecycle`** — production migrations are applied before the Worker that writes the column, and in that gap every archive would fail; a missing day reads as "no late entries" instead. **Declined: deriving the guarded tables from the catalogue, as `0031` does** — `obligation`, `write_off` and `odometer_reading` carry a `vehicle_id` and must stay open, so the list is written down and pinned by name in a test. **Declined: a check in the handlers as well** — two copies of one rule diverge. No fixture figure moves.
+
+**v1.1.29** — **One entry is recorded once, however many times it is sent (GAP-274, migration `0043`, 29 Dec 2026).** `payment`, `expense` and `banking_event` gain a nullable `request_key`, unique within the business (§10.2). A second request with the same key is answered with the first one's record; the same key with different details is refused, `REQUEST_KEY_REUSED`. No new table, so §13's array is unchanged; the period trigger runs before the index is checked. No golden fixture moves. **Declined: matching on party, amount and date** — two equal payments on one day are ordinary. **Declined: requiring the key** — a phone still running an older copy of the app sends none, and refusing it would stop it recording money. **Declined: a separate table of keys** — it would record that a request was seen, not that its money was written.
+
 **v1.1.28** — **§15 says when a vehicle was in the fleet: from its first recorded entry (GAP-251, owner's decision, 26 Dec 2026).** UC-70 and UC-73 listed every vehicle for every period, so one added later read Rs 0 for months before it was there. They now leave a vehicle out of a period that ends before its first entry, and mark one with no entries as having no figures. §15 gives the query and says, table by table, what counts as an entry. No schema change, no migration; no total and no golden fixture moves. **Declined: an "in fleet from" date on `vehicle`** — a field to fill in, wrong whenever it is left empty. **Declined: `vehicle.created_at`** — it says when the row was typed.
 
 **v1.1.27** — **§15's late-fact lines now add up to what the totals took (GAP-250, 25 Dec 2026).** The query listed four of the sources the UC-70 sums read, and a waived charge at its full amount while the sum took it net. It now reads every source that can be late — customer contributions and write-offs join — and a waived charge is two rows, the charge and the waiver as a minus. The insurer settlement is not listed: it is counted by `received_period_id` and `insurance_claim` has no late flag. One recorded after its month closed changes that closed month's figure, a defect filed as GAP-259. No schema change; golden fixtures unmoved.
@@ -382,6 +386,9 @@ CREATE TABLE vehicle (
   -- in one step with two required fields, so there is nothing to save a draft of.
   lifecycle     text NOT NULL DEFAULT 'active'
                   CHECK (lifecycle IN ('active','archived','disposed')),
+  -- GAP-264, migration 0044: the business date it was archived; NULL while
+  -- active. Passed in by the application, never derived from a timestamp.
+  archived_on   date,
   created_at    timestamptz NOT NULL DEFAULT now(),
   UNIQUE (business_id, registration)
 );
@@ -1033,6 +1040,7 @@ CREATE TABLE expense (
   voided_by      uuid REFERENCES app_user(id),        -- migration 0007
   created_by     uuid REFERENCES app_user(id),
   created_at     timestamptz NOT NULL DEFAULT now(),
+  request_key    uuid,                                -- GAP-274, migration 0043 (§10.2)
 
   CHECK (borne_by <> 'driver'   OR borne_by_driver_id   IS NOT NULL),
   CHECK (borne_by <> 'customer' OR borne_by_customer_id IS NOT NULL),
@@ -1055,6 +1063,9 @@ CREATE TABLE expense (
 -- INV-5: only 'us' reaches profit. This index is what makes that cheap.
 CREATE INDEX expense_profit ON expense (business_id, posted_period_id, vehicle_id)
   WHERE borne_by = 'us' AND voided_at IS NULL;
+
+CREATE UNIQUE INDEX expense_request_key_key ON expense (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 ```
 
 **⚑ D-14, GAP-59, 12 Aug 2026 — a cost's `vehicle_id`, `trip_id` and `incident_id` are now enforced as one consistent claim, not three independently-valid ones.** Every one of the three was checked only against `business_id`, then discarded — an expense could name a vehicle and a trip belonging to a different one, and the resulting row would appear on both vehicles' books, one of them wrongly. `trip` and `incident` each gain `UNIQUE (id, vehicle_id)` (below and §9.1) so this table can reference the pair; `MATCH SIMPLE` is kept deliberately rather than switched to `MATCH FULL`, because UC-66's overhead expense (`vehicle_id IS NULL`) must keep saving, and the two `CHECK`s above are what closes the one hole `MATCH SIMPLE` would otherwise leave — naming a trip or incident with no vehicle at all. **`post_closure_charge` (§10.1) has the same shape** — source, party and vehicle each validated independently — but writes an `obligation` rather than owning its own table, so it cannot take a composite FK the same way; it is corrected at the handler, per CLAUDE.md's "validate at boundaries," the one place in this document a constraint is not the answer.
@@ -1219,8 +1230,12 @@ CREATE TABLE payment (
   posted_period_id uuid NOT NULL REFERENCES accounting_period(id),
   belongs_to_period_id uuid REFERENCES accounting_period(id),   -- W-35
   created_by     uuid REFERENCES app_user(id),
-  created_at     timestamptz NOT NULL DEFAULT now()
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  request_key    uuid                                -- GAP-274, migration 0043
 );
+
+CREATE UNIQUE INDEX payment_request_key_key ON payment (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 -- §6.5: oldest-first with a preview. The preview is what gets written here.
 CREATE TABLE payment_allocation (
@@ -1243,6 +1258,14 @@ CREATE UNIQUE INDEX payment_allocation_live_pair
 ```
 
 **⚑ D-11, GAP-59-adjacent, 12 Aug 2026 — this table is voided, not deleted.** It was one of the four sites converted for W-58 (§4.1's own note carries the full reasoning); undoing an allocation during a correction used to delete the row outright, leaving no trace of what had been undone.
+
+**`request_key`, GAP-274, 29 Dec 2026 — a repeat of one entry finds the first instead of recording a second.** The client makes one key when a person opens a sheet to enter money, and sends it with every try until the sheet is opened again. The whole request, key and details, is fixed when Save is tapped, so an entry held back while offline is sent as it was, whatever the sheet holds by then. `payment`, `expense` (§9) and `banking_event` (§10.5) each hold it under a partial unique index on `(business_id, request_key)`.
+- **The index decides.** The write path does not look first: it inserts, and on the violation reads the row that is there. Of two requests arriving together, the second waits for the first to commit, then finds it; if the first fails, the second is recorded.
+- **The answer is the stored record's.** Details that differ from it are refused with 409 `REQUEST_KEY_REUSED`, never answered as saved.
+- **A first record that no longer counts is not "saved".** Once it is voided, replaced by an edit, or fully reversed, a repeat gets the same 409, saying it was saved, then changed or cancelled. A second row under the key is never written; entering it again from a newly opened sheet is a new key.
+- **Scoped by business**, so one business's key can neither block another's write nor reveal it.
+- **`NULL` means no protection.** It is every row from before `0043`, every row the server writes for itself, and every request from an older copy of the app.
+- **Not covered:** advances, deposits, payouts, contributions, offsets, write-offs, loan payments, adjustments and incident receipts have no key. Their buttons are disabled while saving, which stops a second tap but not a second try after an answer that never came.
 
 **Overpayment and credit — the convention, GAP-5 checked against this table and found already correct here.** F-2.2 holds a surplus "as customer credit against the next due"; F-4.5 does the same for a driver. There is **no credit table and no credit balance column**. A credit is simply a payment that is not yet fully allocated:
 
@@ -1485,8 +1508,12 @@ CREATE TABLE banking_event (
   created_by            uuid REFERENCES app_user(id),
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
-  voided_by    uuid REFERENCES app_user(id)
+  voided_by    uuid REFERENCES app_user(id),
+  request_key  uuid                          -- GAP-274, migration 0043 (§10.2)
 );
+
+CREATE UNIQUE INDEX banking_event_request_key_key ON banking_event (business_id, request_key)
+  WHERE request_key IS NOT NULL;
 
 -- UC-63. Never a cost of the vehicle.
 CREATE TABLE partner_payout (
@@ -2098,14 +2125,27 @@ CREATE TRIGGER platform_admin_audit
 **Verification, after any migration:**
 
 ```sql
-SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 61 (at 0042)
+SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 68 (at 0044)
 ```
 
-**⚑ Corrected 18 Aug 2026 — this read "expect 18" against a schema that, measured directly against QA (`br-square-sound-afb68wft`), carries 43 today, not 18.** The 18 in the original count was only ever the `_period_open` array's own length; it was never the total `pg_trigger` count even when first written, since `write_audit_log()`'s discovery loop (§12) attaches a matching `_audit` trigger to the same tables, plus `business_member_audit`, `business_has_owner`, `ownership_shares_total`, `trip_advances_settled` and `split_sums` besides. **Measuring it precisely found a second, independent drift**, not only a stale total: the live database carries **19** `_period_open`/`_audit` table pairs, not 18 — `trip` has both triggers live (consistent with INV-30 and `trip.posted_period_id`) but was missing from the array immediately above, silently, exactly the failure mode CLAUDE.md names by its own history ("the list is hand-maintained and has drifted once already"). Added back above. The full count: 19 period-open + 19 matching audit + `business_member_audit` + 4 others (`business_has_owner`, `ownership_shares_total`, `trip_advances_settled`, `split_sums`) = 43, **measured, not assumed** — this document's own convention for exactly this class of error. Plus the two added here (`platform_has_admin`, `platform_admin_audit`), **45**. Whoever next adds a trigger should re-run both this query and the `table_missing_period_trigger` check above rather than trust either comment. **⚑ Corrected again 23 Dec 2026 — measured, 60.** Re-run against the shared test branch, which holds exactly `0001`–`0041`: **60**. Migration `0041` adds three (`driver_audit`, `customer_audit`, `vehicle_audit`), so the schema stood at **57** at `0040` — this line's 45 had already drifted by twelve through migrations `0029`–`0040` without anyone re-running it, which is the reason the instruction above exists. **Re-measured 25 Dec 2026 — 61** on the shared test branch at `0001`–`0042`: `0042` adds one, `business_settings_audit`.
+**⚑ Corrected 18 Aug 2026 — this read "expect 18" against a schema that, measured directly against QA (`br-square-sound-afb68wft`), carries 43 today, not 18.** The 18 in the original count was only ever the `_period_open` array's own length; it was never the total `pg_trigger` count even when first written, since `write_audit_log()`'s discovery loop (§12) attaches a matching `_audit` trigger to the same tables, plus `business_member_audit`, `business_has_owner`, `ownership_shares_total`, `trip_advances_settled` and `split_sums` besides. **Measuring it precisely found a second, independent drift**, not only a stale total: the live database carries **19** `_period_open`/`_audit` table pairs, not 18 — `trip` has both triggers live (consistent with INV-30 and `trip.posted_period_id`) but was missing from the array immediately above, silently, exactly the failure mode CLAUDE.md names by its own history ("the list is hand-maintained and has drifted once already"). Added back above. The full count: 19 period-open + 19 matching audit + `business_member_audit` + 4 others (`business_has_owner`, `ownership_shares_total`, `trip_advances_settled`, `split_sums`) = 43, **measured, not assumed** — this document's own convention for exactly this class of error. Plus the two added here (`platform_has_admin`, `platform_admin_audit`), **45**. Whoever next adds a trigger should re-run both this query and the `table_missing_period_trigger` check above rather than trust either comment. **⚑ Corrected again 23 Dec 2026 — measured, 60.** Re-run against the shared test branch, which holds exactly `0001`–`0041`: **60**. Migration `0041` adds three (`driver_audit`, `customer_audit`, `vehicle_audit`), so the schema stood at **57** at `0040` — this line's 45 had already drifted by twelve through migrations `0029`–`0040` without anyone re-running it, which is the reason the instruction above exists. **Re-measured 25 Dec 2026 — 61** on the shared test branch at `0001`–`0042`: `0042` adds one, `business_settings_audit`. **Measured again 29 Dec 2026 — 68**, on an empty database built from `0001`–`0044`: `0043` adds none, `0044` adds seven (§13.2).
 
 **INV-18 (deposit not settled before the closure summary is shown)** is the one deliberately left to the application: it is a workflow-ordering rule, not a data rule, and a trigger would enforce it against imports and fixtures too.
 
 **⚑ Corrected 19 Aug 2026 — the mechanism above was never built the way this paragraph described.** `lease.closure_summary_shown_at` is never written by any code path (grepped every write to the `lease` table, api/src — confirmed while fixing GAP-141/F-4, a live QA finding). `api/src/domain/lease-closure.ts`'s own comment on `getLeaseClosureSummary` states the actual, deliberate mechanism plainly: "INV-18 itself is enforced by this endpoint simply existing to be called (and being called) before `settleLeaseDeposit`, not by a stored flag." That is real reasoning, not an oversight left unrecorded — it just never made it back into this document, so the two disagreed for however long P5+ has been built. **The column stays** (dropping it is a separate decision nobody has asked for, and a future session may yet want the stronger, server-enforced version this paragraph originally specified) — but it is unused today, and `settleLeaseDeposit` has no check against it. The practical consequence: the five-step wizard's own ordering is what protects a real user, but nothing stops a direct API call from settling a deposit that was never shown its own closure summary first.
+
+### 13.2 The archived-vehicle guard *(migration `0044`, GAP-264, INV-53)*
+
+`assert_vehicle_not_archived()` is a `BEFORE INSERT` trigger function that reads the vehicle `FOR SHARE`; archiving takes the same row `FOR UPDATE`, so an archive and a booking made at the same moment cannot both succeed.
+
+| Table | Argument | Refused with |
+|---|---|---|
+| `lease`, `daily_lease`, `trip` (and `trip` on `hold` → `booked`) | none | `FS002`, whatever the date |
+| `expense` (not `finance`), `incident`, `day_record` | the row's own business-date column | `FS003`, when that date is after `archived_on` |
+
+`finance` is the interest half of a loan payment, not a cost somebody enters. A row with `replaces_id` on the same vehicle passes when it is dated no later than the row it replaces, so a correction always works (W-50). **An `expense` with an `incident_id` passes whatever its date** when that incident is on the same vehicle, in the same business, and has `occurred_on` no later than `archived_on` (F-3.4; awaiting the owner, FL ST-1). The function checks all three itself, because the foreign key that also ties an incident to its vehicle is checked only after it. No other `UPDATE` is guarded, so voiding, closing, cancelling and confirming an existing card are untouched. **A new table that is new work on a vehicle has to be added by hand** — nothing in the catalogue can tell it from a table that records money already owed.
+
+The guard runs before any unique index, so a retried cost whose first try was saved before the archive would read as refused. `createExpense` looks the request key up on `FS003` as well, and returns the first record (§10.2).
 
 ---
 
@@ -2163,6 +2203,7 @@ Every invariant in `user-flows.md` §5, and where it actually lives.
 | 40 platform always has an active admin *(added v1.1.10)* | `assert_platform_has_admin()` constraint trigger on `platform_admin` | **DB** |
 | 41 at most one pending business-creation request per identity *(added v1.1.10)* | `business_creation_request_one_pending` partial unique index | **DB** |
 | 42 a business is created only via allowance or approval *(added v1.1.10)* | The allowance check plus `business_creation_request.status`; no third code path calls the business-creation transaction | **App** |
+| 53 an archived vehicle takes no new work *(added v1.1.30)* | `assert_vehicle_not_archived()` on six tables (§13). The other half, no archive while a rental or daily lease is running or a trip is not closed, is a live check in `archiveVehicle` under the vehicle's row lock | **DB**; the archive check **App** |
 
 **23 of 31 original invariants are enforced by Postgres; INV-32 to INV-42 add eleven more, six of them (32, 33 mostly, 40, 41) at the database level.** The eight that are not are either arithmetic (9), workflow ordering (18, 22), scoping (25), or cross-cutting discipline (5, 12, 20, 28) — and each has a named test in `user-flows.md` §9.
 

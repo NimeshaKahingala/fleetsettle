@@ -37,6 +37,16 @@ export function createAppQueryClient(): QueryClient {
       onSuccess: () => {
         void markReportsStale(queryClient);
       },
+      // GAP-274: this refusal sends the person to look at what was recorded,
+      // and everything read since is missing it. Not the session: if that read
+      // failed, FirstRunGate would replace the app, and this message with it.
+      onError: (err) => {
+        if (err instanceof ApiError && err.code === "REQUEST_KEY_REUSED") {
+          void queryClient.invalidateQueries({
+            predicate: (query) => query.queryKey[0] !== "session",
+          });
+        }
+      },
     }),
     queryCache: new QueryCache({
       onError: (err) => {

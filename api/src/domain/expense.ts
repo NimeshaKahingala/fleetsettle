@@ -5,22 +5,29 @@ import { findActiveLeaseForVehicle } from "../queries/lease.js";
 import { findCurrentDailyLeaseForVehicle } from "../queries/dailyLease.js";
 import { resolvePeriodLinkage, type PeriodLinkage } from "../queries/accounting-period.js";
 import {
+  findExpenseByRequestKey,
   findExpenseForBusiness,
   insertExpense,
   voidExpenseRow,
+  type ExpenseByRequestKeyRow,
   type NewExpense,
 } from "../queries/expense.js";
 import { insertOdometerReading } from "../queries/odometer-reading.js";
 import { findVehicleArrangementAsOf } from "../queries/vehicle.js";
 import { insertAttachment, listLiveAttachmentsForCopy } from "../queries/attachment.js";
 import { findLiveLoanPaymentByExpenseId } from "../queries/vehicle-loan.js";
-import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
+import {
+  isDatedAfterVehicleArchivedViolation,
+  isPeriodClosedViolation,
+  isUniqueViolation,
+} from "../db/pg-error.js";
 import {
   ExpenseAlreadyVoidedError,
   NotFoundError,
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
+  RequestKeyReusedError,
   ValidationError,
   VoidBlockedError,
 } from "../errors/app-error.js";
@@ -111,6 +118,8 @@ export interface CreateExpenseInput {
   odometerSource?: OdometerSource;
   note?: string;
   replacesId?: string;
+  /** GAP-274: a repeat with the same key returns the first expense (migration 0043). */
+  requestKey?: string;
 }
 
 export interface CreatedExpense {
@@ -172,6 +181,7 @@ function buildNewExpenseValues(
   linkage: PeriodLinkage,
   odometerReadingId: string | undefined,
   replacesId: string | undefined,
+  requestKey: string | undefined,
 ): NewExpense {
   return {
     id,
@@ -195,7 +205,35 @@ function buildNewExpenseValues(
     ...(linkage.belongsToPeriodId !== null ? { belongsToPeriodId: linkage.belongsToPeriodId } : {}),
     createdBy: input.actorUserId,
     ...(replacesId !== undefined ? { replacesId } : {}),
+    ...(requestKey !== undefined ? { requestKey } : {}),
   };
+}
+
+/** GAP-274: whether a repeated request asks for the expense already recorded under its key. Answering a different one as saved would lose the difference silently. */
+function isSameExpense(existing: ExpenseByRequestKeyRow, input: CreateExpenseInput): boolean {
+  // `litres` is stored to two decimals, so it is compared to that precision.
+  const sameLitres =
+    existing.litres === null || input.litres === undefined
+      ? existing.litres === (input.litres ?? null)
+      : // eslint-disable-next-line no-restricted-syntax -- litres of fuel, not money
+        Math.abs(existing.litres - input.litres) < 0.006;
+  return (
+    sameLitres &&
+    existing.vehicleId === (input.vehicleId ?? null) &&
+    existing.tripId === (input.tripId ?? null) &&
+    existing.incidentId === (input.incidentId ?? null) &&
+    existing.category === input.category &&
+    existing.amountMinor === input.amountMinor &&
+    existing.spentOn === input.spentOn &&
+    existing.borneBy === input.borneBy &&
+    existing.borneByDriverId === (input.borneByDriverId ?? null) &&
+    existing.borneByCustomerId === (input.borneByCustomerId ?? null) &&
+    existing.paidByUserId === input.paidByUserId &&
+    existing.note === (input.note ?? null) &&
+    existing.replacesId === (input.replacesId ?? null) &&
+    existing.odometerReadingKm === (input.odometerReadingKm ?? null) &&
+    existing.odometerSource === (input.odometerSource ?? null)
+  );
 }
 
 export async function createExpense(
@@ -242,14 +280,37 @@ export async function createExpense(
 
       await insertExpense(
         tx,
-        buildNewExpenseValues(expenseId, input, linkage, odometerReadingId, input.replacesId),
+        buildNewExpenseValues(
+          expenseId,
+          input,
+          linkage,
+          odometerReadingId,
+          input.replacesId,
+          input.requestKey,
+        ),
       );
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
-    if (isUniqueViolation(err, "expense_replaces_id_key")) {
-      throw new ReplacesTargetAlreadyReplacedError();
+    const alreadyReplaced = isUniqueViolation(err, "expense_replaces_id_key");
+    // GAP-274: a repeat that also carries `replacesId` breaks both indexes, and
+    // Postgres names only one, so the key is looked up for either. GAP-264: and
+    // for a vehicle archived between the two tries, whose guard runs before the
+    // index and would answer "refused" about a cost that was saved.
+    if (
+      input.requestKey !== undefined &&
+      (alreadyReplaced ||
+        isUniqueViolation(err, "expense_request_key_key") ||
+        isDatedAfterVehicleArchivedViolation(err))
+    ) {
+      const existing = await findExpenseByRequestKey(writer, input.businessId, input.requestKey);
+      if (existing) {
+        if (existing.voidedAt !== null) throw RequestKeyReusedError.sinceCancelled();
+        if (!isSameExpense(existing, input)) throw new RequestKeyReusedError();
+        return { expenseId: existing.id, odometerReadingId: existing.odometerReadingId };
+      }
     }
+    if (alreadyReplaced) throw new ReplacesTargetAlreadyReplacedError();
     throw err;
   }
 
@@ -496,7 +557,17 @@ export async function replaceExpense(
 
       await insertExpense(
         tx,
-        buildNewExpenseValues(newExpenseId, input, linkage, odometerReadingId, input.expenseId),
+        // A replace is an edit, not a fresh create — its own idempotency is
+        // `expense_replaces_id_key` (two edits racing to replace one row),
+        // so it never carries a request key of its own.
+        buildNewExpenseValues(
+          newExpenseId,
+          input,
+          linkage,
+          odometerReadingId,
+          input.expenseId,
+          undefined,
+        ),
       );
 
       for (const receipt of copiedReceipts) {

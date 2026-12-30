@@ -1,9 +1,19 @@
 import { asBusinessDate, parse } from "@fleetsettle/shared";
 import type { LeaseObligationRow } from "@fleetsettle/shared/schemas";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { ReopenableSheet } from "../../test/ReopenableSheet.js";
+import {
+  expectHeldEntryKeptApart,
+  expectNothingLeftToSave,
+  expectOneKeyPerEntry,
+  HELD_ENDINGS,
+  reopenSheet,
+  unansweredPost,
+  UUID_RE,
+} from "../../test/requestKey.js";
 import { CollectPaymentSheet } from "./CollectPaymentSheet.js";
 
 const today = asBusinessDate("2026-07-15");
@@ -83,10 +93,72 @@ test("allocates oldest-first before writing, and shows any remainder as held cre
       partyId: "c1",
       amountMinor: "900000",
       occurredOn: today,
+      // GAP-274/GAP-271: a client-generated idempotency key accompanies the write.
+      requestKey: expect.stringMatching(UUID_RE) as string,
     }),
   );
   await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   expect(onCollected).toHaveBeenCalled();
+});
+
+/** The sheet as a screen opens it, with a request the test answers itself. */
+function renderCollect() {
+  const unanswered = unansweredPost();
+  renderWithProviders(
+    <ReopenableSheet>
+      {(open, setOpen) => (
+        <CollectPaymentSheet
+          open={open}
+          onOpenChange={setOpen}
+          customerId="c1"
+          customerName="Acme Traders"
+          dues={dues}
+          today={today}
+          onCollected={() => {}}
+        />
+      )}
+    </ReopenableSheet>,
+    { post: unanswered.post },
+  );
+  return { user: userEvent.setup(), unanswered };
+}
+
+test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
+  const { user, unanswered } = renderCollect();
+  await typeAmount(user, "500000");
+  await expectOneKeyPerEntry(user, "Confirm", unanswered);
+});
+
+test.each(HELD_ENDINGS)(
+  "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
+  async (ending) => {
+    const { user, unanswered } = renderCollect();
+    const collected = { partyType: "customer", partyId: "c1" };
+
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-07-14" } });
+    await typeAmount(user, "500000");
+    await expectHeldEntryKeptApart(user, "Confirm", unanswered, {
+      ending,
+      fillSecond: async () => {
+        await reopenSheet();
+        await typeAmount(user, "900");
+      },
+      first: { ...collected, amountMinor: "500000", occurredOn: "2026-07-14" },
+      second: { ...collected, amountMinor: "900", occurredOn: today },
+    });
+  },
+);
+
+test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
+  const { user, unanswered } = renderCollect();
+  await typeAmount(user, "500000");
+  await expectNothingLeftToSave(user, "Confirm", unanswered, {
+    reopen: reopenSheet,
+    expectEmpty: () => {
+      expect(screen.getByRole("textbox", { name: "Amount received" })).toHaveTextContent("Rs 0");
+      expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    },
+  });
 });
 
 test("a due already settled or waived is skipped by the client-side preview", async () => {

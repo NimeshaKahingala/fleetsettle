@@ -3,6 +3,7 @@ import type { ExpenseResponse, OdometerSource, VehicleResponse } from "@fleetset
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { PhotoCapture } from "../../components/PhotoCapture.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
@@ -14,6 +15,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { usePhotoUpload } from "../../lib/attachmentUploader.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 import {
   isValidOdometerReadingKm,
   OdometerReadingField,
@@ -27,6 +29,12 @@ export interface FuelFillSheetProps {
   onRecorded: (expense: ExpenseResponse) => void;
 }
 
+/** One fill as it stood when Save was tapped. `request` is sent as it is; `flushPhotos` sends the photos taken for it. */
+interface HeldFuelFill {
+  request: { vehicleId: string; amountMinor: string; requestKey: string };
+  flushPhotos: (expenseId: string) => void;
+}
+
 /**
  * F-3.3/UC-34/W-20, UI §7.3 — "the ten-second flow": reached from `＋` →
  * Fuel. Level 1 is vehicle (pre-filled, U-3) and amount; litres, borne-by
@@ -37,6 +45,11 @@ export interface FuelFillSheetProps {
  * "first in the vehicle list" — the same simplification `HomeScreen`'s own
  * "most-recently-used" already made (Web-P3), since nothing in this schema
  * tracks which vehicle a manager last touched.
+ *
+ * GAP-264: archived vehicles are not in this list at all, so none can be the
+ * pre-filled one. This sheet always records today, and a cost on an archived
+ * vehicle must be dated on or before the day it was archived; a late fuel
+ * bill goes through Record expense, which has a date.
  *
  * **Odometer, added GAP-216.** This doc comment previously said odometer
  * had no domain/query wiring at all — stale since GAP-30 closed 14 Aug
@@ -51,6 +64,7 @@ export interface FuelFillSheetProps {
 export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFillSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [selectedVehicle, setSelectedVehicle] = useState<EntityOption | null>(null);
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [litresText, setLitresText] = useState("");
@@ -65,7 +79,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
     queryFn: () => api.get<VehicleResponse[]>("/api/vehicle"),
     enabled: open,
   });
-  const vehicles = vehiclesQuery.data ?? [];
+  const vehicles = (vehiclesQuery.data ?? []).filter((v) => v.lifecycle === "active");
   // GAP-101: this is level 1 and required to save — a failed read must say
   // so rather than render an empty, unexplained picker on the flow UI §7.3
   // specifies as ten seconds end to end.
@@ -102,37 +116,46 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
   const litresValid = litres === undefined || (Number.isFinite(litres) && litres > 0);
 
   const mutation = useMutation({
-    mutationFn: () => {
-      if (amountMinor === null || selectedVehicle === null) {
-        throw new Error("Vehicle and amount are required");
-      }
-      // Copilot review, PR #180: `canSave` already blocks a malformed
-      // reading from reaching here — re-checked rather than trusted, the
-      // same defence-in-depth this codebase's other guarded mutations use.
-      const parsedReading = parseOdometerReadingKm(odometerReadingKm);
-      return api.post<ExpenseResponse>("/api/expense", {
-        vehicleId: selectedVehicle.id,
-        category: "fuel" as const,
-        amountMinor: toWire(amountMinor),
-        spentOn: today,
-        ...(borneByUs ? { borneBy: "us" as const } : {}),
-        ...(litres !== undefined ? { litres } : {}),
-        ...(parsedReading !== undefined && odometerSource !== null
-          ? { odometerReadingKm: parsedReading, odometerSource }
-          : {}),
-      });
-    },
-    onSuccess: (expense) => {
+    mutationFn: ({ request }: HeldFuelFill) => api.post<ExpenseResponse>("/api/expense", request),
+    onSuccess: (expense, { request, flushPhotos }) => {
       void queryClient.invalidateQueries({ queryKey: ["expenses"] });
       void queryClient.invalidateQueries({
-        queryKey: ["vehicle", selectedVehicle?.id, "expense"],
+        queryKey: ["vehicle", request.vehicleId, "expense"],
       });
       // The record saves first and the photos follow it (UI §6.3) — any
       // photo captured before Save was only ever held locally until now.
+      // GAP-274: the sheet may hold the next entry by now. Its photos and
+      // details stay with it.
+      if (request.requestKey !== requestKey()) {
+        flushPhotos(expense.id);
+        return;
+      }
       photoUpload.flush(expense.id);
       onRecorded(expense);
     },
   });
+
+  // GAP-274: the whole request is fixed here, at the tap (see `useRequestKey`).
+  function save() {
+    if (amountMinor === null || selectedVehicle === null) return;
+    // Copilot review, PR #180: `canSave` already blocks a malformed
+    // reading from reaching here — re-checked rather than trusted, the
+    // same defence-in-depth this codebase's other guarded mutations use.
+    const parsedReading = parseOdometerReadingKm(odometerReadingKm);
+    const request = {
+      vehicleId: selectedVehicle.id,
+      category: "fuel" as const,
+      amountMinor: toWire(amountMinor),
+      spentOn: today,
+      ...(borneByUs ? { borneBy: "us" as const } : {}),
+      ...(litres !== undefined ? { litres } : {}),
+      ...(parsedReading !== undefined && odometerSource !== null
+        ? { odometerReadingKm: parsedReading, odometerSource }
+        : {}),
+      requestKey: requestKey(),
+    };
+    mutation.mutate({ request, flushPhotos: photoUpload.flush });
+  }
 
   // GAP-216: same both-or-neither gate as `RecordExpenseSheet` — a typed km
   // with no source picked would 400 against the schema's own refine.
@@ -153,6 +176,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Log a fuel fill">
       <div className="flex flex-col gap-4">
+        <LastEntryNote open={open} mutation={mutation} />
         {vehiclesState.kind === "error" ? (
           <QueryStateFailure
             error={vehiclesState.error}
@@ -231,11 +255,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
         ) : null}
-        <Button
-          size="cta"
-          disabled={!canSave || mutation.isPending}
-          onClick={() => mutation.mutate()}
-        >
+        <Button size="cta" disabled={!canSave || mutation.isPending} onClick={save}>
           Log fuel fill
         </Button>
       </div>

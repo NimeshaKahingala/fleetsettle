@@ -1,5 +1,6 @@
 import { onlineManager, QueryObserver } from "@tanstack/react-query";
 import { afterEach, expect, test, vi } from "vitest";
+import { ApiError } from "./api.js";
 import { createAppQueryClient } from "./queryClient.js";
 
 const MONTH = ["reports", "vehicle-month", "p1"];
@@ -107,4 +108,18 @@ test("a slow read begun before the write is not taken for a fresh one, on screen
     await settled();
     expect(read).toHaveBeenCalledTimes(2);
   }
+});
+
+test("GAP-274: 'already saved, with different details' has every list read again, but not the session; another refusal does not", async () => {
+  const { client, write } = setUp();
+  client.setQueryData(["payment"], []);
+  client.setQueryData(["session"], {});
+  const refuse = (code: "PERIOD_CLOSED" | "REQUEST_KEY_REUSED") =>
+    write(() => Promise.reject(new ApiError(409, code, "refused", "req-1"))).catch(() => undefined);
+
+  await refuse("PERIOD_CLOSED");
+  expect(client.getQueryState(["payment"])?.isInvalidated).toBe(false);
+  await refuse("REQUEST_KEY_REUSED");
+  expect(client.getQueryState(["payment"])?.isInvalidated).toBe(true);
+  expect(client.getQueryState(["session"])?.isInvalidated).toBe(false);
 });

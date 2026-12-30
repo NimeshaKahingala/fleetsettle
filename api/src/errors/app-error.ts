@@ -442,6 +442,48 @@ export class VehicleArchivedError extends AppError {
   }
 }
 
+// GAP-264: a rental, daily lease or trip started on an archived vehicle,
+// refused by migration 0044's trigger (FS002). Same code as the edit above —
+// one state, one remedy — with words that fit starting something.
+export class VehicleArchivedForNewWorkError extends VehicleArchivedError {
+  constructor() {
+    super(
+      "This vehicle is archived, so no new rental, daily lease or trip can start on it — " +
+        "unarchive it first",
+    );
+  }
+}
+
+// GAP-264: a late cost, incident or daily-lease day is welcome on an archived
+// vehicle, but only up to the day it was archived (0044, FS003).
+export class DatedAfterVehicleArchivedError extends AppError {
+  constructor(
+    message = "This vehicle is archived, and that date is after the day it was archived — " +
+      "check the date, or unarchive the vehicle first",
+  ) {
+    super(409, "DATED_AFTER_VEHICLE_ARCHIVED", message);
+  }
+}
+
+// GAP-264: the vehicle is still out. Archiving it would hide it while days and
+// rent keep falling due.
+export class VehicleHasRunningLeaseError extends AppError {
+  constructor(message: string) {
+    super(409, "VEHICLE_HAS_RUNNING_LEASE", message);
+  }
+}
+
+// GAP-264: a trip's later costs would be refused once its vehicle is archived,
+// so it would close with costs missing and its profit too high.
+export class VehicleHasOpenTripError extends AppError {
+  constructor(
+    message = "This vehicle has a trip that is not closed yet — close or cancel the trip first, " +
+      "then archive it",
+  ) {
+    super(409, "VEHICLE_HAS_OPEN_TRIP", message);
+  }
+}
+
 // GAP-204/H-2/D3 (decided 30 Aug 2026: refuse, require the prior treatment be
 // voided first): recordOffRoad had no guard against being called twice on
 // the same incident — a second 'credit_days' silently applied a second
@@ -592,6 +634,22 @@ export class ReplacesTargetNotVoidedError extends AppError {
 export class ReplacesTargetAlreadyReplacedError extends AppError {
   constructor(message = "That record has already been replaced by another") {
     super(409, "REPLACES_TARGET_ALREADY_REPLACED", message);
+  }
+}
+
+/** GAP-274: the key already recorded something else. Answering "saved" would report figures the record does not hold. */
+export class RequestKeyReusedError extends AppError {
+  constructor(
+    message = "This was already saved, with different details. Close this, check what was recorded, and correct that record if it is wrong.",
+  ) {
+    super(409, "REQUEST_KEY_REUSED", message);
+  }
+
+  /** The first record no longer counts (voided, replaced by an edit, or reversed), so "saved" would be false and a second row under the key is refused. */
+  static sinceCancelled(): RequestKeyReusedError {
+    return new RequestKeyReusedError(
+      "This was saved, then changed or cancelled. Close this and check what is recorded before entering it again.",
+    );
   }
 }
 

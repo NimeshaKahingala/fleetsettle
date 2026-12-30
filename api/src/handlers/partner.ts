@@ -403,7 +403,7 @@ export const recordBankingEventHandler: RouteHandler<typeof recordBankingEventRo
 
   assertNotFutureBusinessDate(c, body.bankedOn, "bankedOn");
 
-  const { bankingEventId, discrepancyMinor } = await recordBankingEvent(c.get("writer"), {
+  const { bankingEventId, discrepancyMinor, voidedAt } = await recordBankingEvent(c.get("writer"), {
     businessId,
     fromUserId: userId,
     amountRecordedMinor: body.amountRecordedMinor,
@@ -414,6 +414,7 @@ export const recordBankingEventHandler: RouteHandler<typeof recordBankingEventRo
     ...(body.discrepancyBearer !== undefined ? { discrepancyBearer: body.discrepancyBearer } : {}),
     createdBy: userId,
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(
@@ -428,7 +429,7 @@ export const recordBankingEventHandler: RouteHandler<typeof recordBankingEventRo
       reference: body.reference ?? null,
       discrepancyMinor,
       discrepancyBearer: body.discrepancyBearer ?? null,
-      voidedAt: null,
+      voidedAt,
       voidedReason: null,
       replacesId: body.replacesId ?? null,
     }),

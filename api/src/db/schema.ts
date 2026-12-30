@@ -140,6 +140,9 @@ export const vehicle = pgTable("vehicle", {
   registration: text("registration").notNull(),
   vehicleType: text("vehicle_type").notNull(),
   lifecycle: text("lifecycle").notNull().default("active"),
+  // GAP-264: the business date it was archived, null while active — what
+  // migration 0044's guard compares a late cost or incident against.
+  archivedOn: date("archived_on", { mode: "string" }),
   // F-3.5/UC-13/GAP-68: optional, kilometres, never required to save the
   // vehicle (U-2) — with none set, the maintenance prompt never appears.
   serviceIntervalKm: integer("service_interval_km"),
@@ -501,6 +504,7 @@ export const payment = pgTable("payment", {
   belongsToPeriodId: uuid("belongs_to_period_id"),
   createdBy: uuid("created_by"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  requestKey: uuid("request_key"), // GAP-274/GAP-271, migration 0043
 });
 
 export const paymentAllocation = pgTable("payment_allocation", {
@@ -540,6 +544,7 @@ export const expense = pgTable("expense", {
   createdBy: uuid("created_by"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-274/GAP-271, migration 0043
 });
 
 export const adjustment = pgTable("adjustment", {
@@ -712,6 +717,7 @@ export const bankingEvent = pgTable("banking_event", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-274/GAP-271, migration 0043
 });
 
 /** F-7.2/UC-63: never a cost of the vehicle — a payout to a partner, or a settlement between them. */

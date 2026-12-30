@@ -155,6 +155,7 @@ export const endDailyLeaseHandler: RouteHandler<typeof endDailyLeaseRoute, Env> 
     businessId,
     dailyLeaseId: id,
     effectiveTo: body.effectiveTo,
+    today: businessToday(requireBusinessTimezone(c)),
     userId: requireUserId(c),
   });
 

@@ -243,6 +243,7 @@ export const createExpenseHandler: RouteHandler<typeof createExpenseRoute, Env> 
     businessId,
     ...buildExpenseWriteFields(body, resolved, spentOn, userId),
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

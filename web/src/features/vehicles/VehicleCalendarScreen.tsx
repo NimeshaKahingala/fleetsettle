@@ -293,7 +293,9 @@ export function VehicleCalendarScreen({
                 // (its own Accept clause) — never offered as a free slot to
                 // start a rental or book a trip against, even though no
                 // allocation row claims it.
-                const isFree = day === undefined && !offRoad;
+                // GAP-264: nor is any day on an archived vehicle, which takes
+                // no new work.
+                const isFree = day === undefined && !offRoad && vehicle?.lifecycle === "active";
                 const canStartLease =
                   isFree && vehicle?.arrangement === "A" && onSelectFreeDay !== undefined;
                 const canBookTrip =

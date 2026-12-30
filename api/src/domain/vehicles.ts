@@ -7,6 +7,8 @@ import {
   VehicleAlreadyExistsError,
   VehicleArrangementChangeBlockedError,
   VehicleHasOpenLoanError,
+  VehicleHasOpenTripError,
+  VehicleHasRunningLeaseError,
   VehicleUnavailabilityAlreadyVoidedError,
   VehicleUnavailabilityOverlapsError,
 } from "../errors/app-error.js";
@@ -14,12 +16,13 @@ import { voidFutureOpenDayRecordsForLease } from "../queries/day-record.js";
 import {
   endDailyLeaseRow,
   findCurrentDailyLeaseRowForVehicle,
+  findRunningDailyLeaseForVehicle,
   releaseDailyLeaseAllocationsAfter,
 } from "../queries/dailyLease.js";
 import { findLastMaintenanceOdometerKm } from "../queries/expense.js";
 import { findOpenLeaseForVehicle } from "../queries/lease.js";
 import { findLatestOdometerReadingForVehicle } from "../queries/odometer-reading.js";
-import { findOpenTripForVehicle } from "../queries/trip.js";
+import { findOpenTripForVehicle, hasUnclosedTripForVehicle } from "../queries/trip.js";
 import {
   endVehicleArrangementRow,
   findCurrentVehicleArrangementRow,
@@ -28,6 +31,7 @@ import {
   insertVehicle,
   insertVehicleArrangement,
   insertVehicleUnavailability,
+  lockVehicleForUpdate,
   lockVehicleRegistrations,
   registrationTakenInBusiness,
   setVehicleLifecycle,
@@ -238,36 +242,64 @@ export async function changeVehicleArrangement(
 }
 
 /**
- * GAP-36/A9b item 2: `lifecycle` moves off `'active'` for the first time.
- * Transaction-wrapped for consistency with every other write in this
- * codebase (found by review) — `vehicle` carries no `posted_period_id`
- * (DM §13), so migration 0002's audit trigger never attaches to it and
- * there is no `audit_log` attribution at stake either way. No domain code
- * reads `lifecycle` at booking time, so there is no already-archived state
- * to race against — matching `mileage_package`'s own archive.
+ * GAP-36/A9b item 2: `lifecycle` moves off `'active'`, and since GAP-264 the
+ * business date it happened on goes with it.
  *
  * N5 (evaluation, GAP-190): refuses while an open loan (`closedOn === null`)
  * finances this vehicle — the business liability doesn't stop existing
- * because the vehicle it financed is archived, and an archived vehicle's
- * own loan was previously invisible to anyone reading it. See
- * `VehicleHasOpenLoanError`'s own comment for the race this does and does
- * not close.
+ * because the vehicle it financed is archived. See `VehicleHasOpenLoanError`'s
+ * own comment for the race this does and does not close.
+ *
+ * GAP-264: refuses while the vehicle is still out, on a rental not yet
+ * `closed`, a daily lease with days after today, or a trip not yet closed.
+ * `lockVehicleForUpdate` comes first and is what makes those reads mean
+ * anything: migration 0044's guard takes `FOR SHARE` on the same row, so a
+ * rental being started at the same moment either commits first and is seen
+ * here, or waits and is refused.
+ *
+ * Archiving twice is a no-op. Moving `archived_on` forward on a second tap
+ * would quietly widen the window for late entries.
  *
  * `businessId` is threaded all the way to `setVehicleLifecycle`'s own
- * `WHERE`, not only used for the loan check above — Copilot review, PR
- * #144: a `businessId` parameter that scoped one query but not the write
- * itself would be the exact GAP-190/B14 shape (a caller's earlier tenancy
- * check standing in for the write's own), not a fix of it.
+ * `WHERE`, not only used for the checks above — Copilot review, PR #144.
  */
 export async function archiveVehicle(
   writer: Writer,
   businessId: string,
   vehicleId: string,
+  /** Injected — `businessToday()` belongs to the handler (IG §4.5). */
+  today: BusinessDate,
 ): Promise<void> {
   await writer.transaction(async (tx) => {
+    const locked = await lockVehicleForUpdate(tx, businessId, vehicleId);
+    if (!locked) throw new NotFoundError("No such vehicle in this business");
+    if (locked.lifecycle === "archived") return;
+
     const loans = await listVehicleLoansForVehicle(tx, businessId, vehicleId);
     if (loans.some((loan) => loan.closedOn === null)) throw new VehicleHasOpenLoanError();
-    await setVehicleLifecycle(tx, businessId, vehicleId, "archived");
+
+    if (await findOpenLeaseForVehicle(tx, vehicleId)) {
+      throw new VehicleHasRunningLeaseError(
+        "This vehicle has a rental that is not closed yet — close the rental first, then archive it",
+      );
+    }
+    const dailyLease = await findRunningDailyLeaseForVehicle(tx, vehicleId, today);
+    if (dailyLease) {
+      // F-4.8 ends a lease on its first day at the earliest, so one that has
+      // not started cannot be got out of the way today.
+      throw new VehicleHasRunningLeaseError(
+        dailyLease.effectiveFrom > today
+          ? "This vehicle has a daily lease that has not started yet, so it cannot be archived today — " +
+              "end the daily lease with its first day as the last day, then archive the vehicle on that day"
+          : "This vehicle has a daily lease with days still to run — end the daily lease first, then archive it",
+      );
+    }
+    if (await hasUnclosedTripForVehicle(tx, vehicleId)) throw new VehicleHasOpenTripError();
+
+    await setVehicleLifecycle(tx, businessId, vehicleId, {
+      lifecycle: "archived",
+      archivedOn: today,
+    });
   });
 }
 
@@ -277,7 +309,9 @@ export async function unarchiveVehicle(
   businessId: string,
   vehicleId: string,
 ): Promise<void> {
-  await writer.transaction((tx) => setVehicleLifecycle(tx, businessId, vehicleId, "active"));
+  await writer.transaction((tx) =>
+    setVehicleLifecycle(tx, businessId, vehicleId, { lifecycle: "active", archivedOn: null }),
+  );
 }
 
 /** F-3.5/UC-13/GAP-68. `null` clears the interval — the same "no interval, no prompt" reading the rest of this feature carries. */
