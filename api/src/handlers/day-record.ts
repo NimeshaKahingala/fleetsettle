@@ -6,6 +6,7 @@ import {
   requireCapability,
   requireUserId,
 } from "../auth/context.js";
+import type { Reader } from "../db/client.js";
 import { confirmDay, confirmDaysBulk } from "../domain/confirmDay.js";
 import { fillMissingDayCards } from "../domain/day-card-generation.js";
 import { isPatternDay } from "../domain/day-card-plan.js";
@@ -17,6 +18,7 @@ import {
 } from "../queries/dailyLease.js";
 import {
   findDayRecordByLeaseAndDate,
+  isRecorded,
   listUnconfirmedDayRecordsForBusiness,
   type DayRecordRow,
 } from "../queries/day-record.js";
@@ -45,6 +47,11 @@ function toResponse(row: DayRecordRow, receivedMinor: bigint) {
   } as const;
 }
 
+async function savedDay(reader: Reader, row: DayRecordRow) {
+  const obligationRow = await findDayRecordObligation(reader, row.id);
+  return toResponse(row, obligationRow?.settledMinor ?? 0n);
+}
+
 /** F-4.2/F-4.3/F-4.6. `dailyOperations` (STAFF). */
 export const confirmDayHandler: RouteHandler<typeof confirmDayRoute, Env> = async (c) => {
   requireCapability(c, "dailyOperations");
@@ -55,6 +62,13 @@ export const confirmDayHandler: RouteHandler<typeof confirmDayRoute, Env> = asyn
 
   const lease = await findDailyLeaseForBusiness(reader, businessId, body.dailyLeaseId);
   if (!lease) throw new NotFoundError("No such daily lease in this business");
+
+  // GAP-314: a day already recorded is answered with its record, before asking
+  // whether the lease operates on it. A driver change dated back can end the
+  // lease before a day it keeps (F-4.7).
+  const saved = await findDayRecordByLeaseAndDate(reader, body.dailyLeaseId, body.businessDate);
+  if (saved?.voidedAt === null && isRecorded(saved))
+    return c.json(await savedDay(reader, saved), 200);
 
   // GAP-20/pre-existing bug: this on-demand path (F-4.2's "confirming
   // creates it") had no pattern gate at all, let alone an exception one —
@@ -154,8 +168,7 @@ export const getDayRecordHandler: RouteHandler<typeof getDayRecordRoute, Env> = 
   const row = await findDayRecordByLeaseAndDate(reader, dailyLeaseId, businessDate);
   if (!row) throw new NotFoundError("This date is not yet confirmed");
 
-  const obligationRow = await findDayRecordObligation(reader, row.id);
-  return c.json(toResponse(row, obligationRow?.settledMinor ?? 0n), 200);
+  return c.json(await savedDay(reader, row), 200);
 };
 
 /**

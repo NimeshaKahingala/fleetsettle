@@ -27,7 +27,7 @@ import { HORIZON_DAYS, materializeDailyLeaseHorizon } from "./day-card-generatio
 import { listDailyLeasesWithDaysFrom, findDailyLeaseForBusiness } from "../queries/dailyLease.js";
 import { findDriverForBusiness } from "../queries/driver.js";
 import { findLeaseForBusiness, findLeaseOverlappingRange } from "../queries/lease.js";
-import { findVehicleCalendar } from "../queries/vehicle.js";
+import { listOccupiedDaysForVehicle } from "../queries/vehicle.js";
 import { pauseDayRecordsForTrip, resumeDayRecordsForTrip } from "../queries/day-record.js";
 import {
   findUnsettledAdvancesForTrip,
@@ -262,7 +262,13 @@ async function buildDoubleBookedErrorDetails(
 ): Promise<VehicleDoubleBookedError> {
   const requestedDays = dateRange(startDate, endDate);
   const lookaheadTo = addDays(endDate, DOUBLE_BOOKED_LOOKAHEAD_DAYS);
-  const occupied = await findVehicleCalendar(writer, businessId, vehicleId, startDate, lookaheadTo);
+  const occupied = await listOccupiedDaysForVehicle(
+    writer,
+    businessId,
+    vehicleId,
+    startDate,
+    lookaheadTo,
+  );
   const occupiedByDate = new Map(occupied.map((row) => [row.businessDate, row]));
 
   const firstConflictDate = requestedDays.find((d) => occupiedByDate.has(d));

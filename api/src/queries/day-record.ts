@@ -315,13 +315,59 @@ export async function resumeDayRecordsForTrip(
     .where(and(paused, sql`NOT ${pastLastDay}`));
 }
 
+/** What a card says when the vehicle was out that day, whatever was paid for it. */
+const RAN: DayRecordRow["state"][] = ["ran_paid_full", "ran_paid_short", "ran_unpaid"];
 /** What a card says once somebody has answered for the day: it ran, or it did not. */
-const RECORDED: DayRecordRow["state"][] = [
-  "ran_paid_full",
-  "ran_paid_short",
-  "ran_unpaid",
-  "did_not_run",
-];
+const RECORDED: DayRecordRow["state"][] = [...RAN, "did_not_run"];
+
+/** Voiding leaves `state` as it was, so a caller that can be handed a voided card asks about that itself. */
+export const isRecorded = (card: Pick<DayRecordRow, "state">): boolean =>
+  RECORDED.includes(card.state);
+
+export type VehicleCardRow = Pick<
+  DayRecordRow,
+  "dailyLeaseId" | "driverId" | "businessDate" | "state"
+>;
+
+/**
+ * Every live card of a vehicle between two dates, whichever daily lease it is
+ * on. A driver change dated back leaves a day that ran with the driver before,
+ * on a lease that now ends sooner (F-4.7), so which lease covers a date does
+ * not say who had the vehicle (GAP-314). A day can have two, one from each
+ * lease, but the vehicle ran on one of them at most (`ranUnderAnotherLease`).
+ */
+export async function listLiveCardsForVehicle(
+  db: ReadDb,
+  businessId: string,
+  vehicleId: string,
+  from: string,
+  to: string,
+): Promise<VehicleCardRow[]> {
+  const rows = await db
+    .select({
+      dailyLeaseId: dayRecord.dailyLeaseId,
+      driverId: dayRecord.driverId,
+      businessDate: dayRecord.businessDate,
+      state: dayRecord.state,
+    })
+    .from(dayRecord)
+    .where(
+      and(
+        eq(dayRecord.businessId, businessId),
+        eq(dayRecord.vehicleId, vehicleId),
+        gte(dayRecord.businessDate, from),
+        lte(dayRecord.businessDate, to),
+        isNull(dayRecord.voidedAt),
+      ),
+    )
+    .orderBy(asc(dayRecord.businessDate));
+  return rows as VehicleCardRow[];
+}
+
+/** F-4.7: the card of the day the vehicle ran, if it did. "Did not run" is no such card: somebody else may have had the vehicle. */
+export const cardThatRan = <T extends Pick<DayRecordRow, "state">>(
+  cards: readonly T[],
+): T | undefined => cards.find((card) => RAN.includes(card.state));
 
 /** F-4.8 (GAP-264): whether a day after `afterDate` already says what happened — confirmed, or did not run. A card still open, or paused for a trip, does not. */
 export async function hasRecordedDayAfter(

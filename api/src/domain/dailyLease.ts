@@ -25,6 +25,7 @@ import {
 import {
   endDailyLeaseRateRow,
   endDailyLeaseRow,
+  findCopyOfLeaseDayException,
   findCurrentDailyLeaseRate,
   findDailyLeaseForBusiness,
   findLeaseDayExceptionForBusiness,
@@ -34,7 +35,6 @@ import {
   listDailyLeaseRatesForLease,
   listLeaseDayExceptionsForLease,
   voidAllocationForDailyLeaseDate,
-  voidCarriedLeaseDayExceptions,
   voidLeaseDayExceptionRow,
   type DailyLeaseRow,
   type LeaseDayExceptionRow,
@@ -278,11 +278,12 @@ export async function changeDailyLeaseDriver(
               exceptionDate >= input.effectiveFrom &&
               (current.effectiveTo === null || exceptionDate <= current.effectiveTo),
           )
-          .map(({ exceptionDate, reason }) => ({
+          .map(({ id: copiedFromId, exceptionDate, reason }) => ({
             id: newId(),
             businessId: input.businessId,
             dailyLeaseId: newDailyLeaseId,
             exceptionDate,
+            copiedFromId,
             ...(reason !== null ? { reason } : {}),
             createdBy: input.userId,
           })),
@@ -595,7 +596,15 @@ export interface VoidLeaseDayExceptionInput {
  * GAP-312: until a driver change agreed ahead takes effect, the vehicle's
  * screen still shows the lease it ends, and the day skipped there may already
  * be the next driver's. Undoing it undoes the carried skip as well, or the
- * person would undo it and the day would stay skipped.
+ * person would undo it and the day would stay skipped. ⚑ Each copy takes the
+ * same reason and name: it is one person's one decision.
+ *
+ * GAP-337: only the copies, each found from the one before. Each lease is
+ * locked before its skip's copy is looked for, so a driver change under way on
+ * it has either made the copy or will find the skip undone. A copy is always on
+ * a lease that starts later, so the locks are taken first to start first (DM
+ * §4.1). A copy already undone is left as it is and ends the walk: whoever undid
+ * it undid those after it.
  */
 export async function voidLeaseDayException(
   writer: Writer,
@@ -619,7 +628,13 @@ export async function voidLeaseDayException(
     if (!lease) throw new NotFoundError("No such daily lease in this business");
     const by = { voidedReason: input.reason, voidedBy: input.userId };
     const row = await voidLeaseDayExceptionRow(tx, input.exceptionId, by);
-    if (row) await voidCarriedLeaseDayExceptions(tx, lease, existing.exceptionDate, by);
+    let undone = row && input.exceptionId;
+    while (undone !== undefined) {
+      const copy = await findCopyOfLeaseDayException(tx, undone);
+      if (!copy) break;
+      await findDailyLeaseForBusiness(tx, input.businessId, copy.dailyLeaseId, true);
+      undone = (await voidLeaseDayExceptionRow(tx, copy.id, by)) && copy.id;
+    }
     return row;
   });
   if (!voided) throw new LeaseDayExceptionAlreadyVoidedError();
