@@ -88,6 +88,7 @@ export const recordPaymentHandler: RouteHandler<typeof recordPaymentRoute, Env> 
     amountMinor: body.amountMinor,
     occurredOn: body.occurredOn,
     userId,
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

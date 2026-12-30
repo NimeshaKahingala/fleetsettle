@@ -269,6 +269,8 @@ export interface NewBankingEvent {
   belongsToPeriodId?: string;
   createdBy?: string;
   replacesId?: string;
+  /** GAP-274/GAP-271: the client's idempotency key, migration 0043. Only `recordBankingEvent` carries one. */
+  requestKey?: string;
 }
 
 /** F-7.4/UC-65/INV-23: banking is the same money in a different place — not income, not an expense, not a payout (§1.5). */
@@ -318,6 +320,20 @@ export async function findBankingEventForBusiness(
     .select(BANKING_EVENT_COLUMNS)
     .from(bankingEvent)
     .where(and(eq(bankingEvent.id, id), eq(bankingEvent.businessId, businessId)))
+    .limit(1);
+  return rows[0] as BankingEventRow | undefined;
+}
+
+/** GAP-274: the banking event a repeated request already recorded. */
+export async function findBankingEventByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<BankingEventRow | undefined> {
+  const rows = await db
+    .select(BANKING_EVENT_COLUMNS)
+    .from(bankingEvent)
+    .where(and(eq(bankingEvent.businessId, businessId), eq(bankingEvent.requestKey, requestKey)))
     .limit(1);
   return rows[0] as BankingEventRow | undefined;
 }

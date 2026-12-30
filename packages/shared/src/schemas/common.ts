@@ -67,6 +67,17 @@ export const businessDateSchema = z
 export const uuidSchema = z.string().uuid();
 
 /**
+ * GAP-274/GAP-271: marks a money write so a repeat of it is recognised. The
+ * client sends the same key with every try of one entry; a unique index on
+ * `(business_id, request_key)` (migration 0043) refuses the second row, and
+ * the server answers with the first one.
+ *
+ * Optional: a client still running from before this shipped sends none, and
+ * its writes must keep working, unprotected as they were.
+ */
+export const requestKeySchema = z.string().uuid();
+
+/**
  * GAP-12/A9b: the `voidExpense` request/response shape (`schemas/expense.ts`
  * `voidExpenseRequestSchema`/`voidedExpenseResponseSchema`), generalised —
  * every void endpoint across the remaining twelve W-50 tables sends and

@@ -501,6 +501,7 @@ export const payment = pgTable("payment", {
   belongsToPeriodId: uuid("belongs_to_period_id"),
   createdBy: uuid("created_by"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
+  requestKey: uuid("request_key"), // GAP-274/GAP-271, migration 0043
 });
 
 export const paymentAllocation = pgTable("payment_allocation", {
@@ -540,6 +541,7 @@ export const expense = pgTable("expense", {
   createdBy: uuid("created_by"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-274/GAP-271, migration 0043
 });
 
 export const adjustment = pgTable("adjustment", {
@@ -712,6 +714,7 @@ export const bankingEvent = pgTable("banking_event", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-274/GAP-271, migration 0043
 });
 
 /** F-7.2/UC-63: never a cost of the vehicle — a payout to a partner, or a settlement between them. */

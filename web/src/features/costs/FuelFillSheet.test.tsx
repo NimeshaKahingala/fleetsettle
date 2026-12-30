@@ -6,6 +6,15 @@ import { expect, test, vi } from "vitest";
 import type { ApiClient } from "../../lib/api.js";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { ReopenableSheet } from "../../test/ReopenableSheet.js";
+import {
+  expectHeldEntryKeptApart,
+  expectNothingLeftToSave,
+  expectOneKeyPerEntry,
+  HELD_ENDINGS,
+  reopenSheet,
+  unansweredPost,
+} from "../../test/requestKey.js";
 import { FuelFillSheet } from "./FuelFillSheet.js";
 
 // PhotoCapture's own boundary mock (PhotoCapture.test.tsx) â€” createImageBitmap/
@@ -83,6 +92,7 @@ test("pre-fills the first vehicle (U-3) and saves with vehicle + amount alone â€
       category: "fuel",
       amountMinor: "5",
       spentOn: today,
+      requestKey: expect.any(String) as string,
     }),
   );
   expect(onRecorded).toHaveBeenCalledWith(created);
@@ -216,4 +226,81 @@ test("a photo captured before Save uploads after the expense exists, tagged with
   expect(path).toContain("kind=expense_receipt");
   expect(path).toContain("subjectType=expense");
   expect(path).toContain(`subjectId=${created.id}`);
+});
+
+/** A fuel fill of 5 for NC-1234, with a request the test answers itself. */
+async function filledFuelFill() {
+  const user = userEvent.setup();
+  const unanswered = unansweredPost();
+  const postBinary = vi.fn().mockResolvedValue({ id: "att-1" });
+  const second: VehicleResponse = { ...(vehicles[0] as VehicleResponse), id: "v2" };
+  renderWithProviders(
+    <ReopenableSheet>
+      {(open, setOpen) => (
+        <FuelFillSheet
+          open={open}
+          onOpenChange={setOpen}
+          today={today}
+          onRecorded={() => setOpen(false)}
+        />
+      )}
+    </ReopenableSheet>,
+    {
+      get: vi.fn().mockResolvedValue([...vehicles, { ...second, registration: "CAR-5678" }]),
+      post: unanswered.post,
+      postBinary,
+    },
+  );
+  const enter = async (digit: string, litres: string) => {
+    await user.click(await screen.findByRole("button", { name: "Enter amount" }));
+    await user.click(screen.getByRole("button", { name: digit }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.type(screen.getByLabelText(/^Litres/), litres);
+  };
+  await enter("5", "20");
+  return { user, unanswered, postBinary, enter };
+}
+
+test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
+  const { user, unanswered } = await filledFuelFill();
+  await expectOneKeyPerEntry(user, "Log fuel fill", unanswered);
+});
+
+test.each(HELD_ENDINGS)(
+  "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
+  async (ending) => {
+    const { user, unanswered, postBinary, enter } = await filledFuelFill();
+    await user.upload(
+      screen.getByLabelText("Add a photo file input"),
+      new File(["fake"], "receipt.jpg", { type: "image/jpeg" }),
+    );
+    await screen.findByRole("button", { name: "Add a photo" });
+
+    await expectHeldEntryKeptApart(user, "Log fuel fill", unanswered, {
+      ending,
+      fillSecond: async () => {
+        await reopenSheet();
+        await user.click(await screen.findByRole("button", { name: "Choose vehicle" }));
+        await user.click(await screen.findByRole("button", { name: "CAR-5678" }));
+        await enter("9", "7");
+      },
+      first: { vehicleId: "v1", category: "fuel", amountMinor: "5", spentOn: today, litres: 20 },
+      second: { vehicleId: "v2", category: "fuel", amountMinor: "9", spentOn: today, litres: 7 },
+    });
+    if (ending === "saved") {
+      await vi.waitFor(() => expect(postBinary).toHaveBeenCalledTimes(1));
+      expect(postBinary.mock.calls[0]?.[0]).toContain("subjectId=first");
+    }
+  },
+);
+
+test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
+  const { user, unanswered } = await filledFuelFill();
+  await expectNothingLeftToSave(user, "Log fuel fill", unanswered, {
+    reopen: reopenSheet,
+    expectEmpty: () => {
+      expect(screen.getByText("Enter amount")).toBeInTheDocument();
+    },
+  });
 });

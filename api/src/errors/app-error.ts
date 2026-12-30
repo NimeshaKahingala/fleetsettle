@@ -583,6 +583,22 @@ export class ReplacesTargetAlreadyReplacedError extends AppError {
   }
 }
 
+/** GAP-274: the key already recorded something else. Answering "saved" would report figures the record does not hold. */
+export class RequestKeyReusedError extends AppError {
+  constructor(
+    message = "This was already saved, with different details. Close this, check what was recorded, and correct that record if it is wrong.",
+  ) {
+    super(409, "REQUEST_KEY_REUSED", message);
+  }
+
+  /** The first record no longer counts (voided, replaced by an edit, or reversed), so "saved" would be false and a second row under the key is refused. */
+  static sinceCancelled(): RequestKeyReusedError {
+    return new RequestKeyReusedError(
+      "This was saved, then changed or cancelled. Close this and check what is recorded before entering it again.",
+    );
+  }
+}
+
 // GAP-20: skippable individual daily-lease days. Migration 0027's partial
 // unique index (WHERE voided_at IS NULL) is what makes this a real conflict
 // rather than a silent duplicate — a date can carry at most one live

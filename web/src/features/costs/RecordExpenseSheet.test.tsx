@@ -5,12 +5,23 @@ import type {
   ExpenseResponse,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
+import { onlineManager } from "@tanstack/react-query";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import type { ApiClient } from "../../lib/api.js";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { ReopenableSheet } from "../../test/ReopenableSheet.js";
+import {
+  expectHeldEntryKeptApart,
+  expectNothingLeftToSave,
+  expectOneKeyPerEntry,
+  HELD_ENDINGS,
+  reopenSheet,
+  unansweredPost,
+  UUID_RE,
+} from "../../test/requestKey.js";
 import { RecordExpenseSheet, type RecordExpenseSheetProps } from "./RecordExpenseSheet.js";
 
 // PhotoCapture's own boundary mock (PhotoCapture.test.tsx) — createImageBitmap/
@@ -114,9 +125,20 @@ test("saves with amount, category and a vehicle alone — U-2's level-1 fields, 
       category: "fuel",
       amountMinor: "5",
       spentOn: today,
+      // GAP-274/GAP-271: a client-generated idempotency key accompanies the create.
+      requestKey: expect.stringMatching(UUID_RE) as string,
     }),
   );
   expect(onRecorded).toHaveBeenCalledWith(created);
+});
+
+test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
+  const user = userEvent.setup();
+  const unanswered = unansweredPost();
+  renderSheet({}, { post: unanswered.post });
+
+  await fillAmountAndChooseServicing(user);
+  await expectOneKeyPerEntry(user, "Record expense", unanswered);
 });
 
 test("GAP-172: a tripId prop reaches the request alongside the vehicle, and invalidates the trip's own expense list", async () => {
@@ -673,4 +695,136 @@ test("Copilot review, PR 182: editing a servicing expense preserves its odometer
       expect.objectContaining({ odometerReadingKm: 45200, odometerSource: "photo" }),
     ),
   );
+});
+
+/** Fuel of 5 for NC-1234, with a request the test answers itself. */
+async function filledExpense() {
+  const user = userEvent.setup();
+  const unanswered = unansweredPost();
+  const vehicle = (id: string, registration: string): VehicleResponse => ({
+    id,
+    registration,
+    vehicleType: "car",
+    lifecycle: "active",
+    serviceIntervalKm: null,
+    arrangement: "A",
+  });
+  const postBinary = vi.fn().mockResolvedValue({ id: "att-1" });
+  renderWithProviders(
+    <ReopenableSheet>
+      {(open, setOpen) => (
+        <RecordExpenseSheet
+          open={open}
+          onOpenChange={setOpen}
+          today={today}
+          onRecorded={() => setOpen(false)}
+        />
+      )}
+    </ReopenableSheet>,
+    {
+      get: vi.fn().mockResolvedValue([vehicle("v1", "NC-1234"), vehicle("v2", "CAR-5678")]),
+      post: unanswered.post,
+      postBinary,
+    },
+  );
+  const enter = async (digit: string, category: string, registration: string) => {
+    await user.click(screen.getByRole("button", { name: "Enter amount" }));
+    await user.click(screen.getByRole("button", { name: digit }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Choose category" }));
+    await user.click(screen.getByRole("button", { name: category }));
+    await user.click(await screen.findByRole("button", { name: /^(Choose vehicle|Vehicle)/ }));
+    await user.click(await screen.findByRole("button", { name: registration }));
+  };
+
+  await enter("5", "Fuel", "NC-1234");
+  return { user, unanswered, postBinary, enter };
+}
+
+test.each(HELD_ENDINGS)(
+  "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
+  async (ending) => {
+    const { user, unanswered, postBinary, enter } = await filledExpense();
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.upload(
+      screen.getByLabelText("Add a photo file input"),
+      new File(["fake"], "receipt.jpg", { type: "image/jpeg" }),
+    );
+    await screen.findByRole("button", { name: "Add a photo" });
+
+    await expectHeldEntryKeptApart(user, "Record expense", unanswered, {
+      ending,
+      fillSecond: async () => {
+        await reopenSheet();
+        await enter("9", "Repairs", "CAR-5678");
+      },
+      first: { vehicleId: "v1", category: "fuel", amountMinor: "5", spentOn: today },
+      second: { vehicleId: "v2", category: "repairs", amountMinor: "9", spentOn: today },
+    });
+    // The first entry's receipt goes to the first entry's record, and nowhere else.
+    if (ending === "saved") {
+      await vi.waitFor(() => expect(postBinary).toHaveBeenCalledTimes(1));
+      expect(postBinary.mock.calls[0]?.[0]).toContain("subjectId=first");
+    }
+  },
+);
+
+test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
+  const { user, unanswered } = await filledExpense();
+  await expectNothingLeftToSave(user, "Record expense", unanswered, {
+    reopen: reopenSheet,
+    expectEmpty: () => {
+      expect(screen.getByText("Enter amount")).toBeInTheDocument();
+      expect(screen.getByText("Choose category")).toBeInTheDocument();
+    },
+  });
+});
+
+test("GAP-274: an edit held offline is sent as it was, whatever the sheet holds when the connection returns", async () => {
+  const user = userEvent.setup();
+  // The same stand-in serves: it only waits to be answered.
+  const { post: patch, answer } = unansweredPost();
+  renderWithProviders(
+    <ReopenableSheet>
+      {(open, setOpen) => (
+        <RecordExpenseSheet
+          open={open}
+          onOpenChange={setOpen}
+          today={today}
+          editing={editingNoVehicle}
+          onRecorded={() => setOpen(false)}
+        />
+      )}
+    </ReopenableSheet>,
+    { get: vi.fn().mockResolvedValue(members), patch },
+  );
+  const edit = async (category: string, reason: string) => {
+    await user.click(screen.getByRole("button", { name: /^Category/ }));
+    await user.click(screen.getByRole("button", { name: category }));
+    await user.type(screen.getByLabelText("Reason for the change"), reason);
+  };
+
+  try {
+    await edit("Legal", "Lawyer's bill");
+    onlineManager.setOnline(false);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await reopenSheet();
+    await edit("Repairs", "Not this");
+    expect(patch).not.toHaveBeenCalled();
+  } finally {
+    onlineManager.setOnline(true);
+  }
+
+  await vi.waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+  expect(patch).toHaveBeenCalledWith("/api/expense/e4", {
+    category: "legal",
+    amountMinor: "20000",
+    spentOn: "2026-08-04",
+    borneBy: "us",
+    reason: "Lawyer's bill",
+  });
+  answer({ id: "e4b" });
+  // The second correction stays on screen; the first one's success closes nothing.
+  expect(await screen.findByText("Your last entry was saved.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Reason for the change")).toHaveValue("Not this");
 });

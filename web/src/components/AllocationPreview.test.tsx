@@ -73,3 +73,24 @@ test("Change allocation and Confirm fire their own callbacks", async () => {
   await user.click(screen.getByRole("button", { name: "Confirm" }));
   expect(onConfirm).toHaveBeenCalledOnce();
 });
+
+// GAP-274: Confirm must not fire a second write while the first is in flight.
+test("confirmPending disables Confirm and Change allocation", async () => {
+  const user = userEvent.setup();
+  const onConfirm = vi.fn();
+  render(
+    <AllocationPreview
+      totalMinor={parse("1000000")}
+      partyLabel="Sunil"
+      lines={lines}
+      onChangeAllocation={vi.fn()}
+      onConfirm={onConfirm}
+      confirmPending
+    />,
+  );
+
+  expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Change allocation" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  expect(onConfirm).not.toHaveBeenCalled();
+});

@@ -3,6 +3,7 @@ import {
   businessDateSchema,
   moneyWireSchema,
   positiveMoneyWireSchema,
+  requestKeySchema,
   uuidSchema,
 } from "./common.js";
 
@@ -108,6 +109,10 @@ export const recordPaymentRequestSchema = z.object({
     message: "amountMinor must be greater than zero",
   }),
   occurredOn: businessDateSchema,
+  // GAP-274/GAP-271: idempotency key — one row per key, scoped by business
+  // (migration 0043). A retried or double-tapped collection returns the
+  // first payment's own result rather than minting a second.
+  requestKey: requestKeySchema.optional(),
 });
 export type RecordPaymentRequest = z.infer<typeof recordPaymentRequestSchema>;
 

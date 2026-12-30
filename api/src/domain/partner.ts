@@ -17,6 +17,7 @@ import {
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
+  RequestKeyReusedError,
   ValidationError,
   VoidBlockedError,
 } from "../errors/app-error.js";
@@ -28,6 +29,7 @@ import {
 import { sumOutOfPocketExpensesForUser } from "../queries/expense.js";
 import {
   closeOpenOwnershipShares,
+  findBankingEventByRequestKey,
   findBankingEventForBusiness,
   findCapitalContributionForBusiness,
   findOpenOwnershipShareEffectiveFroms,
@@ -46,6 +48,7 @@ import {
   voidCapitalContributionRow,
   voidPartnerPayoutRow,
   type OwnershipShareRow,
+  type BankingEventRow,
 } from "../queries/partner.js";
 import {
   listOwnershipShareHistoryForVehicles,
@@ -312,11 +315,28 @@ export interface RecordBankingEventInput {
   discrepancyBearer?: "absorbed" | "unattributed";
   createdBy: string;
   replacesId?: string;
+  /** GAP-274: a repeat with the same key returns the first banking event (migration 0043). */
+  requestKey?: string;
 }
 
 export interface RecordedBankingEvent {
   bankingEventId: string;
   discrepancyMinor: Minor;
+  voidedAt: string | null;
+}
+
+/** GAP-274: `isSameExpense`'s counterpart (domain/expense.ts). */
+function isSameBankingEvent(existing: BankingEventRow, input: RecordBankingEventInput): boolean {
+  return (
+    existing.fromUserId === input.fromUserId &&
+    existing.amountRecordedMinor === input.amountRecordedMinor &&
+    existing.amountCountedMinor === input.amountCountedMinor &&
+    existing.bankedOn === input.bankedOn &&
+    existing.destination === input.destination &&
+    existing.reference === (input.reference ?? null) &&
+    existing.discrepancyBearer === (input.discrepancyBearer ?? null) &&
+    existing.replacesId === (input.replacesId ?? null)
+  );
 }
 
 /**
@@ -367,19 +387,40 @@ export async function recordBankingEvent(
           : {}),
         createdBy: input.createdBy,
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
-    if (isUniqueViolation(err, "banking_event_replaces_id_key")) {
-      throw new ReplacesTargetAlreadyReplacedError();
+    const alreadyReplaced = isUniqueViolation(err, "banking_event_replaces_id_key");
+    // GAP-274: either index, for the reason `createExpense` gives.
+    if (
+      input.requestKey !== undefined &&
+      (alreadyReplaced || isUniqueViolation(err, "banking_event_request_key_key"))
+    ) {
+      const existing = await findBankingEventByRequestKey(
+        writer,
+        input.businessId,
+        input.requestKey,
+      );
+      if (existing) {
+        if (existing.voidedAt !== null) throw RequestKeyReusedError.sinceCancelled();
+        if (!isSameBankingEvent(existing, input)) throw new RequestKeyReusedError();
+        return {
+          bankingEventId: existing.id,
+          discrepancyMinor: existing.discrepancyMinor as Minor,
+          voidedAt: existing.voidedAt,
+        };
+      }
     }
+    if (alreadyReplaced) throw new ReplacesTargetAlreadyReplacedError();
     throw err;
   }
 
   return {
     bankingEventId,
     discrepancyMinor: (input.amountRecordedMinor - input.amountCountedMinor) as Minor,
+    voidedAt: null,
   };
 }
 

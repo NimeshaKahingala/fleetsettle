@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { businessDateSchema, positiveMoneyWireSchema, uuidSchema } from "./common.js";
+import {
+  businessDateSchema,
+  positiveMoneyWireSchema,
+  requestKeySchema,
+  uuidSchema,
+} from "./common.js";
 import { odometerSourceSchema } from "./lease-billing.js";
 
 /** DM §9's `CHECK` on `expense.category` — the borne-by default matrix (UC §6.7) is keyed on this. */
@@ -108,6 +113,11 @@ export const createExpenseRequestSchema = withExpenseFieldRules(
     // for one already voided — the target must belong to this business and
     // already be voided, checked server-side (domain/expense.ts).
     replacesId: uuidSchema.optional(),
+    // GAP-274/GAP-271: idempotency key — one row per key, scoped by business
+    // (migration 0043). A double-tapped or retried "Record cost" returns the
+    // first expense's own result rather than booking the cost twice. Only on
+    // create: an edit (replace) is already guarded by `expense_replaces_id_key`.
+    requestKey: requestKeySchema.optional(),
   }),
 ).refine((v) => v.category !== "finance", {
   // Copilot review, PR #183: without this, the generic create endpoint

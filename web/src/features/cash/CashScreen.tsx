@@ -1,10 +1,16 @@
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
-import type { BankingEventResponse, CashPositionResponse } from "@fleetsettle/shared/schemas";
+import type {
+  BankingEventResponse,
+  CashPositionResponse,
+  recordBankingEventRequestSchema,
+} from "@fleetsettle/shared/schemas";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Banknote, ChevronRight, HandCoins, Landmark } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Button } from "../../design/primitives/Button.js";
@@ -17,6 +23,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface CashScreenProps {
   today: BusinessDate;
@@ -27,6 +34,8 @@ export interface CashScreenProps {
 function partnerName(name: string | null): string {
   return name ?? "Unnamed partner";
 }
+
+type BankingEventWireRequest = z.input<typeof recordBankingEventRequestSchema>;
 
 function BankingEventSheet({
   open,
@@ -39,6 +48,7 @@ function BankingEventSheet({
 }) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [amountRecordedMinor, setAmountRecordedMinor] = useState<Minor | null>(null);
   const [amountCountedMinor, setAmountCountedMinor] = useState<Minor | null>(null);
   const [bankedOn, setBankedOn] = useState<BusinessDate>(today);
@@ -48,30 +58,27 @@ function BankingEventSheet({
     "unattributed",
   );
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      if (amountRecordedMinor === null || amountCountedMinor === null) {
-        throw new Error("Enter both banking amounts");
-      }
-      const hasDiscrepancy = amountCountedMinor !== amountRecordedMinor;
-      return api.post<BankingEventResponse>("/api/banking-event", {
-        amountRecordedMinor: toWire(amountRecordedMinor),
-        amountCountedMinor: toWire(amountCountedMinor),
-        bankedOn,
-        destination: destination.trim(),
-        ...(reference.trim().length > 0 ? { reference: reference.trim() } : {}),
-        ...(hasDiscrepancy ? { discrepancyBearer } : {}),
-      });
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["reports", "cash-position"] });
-      void queryClient.invalidateQueries({ queryKey: ["banking-event"] });
+  useEffect(() => {
+    if (open) {
       setAmountRecordedMinor(null);
       setAmountCountedMinor(null);
+      setBankedOn(today);
       setDestination("");
       setReference("");
-      setBankedOn(today);
-      onOpenChange(false);
+      setDiscrepancyBearer("unattributed");
+    }
+    // On opening, not after a save: the sheet may be opened again before the
+    // save is answered, and must not offer the same entry twice (GAP-274).
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
+  }, [open]);
+
+  const mutation = useMutation({
+    mutationFn: (request: BankingEventWireRequest) =>
+      api.post<BankingEventResponse>("/api/banking-event", request),
+    onSuccess: (_banked, { requestKey: savedKey }) => {
+      void queryClient.invalidateQueries({ queryKey: ["reports", "cash-position"] });
+      void queryClient.invalidateQueries({ queryKey: ["banking-event"] });
+      if (savedKey === requestKey()) onOpenChange(false);
     },
   });
 
@@ -80,15 +87,30 @@ function BankingEventSheet({
     amountCountedMinor !== null &&
     amountRecordedMinor !== amountCountedMinor;
 
+  // GAP-274: the whole request is fixed here, at the tap (see `useRequestKey`).
+  function save() {
+    if (amountRecordedMinor === null || amountCountedMinor === null) return;
+    mutation.mutate({
+      amountRecordedMinor: toWire(amountRecordedMinor),
+      amountCountedMinor: toWire(amountCountedMinor),
+      bankedOn,
+      destination: destination.trim(),
+      ...(reference.trim().length > 0 ? { reference: reference.trim() } : {}),
+      ...(hasDiscrepancy ? { discrepancyBearer } : {}),
+      requestKey: requestKey(),
+    });
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Record banking">
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          mutation.mutate();
+          save();
         }}
       >
+        <LastEntryNote open={open} mutation={mutation} />
         <MoneyField
           label="Recorded amount"
           valueMinor={amountRecordedMinor}
@@ -143,7 +165,12 @@ function BankingEventSheet({
           type="submit"
           size="cta"
           disabled={
-            amountRecordedMinor === null || amountCountedMinor === null || destination.trim() === ""
+            amountRecordedMinor === null ||
+            amountCountedMinor === null ||
+            destination.trim() === "" ||
+            // GAP-274: defence in depth — no second tap while the first write
+            // is still in flight. The idempotency key is the real guard.
+            mutation.isPending
           }
         >
           Save banking
