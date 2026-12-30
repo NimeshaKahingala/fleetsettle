@@ -1,13 +1,17 @@
 import { cleanup } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach } from "vitest";
+import { stopFollowingFocus } from "../lib/returnFocus.js";
 
 // vitest.config.ts does not set `test.globals`, so Testing Library's own
 // auto-cleanup (which relies on a global `afterEach`) never registers —
 // without this, a component rendered in one test stays in the DOM for the
 // next, and two tests that render the same accessible name collide.
+// `returnFocus` watches the page until the person moves on; left running, it
+// sees jsdom being taken apart and looks for a `document` that has gone.
 afterEach(() => {
   cleanup();
+  stopFollowingFocus();
 });
 
 // jsdom does not implement matchMedia at all — any component that reads a

@@ -2,6 +2,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
+import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
 import { Button } from "./Button.js";
 
 export interface DialogProps {
@@ -18,6 +19,11 @@ export interface DialogProps {
  * §6.1 `Dialog`: centre modal, reserved for **INV-1, INV-17 and M-10
  * confirms only** — three call sites in the whole app, never a general
  * "are you sure". Everything else is a `Sheet`.
+ *
+ * On closing, focus goes back to the button that opened it only if that button
+ * has `aria-haspopup="dialog"`: put it on one that does nothing but open this.
+ * Never put it on one that saves, whose refusal is what opened the dialog; focus
+ * then goes to the sheet or heading around it (`returnFocus` has the reason).
  */
 export function Dialog({ open, onOpenChange, title, description, children, footer }: DialogProps) {
   return (
@@ -25,6 +31,13 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/40" />
         <DialogPrimitive.Content
+          onOpenAutoFocus={(event) => {
+            rememberOpener(event.currentTarget as HTMLElement);
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            returnFocus(event.currentTarget as HTMLElement, { onlyToDialogOpener: true });
+          }}
           className={cn(
             "fixed left-1/2 top-1/2 z-50 w-[calc(100%-32px)] max-w-sm -translate-x-1/2 -translate-y-1/2",
             "rounded-md border border-line-hairline bg-surface p-4 outline-none",

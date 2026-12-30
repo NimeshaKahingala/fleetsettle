@@ -421,6 +421,14 @@
       color-scheme: dark;
     }
   }
+
+  /* M-54: a heading takes focus only from `returnFocus`, and shows the ring
+     only when the person is on the keyboard. */
+  :is(h1, h2, h3)[tabindex="-1"]:focus-visible {
+    border-radius: var(--radius-sm);
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
 }
 
 :lang(si) {
