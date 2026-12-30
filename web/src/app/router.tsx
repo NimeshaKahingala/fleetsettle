@@ -77,6 +77,7 @@ import { NotBuiltYetScreen } from "./NotBuiltYetScreen.js";
 import { RecordNotFoundScreen } from "./RecordNotFoundScreen.js";
 import { RouteErrorScreen } from "./RouteErrorScreen.js";
 import { useLeaveAddress } from "./useLeaveAddress.js";
+import { useScreenFocus } from "./useScreenFocus.js";
 
 /**
  * GAP-183: one place that turns a party row into its own detail route. Three
@@ -1377,6 +1378,7 @@ function RootLayout({ today }: { today: BusinessDate }) {
   // bar, via its own independent subscription) derived from the URL rather
   // than tracked state that could drift from it.
   const pathname = useShellPathname();
+  useScreenFocus();
 
   return (
     <FirstRunGate
