@@ -97,7 +97,7 @@ export const confirmTripHoldRoute = createRoute({
     404: { description: "No such trip in this business" },
     409: {
       description:
-        "PERIOD_CLOSED — no accounting period covers today yet — or the vehicle has been archived since the hold was taken (VEHICLE_ARCHIVED)",
+        "PERIOD_CLOSED — no accounting period covers today yet — or the vehicle has been archived since the hold was taken (VEHICLE_ARCHIVED), or is on a rental on one or more of the days (VEHICLE_DOUBLE_BOOKED)",
     },
   },
 });

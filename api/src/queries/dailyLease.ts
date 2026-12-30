@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, isNull, lte, or, gte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, or, gte, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   dailyLease,
@@ -169,10 +169,11 @@ export interface NewLeaseDayException {
   createdBy: string;
 }
 
-export async function insertLeaseDayException(
+export async function insertLeaseDayExceptions(
   db: WriteDb,
-  values: NewLeaseDayException,
+  values: NewLeaseDayException[],
 ): Promise<void> {
+  if (values.length === 0) return;
   await db.insert(leaseDayException).values(values);
 }
 
@@ -225,6 +226,38 @@ export async function voidLeaseDayExceptionRow(
     .where(and(eq(leaseDayException.id, id), isNull(leaseDayException.voidedAt)))
     .returning({ voidedAt: leaseDayException.voidedAt });
   return rows[0] as { voidedAt: string } | undefined;
+}
+
+/**
+ * GAP-312: the same day's skip on the vehicle's later daily leases, where a
+ * driver change carried it. Each day has one lease, so a skip there for this
+ * date is this one's copy, or made since for the same vehicle and day.
+ */
+export async function voidCarriedLeaseDayExceptions(
+  tx: Tx,
+  from: Pick<DailyLeaseRow, "vehicleId" | "effectiveFrom">,
+  exceptionDate: string,
+  values: { voidedReason: string; voidedBy: string },
+): Promise<void> {
+  const laterLeases = tx
+    .select({ id: dailyLease.id })
+    .from(dailyLease)
+    .where(
+      and(
+        eq(dailyLease.vehicleId, from.vehicleId),
+        gt(dailyLease.effectiveFrom, from.effectiveFrom),
+      ),
+    );
+  await tx
+    .update(leaseDayException)
+    .set({ voidedAt: sql`now()`, voidedReason: values.voidedReason, voidedBy: values.voidedBy })
+    .where(
+      and(
+        inArray(leaseDayException.dailyLeaseId, laterLeases),
+        eq(leaseDayException.exceptionDate, exceptionDate),
+        isNull(leaseDayException.voidedAt),
+      ),
+    );
 }
 
 /**
