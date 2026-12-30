@@ -67,6 +67,8 @@ document.addEventListener("focusin", ({ target }) => {
  * that covers every read, however slow, and nothing here has to know of them.
  */
 let owed: { point: ReturnPoint | null } | null = null;
+/** Whether the person has scrolled since focus was last put somewhere for them. */
+let hasScrolled = false;
 const pageChanges = new MutationObserver(() => {
   settle();
 });
@@ -86,11 +88,28 @@ function release(): void {
   pageChanges.disconnect();
 }
 
+/** For the end of a test: a page being torn down is not a refresh. */
+export { release as stopFollowingFocus };
+
 /** A press on a blank part of the page drops focus on purpose. */
 document.addEventListener(
   "pointerdown",
   () => {
     if (owed !== null && owed.point !== null) release();
+  },
+  true,
+);
+
+/**
+ * What the person did, not `scroll` events: content arriving moves the page
+ * too. A drag starts with `pointerdown`, which has ended the watch by then.
+ */
+const SCROLL_KEYS = new Set([" ", "ArrowDown", "ArrowUp", "End", "Home", "PageDown", "PageUp"]);
+document.addEventListener("wheel", () => (hasScrolled = true), { capture: true, passive: true });
+document.addEventListener(
+  "keydown",
+  ({ key }) => {
+    if (SCROLL_KEYS.has(key)) hasScrolled = true;
   },
   true,
 );
@@ -121,12 +140,15 @@ function settle(): void {
   const { control, sheet } = point;
   if (control.isConnected && !control.matches(":disabled")) return;
   release();
+  // Read now: finding the next place starts the count again.
+  const scroll = !hasScrolled;
   if (sheet !== null) {
     // A sheet that is itself closing hands focus back through `returnFocus`.
-    if (sheet.isConnected) tryFocus(sheet);
-    return;
+    if (sheet.isConnected) tryFocus(sheet, { scroll });
+  } else {
+    focusNearestHeading(point, { scroll });
   }
-  focusNearestHeading(point);
+  hasScrolled = !scroll;
 }
 
 /**
@@ -160,8 +182,16 @@ export function rememberOpener(sheet: HTMLElement): void {
  * button that opened the sheet stayed (`＋` in the navigation). Going back to it
  * would put a keyboard user outside the screen they asked for, so once the path
  * has changed 2 is skipped.
+ *
+ * 2 is also skipped for a control that saves, so that a second Enter, or one
+ * held down, cannot send something nobody has looked at. A submit button is
+ * always one. `Dialog` passes `onlyToDialogOpener`, because most dialogs are
+ * opened by the server refusing a save: the "opener" is the button that saved,
+ * whatever it looks like. It gets focus back only if it says that all it does
+ * is open a dialog, with `aria-haspopup="dialog"`. Forgetting that costs a few
+ * presses of Tab; the other way round would cost a booking.
  */
-export function returnFocus(closed: HTMLElement): void {
+export function returnFocus(closed: HTMLElement, { onlyToDialogOpener = false } = {}): void {
   const stillOpen = [...document.querySelectorAll<HTMLElement>(`${DIALOG}[data-state="open"]`)].at(
     -1,
   );
@@ -174,10 +204,13 @@ export function returnFocus(closed: HTMLElement): void {
   }
 
   const movedOn = stillOpen === undefined && openedAt.get(closed) !== window.location.pathname;
+  const openedBy = openedFrom.get(closed) ?? null;
   let onPage: ReturnPoint | null = null;
-  for (let point = openedFrom.get(closed) ?? null; point !== null; point = point.sheetOpenedFrom) {
+  for (let point = openedBy; point !== null; point = point.sheetOpenedFrom) {
     onPage = point;
     if (movedOn || stillOpen?.contains(point.control) === false) continue;
+    if (isSubmit(point.control)) continue;
+    if (onlyToDialogOpener && point === openedBy && !opensDialog(point.control)) continue;
     if (tryFocus(point.control)) return;
   }
 
@@ -193,37 +226,46 @@ export function returnFocus(closed: HTMLElement): void {
   focusNearestHeading(onPage);
 }
 
-function focusNearestHeading(point: ReturnPoint | null): void {
+function isSubmit(control: HTMLElement): boolean {
+  // `type` is "submit" on any button that was not given one; it submits only in a form.
+  return control instanceof HTMLButtonElement && control.type === "submit" && control.form !== null;
+}
+
+function opensDialog(control: HTMLElement): boolean {
+  return control.getAttribute("aria-haspopup") === "dialog";
+}
+
+function focusNearestHeading(point: ReturnPoint | null, { scroll = true } = {}): void {
   const areas = (point?.ancestors ?? []).filter((area) => area.isConnected);
   // Only a section's own heading. The first one in a plain wrapper may belong
   // to a part of the screen the person was nowhere near.
   for (const area of areas) {
     const heading = area.matches("section") ? area.querySelector<HTMLElement>("h2, h3") : null;
-    if (heading !== null && giveFocusTo(heading)) return;
+    if (heading !== null && giveFocusTo(heading, { scroll })) return;
   }
   for (const area of [...areas, document.body]) {
-    if (focusHeadingIn(area)) return;
+    if (focusHeadingIn(area, { scroll })) return;
   }
   // The next screen's code or data is still on its way.
   owe(null);
 }
 
 /** The chosen record's heading before its list's, when both are on screen. */
-function focusHeadingIn(area: HTMLElement): boolean {
+function focusHeadingIn(area: HTMLElement, { scroll = true } = {}): boolean {
   const headings = [
     ...area.querySelectorAll<HTMLElement>("[data-chosen-pane] h1"),
     ...area.querySelectorAll<HTMLElement>("h1"),
   ];
-  return headings.some(giveFocusTo);
+  return headings.some((heading) => giveFocusTo(heading, { scroll }));
 }
 
-function giveFocusTo(heading: HTMLElement): boolean {
+function giveFocusTo(heading: HTMLElement, { scroll = true } = {}): boolean {
   heading.tabIndex = -1;
-  return tryFocus(heading);
+  return tryFocus(heading, { scroll });
 }
 
 /** By outcome: a hidden or disabled element ignores `focus()` without saying so. */
-function tryFocus(element: HTMLElement): boolean {
+function tryFocus(element: HTMLElement, { scroll = true } = {}): boolean {
   // Still in the page, but on its way out with a sheet that is animating shut.
   if (element.closest(`${DIALOG}[data-state="closed"]`) !== null) return false;
   // The page stays where it was left, or a row cut off at the edge would jump
@@ -231,8 +273,10 @@ function tryFocus(element: HTMLElement): boolean {
   element.focus({ preventScroll: true });
   if (document.activeElement !== element) return false;
   owe(captureReturnPoint(element));
-  // Someone on the keyboard still has to be able to see where they are.
-  if (element.matches(":focus-visible") && isOutOfView(element)) {
+  hasScrolled = false;
+  // Someone on the keyboard still has to be able to see where they are, unless
+  // they have since scrolled away from it themselves.
+  if (scroll && element.matches(":focus-visible") && isOutOfView(element)) {
     element.scrollIntoView({ block: "nearest" });
   }
   return true;

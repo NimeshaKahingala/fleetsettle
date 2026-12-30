@@ -318,35 +318,64 @@ async function scrollSoThatTopIs(
   return scrollTopAround(row);
 }
 
+/** Voids the vehicle's one expense by keyboard, and holds back the list that no longer has it. */
+async function voidExpenseByKeyboard(page: Page, refreshTakes: number): Promise<Locator> {
+  const row = await openVehicleWithExpense(page);
+  await page.route("**/api/expense/e1/void", async (route) => {
+    await page.route("**/api/vehicle/v1/expense", async (refresh) => {
+      await new Promise((done) => setTimeout(done, refreshTakes));
+      const voided = { voidedAt: "2026-12-21T04:00:00Z", voidedReason: "Entered twice" };
+      await refresh.fulfill({ status: 200, json: [{ ...EXPENSE, ...voided }] });
+    });
+    await route.fulfill({ status: 200, json: { id: "e1" } });
+  });
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Void", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const sheet = page.getByRole("dialog", { name: "Void expense" });
+  await sheet.getByLabel("Reason").fill("Entered twice");
+  await sheet.getByRole("button", { name: "Void expense" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  return row;
+}
+
 /** GAP-265: the refresh after a save lands once the sheet has closed and focus has gone back. */
 for (const delay of [0, 600, 2000]) {
   test(`a void whose refresh takes ${delay.toString()}ms leaves focus on the row's section, not the top of the page`, async ({
     page,
   }) => {
-    const row = await openVehicleWithExpense(page);
-    await page.route("**/api/expense/e1/void", async (route) => {
-      await page.route("**/api/vehicle/v1/expense", async (refresh) => {
-        await new Promise((done) => setTimeout(done, delay));
-        const voided = { voidedAt: "2026-12-21T04:00:00Z", voidedReason: "Entered twice" };
-        await refresh.fulfill({ status: 200, json: [{ ...EXPENSE, ...voided }] });
-      });
-      await route.fulfill({ status: 200, json: { id: "e1" } });
-    });
-    await row.focus();
-    await page.keyboard.press("Enter");
-    await page.getByRole("dialog").getByRole("button", { name: "Void", exact: true }).focus();
-    await page.keyboard.press("Enter");
-    const sheet = page.getByRole("dialog", { name: "Void expense" });
-    await sheet.getByLabel("Reason").fill("Entered twice");
-    await sheet.getByRole("button", { name: "Void expense" }).focus();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const row = await voidExpenseByKeyboard(page, delay);
     if (delay === 2000) await expect(row).toBeFocused();
 
     await expect(row).toHaveCount(0);
     const heading = page.getByRole("heading", { name: "Costs · 0" });
     await expect(heading).toBeFocused();
     await expect(heading).toBeInViewport({ ratio: 1 });
+  });
+}
+
+for (const by of ["Home", "the wheel"]) {
+  test(`someone who has scrolled away by ${by} is not pulled back when the refresh lands`, async ({
+    page,
+  }) => {
+    const row = await voidExpenseByKeyboard(page, 2500);
+    await expect(row).toBeFocused();
+    const heading = page.getByRole("heading", { name: "Costs · 0" });
+    const region = page.locator(".overflow-y-auto", { has: page.getByText("Registration") });
+    const scrollTop = () => region.evaluate((el) => el.scrollTop);
+    expect(await scrollTop()).toBeGreaterThan(0);
+    if (by === "Home") await page.keyboard.press("Home");
+    else {
+      await page.mouse.move(180, 300);
+      await page.mouse.wheel(0, -5000);
+    }
+    await expect.poll(scrollTop).toBe(0);
+    await expect(row).toBeVisible(); // The refresh has not landed yet.
+
+    await expect(heading).toBeFocused();
+    expect(await scrollTop()).toBe(0);
   });
 }
 

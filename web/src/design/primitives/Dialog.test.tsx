@@ -89,7 +89,9 @@ function Confirm() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button onClick={() => setOpen(true)}>Close this month</button>
+      <button aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        Close this month
+      </button>
       <Dialog open={open} onOpenChange={setOpen} title="Close July permanently?" />
     </>
   );
@@ -114,3 +116,23 @@ test.each(["button", "Escape", "outside"])(
     );
   },
 );
+
+/** `aria-haspopup="dialog"` is left off, as it is on a button that saves. */
+function Refused() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <h1>CAB-1001</h1>
+      <button onClick={() => setOpen(true)}>Book trip</button>
+      <Dialog open={open} onOpenChange={setOpen} title="Vehicle is already booked" />
+    </>
+  );
+}
+
+test("the button whose save was refused does not get focus back (GAP-265)", async () => {
+  const user = userEvent.setup();
+  render(<Refused />);
+  await user.click(screen.getByRole("button", { name: "Book trip" }));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.getByRole("heading", { name: "CAB-1001" })).toHaveFocus());
+});

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { focusNewScreen, rememberOpener, returnFocus } from "./returnFocus.js";
 
 function el(selector: string): HTMLElement {
@@ -267,5 +267,89 @@ describe("arriving at a new screen", () => {
     sheet.remove();
     await refreshed();
     expect(el("h1")).toHaveFocus();
+  });
+});
+
+describe("a control that saves does not get focus back", () => {
+  /** What `Dialog` does. */
+  function closeDialog(dialog: HTMLElement) {
+    dialog.remove();
+    returnFocus(dialog, { onlyToDialogOpener: true });
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = IN_A_SECTION;
+  });
+
+  test("from a dialog, only a button that says it opens one does", () => {
+    closeDialog(openFrom("#opener", "refusal"));
+    expect(el("#heading")).toHaveFocus();
+
+    el("#opener").setAttribute("aria-haspopup", "dialog");
+    closeDialog(openFrom("#opener", "confirm"));
+    expect(el("#opener")).toHaveFocus();
+  });
+
+  test("from a dialog over a sheet, the sheet does", () => {
+    const sheet = openFrom("#opener", "form", `<button id="save">Close trip</button>`);
+    closeDialog(openFrom("#save", "refusal"));
+    expect(sheet).toHaveFocus();
+  });
+
+  test("a submit button does not, even from a sheet", () => {
+    el("#section").innerHTML =
+      `<h2 id="heading">Costs</h2><form><button id="opener">Save</button></form>`;
+    close(openFrom("#opener", "sheet"));
+    expect(el("#heading")).toHaveFocus();
+  });
+});
+
+describe("following a refresh for someone on the keyboard", () => {
+  // jsdom has no layout, so everything is out of view; what is asked is whether it scrolls.
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test.each([
+    { name: "nothing", act: () => undefined, times: 1 },
+    {
+      name: "the wheel",
+      act: () => document.body.dispatchEvent(new Event("wheel", { bubbles: true })),
+      times: 0,
+    },
+    {
+      name: "a scrolling key",
+      act: () =>
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })),
+      times: 0,
+    },
+    {
+      name: "another key",
+      act: () =>
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", bubbles: true })),
+      times: 1,
+    },
+  ])("after $name, focus moves on and scrolls $times times", async ({ act, times }) => {
+    document.body.innerHTML = IN_A_SECTION;
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+    vi.spyOn(HTMLElement.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selector,
+    ) {
+      return selector === ":focus-visible" || Element.prototype.matches.call(this, selector);
+    });
+    close(openFrom("#opener", "form"));
+    scrolled.mockClear();
+    act();
+    el("#opener").remove();
+    await refreshed();
+    expect(el("#heading")).toHaveFocus();
+    expect(scrolled).toHaveBeenCalledTimes(times);
+    // Still so for a second refresh after the same scroll.
+    scrolled.mockClear();
+    el("#section").remove();
+    await refreshed();
+    expect(el("#title")).toHaveFocus();
+    expect(scrolled).toHaveBeenCalledTimes(times);
   });
 });
