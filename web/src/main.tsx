@@ -1,5 +1,4 @@
 import { AuthProvider } from "@asgardeo/auth-react";
-import { businessToday } from "@fleetsettle/shared";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App.js";
@@ -36,7 +35,7 @@ watchEntryFields();
 
 const queryClient = createAppQueryClient();
 const apiClient = createApiClient(apiBaseUrl, getToken, getSelectedBusinessId);
-const router = createAppRouteTree(businessToday());
+const router = createAppRouteTree();
 router.subscribe("onBeforeNavigate", ({ pathChanged }) => {
   if (pathChanged) leaveScreen();
 });

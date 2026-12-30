@@ -1,5 +1,4 @@
 import type { VehicleResponse } from "@fleetsettle/shared/schemas";
-import { businessToday } from "@fleetsettle/shared";
 import { QueryClient } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -56,7 +55,7 @@ test("opening and dismissing a sheet (via its visible close button) on a routed 
   // browser history, the one a sheet closing and a route change could
   // collide on; `window.history` already sits on `/vehicles` from
   // `beforeEach`.
-  const router = createAppRouteTree(businessToday());
+  const router = createAppRouteTree();
 
   const apiClient: Partial<ApiClient> = { get };
   render(

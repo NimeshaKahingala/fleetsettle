@@ -1,4 +1,4 @@
-import { businessToday, format, parse } from "@fleetsettle/shared";
+import { format, parse } from "@fleetsettle/shared";
 import type {
   ExpenseListRow,
   IncidentResponse,
@@ -72,6 +72,7 @@ import { SetServiceIntervalSheet } from "./SetServiceIntervalSheet.js";
 import { SkipDailyLeaseDaySheet } from "./SkipDailyLeaseDaySheet.js";
 import { VehicleLoanSection } from "./VehicleLoanSection.js";
 import { VoidLeaseDayExceptionSheet } from "./VoidLeaseDayExceptionSheet.js";
+import { useBusinessToday } from "../../lib/useBusinessToday.js";
 
 export interface VehicleOverviewScreenProps {
   vehicleId: string;
@@ -150,7 +151,7 @@ export function VehicleOverviewScreen({
 }: VehicleOverviewScreenProps) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const today = businessToday();
+  const today = useBusinessToday();
   const [actionsOpen, setActionsOpen] = useState(false);
   const [reportIncidentOpen, setReportIncidentOpen] = useState(false);
   const [recordExpenseOpen, setRecordExpenseOpen] = useState(false);

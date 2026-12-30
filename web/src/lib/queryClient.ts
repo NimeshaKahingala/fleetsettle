@@ -1,7 +1,7 @@
-import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
-import { ApiError } from "./api.js";
+import { MutationCache, QueryCache, QueryClient, type Query } from "@tanstack/react-query";
+import { ApiError, NoAnswerError } from "./api.js";
 import { checkForUpdate } from "./appUpdate.js";
-import { currentVisit, noteSave } from "./entryOnScreen.js";
+import { currentVisit, isDialogOpen, noteSave, subscribeToPage } from "./entryOnScreen.js";
 import { shouldRetryQuery } from "./queryRetry.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
@@ -19,6 +19,46 @@ import { clearSelectedBusinessId } from "./storage.js";
 async function markReportsStale(queryClient: QueryClient): Promise<void> {
   await queryClient.cancelQueries({ queryKey: ["reports"] });
   await queryClient.invalidateQueries({ queryKey: ["reports"] });
+}
+
+/**
+ * Not the session: if that read failed, FirstRunGate would replace the app,
+ * and with it the message that sent the person to look.
+ */
+const notSession = (query: Query): boolean => query.queryKey[0] !== "session";
+
+/**
+ * GAP-271: a write with no answer may have been saved, so everything read
+ * before it is in doubt. Which reads it would have changed is known only to
+ * each sheet's `onSuccess`, so all of them are read again.
+ *
+ * With a sheet open that waits until the sheet closes. The connection has just
+ * failed, and a screen whose read fails puts an error in place of its content,
+ * the open sheet and what was typed in it included.
+ */
+function refreshAfterNoAnswer(queryClient: QueryClient): () => void {
+  let waiting = false;
+  const refresh = () => {
+    void queryClient.invalidateQueries({
+      predicate: (query) => notSession(query) && query.queryKey[0] !== "reports",
+    });
+    void markReportsStale(queryClient);
+  };
+  return () => {
+    if (!isDialogOpen()) {
+      refresh();
+      return;
+    }
+    void queryClient.invalidateQueries({ predicate: notSession, refetchType: "none" });
+    if (waiting) return;
+    waiting = true;
+    const stop = subscribeToPage(() => {
+      if (isDialogOpen()) return;
+      stop();
+      waiting = false;
+      refresh();
+    });
+  };
 }
 
 // A11: a role change never invalidates a token — resolveMembership runs per
@@ -46,14 +86,12 @@ export function createAppQueryClient(): QueryClient {
         noteSave(false, sentOn.get(mutation));
       },
       onError: (err, _variables, _result, mutation) => {
+        if (err instanceof NoAnswerError) refreshInDoubt();
         if (!(err instanceof ApiError)) return;
         // GAP-274: this refusal sends the person to look at what was recorded,
-        // and everything read since is missing it. Not the session: if that read
-        // failed, FirstRunGate would replace the app, and this message with it.
+        // and everything read since is missing it.
         if (err.code === "REQUEST_KEY_REUSED") {
-          void queryClient.invalidateQueries({
-            predicate: (query) => query.queryKey[0] !== "session",
-          });
+          void queryClient.invalidateQueries({ predicate: notSession });
         }
         // GAP-266: a refused body may mean this tab is older than the server.
         // Not a claim that it is: it only looks for a new version now rather
@@ -86,5 +124,6 @@ export function createAppQueryClient(): QueryClient {
     // backoff before isError ever turns true, on every read in the client.
     defaultOptions: { queries: { retry: shouldRetryQuery } },
   });
+  const refreshInDoubt = refreshAfterNoAnswer(queryClient);
   return queryClient;
 }

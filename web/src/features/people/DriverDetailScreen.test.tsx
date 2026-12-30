@@ -856,6 +856,31 @@ test("GAP-146 — a held driver deposit can record a later movement", async () =
   );
 });
 
+test("M-58: a deposit movement being entered across midnight keeps its date and its details", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T18:28:00Z") });
+  try {
+    const user = userEvent.setup();
+    const history: DriverViewResponse = {
+      ...emptyHistory,
+      deposit: { id: "dep1", status: "held", heldMinor: "250000", movements: [] },
+    };
+    const get = baseGet(history);
+    renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, { get });
+    await user.click(await screen.findByRole("button", { name: "Driver money" }));
+    await user.click(await screen.findByText("Record deposit movement"));
+    await user.type(await screen.findByLabelText(/Reason/), "Returned early");
+    vi.setSystemTime(new Date("2026-12-31T18:31:00Z"));
+    await user.click(screen.getByLabelText("Movement"));
+    await vi.waitFor(() =>
+      expect(get.mock.calls.map(([path]) => String(path)).join()).toContain("to=2027-01-01"),
+    );
+    expect(screen.getByLabelText(/^Date:/)).toHaveValue("2026-12-31");
+    expect(screen.getByLabelText(/Reason/)).toHaveValue("Returned early");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("GAP-146 — a held driver deposit can be applied against selected arrears", async () => {
   const user = userEvent.setup();
   const obligationId = "11111111-1111-4111-8111-111111111111";

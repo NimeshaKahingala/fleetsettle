@@ -1,6 +1,6 @@
 import { onlineManager, QueryObserver } from "@tanstack/react-query";
 import { afterEach, expect, test, vi } from "vitest";
-import { ApiError } from "./api.js";
+import { ApiError, NoAnswerError } from "./api.js";
 import { createAppQueryClient } from "./queryClient.js";
 
 const MONTH = ["reports", "vehicle-month", "p1"];
@@ -31,6 +31,7 @@ function held<T>() {
 
 afterEach(() => {
   onlineManager.setOnline(true);
+  document.body.innerHTML = "";
 });
 
 test("a write that succeeds has the report on screen read again, once", async () => {
@@ -122,4 +123,46 @@ test("GAP-274: 'already saved, with different details' has every list read again
   await refuse("REQUEST_KEY_REUSED");
   expect(client.getQueryState(["payment"])?.isInvalidated).toBe(true);
   expect(client.getQueryState(["session"])?.isInvalidated).toBe(false);
+});
+
+const unanswered = () => Promise.reject(new NoAnswerError(new TypeError("Failed to fetch")));
+
+test("GAP-271: a write with no answer has what is on screen read again, reports included, but not the session", async () => {
+  const { client, write, show, settled } = setUp();
+  client.setQueryData(["driver", "d1"], {});
+  client.setQueryData(["session"], {});
+  const read = vi.fn(() => Promise.resolve("report"));
+  show(read);
+  await settled();
+  await write(unanswered).catch(() => undefined);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(client.getQueryState(["driver", "d1"])?.isInvalidated).toBe(true);
+  expect(client.getQueryState(["session"])?.isInvalidated).toBe(false);
+});
+
+test("GAP-271: a write the server refused, or that was never sent, has nothing read again", async () => {
+  const { client, write } = setUp();
+  client.setQueryData(["driver", "d1"], {});
+  for (const err of [new ApiError(500, "INTERNAL_ERROR", "no", "r"), new Error("signed out")]) {
+    await write(() => Promise.reject(err)).catch(() => undefined);
+  }
+  expect(client.getQueryState(["driver", "d1"])?.isInvalidated).toBe(false);
+});
+
+test("GAP-271: with a sheet open it waits until the sheet closes, then reads once", async () => {
+  const { client, write, show, settled } = setUp();
+  document.body.innerHTML = '<div role="dialog"></div>';
+  const read = vi.fn(() => Promise.resolve("report"));
+  show(read);
+  await settled();
+  await write(unanswered).catch(() => undefined);
+  await write(unanswered).catch(() => undefined);
+  document.body.append(document.createElement("p"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(client.getQueryState(MONTH)?.isInvalidated).toBe(true);
+  expect(read).toHaveBeenCalledTimes(1);
+  document.body.innerHTML = "";
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await settled();
+  expect(read).toHaveBeenCalledTimes(2);
 });

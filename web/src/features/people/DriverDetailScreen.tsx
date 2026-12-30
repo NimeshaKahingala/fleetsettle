@@ -1,4 +1,4 @@
-import { addDays, businessToday, parse } from "@fleetsettle/shared";
+import { addDays, parse } from "@fleetsettle/shared";
 import type {
   DriverBalancesResponse,
   DriverLinkInviteResponse,
@@ -61,6 +61,7 @@ import { VoidWriteOffSheet } from "./VoidWriteOffSheet.js";
 import { WriteOffBalanceSheet } from "./WriteOffBalanceSheet.js";
 import { WriteOffRecoveriesSheet } from "./WriteOffRecoveriesSheet.js";
 import { WriteOffRecoverySheet } from "./WriteOffRecoverySheet.js";
+import { useBusinessToday, useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface DriverDetailScreenProps {
   driverId: string;
@@ -91,7 +92,7 @@ export interface DriverDetailScreenProps {
 export function DriverDetailScreen({ driverId, onBack, onViewStatement }: DriverDetailScreenProps) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const today = businessToday();
+  const today = useBusinessToday();
   const from = addDays(today, -30);
   const [offsetOpen, setOffsetOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -110,6 +111,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
   const [voidOffsetTarget, setVoidOffsetTarget] = useState<DriverViewOffset | null>(null);
   const [depositOpen, setDepositOpen] = useState(false);
   const [depositMovementOpen, setDepositMovementOpen] = useState(false);
+  const depositMovementDate = useDateAtOpening(depositMovementOpen, today);
   const [voidDepositMovementTarget, setVoidDepositMovementTarget] =
     useState<DriverViewDepositMovement | null>(null);
   const [writeOffOpen, setWriteOffOpen] = useState(false);
@@ -622,7 +624,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
         party={{ type: "driver", id: driverId }}
         depositId={historyQuery.data?.deposit?.id ?? null}
         obligations={historyQuery.data?.owedToUsObligations ?? []}
-        today={today}
+        today={depositMovementDate}
       />
       <VoidDepositMovementSheet
         open={voidDepositMovementTarget !== null}

@@ -1,4 +1,4 @@
-import { businessToday, parse, type Minor } from "@fleetsettle/shared";
+import { parse, type Minor } from "@fleetsettle/shared";
 import type {
   CustomerResponse,
   LeaseObligationRow,
@@ -42,6 +42,7 @@ import { VoidWriteOffSheet } from "./VoidWriteOffSheet.js";
 import { WriteOffBalanceSheet } from "./WriteOffBalanceSheet.js";
 import { WriteOffRecoveriesSheet } from "./WriteOffRecoveriesSheet.js";
 import { WriteOffRecoverySheet } from "./WriteOffRecoverySheet.js";
+import { useBusinessToday } from "../../lib/useBusinessToday.js";
 
 export interface CustomerDetailScreenProps {
   customerId: string;
@@ -98,7 +99,7 @@ function detailRows(customer: CustomerResponse): Array<{ label: string; value: s
 export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScreenProps) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const today = businessToday();
+  const today = useBusinessToday();
   const [collectOpen, setCollectOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);

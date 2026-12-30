@@ -11,6 +11,7 @@ import { Field } from "../../design/primitives/Field.js";
 import { Input } from "../../design/primitives/Input.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface SkipDailyLeaseDaySheetProps {
   open: boolean;
@@ -26,8 +27,9 @@ export function SkipDailyLeaseDaySheet({
   onOpenChange,
   vehicleId,
   dailyLeaseId,
-  today,
+  today: todayNow,
 }: SkipDailyLeaseDaySheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [exceptionDate, setExceptionDate] = useState<BusinessDate>(today);
