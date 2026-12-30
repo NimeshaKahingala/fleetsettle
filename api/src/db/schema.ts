@@ -485,6 +485,7 @@ export const obligation = pgTable("obligation", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 export const payment = pgTable("payment", {
@@ -565,6 +566,7 @@ export const adjustment = pgTable("adjustment", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 export const offsetRecord = pgTable("offset_record", {
@@ -582,6 +584,7 @@ export const offsetRecord = pgTable("offset_record", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 export const offsetAllocation = pgTable("offset_allocation", {
@@ -625,6 +628,7 @@ export const depositMovement = pgTable("deposit_movement", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 export const advance = pgTable("advance", {
@@ -642,6 +646,7 @@ export const advance = pgTable("advance", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 export const advanceSettlement = pgTable("advance_settlement", {
@@ -658,6 +663,7 @@ export const advanceSettlement = pgTable("advance_settlement", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 /** UC-02/INV-16: no `business_id` — scoped via `vehicle_id` → `vehicle.business_id`, the same as `vehicle_arrangement`. Effective-dated; `assert_shares_total()` (a deferred constraint trigger, migration 0001) is the truth that every date's shares sum to 10000 bp, not application code. */
@@ -685,6 +691,7 @@ export const capitalContribution = pgTable("capital_contribution", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 /** UC-03/W-53: a vehicle cost to the owner, income to the manager. No `business_id` — scoped via `vehicle_id`, the same as `ownership_share`. Effective-dated; revoke sets `effective_to` rather than deleting the row (F-1.4: "a revoked manager's records remain attributed to them"). */
@@ -735,6 +742,7 @@ export const partnerPayout = pgTable("partner_payout", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 /** GAP-185/F-12/UC-106, W-68/W-70: a financed vehicle. Scoped through `vehicleId` exactly as `ownershipShare` is — no `businessId` of its own. `amortisationMethod` carries `'flat'` as its only permitted value (DB CHECK); "immutable once a payment exists" is met by that CHECK plus no writer ever updating the column, not a separate trigger (migration 0032's own header). */
@@ -753,6 +761,7 @@ export const vehicleLoan = pgTable("vehicle_loan", {
   downPaymentByUserId: uuid("down_payment_by_user_id"),
   startedOn: date("started_on", { mode: "string" }).notNull(),
   closedOn: date("closed_on", { mode: "string" }),
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 /** GAP-185/F-12.2/INV-43..45: a money table (DM §10's conventions apply). `waivedMinor` is W-69's lender forgiveness — a fact about the loan, never a money record of its own. */
@@ -777,6 +786,7 @@ export const loanPayment = pgTable("loan_payment", {
   // liability_owner; both stay null on a zero-finance settlement.
   expenseId: uuid("expense_id"),
   partnerPayoutId: uuid("partner_payout_id"),
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 /** F-3.4/UC-12/§6.6: the container. No `posted_period_id` of its own — it is not money, the `expense`/`incident_recovery` rows attached to it are. */
@@ -866,6 +876,7 @@ export const paymentCorrection = pgTable("payment_correction", {
   postedPeriodId: uuid("posted_period_id").notNull(),
   belongsToPeriodId: uuid("belongs_to_period_id"),
   createdBy: uuid("created_by"),
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 /** F-8.3/UC-90/W-28: a loss you were handed, never pooled with a waiver (INV-14). `obligation_id` is nullable — most write-offs clear a specific outstanding due, but a standalone loss with no matching obligation row is real too (an opening-balance-derived figure, for one). */
@@ -887,6 +898,7 @@ export const writeOff = pgTable("write_off", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 /** INV-15: a later payment nets against the write-off it recovers — never fresh income. `paymentId` is the actual money arriving (recorded through the ordinary payment mechanism, deliberately never allocated against any obligation — see domain/write-off.ts); this row is what marks that payment as a recovery rather than new revenue. `businessId` added by migration 0004, same reason as several of P8's tables. */
@@ -902,6 +914,7 @@ export const writeOffRecovery = pgTable("write_off_recovery", {
   voidedReason: text("voided_reason"),
   voidedBy: uuid("voided_by"),
   replacesId: uuid("replaces_id"), // GAP-60/D-16, migration 0021
+  requestKey: uuid("request_key"), // GAP-279, migration 0049
 });
 
 /** A7/GAP-16, migration 0013. Not a money table (no posted_period_id) — deliberately outside assert_period_open() and write_audit_log(), see 0013's header. subject_type/subject_id is polymorphic and carries no FK; the kind/subject_type pair and content_type are constrained in SQL, not here. */
