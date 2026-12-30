@@ -8,7 +8,7 @@ import type {
 import { onlineManager } from "@tanstack/react-query";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { ApiClient } from "../../lib/api.js";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
@@ -695,6 +695,52 @@ test("Copilot review, PR 182: editing a servicing expense preserves its odometer
       expect.objectContaining({ odometerReadingKm: 45200, odometerSource: "photo" }),
     ),
   );
+});
+
+test("GAP-264: an archived vehicle is listed as Archived, states the date rule once chosen, and shows the refusal", async () => {
+  const user = userEvent.setup();
+  const archived: VehicleResponse = {
+    id: "v9",
+    registration: "CAB-0009",
+    vehicleType: "Car",
+    lifecycle: "archived",
+    serviceIntervalKm: null,
+  };
+  const refusal = "This vehicle is archived, and that date is after the day it was archived";
+  const post = vi
+    .fn()
+    .mockRejectedValue(new ApiError(409, "DATED_AFTER_VEHICLE_ARCHIVED", refusal, "req-1"));
+  renderSheet({ vehicleId: undefined }, { get: vi.fn().mockResolvedValue([archived]), post });
+
+  expect(screen.queryByText(/only a cost dated on or before/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Choose vehicle" }));
+  await user.click(await screen.findByRole("button", { name: /CAB-0009.*Archived/ }));
+  expect(screen.getByText(/only a cost dated on or before the day it was archived/)).toBeVisible();
+
+  await fillAmount(user);
+  await user.click(screen.getByRole("button", { name: "Choose category" }));
+  await user.click(screen.getByRole("button", { name: "Repairs" }));
+  await user.click(screen.getByRole("button", { name: "Record expense" }));
+  expect(await screen.findByText(refusal)).toBeInTheDocument();
+});
+
+describe("GAP-264: opened for one vehicle that is archived", () => {
+  const get = vi.fn((path: string) =>
+    Promise.resolve(path === "/api/vehicle/v1" ? { id: "v1", lifecycle: "archived" } : []),
+  ) as unknown as ApiClient["get"];
+  const dateRule = /only a cost dated on or before the day it was archived/;
+
+  test("the date rule is shown before anything is refused", async () => {
+    renderSheet({}, { get });
+    expect(await screen.findByText(dateRule)).toBeVisible();
+  });
+
+  test("a bill for an incident is not told a rule it does not have", async () => {
+    renderSheet({ incidentId: "i1" }, { get });
+    await vi.waitFor(() => expect(get).toHaveBeenCalledWith("/api/vehicle/v1"));
+    await screen.findByRole("button", { name: "Record expense" });
+    expect(screen.queryByText(dateRule)).not.toBeInTheDocument();
+  });
 });
 
 /** Fuel of 5 for NC-1234, with a request the test answers itself. */

@@ -235,7 +235,10 @@ export function QuickAddSheet({ open, onOpenChange, today, onBookTrip }: QuickAd
         open={tripVehiclePickerOpen}
         onOpenChange={setTripVehiclePickerOpen}
         title="New trip — choose a vehicle"
-        reasons={(vehiclesQuery.data ?? []).map((v) => ({ key: v.id, label: v.registration }))}
+        // GAP-264: a trip is new work, which an archived vehicle does not take.
+        reasons={(vehiclesQuery.data ?? [])
+          .filter((v) => v.lifecycle === "active")
+          .map((v) => ({ key: v.id, label: v.registration }))}
         onSelect={selectTripVehicle}
         pending={inFlight(vehiclesState)}
         {...(vehiclesState.kind === "error"

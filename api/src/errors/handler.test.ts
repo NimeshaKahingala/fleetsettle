@@ -48,3 +48,20 @@ describe("input-shaped Postgres errors map to 400 only where input was sent", ()
     },
   );
 });
+
+/** GAP-264: migration 0044's guard has no per-endpoint catch, so this mapping is the only thing between it and an unexplained 500. */
+describe("the archived-vehicle guard maps to a 409 that says what to do", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  test.each([
+    ["FS002", "VEHICLE_ARCHIVED", /no new rental, daily lease or trip.*unarchive it first/],
+    ["FS003", "DATED_AFTER_VEHICLE_ARCHIVED", /after the day it was archived/],
+  ])("%s is %s", async (sqlstate, code, words) => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const res = await appThrowing(sqlstate).request("/x", { method: "POST" });
+    expect(res.status).toBe(409);
+    const body: { code: string; error: string } = await res.json();
+    expect(body.code).toBe(code);
+    expect(body.error).toMatch(words);
+  });
+});

@@ -83,7 +83,7 @@ export interface VehicleOverviewScreenProps {
   onSelectIncident: (incidentId: string) => void;
   /** F-1.7 (B10) — offered only for a vehicle that could actually take one; see `vehicleActions` below. */
   onStartDailyLease: () => void;
-  /** GAP-97 — the mirror of B10's own finding: booking works from the calendar and Quick Add, but not from the one screen where a manager is already looking at this vehicle. Offered unconditionally (GAP-158 reversed the old arrangement-B/C-only gate) — a trip is arbitrated by occupancy on the requested dates, never by this vehicle's own standing arrangement, so there is no classification that rules it out up front. */
+  /** GAP-97 — the mirror of B10's own finding: booking works from the calendar and Quick Add, but not from the one screen where a manager is already looking at this vehicle. Offered on every vehicle in use, whatever its arrangement (GAP-158 reversed the old arrangement-B/C-only gate) — a trip is arbitrated by occupancy on the requested dates, never by this vehicle's own standing arrangement, so there is no classification that rules it out up front. */
   onBookTrip: () => void;
 }
 
@@ -207,6 +207,14 @@ export function VehicleOverviewScreen({
   const activeDailyLease = (dailyLeaseHistoryQuery.data ?? []).find(
     (row) => row.effectiveTo === null,
   );
+  // GAP-264: one agreed with a last day still to come can be ended sooner, and
+  // has to be before its vehicle can be archived. With a next one already
+  // agreed there are two: the one running today is the one offered.
+  const endableDailyLeases = (dailyLeaseHistoryQuery.data ?? []).filter(
+    (row) => row.effectiveTo === null || row.effectiveTo > today,
+  );
+  const endableDailyLease =
+    endableDailyLeases.find((row) => row.effectiveFrom <= today) ?? endableDailyLeases[0];
   const activeDailyLeaseId = activeDailyLease?.id;
   const leaseDayExceptionsQuery = useQuery({
     queryKey: ["daily-lease", activeDailyLeaseId, "exception"],
@@ -252,7 +260,10 @@ export function VehicleOverviewScreen({
   // would start one on, and `arrangement` is undefined exactly then. Hidden
   // for A and C, whose own start flows live on the calendar (F-2.1/F-5.1);
   // `VehicleCalendarScreen`'s `canStartLease`/`canBookTrip` gate the same way.
-  const canStartDailyLease = vehicle?.arrangement === undefined || vehicle.arrangement === "B";
+  // GAP-264: none of it on an archived vehicle, which takes no new work.
+  const takesNewWork = vehicle?.lifecycle === "active";
+  const canStartDailyLease =
+    takesNewWork && (vehicle.arrangement === undefined || vehicle.arrangement === "B");
   const archiveMutation = useMutation({
     mutationFn: () => {
       if (vehicle === undefined) throw new Error("Choose a vehicle");
@@ -310,13 +321,18 @@ export function VehicleOverviewScreen({
           },
         ]
       : []),
-    {
-      key: "book-trip",
-      label: "Book trip",
-      icon: Route,
-      onSelect: onBookTrip,
-    },
-    ...(activeDailyLease !== undefined
+    ...(takesNewWork
+      ? [
+          {
+            key: "book-trip",
+            label: "Book trip",
+            icon: Route,
+            onSelect: onBookTrip,
+          },
+        ]
+      : []),
+    // A new driver is a new daily lease (F-4.7), so it goes with the rest.
+    ...(takesNewWork && activeDailyLease !== undefined
       ? [
           {
             key: "change-daily-lease-driver",
@@ -324,6 +340,10 @@ export function VehicleOverviewScreen({
             icon: UserRound,
             onSelect: () => setChangeDailyLeaseDriverOpen(true),
           },
+        ]
+      : []),
+    ...(activeDailyLease !== undefined
+      ? [
           {
             key: "change-daily-lease-rate",
             label: "Change the daily lease amount",
@@ -336,6 +356,10 @@ export function VehicleOverviewScreen({
             icon: CalendarOff,
             onSelect: () => setSkipDailyLeaseDayOpen(true),
           },
+        ]
+      : []),
+    ...(endableDailyLease !== undefined
+      ? [
           {
             key: "end-daily-lease",
             label: "End daily lease",
@@ -676,12 +700,12 @@ export function VehicleOverviewScreen({
               today={today}
             />
           ) : null}
-          {activeDailyLease !== undefined ? (
+          {endableDailyLease !== undefined ? (
             <EndDailyLeaseSheet
               open={endDailyLeaseOpen}
               onOpenChange={setEndDailyLeaseOpen}
               vehicleId={vehicleId}
-              dailyLeaseId={activeDailyLease.id}
+              dailyLeaseId={endableDailyLease.id}
               today={today}
             />
           ) : null}
@@ -754,7 +778,7 @@ export function VehicleOverviewScreen({
               <p className="text-body text-ink-secondary">
                 {vehicle.lifecycle === "archived"
                   ? "This puts the vehicle back into active lists and pickers. Its history is unchanged."
-                  : "This hides the vehicle from new work while keeping every past record and report intact."}
+                  : "No new rental, daily lease or trip can start on this vehicle. Costs and incidents up to today can still be added, and every past record and report stays."}
               </p>
               {archiveMutation.isError ? (
                 <p className="text-body-sm text-critical-ink">{archiveMutation.error.message}</p>

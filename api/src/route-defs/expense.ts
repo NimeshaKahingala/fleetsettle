@@ -56,7 +56,7 @@ export const createExpenseRoute = createRoute({
     },
     409: {
       description:
-        "That accounting period is closed, replacesId names an expense that isn't voided yet, it has already been replaced (GAP-60), or requestKey already recorded something different or since voided (GAP-274)",
+        "That accounting period is closed, replacesId names an expense that isn't voided yet, it has already been replaced (GAP-60), requestKey already recorded something different or since voided (GAP-274), or the date is after its vehicle was archived (DATED_AFTER_VEHICLE_ARCHIVED)",
     },
   },
 });
@@ -109,7 +109,7 @@ export const replaceExpenseRoute = createRoute({
     404: { description: "No such expense in this business" },
     409: {
       description:
-        "This expense is already voided (edit it through its own replacement instead), that accounting period is closed, or a concurrent edit already replaced it",
+        "This expense is already voided (edit it through its own replacement instead), that accounting period is closed, a concurrent edit already replaced it, or the new date is after its vehicle was archived (DATED_AFTER_VEHICLE_ARCHIVED)",
     },
   },
 });

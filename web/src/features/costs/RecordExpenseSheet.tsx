@@ -26,6 +26,7 @@ import { usePhotoUpload } from "../../lib/attachmentUploader.js";
 import { EXPENSE_CATEGORY_LABEL } from "../../lib/expenseCategoryLabels.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { useRequestKey } from "../../lib/useRequestKey.js";
+import { VEHICLE_LIFECYCLE_LABEL } from "../../lib/vehicleLifecycle.js";
 import {
   isValidOdometerReadingKm,
   OdometerReadingField,
@@ -145,6 +146,17 @@ export function RecordExpenseSheet({
     queryKey: ["vehicles"],
     queryFn: () => api.get<VehicleResponse[]>("/api/vehicle"),
     enabled: open && showVehiclePicker,
+  });
+  // GAP-264: the same rule has to be readable when the vehicle came with the
+  // sheet. Same key as the vehicle's own screen, so usually already in hand.
+  // allow: it only adds a line of help — without it the form works as before, and the server still says why it refused.
+  const lockedVehicleQuery = useQuery({
+    queryKey: ["vehicle", vehicleId],
+    queryFn: () => {
+      if (vehicleId === undefined) throw new Error("Choose a vehicle");
+      return api.get<VehicleResponse>(`/api/vehicle/${vehicleId}`);
+    },
+    enabled: open && vehicleId !== undefined,
   });
   const membersQuery = useQuery({
     queryKey: ["business-member"],
@@ -325,10 +337,25 @@ export function RecordExpenseSheet({
     });
   }
 
+  // GAP-264: an archived vehicle stays in this list, because a late bill for
+  // it is real, and says so in words both in the list and once chosen.
   const vehicleOptions: EntityOption[] = (vehiclesQuery.data ?? []).map((v) => ({
     id: v.id,
     label: v.registration,
+    ...(v.lifecycle !== "active" ? { sublabel: VEHICLE_LIFECYCLE_LABEL[v.lifecycle] } : {}),
   }));
+  const vehicleArchived =
+    (showVehiclePicker
+      ? vehiclesQuery.data?.find((v) => v.id === selectedVehicle?.id)
+      : lockedVehicleQuery.data
+    )?.lifecycle === "archived";
+  // Nothing to warn about on an incident's own bill: it is taken whatever its date.
+  const archivedHint =
+    !vehicleArchived || incidentId !== undefined
+      ? null
+      : editing !== undefined
+        ? "Archived — this cost can be corrected, but not moved to a date after the vehicle was archived"
+        : "Archived — only a cost dated on or before the day it was archived can be recorded";
   const paidByOptions: EntityOption[] = [
     { id: "you", label: "You" },
     ...(membersQuery.data ?? []).map((member) => ({
@@ -420,6 +447,9 @@ export function RecordExpenseSheet({
         ) : null}
 
         <DateField label="Date" value={spentOn} today={today} onChange={setSpentOn} />
+        {archivedHint !== null ? (
+          <p className="text-body-sm text-ink-secondary">{archivedHint}</p>
+        ) : null}
 
         {editing !== undefined ? (
           // F-8.5: required, not level-2 — a money correction always

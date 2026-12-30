@@ -1,8 +1,15 @@
-import { addDays, businessToday } from "@fleetsettle/shared";
+import { addDays, businessToday, newId } from "@fleetsettle/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { dayRecord, obligation, vehicleDayAllocation } from "../../src/db/schema.js";
+import {
+  dailyLease,
+  dayRecord,
+  obligation,
+  trip,
+  vehicleDayAllocation,
+} from "../../src/db/schema.js";
+import { releaseAllExpiredHolds } from "../../src/domain/trip.js";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -874,6 +881,169 @@ describe("end a daily lease (F-4.8/UC-101, GAP-25)", () => {
     expect(body).toMatchObject({ code: "VALIDATION_ERROR" });
 
     await ctx.cleanup();
+  });
+
+  describe("GAP-264 — a lease agreed with a last day still to come", () => {
+    async function fixedTerm() {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const today = businessToday();
+      const periodId = await ctx.createOpenPeriod(businessId, {
+        periodStart: addDays(today, -10),
+        periodEnd: addDays(today, 20),
+      });
+      const vehicleId = await ctx.createVehicle(businessId);
+      const driverId = await ctx.createDriver(businessId);
+      const agreedEnd = addDays(today, 90);
+      const id = await ctx.createDailyLease(businessId, vehicleId, driverId, {
+        effectiveFrom: addDays(today, -10),
+        effectiveTo: agreedEnd,
+      });
+      const card = (date: string, state: "open" | "did_not_run") =>
+        ctx.createDayRecord(businessId, periodId, id, vehicleId, driverId, date, {
+          state,
+          ...(state === "did_not_run" ? { lostReason: "breakdown" } : {}),
+        });
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+      const lastDay = async () =>
+        (await db.select().from(dailyLease).where(eq(dailyLease.id, id)))[0]?.effectiveTo;
+      return { ctx, today, agreedEnd, id, card, token, lastDay };
+    }
+
+    it("is ended sooner, and its open cards after that day are voided", async () => {
+      const { ctx, today, id, card, token, lastDay } = await fixedTerm();
+      const cardId = await card(addDays(today, 5), "open");
+      const res = await postEndDailyLease(token, id, { effectiveTo: today });
+      expect(res.status).toBe(200);
+      expect(await lastDay()).toBe(today);
+      const [row] = await db.select().from(dayRecord).where(eq(dayRecord.id, cardId));
+      expect(row?.voidedAt).not.toBeNull();
+      await ctx.cleanup();
+    });
+
+    it("400 — never the same day again, and never later", async () => {
+      const { ctx, agreedEnd, id, token, lastDay } = await fixedTerm();
+      for (const effectiveTo of [agreedEnd, addDays(agreedEnd, 1)]) {
+        expect((await postEndDailyLease(token, id, { effectiveTo })).status).toBe(400);
+      }
+      expect(await lastDay()).toBe(agreedEnd);
+      await ctx.cleanup();
+    });
+
+    it("400 — never before a day already recorded; that day itself is fine", async () => {
+      const { ctx, today, id, card, token } = await fixedTerm();
+      const recordedDay = addDays(today, -2);
+      await card(recordedDay, "did_not_run");
+      const end = (effectiveTo: string) => postEndDailyLease(token, id, { effectiveTo });
+      expect((await end(addDays(recordedDay, -1))).status).toBe(400);
+      expect((await end(recordedDay)).status).toBe(200);
+      await ctx.cleanup();
+    });
+  });
+
+  /**
+   * GAP-264 review: ending a lease leaves the cards a trip had paused, and
+   * cancelling the trip used to reopen all of them — days after the lease's
+   * last one, which "Confirm all" then recorded as paid.
+   */
+  describe("GAP-264 — a daily lease ended around a trip", () => {
+    const today = businessToday();
+    const day = (n: number) => addDays(today, n);
+    const range = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => day(from + i));
+    const LAST_DAY = day(-6);
+
+    /** Cards from ten days ago to two days ago, the lease running past today. */
+    async function leaseWithCards(effectiveTo?: string) {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const periodId = await ctx.createOpenPeriod(businessId, {
+        periodStart: day(-20),
+        periodEnd: day(20),
+      });
+      const vehicleId = await ctx.createVehicle(businessId);
+      const driverId = await ctx.createDriver(businessId);
+      const id = await ctx.createDailyLease(businessId, vehicleId, driverId, {
+        effectiveFrom: day(-20),
+        ...(effectiveTo !== undefined ? { effectiveTo } : {}),
+      });
+      ctx.trackGeneratedDailyLeaseCards(id);
+      for (const date of range(-10, -2)) {
+        await ctx.createDayRecord(businessId, periodId, id, vehicleId, driverId, date);
+      }
+      const owner = await mintUser(db, ctx, businessId, "owner_manager");
+      const token = await signAccessToken(owner.asgardeoSub);
+      const post = (path: string, body: unknown) =>
+        request(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...bearer(token).headers },
+          body: JSON.stringify(body),
+        });
+      const liveCards = async () => {
+        const rows = await db
+          .select({ date: dayRecord.businessDate, state: dayRecord.state })
+          .from(dayRecord)
+          .where(and(eq(dayRecord.dailyLeaseId, id), isNull(dayRecord.voidedAt)));
+        return rows.sort((a, b) => a.date.localeCompare(b.date));
+      };
+      const end = async () =>
+        expect((await postEndDailyLease(token, id, { effectiveTo: LAST_DAY })).status).toBe(200);
+      return { ctx, businessId, vehicleId, id, post, liveCards, end };
+    }
+
+    const openUpToLastDay = range(-10, -6).map((date) => ({ date, state: "open" }));
+
+    it.each([
+      ["fixed-term", "end, then cancel", day(90)],
+      ["open-ended", "end, then cancel", undefined],
+      ["fixed-term", "cancel, then end", day(90)],
+      ["open-ended", "cancel, then end", undefined],
+    ])("%s, %s: no card after the last day is live or can be paid", async (_kind, order, to) => {
+      const { ctx, businessId, vehicleId, id, post, liveCards, end } = await leaseWithCards(to);
+      const booked = await post("/api/trip", {
+        vehicleId,
+        startDate: day(-7),
+        endDate: day(-3),
+      });
+      expect(booked.status).toBe(201);
+      const { id: tripId }: { id: string } = await booked.json();
+      ctx.trackCreatedTrip(tripId);
+      const cancel = async () =>
+        expect((await post(`/api/trip/${tripId}/cancel`, {})).status).toBe(200);
+
+      for (const step of order === "end, then cancel" ? [end, cancel] : [cancel, end]) await step();
+      expect(await liveCards()).toEqual(openUpToLastDay);
+
+      const all = await post(`/api/day-record/${id}/confirm-week`, { dates: [day(-5)] });
+      const { confirmed }: { confirmed?: unknown[] } = await all.json();
+      expect(confirmed ?? []).toEqual([]);
+      const owed = await db
+        .select({ id: obligation.id })
+        .from(obligation)
+        .where(eq(obligation.businessId, businessId));
+      expect(owed).toEqual([]);
+      await ctx.cleanup();
+    });
+
+    it("the nightly release of a hold over the last day brings nothing back after it", async () => {
+      const { ctx, businessId, vehicleId, liveCards, end } = await leaseWithCards(day(90));
+      const holdId = newId();
+      await db.insert(trip).values({
+        id: holdId,
+        businessId,
+        vehicleId,
+        status: "hold",
+        startDate: day(-7),
+        endDate: day(-3),
+        holdExpiresOn: day(-1),
+      });
+      ctx.trackCreatedTrip(holdId);
+      await end();
+      await releaseAllExpiredHolds(db, today);
+      expect(await liveCards()).toEqual(openUpToLastDay);
+      await ctx.cleanup();
+    });
   });
 
   it("400 — effectiveTo is before this assignment's own start date", async () => {

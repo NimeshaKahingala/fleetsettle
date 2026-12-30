@@ -1,7 +1,7 @@
 import { addDays, businessToday } from "@fleetsettle/shared";
 import { eq } from "drizzle-orm";
 import { writer } from "../../src/db/client.js";
-import { driver as driverTable } from "../../src/db/schema.js";
+import { driver as driverTable, vehicle as vehicleTable } from "../../src/db/schema.js";
 import { afterAll, describe, expect, it } from "vitest";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
@@ -149,6 +149,30 @@ describe("home screen reads (P13, F-10.1/F-2.7)", () => {
       const again: PaperworkWarningBody[] = await (await getPaperworkWarnings(token)).json();
       expect(again.some((r) => r.subjectId === archived)).toBe(true);
 
+      await ctx.cleanup();
+    });
+
+    it("GAP-264 — an archived vehicle's paperwork raises no warning", async () => {
+      const ctx = new TestContext(db);
+      const businessId = await ctx.createBusiness();
+      const vehicleId = await ctx.createVehicle(businessId);
+      await ctx.createVehicleDocument(vehicleId, {
+        docType: "insurance",
+        expiryDate: addDays(today, 10),
+      });
+      const owner = await mintUser(db, ctx, businessId, "owner");
+      const token = await signAccessToken(owner.asgardeoSub);
+      const warned = async () => {
+        const body: PaperworkWarningBody[] = await (await getPaperworkWarnings(token)).json();
+        return body.some((r) => r.subjectId === vehicleId);
+      };
+
+      expect(await warned()).toBe(true);
+      await db
+        .update(vehicleTable)
+        .set({ lifecycle: "archived", archivedOn: today })
+        .where(eq(vehicleTable.id, vehicleId));
+      expect(await warned()).toBe(false);
       await ctx.cleanup();
     });
 

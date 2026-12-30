@@ -146,7 +146,8 @@ export const archiveVehicleHandler: RouteHandler<typeof archiveVehicleRoute, Env
   const row = await findVehicleForBusiness(reader, businessId, id);
   if (!row) throw new NotFoundError();
 
-  await archiveVehicle(c.get("writer"), businessId, id);
+  const today = businessToday(requireBusinessTimezone(c));
+  await archiveVehicle(c.get("writer"), businessId, id, today);
   return c.json(toResponse({ ...row, lifecycle: "archived" }), 200);
 };
 

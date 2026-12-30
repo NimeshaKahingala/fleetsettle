@@ -228,6 +228,30 @@ test("a photo captured before Save uploads after the expense exists, tagged with
   expect(path).toContain(`subjectId=${created.id}`);
 });
 
+test("GAP-264: an archived vehicle first in the list is neither pre-filled nor offered", async () => {
+  const user = userEvent.setup();
+  const get = vi
+    .fn()
+    .mockResolvedValue([
+      { ...vehicles[0], id: "v0", registration: "CAB-0001", lifecycle: "archived" },
+      ...vehicles,
+    ]);
+  renderSheet(vi.fn(), { get });
+
+  await user.click(await screen.findByRole("button", { name: "Vehicle: NC-1234" }));
+  expect(await screen.findByRole("button", { name: "NC-1234" })).toBeInTheDocument();
+  expect(screen.queryByText("CAB-0001")).not.toBeInTheDocument();
+});
+
+test("GAP-264: with only archived vehicles nothing is chosen, so nothing can be saved", async () => {
+  const get = vi.fn().mockResolvedValue([{ ...vehicles[0], lifecycle: "archived" }]);
+  renderSheet(vi.fn(), { get });
+
+  await vi.waitFor(() => expect(get).toHaveBeenCalled());
+  expect(await screen.findByRole("button", { name: "Choose vehicle" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Log fuel fill" })).toBeDisabled();
+});
+
 /** A fuel fill of 5 for NC-1234, with a request the test answers itself. */
 async function filledFuelFill() {
   const user = userEvent.setup();

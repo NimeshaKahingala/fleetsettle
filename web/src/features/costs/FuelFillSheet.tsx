@@ -46,6 +46,11 @@ interface HeldFuelFill {
  * "most-recently-used" already made (Web-P3), since nothing in this schema
  * tracks which vehicle a manager last touched.
  *
+ * GAP-264: archived vehicles are not in this list at all, so none can be the
+ * pre-filled one. This sheet always records today, and a cost on an archived
+ * vehicle must be dated on or before the day it was archived; a late fuel
+ * bill goes through Record expense, which has a date.
+ *
  * **Odometer, added GAP-216.** This doc comment previously said odometer
  * had no domain/query wiring at all — stale since GAP-30 closed 14 Aug
  * 2026; `createExpense` has written a real `odometer_reading` row for every
@@ -74,7 +79,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
     queryFn: () => api.get<VehicleResponse[]>("/api/vehicle"),
     enabled: open,
   });
-  const vehicles = vehiclesQuery.data ?? [];
+  const vehicles = (vehiclesQuery.data ?? []).filter((v) => v.lifecycle === "active");
   // GAP-101: this is level 1 and required to save — a failed read must say
   // so rather than render an empty, unexplained picker on the flow UI §7.3
   // specifies as ten seconds end to end.

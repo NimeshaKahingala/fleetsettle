@@ -19,6 +19,7 @@ import {
 import {
   findDayRecordByLeaseAndDate,
   repriceFutureOpenDayRecords,
+  hasRecordedDayAfter,
   voidFutureOpenDayRecordsForLease,
   voidOpenDayRecordForDate,
 } from "../queries/day-record.js";
@@ -294,6 +295,8 @@ export interface EndDailyLeaseInput {
   businessId: string;
   dailyLeaseId: string;
   effectiveTo: BusinessDate;
+  /** Injected — `businessToday()` belongs to the handler (IG §4.5). Decides whether an agreed last day is still to come. */
+  today: BusinessDate;
   /** GAP-118's own actor, on this close's own void trio (CLAUDE.md → Writes: append-only, an actor recorded). */
   userId: string;
 }
@@ -309,16 +312,34 @@ export type EndedDailyLease = ChangedDailyLeaseDriver;
  * refusal (INV-35) protects against a driver dropping out of every list
  * with a due left open behind him; ending an assignment hides nothing, so
  * there is nothing that guard would be protecting here (W-62).
+ *
+ * GAP-264: a lease agreed with a last day still to come can be ended sooner.
+ * Refusing every lease that had one left no way to end it early, and so no
+ * way to archive its vehicle until that day. Only ever sooner: the days past
+ * the agreed end were never carded, and may belong to somebody else by now.
  */
 export async function endDailyLease(
   writer: Writer,
   input: EndDailyLeaseInput,
 ): Promise<EndedDailyLease> {
   return await writer.transaction(async (tx) => {
-    const current = await findDailyLeaseForBusiness(tx, input.businessId, input.dailyLeaseId);
+    // Locked, so of two people ending it at once the second reads the first's date.
+    const current = await findDailyLeaseForBusiness(tx, input.businessId, input.dailyLeaseId, true);
     if (!current) throw new NotFoundError("No such daily lease in this business");
     if (current.effectiveTo !== null) {
-      throw new ValidationError("This daily lease has already ended");
+      if (current.effectiveTo < input.today) {
+        throw new ValidationError("This daily lease has already ended");
+      }
+      if (input.effectiveTo >= current.effectiveTo) {
+        throw new ValidationError(
+          "This daily lease already has a last day — it can only be moved to an earlier one",
+        );
+      }
+      if (await hasRecordedDayAfter(tx, input.dailyLeaseId, input.effectiveTo)) {
+        throw new ValidationError(
+          "A day after that one is already recorded on this daily lease — choose a later last day",
+        );
+      }
     }
     if (input.effectiveTo < current.effectiveFrom) {
       throw new ValidationError("effectiveTo must not be before this assignment's own start date");

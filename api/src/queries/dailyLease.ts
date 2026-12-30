@@ -267,11 +267,59 @@ export async function listLeaseDayExceptionsForLease(
 export async function findCurrentDailyLeaseRowForVehicle(
   db: ReadDb,
   vehicleId: string,
+): Promise<
+  | {
+      id: string;
+      effectiveFrom: string;
+      vehicleInUse: boolean;
+      /** GAP-264: null while the vehicle is in use. */
+      vehicleArchivedOn: string | null;
+    }
+  | undefined
+> {
+  const rows = await db
+    .select({
+      id: dailyLease.id,
+      effectiveFrom: dailyLease.effectiveFrom,
+      vehicleLifecycle: vehicle.lifecycle,
+      vehicleArchivedOn: vehicle.archivedOn,
+    })
+    .from(dailyLease)
+    .innerJoin(vehicle, eq(vehicle.id, dailyLease.vehicleId))
+    .where(and(eq(dailyLease.vehicleId, vehicleId), isNull(dailyLease.effectiveTo)))
+    .limit(1);
+  const row = rows[0];
+  return row === undefined
+    ? undefined
+    : {
+        id: row.id,
+        effectiveFrom: row.effectiveFrom,
+        vehicleInUse: row.vehicleLifecycle === "active",
+        vehicleArchivedOn: row.vehicleArchivedOn,
+      };
+}
+
+/**
+ * GAP-264: the daily lease that still has days to run after `today`, which is
+ * what stops its vehicle being archived. One that ends today does not: every
+ * day it owns is on or before the archive date, so all of them can still be
+ * confirmed.
+ */
+export async function findRunningDailyLeaseForVehicle(
+  db: ReadDb,
+  vehicleId: string,
+  today: string,
 ): Promise<{ id: string; effectiveFrom: string } | undefined> {
   const rows = await db
     .select({ id: dailyLease.id, effectiveFrom: dailyLease.effectiveFrom })
     .from(dailyLease)
-    .where(and(eq(dailyLease.vehicleId, vehicleId), isNull(dailyLease.effectiveTo)))
+    .where(
+      and(
+        eq(dailyLease.vehicleId, vehicleId),
+        or(isNull(dailyLease.effectiveTo), gt(dailyLease.effectiveTo, today)),
+      ),
+    )
+    .orderBy(asc(dailyLease.effectiveFrom))
     .limit(1);
   return rows[0];
 }
@@ -281,12 +329,14 @@ export async function findDailyLeaseForBusiness(
   db: ReadDb,
   businessId: string,
   dailyLeaseId: string,
+  forUpdate = false,
 ): Promise<DailyLeaseRow | undefined> {
-  const rows = await db
+  const query = db
     .select(COLUMNS)
     .from(dailyLease)
     .where(and(eq(dailyLease.id, dailyLeaseId), eq(dailyLease.businessId, businessId)))
     .limit(1);
+  const rows = await (forUpdate ? query.for("update") : query);
   return rows[0] as DailyLeaseRow | undefined;
 }
 
