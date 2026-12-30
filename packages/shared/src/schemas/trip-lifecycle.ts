@@ -66,7 +66,10 @@ export const cancelledTripResponseSchema = z.object({
 export type CancelledTripResponse = z.infer<typeof cancelledTripResponseSchema>;
 
 /**
- * UC-95: one row per occupied day — an absent date is not scheduled. A day the
+ * UC-95: the occupied days, by date — an absent date is not scheduled. A date
+ * has two rows when a hold shares it with a rental, a trip, a daily lease or a
+ * recorded day (ST-5): the hold comes first, and **the last row of a date is
+ * the one that has the day**. The calendar screen relies on that. A day the
  * vehicle ran carries the daily lease it was recorded on, which can have ended
  * since (F-1.5, GAP-314). `dayRecordState` is only ever set for
  * arrangement B (Web-P5's calendar screen, UI §7.6, needs "ran" vs "lost,"
