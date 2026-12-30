@@ -105,13 +105,15 @@ export interface ConfirmOpenDayRecordValues {
  * first's already-committed write and affect 0 rows — read by the caller as
  * "lost the race", the same "unique violation on an idempotent path is
  * success" rule the fresh-INSERT path already used, expressed here as an
- * empty result instead of a thrown constraint violation. Neither
+ * empty result instead of a thrown constraint violation. `voided_at IS NULL`
+ * beside it (GAP-282) because voiding leaves `state` at `open`: a card voided
+ * between the caller's read and this write must take no money. Neither
  * `posted_period_id` nor `belongs_to_period_id` is guaranteed unchanged: the
  * placeholder captured whatever period was open at generation time, but a
  * day can sit unconfirmed long enough for that period to have since closed,
  * so both are re-set here to whatever `resolvePeriodLinkage` resolves *now*
  * — the same value a brand-new row would get, and exactly why this UPDATE
- * never conflicts with `assert_period_open()`: `day_record` carries no
+ * never conflicts with `assert_period_open()`: this never touches
  * `voided_at`, so 0006/0008's exception clears any UPDATE that leaves
  * `posted_period_id` where the trigger will find it (open, always, since
  * `resolvePeriodLinkage` never returns a closed one).
@@ -132,7 +134,7 @@ export async function confirmOpenDayRecord(
       postedPeriodId: values.postedPeriodId,
       belongsToPeriodId: values.belongsToPeriodId,
     })
-    .where(and(eq(dayRecord.id, id), eq(dayRecord.state, "open")))
+    .where(and(eq(dayRecord.id, id), eq(dayRecord.state, "open"), isNull(dayRecord.voidedAt)))
     .returning(COLUMNS);
   return rows[0] as DayRecordRow | undefined;
 }

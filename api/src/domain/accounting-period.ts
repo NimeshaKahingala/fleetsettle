@@ -8,6 +8,11 @@ import {
   openSuccessorPeriod,
   type CloseChecklist,
 } from "../queries/accounting-period.js";
+import {
+  countDaysWithoutCard,
+  fillDayCardsForBusiness,
+  fillMissingDayCards,
+} from "./day-card-generation.js";
 import { generateManagementFeeObligationsTx } from "./management-fee.js";
 
 type ReadDb = Reader | Writer | Tx;
@@ -18,15 +23,40 @@ export interface AccountingPeriodSummary {
   periodEnd: string;
 }
 
-/** F-9.1 step 1's own preview — the same checklist the close response returns, available beforehand (via `c.get("reader")`, no pool connection needed) so a business can review before committing to close. */
-export async function getCloseChecklist(
+/**
+ * GAP-276: the checklist, with "days not yet confirmed" counting the days that
+ * have no card as well as the open cards. Cards are made before this is read,
+ * so what is added here is only what no card can be made for (GAP-281's voided
+ * card, or a day no rate covers): never nothing waiting when something is (W-56).
+ */
+async function readCloseChecklist(
   db: ReadDb,
   businessId: string,
+  open: AccountingPeriodSummary,
+  today: BusinessDate,
+): Promise<CloseChecklist> {
+  const [checklist, without] = await Promise.all([
+    buildCloseChecklist(db, businessId, open.id, open.periodEnd),
+    countDaysWithoutCard(db, businessId, open, today),
+  ]);
+  return {
+    ...checklist,
+    unconfirmedDays: checklist.unconfirmedDays + without.needsCard + without.voidedCardOnly,
+  };
+}
+
+/** F-9.1 step 1's own preview — the same checklist the close response returns, available beforehand so a business can review before committing to close. */
+export async function getCloseChecklist(
+  reader: Reader,
+  writer: Writer,
+  businessId: string,
+  today: BusinessDate,
 ): Promise<{ period: AccountingPeriodSummary; checklist: CloseChecklist }> {
-  const open = await findOpenPeriodRow(db, businessId);
+  const open = await findOpenPeriodRow(reader, businessId);
   if (!open) throw new NotFoundError("No open accounting period for this business");
 
-  const checklist = await buildCloseChecklist(db, businessId, open.id, open.periodEnd);
+  await fillMissingDayCards(reader, writer, businessId, today);
+  const checklist = await readCloseChecklist(reader, businessId, open, today);
   return { period: open, checklist };
 }
 
@@ -41,6 +71,8 @@ export interface CloseAccountingPeriodInput {
    * first close opened.
    */
   periodId: string;
+  /** Injected — `businessToday()` belongs to the handler (IG §4.5). */
+  today: BusinessDate;
 }
 
 export interface ClosedAccountingPeriod {
@@ -85,7 +117,10 @@ export async function closeAccountingPeriod(
       throw new PeriodNotOpenError();
     }
 
-    const checklist = await buildCloseChecklist(tx, input.businessId, open.id, open.periodEnd);
+    // GAP-276: the closing month's missing cards, before anything is counted.
+    // After the close they could no longer be written into it (INV-10).
+    await fillDayCardsForBusiness(tx, input.businessId, open, input.today);
+    const checklist = await readCloseChecklist(tx, input.businessId, open, input.today);
 
     const closed = await closePeriodRow(tx, open.id, input.userId);
     if (!closed) throw new NotFoundError("No open accounting period for this business");
@@ -109,6 +144,15 @@ export async function closeAccountingPeriod(
       periodId: newPeriodId,
       periodStart: newPeriodStart,
     });
+
+    // GAP-276: and the new month's cards, which had no open month to post to
+    // until now. It is often days old by the time the last one is closed.
+    await fillDayCardsForBusiness(
+      tx,
+      input.businessId,
+      { id: newPeriodId, periodStart: newPeriodStart, periodEnd: newPeriodEnd },
+      input.today,
+    );
 
     return {
       closedPeriod: { id: open.id, periodStart: open.periodStart, periodEnd: closed.periodEnd },

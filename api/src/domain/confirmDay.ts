@@ -1,7 +1,12 @@
 import { newId, nextOccurrenceOfWeekday, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { Tx, Writer } from "../db/client.js";
 import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
-import { DayRecordVoidedError, PeriodClosedError } from "../errors/app-error.js";
+import {
+  DayHeldByBookingError,
+  DayNotYetEligibleError,
+  DayRecordVoidedError,
+  PeriodClosedError,
+} from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import {
   confirmOpenDayRecord,
@@ -10,9 +15,11 @@ import {
   listDayRecordsForLeaseOnDates,
   type DayRecordRow,
 } from "../queries/day-record.js";
+import { listLiveExceptionDatesForLease } from "../queries/dailyLease.js";
 import { findDriverSettlementConfig, type DriverSettlementConfig } from "../queries/driver.js";
 import { findDayRecordObligation, insertObligation } from "../queries/obligation.js";
 import { insertPayment, insertPaymentAllocation } from "../queries/payment.js";
+import { insertAllocationDaysIdempotent, lockDayHolders } from "../queries/scheduled.js";
 import { namedDays, planBulkConfirm } from "./bulk-confirm-plan.js";
 import { applyCreditForward } from "./credit-forward.js";
 import { computeObligationStatus } from "./obligation-status.js";
@@ -90,6 +97,9 @@ async function asNoOpResult(
   if (!row) {
     throw new Error("day_record missing immediately after losing its own confirm race");
   }
+  // GAP-282: lost to a void, not to another confirm. Its `state` still reads
+  // `open`, so answering with it would call an unrecorded day recorded.
+  if (row.voidedAt) throw new DayRecordVoidedError();
   const obligationRow = await findDayRecordObligation(tx, row.id);
   return {
     dayRecord: row,
@@ -97,6 +107,46 @@ async function asNoOpResult(
     receivedMinor: (obligationRow?.settledMinor ?? 0n) as Minor,
     created: false,
   };
+}
+
+/**
+ * GAP-277/F-5.1: money may only be recorded on a day that is still the daily
+ * lease's own. A trip or a rental that has the day refuses it; a hold does not,
+ * because it reserves the calendar without suppressing the daily card (ST-5).
+ *
+ * A day with no card is reserved for the lease first, so it always has a row
+ * to lock: `one_arrangement_per_vehicle_day` makes a booking arriving at the
+ * same moment either finish first and be seen here, or wait for this. The skip
+ * is read again for the same reason; the handler's own read was earlier.
+ */
+async function claimDayForLease(tx: Tx, input: ConfirmDayInput, hasCard: boolean): Promise<void> {
+  if (!hasCard) {
+    await insertAllocationDaysIdempotent(tx, [
+      {
+        id: newId(),
+        businessId: input.businessId,
+        vehicleId: input.vehicleId,
+        businessDate: input.businessDate,
+        arrangement: "B",
+        sourceType: "daily_lease",
+        sourceId: input.dailyLeaseId,
+      },
+    ]);
+  }
+  const [holder] = await lockDayHolders(tx, input.vehicleId, [input.businessDate]);
+  if (holder && !holder.isHold && holder.sourceId !== input.dailyLeaseId) {
+    throw new DayHeldByBookingError(input.businessDate);
+  }
+  if (!hasCard) {
+    const { dailyLeaseId, businessDate } = input;
+    const skipped = await listLiveExceptionDatesForLease(
+      tx,
+      dailyLeaseId,
+      businessDate,
+      businessDate,
+    );
+    if (skipped.has(businessDate)) throw new DayRecordVoidedError();
+  }
 }
 
 /**
@@ -163,6 +213,8 @@ async function confirmDayInTx(
   if (!linkage) {
     throw new PeriodClosedError("No accounting period covers this business date yet");
   }
+
+  await claimDayForLease(tx, input, existing !== undefined);
 
   const dayRecordId = existing?.id ?? newId();
 
@@ -343,35 +395,37 @@ async function confirmDayInTx(
   };
 }
 
+/** `today` is the business timezone's. A day still to come has nothing to record (GAP-277); today itself does. */
 export async function confirmDay(
   writer: Writer,
-  input: ConfirmDayInput,
+  input: ConfirmDayInput & { today: BusinessDate },
 ): Promise<ConfirmDayResult> {
-  try {
-    return await writer.transaction(async (tx) => {
+  if (input.businessDate > input.today) {
+    throw new DayNotYetEligibleError(
+      [input.businessDate],
+      input.today,
+      "This day has not come yet, so nothing was recorded. Refresh and try again",
+    );
+  }
+  const attempt = () =>
+    writer.transaction(async (tx) => {
       const settlement = await resolveDriverSettlementConfig(tx, input.driverId);
       return await confirmDayInTx(tx, input, settlement);
     });
+  try {
+    try {
+      return await attempt();
+    } catch (err) {
+      // The card did not exist when this looked and does now: another confirm
+      // landed first, or (GAP-276) the card itself was just made. Only looking
+      // again tells which. A recorded day is the no-op it always was; a card
+      // still open is confirmed, where answering with it would have reported a
+      // tap as recorded that wrote nothing (GAP-3's own shape).
+      if (!isUniqueViolation(err, "day_record_daily_lease_id_business_date_key")) throw err;
+      return await attempt();
+    }
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
-    // A concurrent confirm of a day with *no* pre-generated row landed
-    // first — the same "unique violation on an idempotent path is success"
-    // rule CLAUDE.md states for cron jobs, extended to this user-triggered
-    // idempotent action. The pre-generated-row race (existing already
-    // `open`) never reaches here: it has no INSERT to collide on, and is
-    // resolved above via `confirmOpenDayRecord`'s 0-rows-affected instead.
-    if (isUniqueViolation(err, "day_record_daily_lease_id_business_date_key")) {
-      const row = await findDayRecordByLeaseAndDate(writer, input.dailyLeaseId, input.businessDate);
-      if (row) {
-        const obligationRow = await findDayRecordObligation(writer, row.id);
-        return {
-          dayRecord: row,
-          // eslint-disable-next-line no-restricted-syntax -- a did_not_run day (INV-6) has no obligation at all; 0 is the fact for that day, not a stand-in for data we don't have (W-56)
-          receivedMinor: (obligationRow?.settledMinor ?? 0n) as Minor,
-          created: false,
-        };
-      }
-    }
     throw err;
   }
 }

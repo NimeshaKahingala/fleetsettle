@@ -7,7 +7,8 @@ import {
   requireUserId,
 } from "../auth/context.js";
 import { confirmDay, confirmDaysBulk } from "../domain/confirmDay.js";
-import { isPatternDay } from "../domain/day-card-generation.js";
+import { fillMissingDayCards } from "../domain/day-card-generation.js";
+import { isPatternDay } from "../domain/day-card-plan.js";
 import { NotFoundError, ValidationError } from "../errors/app-error.js";
 import {
   findDailyLeaseForBusiness,
@@ -60,7 +61,7 @@ export const confirmDayHandler: RouteHandler<typeof confirmDayRoute, Env> = asyn
   // it would materialize a day_record for an off-pattern or individually
   // skipped date as happily as a real one, the exact class of confident
   // wrong number CLAUDE.md warns against. `materializeDailyLeaseHorizon`
-  // (domain/day-card-generation.ts) has always checked `isPatternDay`; this
+  // has always checked `isPatternDay`; this
   // is the one caller that never did.
   const businessDate = asBusinessDate(body.businessDate);
   if (!isPatternDay(businessDate, lease)) {
@@ -96,6 +97,7 @@ export const confirmDayHandler: RouteHandler<typeof confirmDayRoute, Env> = asyn
     vehicleId: lease.vehicleId,
     driverId: lease.driverId,
     businessDate,
+    today: businessToday(requireBusinessTimezone(c)),
     expectedMinor: rate.dailyLeaseAmountMinor as Minor,
     userId,
     ...(body.note !== undefined ? { note: body.note } : {}),
@@ -156,7 +158,12 @@ export const getDayRecordHandler: RouteHandler<typeof getDayRecordRoute, Env> = 
   return c.json(toResponse(row, obligationRow?.settledMinor ?? 0n), 200);
 };
 
-/** Home item 4 (UI §3.2). Same `dailyOperations` gate as this resource's other endpoints. */
+/**
+ * Home item 4 (UI §3.2). Same `dailyOperations` gate as this resource's other
+ * endpoints. Cards an unattended job missed are made first (F-4.2/GAP-276): the
+ * list, and "Confirm all" which only takes days that have a card, then cover
+ * every day of the open month nobody has recorded.
+ */
 export const listUnconfirmedDayRecordsHandler: RouteHandler<
   typeof listUnconfirmedDayRecordsRoute,
   Env
@@ -165,6 +172,7 @@ export const listUnconfirmedDayRecordsHandler: RouteHandler<
   const businessId = requireBusinessId(c);
   const today = businessToday(requireBusinessTimezone(c));
 
+  await fillMissingDayCards(c.get("reader"), c.get("writer"), businessId, today);
   const rows = await listUnconfirmedDayRecordsForBusiness(c.get("reader"), businessId, today);
 
   return c.json(

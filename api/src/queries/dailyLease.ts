@@ -102,8 +102,8 @@ export async function endDailyLeaseRow(
  * `deleteAllocationDaysForTrip` (queries/trip.ts) frees a cancelled trip's —
  * D-11/W-58, voided, never deleted. Must run before the replacement lease's
  * `materializeDailyLeaseHorizon` call in the same transaction:
- * `listAllocatedDatesForVehicle`'s `existing.has(d)` guard is what silently
- * no-opped the new lease's own materialisation before this fix existed.
+ * a day another lease still has reserved is not the new lease's, and it would
+ * be passed over.
  * `voidedReason` is a parameter, not hardcoded — this has two real callers
  * (a driver change, F-4.7; an arrangement change moving off B, F-1.2) and
  * they are two different facts, the same reasoning `voidExpenseRow` gives

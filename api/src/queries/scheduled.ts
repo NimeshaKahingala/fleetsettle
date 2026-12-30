@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, lte, max, or } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, max, or, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   accountingPeriod,
@@ -8,6 +8,7 @@ import {
   dayRecord,
   driver,
   lease,
+  leaseDayException,
   vehicleDayAllocation,
 } from "../db/schema.js";
 import type { NewAllocationDay } from "./trip.js";
@@ -58,10 +59,11 @@ export interface ActiveDailyLeaseForCalendar {
   effectiveTo: string | null;
 }
 
-/** DM §4.1: arrangement B's calendar extends to the rolling horizon, written by `generate-day-cards` alongside each `day_record`. `effectiveTo` in the future still counts as active for today's run. */
+/** DM §4.1: arrangement B's calendar extends to the rolling horizon, written by `generate-day-cards` alongside each `day_record`. `effectiveTo` in the future still counts as active for today's run, and so does one that ended inside the open month (GAP-276): its days may still be missing cards. `businessId` narrows it to one business for the paths a person takes; the job sees all of them. */
 export async function listActiveDailyLeasesForCalendar(
   db: ReadDb,
   today: string,
+  businessId?: string,
 ): Promise<ActiveDailyLeaseForCalendar[]> {
   const rows = await db
     .select({
@@ -86,38 +88,152 @@ export async function listActiveDailyLeasesForCalendar(
     .innerJoin(driver, eq(driver.id, dailyLease.driverId))
     .where(
       and(
-        or(isNull(dailyLease.effectiveTo), gte(dailyLease.effectiveTo, today)),
+        or(
+          isNull(dailyLease.effectiveTo),
+          gte(dailyLease.effectiveTo, today),
+          sql`EXISTS (SELECT 1 FROM ${accountingPeriod} WHERE ${accountingPeriod.businessId} = ${dailyLease.businessId} AND ${accountingPeriod.status} = 'open' AND ${accountingPeriod.periodStart} <= ${dailyLease.effectiveTo})`,
+        ),
+        businessId === undefined ? undefined : eq(dailyLease.businessId, businessId),
         isNull(driver.voidedAt),
       ),
     );
   return rows as ActiveDailyLeaseForCalendar[];
 }
 
-/** The dates already claimed on this vehicle's calendar in the window — what `generate-day-cards` must never write over (INV-1's own unique index is the backstop; this is the up-front check DM §4.1 requires before generating). */
-export async function listAllocatedDatesForVehicle(
+/** GAP-276: what `planLeaseDays` needs to know about a set of daily leases over a range of days. */
+export interface LeaseDayFacts {
+  /** Who has each vehicle-day reserved. `one_arrangement_per_vehicle_day` allows one live row a day. */
+  holders: { vehicleId: string; businessDate: string; sourceId: string; isHold: boolean }[];
+  skipped: { dailyLeaseId: string; businessDate: string }[];
+  /** Voided cards included: the `(daily_lease_id, business_date)` index still counts them. */
+  cards: { dailyLeaseId: string; vehicleId: string; businessDate: string; voided: boolean }[];
+}
+
+/** Three bulk reads whatever the number of leases (IG §2). Ids come from rows already scoped by the caller. */
+export async function readLeaseDayFacts(
   db: ReadDb,
-  vehicleId: string,
+  leases: readonly { id: string; vehicleId: string }[],
   from: string,
   to: string,
-): Promise<Set<string>> {
-  const rows = await db
-    .select({ businessDate: vehicleDayAllocation.businessDate })
+): Promise<LeaseDayFacts> {
+  if (leases.length === 0) return { holders: [], skipped: [], cards: [] };
+  const vehicleIds = [...new Set(leases.map((l) => l.vehicleId))];
+  const [holders, skipped, cards] = await Promise.all([
+    db
+      .select({
+        vehicleId: vehicleDayAllocation.vehicleId,
+        businessDate: vehicleDayAllocation.businessDate,
+        sourceId: vehicleDayAllocation.sourceId,
+        isHold: vehicleDayAllocation.isHold,
+      })
+      .from(vehicleDayAllocation)
+      .where(
+        and(
+          inArray(vehicleDayAllocation.vehicleId, vehicleIds),
+          gte(vehicleDayAllocation.businessDate, from),
+          lte(vehicleDayAllocation.businessDate, to),
+          isNull(vehicleDayAllocation.voidedAt), // D-11/W-58 — a voided day is a freed day (GAP-118)
+        ),
+      ),
+    db
+      .select({
+        dailyLeaseId: leaseDayException.dailyLeaseId,
+        businessDate: leaseDayException.exceptionDate,
+      })
+      .from(leaseDayException)
+      .where(
+        and(
+          inArray(
+            leaseDayException.dailyLeaseId,
+            leases.map((l) => l.id),
+          ),
+          gte(leaseDayException.exceptionDate, from),
+          lte(leaseDayException.exceptionDate, to),
+          isNull(leaseDayException.voidedAt),
+        ),
+      ),
+    db
+      .select({
+        dailyLeaseId: dayRecord.dailyLeaseId,
+        vehicleId: dayRecord.vehicleId,
+        businessDate: dayRecord.businessDate,
+        voidedAt: dayRecord.voidedAt,
+      })
+      .from(dayRecord)
+      .where(
+        and(
+          inArray(dayRecord.vehicleId, vehicleIds),
+          gte(dayRecord.businessDate, from),
+          lte(dayRecord.businessDate, to),
+        ),
+      ),
+  ]);
+  return {
+    holders,
+    skipped,
+    cards: cards.map(({ voidedAt, ...card }) => ({ ...card, voided: voidedAt !== null })),
+  };
+}
+
+/**
+ * GAP-276: the lease's last day as it stands now, held until this transaction
+ * ends. The job lists every lease first and reaches each one later; one ended
+ * in between must not have its freed days reserved again.
+ */
+export async function lockDailyLeaseEnd(
+  tx: Tx,
+  dailyLeaseId: string,
+): Promise<{ effectiveTo: string | null } | undefined> {
+  const rows = await tx
+    .select({ effectiveTo: dailyLease.effectiveTo })
+    .from(dailyLease)
+    .where(eq(dailyLease.id, dailyLeaseId))
+    .for("share");
+  return rows[0];
+}
+
+export interface DayHolderRow {
+  businessDate: string;
+  sourceId: string;
+  isHold: boolean;
+}
+
+/**
+ * GAP-276/GAP-277: who has these days reserved, read under a lock that a
+ * booking, a skip or a driver change must wait for, since each of them voids
+ * or changes the reservation first. Whoever holds the lock sees the other's
+ * finished work, so a card is never made for a day a trip is taking at the
+ * same moment. Only means anything inside a transaction. Oldest first, so two
+ * callers take the rows in the same order.
+ */
+export async function lockDayHolders(
+  tx: Tx,
+  vehicleId: string,
+  dates: readonly string[],
+): Promise<DayHolderRow[]> {
+  if (dates.length === 0) return [];
+  return tx
+    .select({
+      businessDate: vehicleDayAllocation.businessDate,
+      sourceId: vehicleDayAllocation.sourceId,
+      isHold: vehicleDayAllocation.isHold,
+    })
     .from(vehicleDayAllocation)
     .where(
       and(
         eq(vehicleDayAllocation.vehicleId, vehicleId),
-        gte(vehicleDayAllocation.businessDate, from),
-        lte(vehicleDayAllocation.businessDate, to),
-        isNull(vehicleDayAllocation.voidedAt), // D-11/W-58 — a voided day is a freed day (GAP-118)
+        inArray(vehicleDayAllocation.businessDate, [...dates]),
+        isNull(vehicleDayAllocation.voidedAt),
       ),
-    );
-  return new Set(rows.map((r) => r.businessDate));
+    )
+    .orderBy(asc(vehicleDayAllocation.businessDate))
+    .for("share");
 }
 
 /**
- * GAP-179/B29: `listAllocatedDatesForVehicle`'s own query, for every vehicle
- * in one round trip instead of one per lease. `generateDayCards` ran the
- * single-vehicle version inside its `for (const l of activeLeases)` loop, so
+ * GAP-179/B29: the dates already claimed on these vehicles' calendars, for
+ * every vehicle in one round trip instead of one per lease. `generateDayCards`
+ * ran a single-vehicle version inside its `for (const l of activeLeases)` loop, so
  * a fleet of N leased vehicles cost N sequential reads on a Cron Trigger —
  * `api/CLAUDE.md`'s bounded-CPU rule ("bulk work is `insert … select`, never
  * a loop issuing one query per row"), on the one code path that scans every
@@ -131,9 +247,8 @@ export async function listAllocatedDatesForVehicle(
  * vehicle with no allocated days is absent from the map, not an empty entry —
  * callers use `?? EMPTY`, the same "trust the seed" shape used elsewhere.
  *
- * The single-vehicle version above stays: `materializeDailyLeaseHorizon`
- * calls it for one real vehicle on a user action, where a bulk read would be
- * the wrong shape.
+ * Rentals (arrangement A) only. A daily lease has to know *who* has a day, not
+ * just that somebody does (GAP-276): `readLeaseDayFacts` above.
  */
 export async function listAllocatedDatesForVehicles(
   db: ReadDb,
@@ -225,7 +340,7 @@ export async function listLeasesDueForNextBillingPeriod(
  * `insertAllocationDays` (queries/trip.ts), which a real trip booking must
  * still use: a genuine INV-1 conflict there is a 409 the caller needs to
  * see, never silently dropped. Here, a conflict only ever means a concurrent
- * run (or the up-front `listAllocatedDatesForVehicle` check) got there
+ * run (or the up-front read) got there
  * first, and "a job that fires twice is a no-op" (CLAUDE.md → Writes) is the
  * whole point.
  */

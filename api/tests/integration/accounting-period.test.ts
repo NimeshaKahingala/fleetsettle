@@ -143,7 +143,12 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
       customerId,
       amountMinor: 10_000n,
     });
-    const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId);
+    // Its last day is the 15th: reading the checklist makes any card missing
+    // up to then (GAP-276), and none after.
+    const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId, {
+      effectiveTo: "2026-07-15",
+    });
+    ctx.trackGeneratedDailyLeaseCards(dailyLeaseId);
     await ctx.createDayRecord(
       businessId,
       periodId,
@@ -173,8 +178,7 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
     expect(body.checklist.openTrips).toBeGreaterThanOrEqual(1);
     expect(body.checklist.pendingObligations).toBeGreaterThanOrEqual(1);
     expect(body.checklist.unconfirmedDays).toBeGreaterThanOrEqual(1);
-    // GAP-94: the one card this test created is 15 July, well short of the
-    // period's own 31 July end — a coverage gap the count alone doesn't say.
+    // GAP-94: the furthest card is 15 July, the lease's last day.
     expect(body.checklist.dayCardsGeneratedThrough).toBe("2026-07-15");
 
     await ctx.cleanup();
@@ -202,10 +206,23 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
     const vehicleId = await ctx.createVehicle(businessId);
     await ctx.setVehicleArrangement(vehicleId, "B");
     const driverId = await ctx.createDriver(businessId);
-    const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId);
-    // No live write path voids a day_record yet (GAP-118's own fix is Wave
-    // 2's build) — this is exactly the state a driver/arrangement change
-    // will leave behind: a stale future card, still `open`, now voided.
+    // Superseded: it ran for one day, confirmed below, and ended.
+    const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId, {
+      effectiveFrom: "2026-07-10",
+      effectiveTo: "2026-07-10",
+    });
+    ctx.trackGeneratedDailyLeaseCards(dailyLeaseId);
+    await ctx.createDayRecord(
+      businessId,
+      periodId,
+      dailyLeaseId,
+      vehicleId,
+      driverId,
+      "2026-07-10",
+      { state: "ran_paid_full" },
+    );
+    // What a driver or arrangement change leaves behind: a stale future card,
+    // still `open`, now voided.
     await ctx.createDayRecord(
       businessId,
       periodId,

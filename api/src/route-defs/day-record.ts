@@ -57,7 +57,7 @@ export const confirmDayRoute = createRoute({
     // INV-10: the trigger is the truth — no application pre-check (CLAUDE.md → Writes).
     409: {
       description:
-        "That accounting period is closed, or this day was voided by a driver/arrangement change (DAY_RECORD_VOIDED, GAP-118) — refresh and try again",
+        "That accounting period is closed; this day was voided or skipped, or its driver changed (DAY_RECORD_VOIDED, GAP-118); the vehicle is on a trip or a rental that day (DAY_HELD_BY_BOOKING, GAP-277); or the day has not come yet (DAY_NOT_YET_ELIGIBLE). Nothing was recorded",
     },
   },
 });
@@ -96,7 +96,7 @@ export const confirmDaysBulkRoute = createRoute({
     404: { description: "No such daily lease in this business" },
     409: {
       description:
-        "No accounting period is open to take a named day (PERIOD_CLOSED), a named day has not ended yet (DAY_NOT_YET_ELIGIBLE), or one was voided while this ran (DAY_RECORD_VOIDED) — nothing was recorded",
+        "No accounting period is open to take a named day (PERIOD_CLOSED), a named day has not ended yet (DAY_NOT_YET_ELIGIBLE), one was voided while this ran (DAY_RECORD_VOIDED), or a trip has one of the days (DAY_HELD_BY_BOOKING) — nothing was recorded",
     },
   },
 });

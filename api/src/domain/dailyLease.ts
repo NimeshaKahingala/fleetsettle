@@ -212,9 +212,8 @@ export async function changeDailyLeaseDriver(
       await endDailyLeaseRow(tx, input.dailyLeaseId, closesOn);
 
       // GAP-118: the old lease's future occupancy and cards, freed before the
-      // new lease's own materialisation below — `listAllocatedDatesForVehicle`'s
-      // `existing.has(d)` guard would otherwise read the old lease's rows as
-      // "already there" and silently skip every one of these dates.
+      // new lease's own materialisation below — a day the old lease still has
+      // reserved is not the new lease's, and it would skip every one of them.
       await releaseDailyLeaseAllocationsAfter(
         tx,
         input.dailyLeaseId,
@@ -467,6 +466,16 @@ export async function createLeaseDayException(
   const id = newId();
   try {
     await writer.transaction(async (tx) => {
+      // The reservation first, card or no card, and before the card is read
+      // (GAP-276): anything making or confirming this day's card holds a lock
+      // on it, so this waits for them and then sees what they did.
+      await voidAllocationForDailyLeaseDate(
+        tx,
+        input.dailyLeaseId,
+        input.exceptionDate,
+        "Day individually skipped",
+        input.userId,
+      );
       const card = await findDayRecordByLeaseAndDate(tx, input.dailyLeaseId, input.exceptionDate);
       const live = card !== undefined && card.voidedAt === null;
       if (live && card.state !== "open") {
@@ -481,13 +490,6 @@ export async function createLeaseDayException(
           input.userId,
         );
         if (!voided) throw new LeaseDayAlreadyConfirmedError();
-        await voidAllocationForDailyLeaseDate(
-          tx,
-          input.dailyLeaseId,
-          input.exceptionDate,
-          "Day individually skipped",
-          input.userId,
-        );
       }
       await insertLeaseDayException(tx, {
         id,

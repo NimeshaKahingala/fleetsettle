@@ -455,6 +455,8 @@ export class TestContext {
       effectiveTo: overrides.effectiveTo,
     });
     this.track(async () => {
+      // GAP-277: confirming a day with no card reserves the vehicle for it first.
+      await this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, id));
       await this.#db.delete(dailyLease).where(eq(dailyLease.id, id));
     });
 
@@ -1044,6 +1046,8 @@ export class TestContext {
   /** F-9.1/UC-98: `POST /api/accounting-period/close` opens a successor period that a test's own `ctx.createOpenPeriod()` never created — this is that row's own teardown. */
   trackCreatedPeriod(periodId: string): void {
     this.track(async () => {
+      // GAP-276: a close makes the new month's day cards for every running daily lease.
+      await this.#db.delete(dayRecord).where(eq(dayRecord.postedPeriodId, periodId));
       await this.#db.delete(accountingPeriod).where(eq(accountingPeriod.id, periodId));
     });
   }
