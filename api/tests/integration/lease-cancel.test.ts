@@ -11,6 +11,7 @@ import {
   lease,
   obligation,
 } from "../../src/db/schema.js";
+import { generateNextBillingPeriod } from "../../src/domain/billing-period.js";
 import { generateDayCards } from "../../src/domain/day-card-generation.js";
 import { findLatestOdometerReadingForVehicle } from "../../src/queries/odometer-reading.js";
 import { findFirstEntryDatesBulk } from "../../src/queries/reports.js";
@@ -251,8 +252,15 @@ describe("cancelling a rental that has not started", SLOW, () => {
   it("takes every month's due to nothing, not only the first", async () => {
     const f = await setup();
     const id = await start(f, f.nimal, day(30));
-    const second = await post(`/api/lease/${id}/billing-period`, f.token);
-    expect(second.status, await second.clone().text()).toBe(201);
+    // Nothing bills a second month before the first has run (GAP-350), but a
+    // rental billed ahead before that rule still has one. Written here by the
+    // same function, as if on a later day.
+    const second = await generateNextBillingPeriod(db, {
+      businessId: f.businessId,
+      leaseId: id,
+      today: day(65),
+    });
+    expect(second).toMatchObject({ created: true, billingPeriod: { seq: 2 } });
     expect((await duesOf(id)).map((d) => d.amountMinor > 0n)).toEqual([true, true]);
     expect((await cancel(f, id)).status).toBe(200);
     expect((await duesOf(id)).map((d) => d.amountMinor)).toEqual([0n, 0n]);
