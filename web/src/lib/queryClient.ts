@@ -1,5 +1,6 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { ApiError } from "./api.js";
+import { checkForUpdate } from "./appUpdate.js";
 import { shouldRetryQuery } from "./queryRetry.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
@@ -36,6 +37,12 @@ export function createAppQueryClient(): QueryClient {
       // Not returned: a sheet closes on its write, never on a report being read again.
       onSuccess: () => {
         void markReportsStale(queryClient);
+      },
+      // GAP-266: a refused body may mean this tab is older than the server.
+      // Not a claim that it is: it only looks for a new version now rather
+      // than at the next hourly check.
+      onError: (err) => {
+        if (err instanceof ApiError && err.status === 400) checkForUpdate();
       },
     }),
     queryCache: new QueryCache({

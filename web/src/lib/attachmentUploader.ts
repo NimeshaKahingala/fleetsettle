@@ -64,6 +64,10 @@ class AttachmentUploader {
     return [...(this.#bySubject.get(subjectKey(subjectType, subjectId)) ?? [])];
   }
 
+  hasUploading(): boolean {
+    return [...this.#uploads.values()].some((upload) => upload.status === "uploading");
+  }
+
   enqueue(api: ApiClient, request: QueuedUpload): void {
     this.#uploads.set(request.id, { request, status: "uploading" });
     const key = subjectKey(request.subjectType, request.subjectId);
@@ -110,6 +114,11 @@ class AttachmentUploader {
 }
 
 const attachmentUploader = new AttachmentUploader();
+
+/** GAP-266: a photo on its way exists only in this tab's memory, so a reload would lose it. */
+export const subscribeToUploads = (listener: () => void): (() => void) =>
+  attachmentUploader.subscribe(listener);
+export const hasUploadingPhoto = (): boolean => attachmentUploader.hasUploading();
 
 /** Re-renders the calling component whenever any upload's status changes — the bridge between the singleton's own state and React's, since nothing about the singleton is React state. */
 function useUploaderTick(): void {

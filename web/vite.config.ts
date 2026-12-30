@@ -39,6 +39,7 @@ export default defineConfig(({ mode }) => {
       react(),
       tailwindcss(),
       VitePWA({
+        // Not "prompt", and nothing reloads by itself: TS §9, UI M-55.
         registerType: "autoUpdate",
         includeAssets: [
           "icons/favicon.svg",

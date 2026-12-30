@@ -67,7 +67,9 @@ export function AgeingReportScreen({
   const rows = state.kind === "ready" ? state.data : [];
 
   const paramsForm = (
-    <DateField label="As of" value={asOfDate} today={today} onChange={onParamsChange} />
+    <div data-view-fields>
+      <DateField label="As of" value={asOfDate} today={today} onChange={onParamsChange} />
+    </div>
   );
 
   return (

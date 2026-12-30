@@ -6,12 +6,14 @@ import { App } from "./app/App.js";
 import { AuthGate } from "./app/AuthGate.js";
 import { createAppRouteTree } from "./app/router.js";
 import { createApiClient } from "./lib/api.js";
+import { watchForUpdates } from "./lib/appUpdate.js";
 import {
   asgardeoConfig,
   createAsgardeoSignOutGetter,
   createAsgardeoTokenGetter,
 } from "./lib/auth-asgardeo.js";
 import { createStubSignOut, createStubTokenGetter, isStubAuthEnabled } from "./lib/auth-stub.js";
+import { watchEntryFields } from "./lib/entryOnScreen.js";
 import { createAppQueryClient } from "./lib/queryClient.js";
 import { getSelectedBusinessId } from "./lib/storage.js";
 import "./design/tokens.css";
@@ -28,6 +30,9 @@ const apiBaseUrl = (import.meta.env["VITE_API_BASE_URL"] as string | undefined) 
 const stubbed = isStubAuthEnabled();
 const getToken = stubbed ? createStubTokenGetter() : createAsgardeoTokenGetter();
 const signOut = stubbed ? createStubSignOut() : createAsgardeoSignOutGetter();
+
+watchForUpdates();
+watchEntryFields();
 
 const queryClient = createAppQueryClient();
 const apiClient = createApiClient(apiBaseUrl, getToken, getSelectedBusinessId);
