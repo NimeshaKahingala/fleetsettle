@@ -1,7 +1,8 @@
-import { asBusinessDate, parse } from "@fleetsettle/shared";
+import { asBusinessDate, parse, type Minor } from "@fleetsettle/shared";
 import type { LeaseObligationRow } from "@fleetsettle/shared/schemas";
 import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { ReopenableSheet } from "../../test/ReopenableSheet.js";
@@ -44,6 +45,9 @@ const newerDue: LeaseObligationRow = {
 
 const dues: LeaseObligationRow[] = [olderDue, newerDue];
 
+const amountReceived = () => screen.getByRole("textbox", { name: "Amount received" });
+
+/** Types the digits, if any, and leaves the pad through its Save. */
 async function typeAmount(user: ReturnType<typeof userEvent.setup>, digits: string) {
   for (const digit of digits) {
     await user.click(screen.getByRole("button", { name: digit }));
@@ -101,23 +105,39 @@ test("allocates oldest-first before writing, and shows any remainder as held cre
   expect(onCollected).toHaveBeenCalled();
 });
 
-/** The sheet as a screen opens it, with a request the test answers itself. */
-function renderCollect() {
+/** The sheet as a screen opens it, with a request the test answers itself. A payment that is saved settles the oldest due, as the screen's own reload would show. */
+function renderCollect({
+  owed = dues,
+  ...props
+}: { owed?: LeaseObligationRow[]; initialAmountMinor?: Minor } = {}) {
   const unanswered = unansweredPost();
+  function Screen({
+    children,
+  }: {
+    children: (owed: LeaseObligationRow[], settle: () => void) => React.ReactNode;
+  }) {
+    const [current, setCurrent] = useState(owed);
+    return children(current, () => setCurrent(owed.slice(1)));
+  }
   renderWithProviders(
-    <ReopenableSheet>
-      {(open, setOpen) => (
-        <CollectPaymentSheet
-          open={open}
-          onOpenChange={setOpen}
-          customerId="c1"
-          customerName="Acme Traders"
-          dues={dues}
-          today={today}
-          onCollected={() => {}}
-        />
+    <Screen>
+      {(current, settleOldest) => (
+        <ReopenableSheet>
+          {(open, setOpen) => (
+            <CollectPaymentSheet
+              open={open}
+              onOpenChange={setOpen}
+              customerId="c1"
+              customerName="Acme Traders"
+              dues={current}
+              today={today}
+              onCollected={settleOldest}
+              {...props}
+            />
+          )}
+        </ReopenableSheet>
       )}
-    </ReopenableSheet>,
+    </Screen>,
     { post: unanswered.post },
   );
   return { user: userEvent.setup(), unanswered };
@@ -143,6 +163,13 @@ test.each(HELD_ENDINGS)(
         await reopenSheet();
         await typeAmount(user, "900");
       },
+      // Back at the pad: empty once the first is saved, as typed if it failed.
+      afterAnswer: async () => {
+        await screen.findByText(ending === "saved" ? "Your last entry was saved." : "network");
+        expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+        expect(amountReceived()).toHaveTextContent(ending === "saved" ? "Rs 0" : "Rs 9");
+        await typeAmount(user, ending === "saved" ? "900" : "");
+      },
       first: { ...collected, amountMinor: "500000", occurredOn: "2026-07-14" },
       second: { ...collected, amountMinor: "900", occurredOn: today },
     });
@@ -155,10 +182,61 @@ test("GAP-274: a sheet opened again during a save does not offer the same entry 
   await expectNothingLeftToSave(user, "Confirm", unanswered, {
     reopen: reopenSheet,
     expectEmpty: () => {
-      expect(screen.getByRole("textbox", { name: "Amount received" })).toHaveTextContent("Rs 0");
+      expect(amountReceived()).toHaveTextContent(/^Rs 0$/);
       expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
     },
   });
+});
+
+const julyAndAugust: LeaseObligationRow[] = [
+  { ...olderDue, dueOn: "2026-07-12", amountMinor: "700" },
+  { ...newerDue, dueOn: "2026-08-12", amountMinor: "700" },
+];
+
+test.each([
+  ["the next month is due too", julyAndAugust],
+  ["nothing else is due", julyAndAugust.slice(0, 1)],
+])(
+  "GAP-274: a preview waiting for the last entry is taken away when it is saved (%s)",
+  async (_name, owed) => {
+    const { user, unanswered } = renderCollect({ owed });
+    await typeAmount(user, "700");
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    await reopenSheet();
+    await typeAmount(user, "700");
+    expect(screen.getByRole("listitem")).toHaveTextContent("12 Jul");
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    expect(screen.getByText("Your last entry is still being sent.")).toBeInTheDocument();
+
+    unanswered.answer({ id: "first" });
+    expect(await screen.findByText("Your last entry was saved.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(amountReceived()).toHaveTextContent(/^Rs 0$/);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(unanswered.post).toHaveBeenCalledTimes(1);
+  },
+);
+
+test("GAP-274: opened again from a due during a save, the sheet does not refill that due's amount", async () => {
+  const { user, unanswered } = renderCollect({
+    owed: julyAndAugust,
+    initialAmountMinor: parse("700"),
+  });
+  expect(amountReceived()).toHaveTextContent(/^Rs 7$/);
+  await typeAmount(user, "");
+  await expectNothingLeftToSave(user, "Confirm", unanswered, {
+    reopen: reopenSheet,
+    expectEmpty: async () => {
+      expect(amountReceived()).toHaveTextContent(/^Rs 0$/);
+      await typeAmount(user, "");
+      expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    },
+  });
+
+  // With nothing unanswered, a due fills the amount in again.
+  await reopenSheet();
+  expect(amountReceived()).toHaveTextContent(/^Rs 7$/);
 });
 
 test("a due already settled or waived is skipped by the client-side preview", async () => {

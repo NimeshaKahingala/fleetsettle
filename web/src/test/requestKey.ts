@@ -89,12 +89,15 @@ export async function expectHeldEntryKeptApart(
   {
     ending,
     fillSecond,
+    afterAnswer,
     first,
     second,
   }: {
     ending: (typeof HELD_ENDINGS)[number];
     /** Closes the sheet, opens it again and enters the second entry. */
     fillSecond: () => Promise<void>;
+    /** For a sheet that steps back when the first entry is answered: brings the second to its save button again. */
+    afterAnswer?: () => Promise<void>;
     first: object;
     second: object;
   },
@@ -116,6 +119,7 @@ export async function expectHeldEntryKeptApart(
     if (ending === "saved") unanswered.answer({ id: "first" });
     else unanswered.loseAnswer();
 
+    await afterAnswer?.();
     // The second entry is still there to save: the first closed nothing.
     await waitFor(() => expect(save()).toBeEnabled());
     await user.click(save());
