@@ -1,0 +1,9 @@
+{
+  "name": "fleetsettle-handoff-pglite",
+  "private": true,
+  "description": "Runs api/tests/integration on an in-memory Postgres. Not part of the product; lives only on the handoff branch.",
+  "type": "module",
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.4"
+  }
+}
