@@ -42,6 +42,7 @@ export async function scheduled(
       today,
       allocationsCreated: result.allocationsCreated,
       dayRecordsCreated: result.dayRecordsCreated,
+      pastDayRecordsCreated: result.pastDayRecordsCreated,
       errors: result.errors,
     });
   } catch (err) {

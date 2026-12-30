@@ -1,4 +1,4 @@
-import { businessToday, parse, type Minor } from "@fleetsettle/shared";
+import { businessToday, parse, stillOwedOnWire } from "@fleetsettle/shared";
 import type {
   BillingPeriodResponse,
   CustomerResponse,
@@ -20,6 +20,7 @@ import {
 import { useState } from "react";
 import { Money } from "../../components/Money.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
+import { StillOwed } from "../../components/StillOwed.js";
 import { ActionSheet, type ActionSheetAction } from "../../design/primitives/ActionSheet.js";
 import { Badge, type BadgeProps } from "../../design/primitives/Badge.js";
 import { Card } from "../../design/primitives/Card.js";
@@ -73,20 +74,6 @@ function formatShortDate(date: string): string {
     year: "numeric",
     timeZone: "UTC",
   }).format(new Date(`${date}T00:00:00Z`));
-}
-
-/**
- * GAP-203/H-1/D2: `writtenOffMinor` belongs in this subtraction exactly as
- * `waivedMinor` does — a partial write-off reduces what is still collectible
- * (INV-14 keeps the two in separate buckets, but both are gone from
- * outstanding). Left out, a partly-written-off due reads at face value here
- * and prefills that figure into the collect and write-off sheets below.
- */
-function outstandingMinor(due: LeaseObligationRow): Minor {
-  return (BigInt(due.amountMinor) -
-    BigInt(due.settledMinor) -
-    BigInt(due.waivedMinor) -
-    BigInt(due.writtenOffMinor)) as Minor;
 }
 
 /**
@@ -315,7 +302,7 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
                         {OBLIGATION_STATUS_LABEL[due.status] ?? due.status}
                       </p>
                     </div>
-                    <Money value={parse(due.amountMinor)} />
+                    <StillOwed due={due} />
                   </Card>
                 );
                 return actionable ? (
@@ -374,11 +361,8 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
               onOpenChange={setCollectOpen}
               customerId={lease.customerId}
               customerName={customerQuery.data.name}
-              dues={dues}
               today={today}
-              {...(collectForDue !== null
-                ? { initialAmountMinor: outstandingMinor(collectForDue) }
-                : {})}
+              {...(collectForDue !== null ? { initialDueId: collectForDue.id } : {})}
               onCollected={() => {
                 void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "obligation"] });
                 // GAP-144 (19 Aug 2026 live QA pass, F-7): same gap as
@@ -412,7 +396,7 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
               customerId={lease.customerId}
               vehicleId={lease.vehicleId}
               due={selectedDue}
-              outstandingMinor={outstandingMinor(selectedDue)}
+              outstandingMinor={stillOwedOnWire(selectedDue)}
               today={today}
             />
           ) : null}

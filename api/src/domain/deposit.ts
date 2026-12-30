@@ -33,7 +33,7 @@ import {
   findOutstandingObligationsForParty,
   updateObligationSettled,
 } from "../queries/obligation.js";
-import { computeObligationStatus } from "./obligation-status.js";
+import { computeObligationStatus, stillOwed } from "./obligation-status.js";
 
 export interface TakeDriverDepositInput {
   businessId: string;
@@ -271,7 +271,7 @@ export async function recordDepositMovementTx(
     }
     // GAP-203/H-1/D2: a written-off portion is never collectible, so it is
     // never "outstanding" for a deposit to apply against.
-    const outstanding = ob.amountMinor - ob.settledMinor - ob.waivedMinor - ob.writtenOffMinor;
+    const outstanding = stillOwed(ob);
     if (input.amountMinor > outstanding) {
       throw new ValidationError("This application exceeds what is outstanding on this obligation");
     }
@@ -804,7 +804,7 @@ export async function releaseHeldDeposit(
     for (const ob of unpaidObligations) {
       if (remaining <= 0n) break;
       // GAP-203/H-1/D2: a written-off portion is never collectible.
-      const outstanding = ob.amountMinor - ob.settledMinor - ob.waivedMinor - ob.writtenOffMinor;
+      const outstanding = stillOwed(ob);
       if (outstanding <= 0n) continue;
 
       const take = (remaining < outstanding ? remaining : outstanding) as Minor;

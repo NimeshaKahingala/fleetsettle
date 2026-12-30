@@ -248,6 +248,14 @@ export async function findOpenLeaseForVehicle(
 }
 
 /**
+ * GAP-276: a rental that had, or has, the vehicle on the days its dates cover.
+ * Wider than "open" below, because a finished rental's days were still a
+ * rental's. Not a draft, and not a closed one with no last day recorded, which
+ * says nothing about when it ended. Only for a query over `lease` unaliased.
+ */
+export const IS_A_RENTAL_WITH_DAYS = sql`(lease.status IN ('active', 'closing') OR (lease.status = 'closed' AND lease.end_date IS NOT NULL))`;
+
+/**
  * GAP-160 (review of GAP-158): a lease's own `vehicle_day_allocation` rows
  * only ever reach `generate-day-cards`'s 90-day rolling horizon
  * (`day-card-generation.ts`'s `rangeEnd`) — an open-ended lease, or a

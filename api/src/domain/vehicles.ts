@@ -12,12 +12,10 @@ import {
   VehicleUnavailabilityAlreadyVoidedError,
   VehicleUnavailabilityOverlapsError,
 } from "../errors/app-error.js";
-import { voidFutureOpenDayRecordsForLease } from "../queries/day-record.js";
 import {
   endDailyLeaseRow,
   findCurrentDailyLeaseRowForVehicle,
   findRunningDailyLeaseForVehicle,
-  releaseDailyLeaseAllocationsAfter,
 } from "../queries/dailyLease.js";
 import { findLastMaintenanceOdometerKm } from "../queries/expense.js";
 import { findOpenLeaseForVehicle } from "../queries/lease.js";
@@ -40,6 +38,7 @@ import {
   voidVehicleUnavailabilityRow,
 } from "../queries/vehicle.js";
 import { listVehicleLoansForVehicle } from "../queries/vehicle-loan.js";
+import { freeLeaseDaysAfter } from "./lease-closeout.js";
 
 export interface CreateVehicleInput {
   businessId: string;
@@ -199,14 +198,7 @@ export async function changeVehicleArrangement(
         // cards behind otherwise — no replacement lease follows here (unlike
         // changeDailyLeaseDriver's own materialise-back), so freeing them is
         // the entire fix for this side.
-        await releaseDailyLeaseAllocationsAfter(
-          tx,
-          openDailyLease.id,
-          closesOn,
-          "Vehicle moved off daily lease",
-          input.userId,
-        );
-        await voidFutureOpenDayRecordsForLease(
+        await freeLeaseDaysAfter(
           tx,
           openDailyLease.id,
           closesOn,

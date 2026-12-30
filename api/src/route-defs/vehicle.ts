@@ -250,7 +250,7 @@ export const changeVehicleArrangementRoute = createRoute({
     404: { description: "No such vehicle in this business" },
     409: {
       description:
-        "This vehicle has a lease that is not yet closed, or an open trip covering the effective date",
+        "This vehicle has a lease that is not yet closed, or an open trip covering the effective date, or the date reaches back into a closed month that still has unrecorded days (PERIOD_CLOSED)",
     },
   },
 });

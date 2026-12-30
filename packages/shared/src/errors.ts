@@ -60,6 +60,10 @@ export const ERROR_CODES = [
   "DAY_RECORD_VOIDED",
   // GAP-262: "Confirm all" named a day that has not ended yet.
   "DAY_NOT_YET_ELIGIBLE",
+  // GAP-277: a daily-lease day the vehicle spends on a trip or a rental.
+  "DAY_HELD_BY_BOOKING",
+  // F-4.7: the vehicle already ran that day under the daily lease before.
+  "DAY_ALREADY_RECORDED",
   "PARTY_HAS_OPEN_MONEY",
   "PARTY_ALREADY_ARCHIVED",
   // GAP-178/B13: money inserted against an already-archived party, refused by

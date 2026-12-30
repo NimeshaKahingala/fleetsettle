@@ -11,11 +11,13 @@ import { useState } from "react";
 import { Money } from "../../components/Money.js";
 import { NotAvailable } from "../../components/NotAvailable.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
+import { StillOwed } from "../../components/StillOwed.js";
 import { Badge } from "../../design/primitives/Badge.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Screen } from "../../design/primitives/Screen.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import {
   OBLIGATION_STATUS_LABEL,
@@ -91,6 +93,7 @@ export function TripDetailScreen({ tripId, today, onBack }: TripDetailScreenProp
   const [closeOpen, setCloseOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
+  const collectDate = useDateAtOpening(collectOpen, today);
   const [advanceOpen, setAdvanceOpen] = useState(false);
   const [postClosureChargeOpen, setPostClosureChargeOpen] = useState(false);
   const [recordCostOpen, setRecordCostOpen] = useState(false);
@@ -180,9 +183,8 @@ export function TripDetailScreen({ tripId, today, onBack }: TripDetailScreenProp
         {/* GAP-75: the amount owed, not what's been collected so far —
             `settledMinor` is 0 for every pending receivable by definition,
             which read as "nothing due" regardless of the real figure.
-            `LeaseHubScreen.tsx`'s identical `leaseObligationRowSchema` row
-            renders `amountMinor` for the same reason; mirrored here. */}
-        <Money value={parse(receivable.amountMinor)} />
+            GAP-263: and once part of it is paid, what is still owed. */}
+        <StillOwed due={receivable} />
       </div>
     ) : (
       <Money value={ZERO} />
@@ -357,8 +359,7 @@ export function TripDetailScreen({ tripId, today, onBack }: TripDetailScreenProp
               onOpenChange={setCollectOpen}
               customerId={trip.customerId}
               customerName={customerQuery.data.name}
-              dues={receivable !== null ? [receivable] : []}
-              today={today}
+              today={collectDate}
               onCollected={() => {
                 void queryClient.invalidateQueries({ queryKey: ["trip", tripId] });
                 // GAP-144 (19 Aug 2026 live QA pass, F-7): this was narrower

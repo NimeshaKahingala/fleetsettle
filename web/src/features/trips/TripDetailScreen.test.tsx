@@ -10,6 +10,8 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import { BusinessClock } from "../../lib/useBusinessToday.js";
+import { duesServer, expectOneRequest } from "../../test/duesServer.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { TripDetailScreen } from "./TripDetailScreen.js";
 
@@ -116,6 +118,7 @@ function baseGet(overrides: Record<string, unknown> = {}) {
     if (path in overrides) return Promise.resolve(overrides[path]);
     if (path === "/api/trip/t1") return Promise.resolve(bookedTrip);
     if (path === "/api/customer/c1") return Promise.resolve(customer);
+    if (path === "/api/customer/c1/obligation") return Promise.resolve([pendingReceivable]);
     if (path === "/api/driver/d1") return Promise.resolve(driver);
     if (path === "/api/trip/t1/expense") return Promise.resolve([]);
     return Promise.reject(new Error(`unexpected GET ${path}`));
@@ -501,4 +504,43 @@ test("Cancel trip opens the cancel sheet", async () => {
 
   await user.click(await screen.findByRole("button", { name: "Cancel trip" }));
   expect(await screen.findByLabelText("Reason (optional)")).toBeInTheDocument();
+});
+
+test("GAP-290: on the trip screen, a fare just collected cannot be collected again before the dues reload", async () => {
+  const user = userEvent.setup();
+  const server = duesServer(baseGet(), [], (july) => ({
+    "/api/trip/t1": { ...bookedTrip, receivable: july },
+  }));
+  renderWithProviders(<TripDetailScreen tripId="t1" today={today} onBack={() => {}} />, server.api);
+  const open = async () => user.click(await screen.findByRole("button", { name: /Due.*Rs 7$/ }));
+  await open();
+  await user.click(await screen.findByRole("button", { name: "7" }));
+  await user.click(screen.getByRole("button", { name: "0" }));
+  await user.click(screen.getByRole("button", { name: "0" }));
+  await expectOneRequest(user, server, open);
+});
+
+test("GAP-263: a part-paid fare shows what is still owed, out of what it was", async () => {
+  const get = baseGet({
+    "/api/trip/t1": {
+      ...bookedTrip,
+      receivable: { ...pendingReceivable, settledMinor: "4000000", status: "part_paid" },
+    },
+  });
+  renderWithProviders(<TripDetailScreen tripId="t1" today={today} onBack={() => {}} />, { get });
+
+  expect(await screen.findByRole("button", { name: /Part paid/ })).toHaveTextContent(
+    "Rs 20,000still owed of Rs 60,000",
+  );
+});
+
+test("M-58: collecting by the first tap after midnight starts on the new day", async () => {
+  renderWithProviders(
+    <BusinessClock.Provider value={() => asBusinessDate("2026-07-16")}>
+      <TripDetailScreen tripId="t1" today={today} onBack={vi.fn()} />
+    </BusinessClock.Provider>,
+    { get: baseGet() },
+  );
+  await userEvent.click(await screen.findByRole("button", { name: /Due.*Rs 60,000/ }));
+  expect(await screen.findByLabelText(/opens a date picker$/)).toHaveValue("2026-07-16");
 });

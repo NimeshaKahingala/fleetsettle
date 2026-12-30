@@ -143,7 +143,12 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
       customerId,
       amountMinor: 10_000n,
     });
-    const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId);
+    // Its last day is the 15th: reading the checklist makes any card missing
+    // up to then (GAP-276), and none after.
+    const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId, {
+      effectiveTo: "2026-07-15",
+    });
+    ctx.trackGeneratedDailyLeaseCards(dailyLeaseId);
     await ctx.createDayRecord(
       businessId,
       periodId,
@@ -173,8 +178,7 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
     expect(body.checklist.openTrips).toBeGreaterThanOrEqual(1);
     expect(body.checklist.pendingObligations).toBeGreaterThanOrEqual(1);
     expect(body.checklist.unconfirmedDays).toBeGreaterThanOrEqual(1);
-    // GAP-94: the one card this test created is 15 July, well short of the
-    // period's own 31 July end — a coverage gap the count alone doesn't say.
+    // GAP-94: the furthest card is 15 July, the lease's last day.
     expect(body.checklist.dayCardsGeneratedThrough).toBe("2026-07-15");
 
     await ctx.cleanup();
@@ -202,10 +206,23 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
     const vehicleId = await ctx.createVehicle(businessId);
     await ctx.setVehicleArrangement(vehicleId, "B");
     const driverId = await ctx.createDriver(businessId);
-    const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId);
-    // No live write path voids a day_record yet (GAP-118's own fix is Wave
-    // 2's build) — this is exactly the state a driver/arrangement change
-    // will leave behind: a stale future card, still `open`, now voided.
+    // Superseded: it ran for one day, confirmed below, and ended.
+    const dailyLeaseId = await ctx.createDailyLease(businessId, vehicleId, driverId, {
+      effectiveFrom: "2026-07-10",
+      effectiveTo: "2026-07-10",
+    });
+    ctx.trackGeneratedDailyLeaseCards(dailyLeaseId);
+    await ctx.createDayRecord(
+      businessId,
+      periodId,
+      dailyLeaseId,
+      vehicleId,
+      driverId,
+      "2026-07-10",
+      { state: "ran_paid_full" },
+    );
+    // What a driver or arrangement change leaves behind: a stale future card,
+    // still `open`, now voided.
     await ctx.createDayRecord(
       businessId,
       periodId,
@@ -341,14 +358,16 @@ describe("close an accounting period (P9, F-9.1/UC-98)", () => {
     const owner = await mintUser(db, ctx, businessId, "owner");
     const token = await signAccessToken(owner.asgardeoSub);
 
-    // GAP-275: both name the *same*, still-open period, so both pass the name
-    // check and race closePeriodRow's conditional UPDATE — the loser matches
-    // zero rows and 404s. The name check never turns this into a 409, because
-    // neither request named a stale month; that is the sequential-retry case
-    // tested separately below.
+    // GAP-275: both name the *same* period. A loser that read it while still
+    // open races closePeriodRow's conditional UPDATE, matches zero rows and
+    // 404s. One that read a moment later finds the winner has already closed
+    // it, and is refused by name with a 409, as a retry is (below). Which of
+    // the two it meets is timing (GAP-276: a close first makes its missing day
+    // cards, so the two can drift apart). Exactly one close is the guarantee.
     const [r1, r2] = await Promise.all([postClose(token, periodId), postClose(token, periodId)]);
     const statuses = [r1.status, r2.status].sort();
-    expect(statuses).toEqual([200, 404]);
+    expect(statuses[0]).toBe(200);
+    expect([404, 409]).toContain(statuses[1]);
 
     const winner = r1.status === 200 ? r1 : r2;
     const winnerBody: ClosedPeriodBody = await winner.json();

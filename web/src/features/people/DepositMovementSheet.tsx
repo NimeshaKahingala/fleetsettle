@@ -1,5 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { format, parse, toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
+import {
+  format,
+  stillOwedOnWire,
+  toWire,
+  type BusinessDate,
+  type Minor,
+} from "@fleetsettle/shared";
 import type {
   depositMovementRequestSchema,
   DepositResponse,
@@ -168,13 +174,10 @@ export function DepositMovementSheet({
             >
               <option value="">Choose arrears</option>
               {obligations.map((obligation) => {
-                const outstanding = (parse(obligation.amountMinor) -
-                  parse(obligation.settledMinor) -
-                  parse(obligation.waivedMinor)) as Minor;
                 return (
                   <option key={obligation.id} value={obligation.id}>
                     {OBLIGATION_KIND_LABEL[obligation.kind] ?? obligation.kind} due{" "}
-                    {obligation.dueOn} - Rs {format(outstanding)}
+                    {obligation.dueOn} - Rs {format(stillOwedOnWire(obligation))}
                   </option>
                 );
               })}

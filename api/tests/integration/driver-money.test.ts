@@ -1,6 +1,7 @@
+import { asBusinessDate, type Minor } from "@fleetsettle/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
-import { writer } from "../../src/db/client.js";
+import { writer, type Tx } from "../../src/db/client.js";
 import {
   deposit,
   depositMovement,
@@ -8,6 +9,7 @@ import {
   offsetAllocation,
   offsetRecord,
 } from "../../src/db/schema.js";
+import { createOffset } from "../../src/domain/offset.js";
 import { mintLinkedDriver, mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -840,6 +842,113 @@ describe("offset and the two-balances query (P4, F-6.4/UC-56/W-2)", () => {
 
     await ctx.cleanup();
   });
+
+  /** Three dues each way, the newest created first, so neither id order nor insertion order can stand in for the date. */
+  async function threeDuesEachWay(ctx: TestContext) {
+    const fixture = await setupDriverFixture(ctx, db);
+    const { businessId, periodId, driverId } = fixture;
+    const ids: Record<"owed_to_us" | "owed_by_us", string[]> = { owed_to_us: [], owed_by_us: [] };
+    for (const direction of ["owed_to_us", "owed_by_us"] as const) {
+      for (const dueOn of ["2026-07-16", "2026-07-15", "2026-07-14"]) {
+        ids[direction].unshift(
+          await ctx.createObligation(businessId, periodId, {
+            direction,
+            driverId,
+            amountMinor: 5_000n,
+            dueOn,
+          }),
+        );
+      }
+    }
+    const settled = async () => {
+      const rows = await db.select().from(obligation).where(eq(obligation.businessId, businessId));
+      const of = (id: string) => rows.find((row) => row.id === id)?.settledMinor;
+      return { owedToUs: ids.owed_to_us.map(of), owedByUs: ids.owed_by_us.map(of) };
+    };
+    return { ...fixture, settled };
+  }
+
+  it("§6.5 — an offset pays the oldest due first on both sides, and as much on each (GAP-263)", async () => {
+    const ctx = new TestContext(db);
+    const { driverId, token, settled } = await threeDuesEachWay(ctx);
+
+    const res = await post("/api/offset", token, {
+      driverId,
+      amountMinor: "7000",
+      occurredOn: "2026-07-21",
+    });
+    expect(res.status).toBe(201);
+    const { id }: { id: string } = await res.json();
+    ctx.trackCreatedOffset(id);
+
+    expect(await settled()).toEqual({
+      owedToUs: [5_000n, 2_000n, 0n],
+      owedByUs: [5_000n, 2_000n, 0n],
+    });
+
+    await ctx.cleanup();
+  }, 60_000);
+
+  it("GAP-178/B11 — when a due is paid after the balances were checked, nothing is offset at all", async () => {
+    const ctx = new TestContext(db);
+    const { businessId, driverId, owner, settled } = await threeDuesEachWay(ctx);
+
+    // What a payment landing between the unlocked check and the locked read
+    // does, made certain rather than raced: the check has passed by the time
+    // the offset's own row is written.
+    const paidMeanwhile = new Proxy(db, {
+      get(target, prop) {
+        if (prop !== "transaction") return Reflect.get(target, prop, target) as unknown;
+        return (run: (tx: Tx) => Promise<unknown>) =>
+          target.transaction((tx) =>
+            run(
+              new Proxy(tx, {
+                get(inner, name) {
+                  const value = Reflect.get(inner, name, inner) as unknown;
+                  if (name !== "insert") {
+                    return typeof value === "function" ? (value.bind(inner) as unknown) : value;
+                  }
+                  return (table: typeof offsetRecord) => ({
+                    values: async (row: typeof offsetRecord.$inferInsert) => {
+                      if (table === offsetRecord) {
+                        await inner
+                          .update(obligation)
+                          .set({ settledMinor: 5_000n, status: "paid" })
+                          .where(
+                            and(
+                              eq(obligation.businessId, businessId),
+                              eq(obligation.direction, "owed_by_us"),
+                              eq(obligation.dueOn, "2026-07-14"),
+                            ),
+                          );
+                      }
+                      await inner.insert(table).values(row);
+                    },
+                  });
+                },
+              }),
+            ),
+          );
+      },
+    });
+
+    // 12,000 of 15,000 passed the check; only 10,000 is left on our side.
+    await expect(
+      createOffset(paidMeanwhile, {
+        businessId,
+        driverId,
+        amountMinor: 12_000n as Minor,
+        occurredOn: asBusinessDate("2026-07-21"),
+        userId: owner.userId,
+      }),
+    ).rejects.toThrow(/could not be fully allocated/);
+
+    expect(await settled()).toEqual({ owedToUs: [0n, 0n, 0n], owedByUs: [0n, 0n, 0n] });
+    const offsets = await db.select().from(offsetRecord).where(eq(offsetRecord.driverId, driverId));
+    expect(offsets).toHaveLength(0);
+
+    await ctx.cleanup();
+  }, 60_000);
 
   it("400 — an offset exceeding what the driver owes", async () => {
     const ctx = new TestContext(db);
