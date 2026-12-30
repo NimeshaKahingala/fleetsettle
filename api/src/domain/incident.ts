@@ -58,6 +58,7 @@ import {
   voidPaymentAllocation,
 } from "../queries/payment.js";
 import { applyAdjustmentTx } from "./adjustment.js";
+import { assertRentalNotCancelled } from "./cancelled-rental.js";
 import { applyCreditForward } from "./credit-forward.js";
 import { computeObligationStatus } from "./obligation-status.js";
 
@@ -188,10 +189,18 @@ export async function recordOffRoad(
     if (!existing.leaseId) {
       throw new ValidationError("This incident has no lease to apply a rent treatment to");
     }
-    const lease = await findLeaseForBusiness(tx, input.businessId, existing.leaseId);
+    const lease = await findLeaseForBusiness(tx, input.businessId, existing.leaseId, true);
     if (!lease) throw new NotFoundError("No such lease in this business");
+    assertRentalNotCancelled(lease);
 
     if (input.rentTreatment === "extend") {
+      // GAP-278: the car is back and the last charge is settled, so more days
+      // would give the customer nothing and take them from the next rental.
+      if (lease.status !== "active") {
+        throw new ValidationError(
+          "This rental has been closed, so it cannot be extended. Credit the days instead",
+        );
+      }
       if (!lease.endDate) {
         throw new ValidationError("This lease has no end date to extend");
       }

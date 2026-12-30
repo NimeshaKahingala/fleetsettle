@@ -39,6 +39,11 @@ export const ERROR_CODES = [
   "VEHICLE_ALREADY_EXISTS",
   "VEHICLE_DOUBLE_BOOKED",
   "DAILY_LEASE_OVERLAPS",
+  // GAP-278/INV-29: two rentals of one vehicle over the same days.
+  "LEASE_OVERLAPS",
+  // GAP-278: the database gave up one of two saves that were waiting for each
+  // other. Nothing of this one was kept, and the same request can be sent again.
+  "TRY_AGAIN",
   "TRIP_ADVANCE_UNSETTLED",
   "OWNERSHIP_SHARES_INVALID",
   // GAP-206/NM-1: a concurrent re-split of the same vehicle's ownership.
@@ -159,7 +164,6 @@ export interface ErrorBody {
  * drifts, and what drifts here is which dates a Dialog offers to book.
  */
 export interface VehicleDoubleBookedConflict {
-  /** A lease's own occupancy is written by `generate-day-cards` (P13) out to its rolling horizon, not by `startLease` synchronously — so a new trip can still collide with one that was booked before the lease existed, not only with another trip or a daily lease. */
   sourceType: "lease" | "daily_lease" | "trip";
   /** The conflicting entity's own start — always present; a lease's, a trip's or a daily lease's occupancy all start on a real date. */
   from: string;
@@ -183,6 +187,17 @@ export interface LoanPaymentExceedsRemainingDetails {
 
 export interface VehicleDoubleBookedDetails {
   conflict: VehicleDoubleBookedConflict;
-  /** The first date, at or after the request's own start, that could hold a booking of the same length — `null` if none was found within the lookahead window. */
+  /** The first date, at or after the request's own start, that could hold a booking of the same length — `null` if none was found within the lookahead window, and always for a rental, which may have no length. */
   nextFreeFrom: string | null;
+}
+
+/** GAP-278: `LEASE_OVERLAPS` when a rental is being started — the rental already on those dates. */
+export interface LeaseOverlapsDetails {
+  leaseId: string;
+  customerName: string;
+  startDate: string;
+  /** `null` for an open-ended rental. */
+  endDate: string | null;
+  /** The same customer from the same day: this is the rental the person was starting, saved by an earlier try. */
+  alreadyStarted: boolean;
 }

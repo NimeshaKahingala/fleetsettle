@@ -113,19 +113,44 @@ describe.concurrent("GAP-309: confirming a hold looks for a rental", SLOW, () =>
   });
 
   it.each([
-    ["ending on the hold's first day", 0, 5, day(6)],
-    ["starting on its last day", 6, 30, day(31)],
-  ])("one shared day is enough: a rental %s", async (_, from, to, nextFreeFrom) => {
+    ["ending on the hold's first day", 0, 5, "active", day(6)],
+    ["starting on its last day", 6, 30, "active", day(31)],
+    ["being closed, whose days are still its own", 0, 5, "closing", day(6)],
+  ] as const)(
+    "one shared day is enough: a rental %s",
+    async (_, from, to, status, nextFreeFrom) => {
+      const s = await setUp();
+      const id = await hold(s, day(5), day(6));
+      await s.ctx.createLease(s.businessId, s.vehicleId, s.rentalCustomerId, {
+        startDate: day(from),
+        endDate: day(to),
+        status,
+      });
+      const res = await confirm(s.token, id);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ details: { nextFreeFrom } });
+      await s.ctx.cleanup();
+    },
+  );
+
+  it("the rental is named when its days are on the calendar too", async () => {
     const s = await setUp();
     const id = await hold(s, day(5), day(6));
-    await s.ctx.createLease(s.businessId, s.vehicleId, s.rentalCustomerId, {
-      startDate: day(from),
-      endDate: day(to),
+    const rentalId = await s.ctx.createLease(s.businessId, s.vehicleId, s.rentalCustomerId, {
+      startDate: day(0),
       status: "active",
     });
+    await s.ctx.createVehicleDayAllocation(s.businessId, s.vehicleId, day(5), "A", rentalId);
+    const before = await written(id);
+
+    // Looked for before the hold's days are claimed, or the calendar refuses them first.
     const res = await confirm(s.token, id);
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ details: { nextFreeFrom } });
+    expect(await res.json()).toMatchObject({
+      code: "VEHICLE_DOUBLE_BOOKED",
+      error: expect.stringContaining("on a rental to Rental Customer") as string,
+    });
+    expect(await written(id)).toEqual(before);
     await s.ctx.cleanup();
   });
 

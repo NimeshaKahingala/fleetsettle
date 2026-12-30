@@ -25,6 +25,7 @@ import {
   writeOff,
 } from "../db/schema.js";
 import { sumDepositMovementsBulk } from "./driver-money.js";
+import { RENTAL_NEVER_RAN } from "./lease.js";
 
 type ReadDb = Reader | Writer | Tx;
 
@@ -2083,7 +2084,8 @@ export async function findPeriodBoundaries(
  *
  * What the arms have in common: a live row a person's own record put there,
  * dated by the day it is about, never by when it was typed. Voided rows, a
- * trip that is only held or was cancelled, and a draft lease are not entries.
+ * trip that is only held or was cancelled, a draft lease, and a rental
+ * cancelled before it started with what was written for it, are not entries.
  * A day record, a reading's assessment, a claim or a recovery always hangs
  * off a lease or an incident that is read here already.
  *
@@ -2107,10 +2109,14 @@ export async function findFirstEntryDatesBulk(
         FROM obligation o
         JOIN accounting_period p ON p.id = COALESCE(o.belongs_to_period_id, o.posted_period_id)
        WHERE o.voided_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM billing_period bp JOIN lease ON lease.id = bp.lease_id
+                          WHERE o.source_type = 'billing_period' AND bp.id = o.source_id
+                            AND ${RENTAL_NEVER_RAN})
       UNION ALL SELECT vehicle_id, spent_on FROM expense WHERE voided_at IS NULL
       UNION ALL SELECT vehicle_id, start_date FROM trip
                  WHERE status IN ('booked', 'in_progress', 'closed')
-      UNION ALL SELECT vehicle_id, start_date FROM lease WHERE status <> 'draft'
+      UNION ALL SELECT vehicle_id, start_date FROM lease
+                 WHERE status <> 'draft' AND ${RENTAL_NEVER_RAN} IS NOT TRUE
       UNION ALL SELECT vehicle_id, effective_from FROM daily_lease
       UNION ALL SELECT vehicle_id, occurred_on FROM incident
       UNION ALL SELECT vehicle_id, written_off_on FROM write_off WHERE voided_at IS NULL
@@ -2120,7 +2126,9 @@ export async function findFirstEntryDatesBulk(
       UNION ALL SELECT l.vehicle_id, lp.paid_on
                   FROM loan_payment lp JOIN vehicle_loan l ON l.id = lp.loan_id
                  WHERE lp.voided_at IS NULL
-      UNION ALL SELECT vehicle_id, read_on FROM odometer_reading
+      UNION ALL SELECT r.vehicle_id, r.read_on FROM odometer_reading r
+                 WHERE NOT EXISTS (SELECT 1 FROM lease
+                                    WHERE lease.id = r.lease_id AND ${RENTAL_NEVER_RAN})
       UNION ALL SELECT vehicle_id, unavailable_from FROM vehicle_unavailability
                  WHERE voided_at IS NULL
     ) entry ON entry.vehicle_id = ${vehicle.id}
