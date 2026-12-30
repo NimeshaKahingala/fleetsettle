@@ -4,17 +4,22 @@ import {
   asBusinessDate,
   businessToday,
   type BusinessDate,
+  type Minor,
 } from "@fleetsettle/shared";
 import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { writer } from "../../src/db/client.js";
+import { writer, type Writer } from "../../src/db/client.js";
 import { billingPeriod, obligation, paymentAllocation } from "../../src/db/schema.js";
 import {
   generateNextBillingPeriod,
   rollDueBillingPeriods,
 } from "../../src/domain/billing-period.js";
+import { renewLease } from "../../src/domain/lease.js";
+import { closeLease } from "../../src/domain/lease-closure.js";
 import type * as ScheduledQueries from "../../src/queries/scheduled.js";
+import { mintUser, signAccessToken } from "../support/auth.js";
 import { bearer, post, request } from "../support/client.js";
+import { outcome, somebodyWaits } from "../support/concurrency.js";
 import { day, idOf, SLOW } from "../support/day-cards.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
 import { TestContext } from "../support/factories.js";
@@ -29,7 +34,7 @@ import { rentals, type RentalSetup } from "../support/rentals.js";
  * The list the nightly job reads is the real one, cut down to this file's own
  * rentals, and `listed` runs once between that read and the first write. That
  * is where a second run stands when the first one overtakes it, so nothing here
- * depends on timing. Two writers at the same instant are in
+ * depends on timing. Two calls to bill at the same instant are in
  * gap-billing-period-seq-concurrency.test.ts.
  */
 const job = vi.hoisted(() => ({
@@ -230,6 +235,82 @@ describe("the day a month's rent is raised", SLOW, () => {
     expect(await generate("2026-05-25")).toMatchObject({ created: false });
     const began = asBusinessDate("2026-03-26");
     expect(await monthsOf(leaseId)).toEqual([month(began, 1), month(began, 2)]);
+  });
+});
+
+describe("the day it is, over HTTP", SLOW, () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is the business's: the next month is billed from midnight in Colombo, not in London", async () => {
+    const { businessId, leaseId, generate } = await rentalFrom("2026-03-26");
+    await generate("2026-03-26");
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    // Only the date is set: the database driver still needs its timers.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-04-25T18:29:59Z") });
+    const token = await signAccessToken(owner.asgardeoSub);
+    const ask = () => post(`/api/lease/${leaseId}/billing-period`, token);
+
+    expect(await billed(await ask(), 200)).toMatchObject({ seq: 1, periodEnd: "2026-04-25" });
+    vi.setSystemTime(new Date("2026-04-25T18:30:00Z"));
+    expect(await billed(await ask(), 201)).toMatchObject({ seq: 2, periodStart: "2026-04-26" });
+  });
+});
+
+/**
+ * What the lock on the lease row is for. The other request has done its work
+ * and is held just short of its commit until billing is seen waiting for it, or
+ * has finished without waiting, which is the failure. No outcome depends on
+ * timing. On one connection billing simply runs second, so only CI, with two,
+ * can fail these without the lock.
+ */
+describe("billing while the rental is being changed (two connections)", SLOW, () => {
+  const march = asBusinessDate("2026-03-26");
+  const secondMonth = "2026-04-26";
+
+  async function billDuring(
+    generate: (today: string) => ReturnType<typeof generateNextBillingPeriod>,
+    change: (w: Writer) => Promise<unknown>,
+  ) {
+    const { started } = await db.transaction(async (tx) => {
+      await change(tx as unknown as Writer);
+      const billing = outcome(() => generate(secondMonth));
+      await Promise.race([billing, somebodyWaits(tx)]);
+      // Inside an object: returned by itself, it would be awaited before the commit.
+      return { started: billing };
+    });
+    return started;
+  }
+
+  it("a rental being closed gets no further month", async () => {
+    const { businessId, leaseId, generate } = await rentalFrom(march);
+    await generate(march);
+    const { userId } = await mintUser(db, ctx, businessId, "owner");
+    const result = await billDuring(generate, (w) =>
+      closeLease(w, {
+        businessId,
+        leaseId,
+        closingDate: asBusinessDate("2026-04-25"),
+        finalPeriodMode: "full",
+        userId,
+      }),
+    );
+    expect(result).toMatchObject({ ok: false, err: { status: 400, code: "VALIDATION_ERROR" } });
+    expect(await monthsOf(leaseId)).toEqual([month(march, 1)]);
+  });
+
+  it("a rental being renewed is billed at the new amount", async () => {
+    const { businessId, leaseId, generate } = await rentalFrom(march);
+    await generate(march);
+    const result = await billDuring(generate, (w) =>
+      renewLease(w, { businessId, leaseId, rentAmountMinor: 8_000_000n as Minor }),
+    );
+    expect(result).toMatchObject({ ok: true, value: { created: true } });
+    expect(await monthsOf(leaseId)).toEqual([
+      month(march, 1),
+      { ...month(march, 2), amountMinor: 8_000_000n },
+    ]);
   });
 });
 

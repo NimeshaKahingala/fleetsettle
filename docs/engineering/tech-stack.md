@@ -132,7 +132,7 @@ Everything the system does "without being asked" lives here. All of it is **idem
 
 **Idempotency is a schema property, not a code habit** — `day_record` is unique on `(daily_lease_id, business_date)`, `billing_period` on `(lease_id, seq)`, and `message` on `(trigger, subject, stage)`. A duplicate run hits a constraint and stops.
 
-**`generate-billing-periods` needs one thing more** *(GAP-350)*. Its key is a sequence number, not a date, so a second run that starts from the first one's result asks for the next number and meets no constraint. It adds a period only when the latest one has ended, checked under a lock on the lease (DM §6). Nothing stops two runs from overlapping, and nothing has to.
+**`generate-billing-periods` needs one thing more** *(GAP-350)*. Its key is a sequence number, not a date, so a second run that starts from the first one's result asks for the next number and meets no constraint. It adds a period only when the latest one has ended (FL F-2.1, DM §6). Nothing stops two runs from overlapping, and nothing has to.
 
 **Two cron expressions need routing.** Until P14 every job fired from one daily expression, and `scheduled()` ignores which expression fired. Adding the 15-minute one without branching on `event.cron` would run day-card generation and billing-period rolls 96 times a day — harmless to the numbers, since both are idempotent, and wrong all the same. **The part that actually sends is a Queues consumer** (`queue()` beside `scheduled` on the Worker's default export), with a dead-letter queue for observation only: a job that exhausts its retries leaves its row `queued` in Postgres, and the sweep publishes it again.
 

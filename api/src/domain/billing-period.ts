@@ -46,9 +46,14 @@ export interface GeneratedBillingPeriod {
  *
  * GAP-350, F-2.1: no period is created while the latest still covers `today`;
  * that one is the answer, `created: false`. "Latest + 1" alone made a second
- * call bill a month that had not begun. The lock on the lease row is what makes
- * the check hold: a second call waits, then reads the period the first one
- * committed. A lease several periods behind still gets one per call.
+ * call bill a month that had not begun. A lease several periods behind still
+ * gets one per call.
+ *
+ * The lock on the lease row is not what stops a duplicate: this check, the
+ * unique `(lease_id, seq)` and the caller's recovery would do that without it.
+ * It is for a cancel, close or renew at the same moment. Without it this could
+ * read the lease as it was before one of them, and bill a rental that has just
+ * been closed, or at the rent it had before.
  *
  * Locks, in this order: the lease row, while holding nothing else (a starting
  * lease's own row is still nobody else's); a share of the customer and a key
@@ -161,8 +166,9 @@ export async function generateNextBillingPeriodTx(
  * duplicate due: `generateNextBillingPeriodTx` answers with the period that
  * covers today, and `(lease_id, seq)` (DM §6) refuses the same one twice.
  *
- * The recovery below is the backstop for that constraint. Since GAP-350 every
- * caller holds the lease row first, so two of them no longer collide on it.
+ * **No caller reaches the unique-violation recovery below any more; it is kept
+ * as a backstop.** Since GAP-350 every one holds the lease row first, so two of
+ * them never try the same seq. It is for a writer that does not take the lock.
  *
  * M-2, 31 Aug 2026: the recovery below reads back the *colliding* seq from
  * `attemptedSeqOut`, not a freshly re-derived `latest.seq + 1`. Re-deriving
