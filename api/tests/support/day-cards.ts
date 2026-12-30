@@ -1,7 +1,7 @@
 import { addDays, businessToday, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import type { Writer } from "../../src/db/client.js";
-import { dayRecord, obligation, payment } from "../../src/db/schema.js";
+import { dayRecord, leaseDayException, obligation, payment } from "../../src/db/schema.js";
 import { startDailyLease } from "../../src/domain/dailyLease.js";
 import { mintUser, signAccessToken } from "./auth.js";
 import { get, post } from "./client.js";
@@ -76,12 +76,13 @@ export async function startLease(
   effectiveFrom: BusinessDate,
   today: BusinessDate = effectiveFrom,
   effectiveTo?: BusinessDate,
+  patternType: "every_day" | "alternate" = "every_day",
 ) {
   const { dailyLeaseId } = await startDailyLease(db, {
     businessId: f.businessId,
     vehicleId: f.vehicleId,
     driverId: f.driverId,
-    patternType: "every_day",
+    patternType,
     effectiveFrom,
     ...(effectiveTo !== undefined ? { effectiveTo } : {}),
     dailyLeaseAmountMinor: 5_000_00n as Minor,
@@ -127,6 +128,30 @@ export async function changeDriver(
   return next;
 }
 
+export async function skipDay(
+  f: Fleet,
+  dailyLeaseId: string,
+  exceptionDate: BusinessDate,
+  reason?: string,
+) {
+  const res = await post(`/api/daily-lease/${dailyLeaseId}/exception`, f.token, {
+    exceptionDate,
+    ...(reason !== undefined ? { reason } : {}),
+  });
+  if (res.status !== 201) throw new Error(`the skip was refused: ${await res.text()}`);
+  return idOf(res);
+}
+export const undoSkip = (f: Fleet, dailyLeaseId: string, exceptionId: string, reason = "It ran") =>
+  post(`/api/daily-lease/${dailyLeaseId}/exception/${exceptionId}/void`, f.token, { reason });
+
+/** Every skip ever made on this daily lease, undone ones too, by day and then oldest first. */
+export const skipRecords = (db: Writer, dailyLeaseId: string) =>
+  db
+    .select()
+    .from(leaseDayException)
+    .where(eq(leaseDayException.dailyLeaseId, dailyLeaseId))
+    .orderBy(asc(leaseDayException.exceptionDate), asc(leaseDayException.createdAt));
+
 /** What Home lists under "Earlier days". */
 export async function earlierDays(f: Fleet) {
   const res = await get("/api/day-record", f.token);
@@ -135,6 +160,46 @@ export async function earlierDays(f: Fleet) {
     await res.json();
   return rows;
 }
+
+/** Today's cards on Home, and what it adds them up to as today's expected. */
+export async function homeToday(f: Pick<Fleet, "token">) {
+  const res = await get("/api/daily-lease", f.token);
+  if (res.status !== 200) throw new Error(`today's cards answered ${res.status.toString()}`);
+  const rows: { id: string; dailyLeaseAmountMinor: string }[] = await res.json();
+  return {
+    ids: rows.map((r) => r.id),
+    expected: rows.reduce((sum, r) => sum + BigInt(r.dailyLeaseAmountMinor), 0n),
+  };
+}
+
+export async function bookTrip(
+  ctx: TestContext,
+  f: Fleet,
+  startDate: BusinessDate,
+  endDate: BusinessDate = startDate,
+  asHold = false,
+) {
+  const res = await post("/api/trip", f.token, {
+    vehicleId: f.vehicleId,
+    startDate,
+    endDate,
+    agreedAmountMinor: "0",
+    driverFeeMinor: "0",
+    ...(asHold ? { asHold } : {}),
+  });
+  if (res.status !== 201) throw new Error(`the trip was refused: ${await res.text()}`);
+  const tripId = await idOf(res);
+  ctx.trackCreatedTrip(tripId);
+  return tripId;
+}
+
+export const didNotRun = (f: Fleet, dailyLeaseId: string, businessDate: BusinessDate) =>
+  post("/api/day-record/confirm", f.token, {
+    dailyLeaseId,
+    businessDate,
+    action: "did_not_run",
+    lostReason: "driver_ill",
+  });
 
 export async function unconfirmedAtClose(f: Fleet) {
   const res = await get("/api/accounting-period/checklist", f.token);

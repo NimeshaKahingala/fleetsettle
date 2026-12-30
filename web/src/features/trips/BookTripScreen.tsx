@@ -145,8 +145,8 @@ export function BookTripScreen({
   const [driverFeeTouched, setDriverFeeTouched] = useState(false);
 
   // Step 2 — confirm: what these dates cost (F-5.1 step 3), read from the
-  // vehicle's own calendar rather than guessed — an arrangement-B day in
-  // range is a daily-lease day this booking pauses (§7.5).
+  // vehicle's own calendar rather than guessed — a daily-lease day in range
+  // that nobody has recorded yet is one this booking pauses (§7.5).
   const calendarQuery = useQuery({
     queryKey: ["vehicle", vehicleId, "calendar", startDate, endDate],
     queryFn: () =>
@@ -186,13 +186,21 @@ export function BookTripScreen({
     (row) => row.subjectType === "vehicle" && row.subjectId === vehicleId,
   );
 
-  const pausedDaysCount = (calendarQuery.data ?? []).filter(
-    (day) => day.arrangement === "B",
-  ).length;
-  const currentDailyLease = (dailyLeaseHistoryQuery.data ?? []).find(
-    (row) =>
-      row.effectiveFrom <= endDate && (row.effectiveTo === null || row.effectiveTo >= startDate),
+  // GAP-314: a recorded day keeps its record and its money, so it is not paused.
+  const pausedDays = (calendarQuery.data ?? []).filter(
+    (day) =>
+      day.arrangement === "B" && (day.dayRecordState === null || day.dayRecordState === "open"),
   );
+  const pausedDaysCount = pausedDays.length;
+  // Each day at its own daily lease's amount: a driver change can fall inside
+  // these dates. One that is not known leaves the whole sum unsaid (W-56).
+  const amountByDailyLease = new Map(
+    (dailyLeaseHistoryQuery.data ?? []).map((row) => [row.id, BigInt(row.dailyLeaseAmountMinor)]),
+  );
+  const pausedIncomeMinor = pausedDays.reduce<bigint | undefined>((sum, day) => {
+    const amount = amountByDailyLease.get(day.sourceId);
+    return sum === undefined || amount === undefined ? undefined : sum + amount;
+  }, 0n);
 
   const mutation = useEntryMutation(true, {
     entry: "book-trip",
@@ -396,17 +404,11 @@ export function BookTripScreen({
               <AlertStrip severity="warning" icon={TriangleAlert}>
                 This pauses {pausedDaysCount} day{pausedDaysCount === 1 ? "" : "s"} of the daily
                 lease
-                {currentDailyLease !== undefined ? (
+                {pausedIncomeMinor !== undefined ? (
                   <>
                     {" "}
                     — its expected income (
-                    <Money
-                      value={
-                        (BigInt(currentDailyLease.dailyLeaseAmountMinor) *
-                          BigInt(pausedDaysCount)) as Minor
-                      }
-                    />
-                    ) disappears
+                    <Money value={pausedIncomeMinor as Minor} />) disappears
                   </>
                 ) : null}
                 .

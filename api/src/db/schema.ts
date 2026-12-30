@@ -451,6 +451,7 @@ export const leaseDayException = pgTable("lease_day_exception", {
   dailyLeaseId: uuid("daily_lease_id").notNull(),
   exceptionDate: date("exception_date", { mode: "string" }).notNull(),
   reason: text("reason"),
+  copiedFromId: uuid("copied_from_id"), // GAP-337, migration 0048: null on a skip somebody made themselves
   createdBy: uuid("created_by"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "string" }).notNull().defaultNow(),
   voidedAt: timestamp("voided_at", { withTimezone: true, mode: "string" }),

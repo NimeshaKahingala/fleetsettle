@@ -9,6 +9,7 @@ import { materializeDailyLeaseHorizon } from "./day-card-generation.js";
 import { findOpenPeriodRow } from "../queries/accounting-period.js";
 import {
   DailyLeaseOverlapsError,
+  DayAlreadyRecordedError,
   LeaseDayAlreadyConfirmedError,
   LeaseDayAlreadyExceptedError,
   LeaseDayExceptionAlreadyVoidedError,
@@ -17,14 +18,17 @@ import {
   ValidationError,
 } from "../errors/app-error.js";
 import {
+  cardThatRan,
   findDayRecordByLeaseAndDate,
   repriceFutureOpenDayRecords,
   hasRecordedDayAfter,
+  listLiveCardsForVehicle,
   voidOpenDayRecordForDate,
 } from "../queries/day-record.js";
 import {
   endDailyLeaseRateRow,
   endDailyLeaseRow,
+  findCopyOfLeaseDayException,
   findCurrentDailyLeaseRate,
   findDailyLeaseForBusiness,
   findLeaseDayExceptionForBusiness,
@@ -34,7 +38,6 @@ import {
   listDailyLeaseRatesForLease,
   listLeaseDayExceptionsForLease,
   voidAllocationForDailyLeaseDate,
-  voidCarriedLeaseDayExceptions,
   voidLeaseDayExceptionRow,
   type DailyLeaseRow,
   type LeaseDayExceptionRow,
@@ -269,20 +272,36 @@ export async function changeDailyLeaseDriver(
       // GAP-312: before the cards are made below, or each of these days would
       // get one. A skip or an undo waits for this lease (`forUpdate` above), so
       // none is missed.
-      const skipped = await listLeaseDayExceptionsForLease(tx, input.dailyLeaseId);
+      const skipped = (await listLeaseDayExceptionsForLease(tx, input.dailyLeaseId)).filter(
+        ({ exceptionDate }) =>
+          exceptionDate >= input.effectiveFrom &&
+          (current.effectiveTo === null || exceptionDate <= current.effectiveTo),
+      );
+      // GAP-341: a skip saved over a day the vehicle ran, before that was
+      // refused, says something untrue. It is left behind, not carried on.
+      const lastSkipped = skipped[0]?.exceptionDate;
+      const cards =
+        lastSkipped === undefined
+          ? []
+          : await listLiveCardsForVehicle(
+              tx,
+              input.businessId,
+              current.vehicleId,
+              input.effectiveFrom,
+              lastSkipped,
+            );
+      const ranOn = (date: string) =>
+        cardThatRan(cards.filter((card) => card.businessDate === date)) !== undefined;
       await insertLeaseDayExceptions(
         tx,
         skipped
-          .filter(
-            ({ exceptionDate }) =>
-              exceptionDate >= input.effectiveFrom &&
-              (current.effectiveTo === null || exceptionDate <= current.effectiveTo),
-          )
-          .map(({ exceptionDate, reason }) => ({
+          .filter(({ exceptionDate }) => !ranOn(exceptionDate))
+          .map(({ id: copiedFromId, exceptionDate, reason }) => ({
             id: newId(),
             businessId: input.businessId,
             dailyLeaseId: newDailyLeaseId,
             exceptionDate,
+            copiedFromId,
             ...(reason !== null ? { reason } : {}),
             createdBy: input.userId,
           })),
@@ -495,7 +514,10 @@ export interface CreateLeaseDayExceptionInput {
  * to be worked" rather than "the assignment ended." A day already
  * *confirmed* is a real event and refuses outright: an exception only ever
  * stops a card from being generated, never un-happens one (UC-96 owns that
- * correction instead).
+ * correction instead). So does a day the vehicle ran under another daily lease
+ * (GAP-341): after a driver change dated back the day is still the first
+ * driver's (F-4.7), and a confirm refuses it in the same words. "Did not run"
+ * there is no answer for this driver, so that day can still be skipped.
  *
  * The card is read again inside the transaction rather than reusing a
  * pre-transaction lookup — a concurrent `confirmDay` between the two would
@@ -548,6 +570,14 @@ export async function createLeaseDayException(
         );
         if (!voided) throw new LeaseDayAlreadyConfirmedError();
       }
+      const cards = await listLiveCardsForVehicle(
+        tx,
+        input.businessId,
+        lease.vehicleId,
+        input.exceptionDate,
+        input.exceptionDate,
+      );
+      if (cardThatRan(cards)) throw new DayAlreadyRecordedError(input.exceptionDate);
       await insertLeaseDayExceptions(tx, [
         {
           id,
@@ -595,7 +625,15 @@ export interface VoidLeaseDayExceptionInput {
  * GAP-312: until a driver change agreed ahead takes effect, the vehicle's
  * screen still shows the lease it ends, and the day skipped there may already
  * be the next driver's. Undoing it undoes the carried skip as well, or the
- * person would undo it and the day would stay skipped.
+ * person would undo it and the day would stay skipped. ⚑ Each copy takes the
+ * same reason and name: it is one person's one decision.
+ *
+ * GAP-337: only the copies, each found from the one before. Each lease is
+ * locked before its skip's copy is looked for, so a driver change under way on
+ * it has either made the copy or will find the skip undone. A copy is always on
+ * a lease that starts later, so the locks are taken first to start first (DM
+ * §4.1). A copy already undone is left as it is and ends the walk: whoever undid
+ * it undid those after it.
  */
 export async function voidLeaseDayException(
   writer: Writer,
@@ -619,7 +657,13 @@ export async function voidLeaseDayException(
     if (!lease) throw new NotFoundError("No such daily lease in this business");
     const by = { voidedReason: input.reason, voidedBy: input.userId };
     const row = await voidLeaseDayExceptionRow(tx, input.exceptionId, by);
-    if (row) await voidCarriedLeaseDayExceptions(tx, lease, existing.exceptionDate, by);
+    let undone = row && input.exceptionId;
+    while (undone !== undefined) {
+      const copy = await findCopyOfLeaseDayException(tx, undone);
+      if (!copy) break;
+      await findDailyLeaseForBusiness(tx, input.businessId, copy.dailyLeaseId, true);
+      undone = (await voidLeaseDayExceptionRow(tx, copy.id, by)) && copy.id;
+    }
     return row;
   });
   if (!voided) throw new LeaseDayExceptionAlreadyVoidedError();

@@ -9,7 +9,7 @@ import type {
 } from "@fleetsettle/shared/schemas";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { BookTripScreen } from "./BookTripScreen.js";
@@ -205,6 +205,77 @@ test.each([
     expect(screen.getByText(/Rs 5,000/)).toBeInTheDocument();
   },
 );
+
+describe("GAP-314: a day already recorded is not paused, and its income stays", () => {
+  const row = (over: Partial<VehicleCalendarDay>): VehicleCalendarDay => ({
+    businessDate: "2026-07-15",
+    arrangement: "B",
+    sourceType: "daily_lease",
+    sourceId: "next",
+    isHold: false,
+    dayRecordState: "open",
+    ...over,
+  });
+  const recorded = row({ sourceId: "first", dayRecordState: "ran_paid_full" });
+  const hold = row({
+    arrangement: "C",
+    sourceType: "trip",
+    sourceId: "t9",
+    isHold: true,
+    dayRecordState: null,
+  });
+  /** Newest first, as the server sends them: Rs 7,000 a day now, Rs 5,000 with the driver before. */
+  const dailyLeases: VehicleDailyLeaseHistoryRow[] = [
+    {
+      id: "next",
+      effectiveFrom: "2026-07-13",
+      effectiveTo: null,
+      dailyLeaseAmountMinor: "700000",
+      driverId: "d2",
+      driverName: "Kamal Silva",
+    },
+    {
+      id: "first",
+      effectiveFrom: "2026-01-01",
+      effectiveTo: "2026-07-12",
+      dailyLeaseAmountMinor: "500000",
+      driverId: "d1",
+      driverName: "Sunil Perera",
+    },
+  ];
+  async function openConfirmStep(days: VehicleCalendarDay[]) {
+    const user = userEvent.setup();
+    const get = baseGet({
+      "/api/vehicle/v1/calendar?from=2026-07-15&to=2026-07-15": days,
+      "/api/vehicle/v1/daily-lease": dailyLeases,
+    });
+    renderWithProviders(
+      <BookTripScreen vehicleId="v1" today={today} onBack={() => {}} onBooked={() => {}} />,
+      { get, post: vi.fn() },
+    );
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+  }
+
+  test.each([
+    ["a recorded day only", [recorded]],
+    ["a hold and a recorded day", [hold, recorded]],
+  ])("%s: no warning", async (_, days) => {
+    await openConfirmStep(days);
+    // Waits for the answers to arrive, and for no warning to follow them.
+    await expect(screen.findByText(/pauses/)).rejects.toThrow();
+  });
+
+  test("one open day beside a recorded one: only the open day, at its own amount", async () => {
+    await openConfirmStep([row({}), { ...recorded, businessDate: "2026-07-16" }]);
+    expect(await screen.findByText(/pauses 1 day of/)).toHaveTextContent("Rs 7,000");
+  });
+
+  test("open days either side of a driver change: each at its own daily lease's amount", async () => {
+    await openConfirmStep([row({ sourceId: "first" }), row({ businessDate: "2026-07-16" })]);
+    expect(await screen.findByText(/pauses 2 days/)).toHaveTextContent("Rs 12,000");
+  });
+});
 
 test("a paperwork warning for this vehicle shows on the confirm step (F-10.1)", async () => {
   const user = userEvent.setup();
