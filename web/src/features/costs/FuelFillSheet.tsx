@@ -3,6 +3,7 @@ import type { ExpenseResponse, OdometerSource, VehicleResponse } from "@fleetset
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { PhotoCapture } from "../../components/PhotoCapture.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
@@ -170,6 +171,7 @@ export function FuelFillSheet({ open, onOpenChange, today, onRecorded }: FuelFil
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Log a fuel fill">
       <div className="flex flex-col gap-4">
+        <LastEntryNote open={open} mutation={mutation} />
         {vehiclesState.kind === "error" ? (
           <QueryStateFailure
             error={vehiclesState.error}

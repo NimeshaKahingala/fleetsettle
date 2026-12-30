@@ -27,6 +27,21 @@ async function created(res: Response): Promise<{ id: string }> {
   return body as { id: string };
 }
 
+/** Sends one request twice, one after the other, with `between` in the gap. */
+async function postTwice(
+  path: string,
+  token: string,
+  sent: unknown,
+  between: () => Promise<unknown> = () => Promise.resolve(),
+) {
+  const first = await post(path, token, sent);
+  const firstBody = await created(first);
+  await between();
+  const second = await post(path, token, sent);
+  const secondBody: unknown = await second.json();
+  return { statuses: [first.status, second.status], firstBody, secondBody };
+}
+
 /**
  * GAP-274/GAP-271. A repeated request records its money once and is answered
  * with what the first one recorded; the same key with different details is
@@ -117,6 +132,12 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
   ];
 
   describe.each(PATHS)("POST $path", ({ path, body, changed, cancel, ids, track }) => {
+    async function start() {
+      const ctx = new TestContext(db);
+      const s = await setup(ctx);
+      return { ctx, s, sent: { ...body(s), requestKey: newId() } };
+    }
+
     /** Tears down every row the business holds, so a failing case (two rows where one was due) still cleans up. */
     async function finish(ctx: TestContext, ...businessIds: string[]) {
       for (const businessId of businessIds) {
@@ -126,26 +147,19 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
     }
 
     it("the same key twice — one row, and the same answer both times", async () => {
-      const ctx = new TestContext(db);
-      const s = await setup(ctx);
-      const sent = { ...body(s), requestKey: newId() };
+      const { ctx, s, sent } = await start();
 
-      const first = await post(path, s.token, sent);
-      const firstBody: unknown = await first.json();
-      const second = await post(path, s.token, sent);
-      const secondBody: unknown = await second.json();
+      const { statuses, firstBody, secondBody } = await postTwice(path, s.token, sent);
       const rows = await ids(s.businessId);
       await finish(ctx, s.businessId);
 
-      expect([first.status, second.status]).toEqual([201, 201]);
+      expect(statuses).toEqual([201, 201]);
       expect(secondBody).toEqual(firstBody);
       expect(rows).toHaveLength(1);
     });
 
     it("the same key twice at once — one row, both answered with it", async () => {
-      const ctx = new TestContext(db);
-      const s = await setup(ctx);
-      const sent = { ...body(s), requestKey: newId() };
+      const { ctx, s, sent } = await start();
 
       const both = await Promise.all([post(path, s.token, sent), post(path, s.token, sent)]);
       const answers = (await Promise.all(both.map((res) => res.json()))) as { id: string }[];
@@ -173,9 +187,7 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
     });
 
     it("409 REQUEST_KEY_REUSED — the same key with any detail changed is never answered as saved", async () => {
-      const ctx = new TestContext(db);
-      const s = await setup(ctx);
-      const sent = { ...body(s), requestKey: newId() };
+      const { ctx, s, sent } = await start();
 
       const first = await post(path, s.token, sent);
       const answers: unknown[] = [];
@@ -193,9 +205,7 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
     });
 
     it("409 REQUEST_KEY_REUSED — a repeat of a record since cancelled is neither saved again nor called saved", async () => {
-      const ctx = new TestContext(db);
-      const s = await setup(ctx);
-      const sent = { ...body(s), requestKey: newId() };
+      const { ctx, s, sent } = await start();
 
       const first = await created(await post(path, s.token, sent));
       // Before `cancel`, whose own row points at this one and must go first.
@@ -217,23 +227,19 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
     });
 
     it("a repeat after the month has closed is answered with the first record", async () => {
-      const ctx = new TestContext(db);
-      const s = await setup(ctx);
-      const sent = { ...body(s), requestKey: newId() };
+      const { ctx, s, sent } = await start();
 
-      const first = await post(path, s.token, sent);
-      const firstBody: unknown = await first.json();
-      await ctx.closePeriod(s.periodId);
-      await ctx.createOpenPeriod(s.businessId, {
-        periodStart: "2026-08-01",
-        periodEnd: "2026-08-31",
+      const { statuses, firstBody, secondBody } = await postTwice(path, s.token, sent, async () => {
+        await ctx.closePeriod(s.periodId);
+        await ctx.createOpenPeriod(s.businessId, {
+          periodStart: "2026-08-01",
+          periodEnd: "2026-08-31",
+        });
       });
-      const second = await post(path, s.token, sent);
-      const secondBody: unknown = await second.json();
       const rows = await ids(s.businessId);
       await finish(ctx, s.businessId);
 
-      expect([first.status, second.status]).toEqual([201, 201]);
+      expect(statuses).toEqual([201, 201]);
       expect(secondBody).toEqual(firstBody);
       expect(rows).toHaveLength(1);
     });
@@ -327,21 +333,18 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
       requestKey: newId(),
     };
 
-    const first = await post("/api/expense", s.token, sent);
-    const answer: unknown = await first.json();
-    const firstBody = answer as { id: string; odometerReadingId: string };
-    ctx.trackCreatedExpense(firstBody.id, firstBody.odometerReadingId);
-    const second = await post("/api/expense", s.token, sent);
-    const secondBody: unknown = await second.json();
+    const { statuses, firstBody, secondBody } = await postTwice("/api/expense", s.token, sent);
+    const { odometerReadingId } = firstBody as { id: string; odometerReadingId?: string };
+    ctx.trackCreatedExpense(firstBody.id, odometerReadingId);
     const readings = await db
       .select({ id: odometerReading.id })
       .from(odometerReading)
       .where(eq(odometerReading.vehicleId, vehicleId));
     await ctx.cleanup();
 
-    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(statuses).toEqual([201, 201]);
     expect(secondBody).toEqual(firstBody);
-    expect(readings).toEqual([{ id: firstBody.odometerReadingId }]);
+    expect(readings).toEqual([{ id: odometerReadingId }]);
   });
 
   it("a repeated replacement is a repeat, not 'already replaced' — it breaks both unique indexes at once", async () => {
@@ -358,14 +361,11 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
       replacesId: mistake.id,
       requestKey: newId(),
     };
-    const first = await post("/api/expense", s.token, sent);
-    const firstBody = await created(first);
+    const { statuses, firstBody, secondBody } = await postTwice("/api/expense", s.token, sent);
     ctx.trackCreatedExpense(firstBody.id);
-    const second = await post("/api/expense", s.token, sent);
-    const secondBody: unknown = await second.json();
     await ctx.cleanup();
 
-    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(statuses).toEqual([201, 201]);
     expect(secondBody).toEqual(firstBody);
   });
 });

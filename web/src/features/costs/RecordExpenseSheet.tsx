@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { BorneByPaidBy } from "../../components/BorneByPaidBy.js";
 import { PhotoCapture } from "../../components/PhotoCapture.js";
@@ -374,6 +375,7 @@ export function RecordExpenseSheet({
       title={editing !== undefined ? "Edit expense" : "Record expense"}
     >
       <div className="flex flex-col gap-4">
+        <LastEntryNote open={open} mutation={mutation} />
         <MoneyField label="Amount" valueMinor={amountMinor} onChange={setAmountMinor} />
 
         <div className="flex flex-col gap-1">

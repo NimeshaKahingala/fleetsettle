@@ -9,6 +9,7 @@ import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { ReopenableSheet } from "../../test/ReopenableSheet.js";
 import {
   expectHeldEntryKeptApart,
+  expectNothingLeftToSave,
   expectOneKeyPerEntry,
   HELD_ENDINGS,
   reopenSheet,
@@ -227,53 +228,49 @@ test("a photo captured before Save uploads after the expense exists, tagged with
   expect(path).toContain(`subjectId=${created.id}`);
 });
 
-test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
+/** A fuel fill of 5 for NC-1234, with a request the test answers itself. */
+async function filledFuelFill() {
   const user = userEvent.setup();
   const unanswered = unansweredPost();
-  renderSheet(vi.fn(), { get: vi.fn().mockResolvedValue(vehicles), post: unanswered.post });
+  const postBinary = vi.fn().mockResolvedValue({ id: "att-1" });
+  const second: VehicleResponse = { ...(vehicles[0] as VehicleResponse), id: "v2" };
+  renderWithProviders(
+    <ReopenableSheet>
+      {(open, setOpen) => (
+        <FuelFillSheet
+          open={open}
+          onOpenChange={setOpen}
+          today={today}
+          onRecorded={() => setOpen(false)}
+        />
+      )}
+    </ReopenableSheet>,
+    {
+      get: vi.fn().mockResolvedValue([...vehicles, { ...second, registration: "CAR-5678" }]),
+      post: unanswered.post,
+      postBinary,
+    },
+  );
+  const enter = async (digit: string, litres: string) => {
+    await user.click(await screen.findByRole("button", { name: "Enter amount" }));
+    await user.click(screen.getByRole("button", { name: digit }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.type(screen.getByLabelText(/^Litres/), litres);
+  };
+  await enter("5", "20");
+  return { user, unanswered, postBinary, enter };
+}
 
-  await user.click(await screen.findByRole("button", { name: "Enter amount" }));
-  await user.click(screen.getByRole("button", { name: "5" }));
-  await user.click(screen.getByRole("button", { name: "Save" }));
+test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
+  const { user, unanswered } = await filledFuelFill();
   await expectOneKeyPerEntry(user, "Log fuel fill", unanswered);
 });
 
 test.each(HELD_ENDINGS)(
   "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
   async (ending) => {
-    const user = userEvent.setup();
-    const unanswered = unansweredPost();
-    const second: VehicleResponse = {
-      id: "v2",
-      registration: "CAR-5678",
-      vehicleType: "car",
-      lifecycle: "active",
-      serviceIntervalKm: null,
-      arrangement: "A",
-    };
-    const postBinary = vi.fn().mockResolvedValue({ id: "att-1" });
-    renderWithProviders(
-      <ReopenableSheet>
-        {(open, setOpen) => (
-          <FuelFillSheet
-            open={open}
-            onOpenChange={setOpen}
-            today={today}
-            onRecorded={() => setOpen(false)}
-          />
-        )}
-      </ReopenableSheet>,
-      { get: vi.fn().mockResolvedValue([...vehicles, second]), post: unanswered.post, postBinary },
-    );
-    const enter = async (digit: string, litres: string) => {
-      await user.click(await screen.findByRole("button", { name: "Enter amount" }));
-      await user.click(screen.getByRole("button", { name: digit }));
-      await user.click(screen.getByRole("button", { name: "Save" }));
-      await user.click(screen.getByRole("button", { name: "More" }));
-      await user.type(screen.getByLabelText(/^Litres/), litres);
-    };
-
-    await enter("5", "20");
+    const { user, unanswered, postBinary, enter } = await filledFuelFill();
     await user.upload(
       screen.getByLabelText("Add a photo file input"),
       new File(["fake"], "receipt.jpg", { type: "image/jpeg" }),
@@ -297,3 +294,13 @@ test.each(HELD_ENDINGS)(
     }
   },
 );
+
+test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
+  const { user, unanswered } = await filledFuelFill();
+  await expectNothingLeftToSave(user, "Log fuel fill", unanswered, {
+    reopen: reopenSheet,
+    expectEmpty: () => {
+      expect(screen.getByText("Enter amount")).toBeInTheDocument();
+    },
+  });
+});

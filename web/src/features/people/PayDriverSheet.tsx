@@ -2,9 +2,11 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { PaymentResponse, recordPaymentRequestSchema } from "@fleetsettle/shared/schemas";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { DateField } from "../../components/DateField.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
@@ -50,15 +52,20 @@ export function PayDriverSheet({ open, onOpenChange, driverId, today }: PayDrive
     defaultValues: { occurredOn: today },
   });
 
+  useEffect(() => {
+    if (open) reset({ occurredOn: today });
+    // On opening, not after a save: the sheet may be opened again before the
+    // save is answered, and must not offer the same entry twice (GAP-274).
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
+  }, [open]);
+
   const mutation = useMutation({
     mutationFn: (request: PayDriverWireRequest) =>
       api.post<PaymentResponse>("/api/payment", request),
     onSuccess: (_payment, { partyId, requestKey: savedKey }) => {
       void queryClient.invalidateQueries({ queryKey: ["driver", partyId, "balances"] });
       void queryClient.invalidateQueries({ queryKey: ["driver", partyId, "view"] });
-      if (savedKey !== requestKey()) return;
-      reset({ occurredOn: today });
-      onOpenChange(false);
+      if (savedKey === requestKey()) onOpenChange(false);
     },
   });
 
@@ -77,6 +84,7 @@ export function PayDriverSheet({ open, onOpenChange, driverId, today }: PayDrive
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Pay the driver">
       <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
+        <LastEntryNote open={open} mutation={mutation} />
         <Controller
           control={control}
           name="amountMinor"

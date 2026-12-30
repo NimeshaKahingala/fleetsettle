@@ -6,10 +6,11 @@ import type {
 } from "@fleetsettle/shared/schemas";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Banknote, ChevronRight, HandCoins, Landmark } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Button } from "../../design/primitives/Button.js";
@@ -57,19 +58,27 @@ function BankingEventSheet({
     "unattributed",
   );
 
+  useEffect(() => {
+    if (open) {
+      setAmountRecordedMinor(null);
+      setAmountCountedMinor(null);
+      setBankedOn(today);
+      setDestination("");
+      setReference("");
+      setDiscrepancyBearer("unattributed");
+    }
+    // On opening, not after a save: the sheet may be opened again before the
+    // save is answered, and must not offer the same entry twice (GAP-274).
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
+  }, [open]);
+
   const mutation = useMutation({
     mutationFn: (request: BankingEventWireRequest) =>
       api.post<BankingEventResponse>("/api/banking-event", request),
     onSuccess: (_banked, { requestKey: savedKey }) => {
       void queryClient.invalidateQueries({ queryKey: ["reports", "cash-position"] });
       void queryClient.invalidateQueries({ queryKey: ["banking-event"] });
-      if (savedKey !== requestKey()) return;
-      setAmountRecordedMinor(null);
-      setAmountCountedMinor(null);
-      setDestination("");
-      setReference("");
-      setBankedOn(today);
-      onOpenChange(false);
+      if (savedKey === requestKey()) onOpenChange(false);
     },
   });
 
@@ -101,6 +110,7 @@ function BankingEventSheet({
           save();
         }}
       >
+        <LastEntryNote open={open} mutation={mutation} />
         <MoneyField
           label="Recorded amount"
           valueMinor={amountRecordedMinor}

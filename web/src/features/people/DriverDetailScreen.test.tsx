@@ -18,6 +18,7 @@ import {
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import {
   expectHeldEntryKeptApart,
+  expectNothingLeftToSave,
   expectOneKeyPerEntry,
   HELD_ENDINGS,
   unansweredPost,
@@ -247,19 +248,39 @@ test("Driver money opens the action sheet with all three new actions", async () 
   expect(screen.getByText("Record a deposit")).toBeInTheDocument();
 });
 
+async function openPayDriver(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Driver money" }));
+  await user.click(await screen.findByText("Pay the driver"));
+}
+
+async function fillPayDriver(user: ReturnType<typeof userEvent.setup>, digits: string) {
+  await openPayDriver(user);
+  await user.click(await screen.findByRole("button", { name: "Enter amount" }));
+  for (const digit of digits) {
+    await user.click(screen.getByRole("button", { name: digit }));
+  }
+  await user.click(screen.getByRole("button", { name: "Save" }));
+}
+
+/** Pay the driver filled in, with a request the test answers itself. */
+async function filledPayDriver() {
+  const user = userEvent.setup();
+  const unanswered = unansweredPost();
+  renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, {
+    get: baseGet(),
+    post: unanswered.post,
+  });
+  await fillPayDriver(user, "5");
+  return { user, unanswered };
+}
+
 test("GAP-63 — Pay the driver posts a 'paid'-direction payment", async () => {
   const user = userEvent.setup();
   const get = baseGet();
   const post = vi.fn().mockResolvedValue({ id: "p1" });
   renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, { get, post });
 
-  await user.click(await screen.findByRole("button", { name: "Driver money" }));
-  await user.click(await screen.findByText("Pay the driver"));
-  await user.click(await screen.findByRole("button", { name: "Enter amount" }));
-  for (const digit of "50000") {
-    await user.click(screen.getByRole("button", { name: digit }));
-  }
-  await user.click(screen.getByRole("button", { name: "Save" }));
+  await fillPayDriver(user, "50000");
   await user.click(screen.getByRole("button", { name: "Pay driver" }));
 
   await vi.waitFor(() =>
@@ -278,54 +299,44 @@ test("GAP-63 — Pay the driver posts a 'paid'-direction payment", async () => {
 });
 
 test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
-  const user = userEvent.setup();
-  const unanswered = unansweredPost();
-  renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, {
-    get: baseGet(),
-    post: unanswered.post,
-  });
-
-  await user.click(await screen.findByRole("button", { name: "Driver money" }));
-  await user.click(await screen.findByText("Pay the driver"));
-  await user.click(await screen.findByRole("button", { name: "Enter amount" }));
-  await user.click(screen.getByRole("button", { name: "5" }));
-  await user.click(screen.getByRole("button", { name: "Save" }));
+  const { user, unanswered } = await filledPayDriver();
   await expectOneKeyPerEntry(user, "Pay driver", unanswered);
 });
 
 test.each(HELD_ENDINGS)(
   "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
   async (ending) => {
-    const user = userEvent.setup();
-    const unanswered = unansweredPost();
-    renderWithProviders(<DriverDetailScreen driverId="d1" onBack={vi.fn()} />, {
-      get: baseGet(),
-      post: unanswered.post,
-    });
-    const enter = async (amountButton: string | RegExp, digit: string) => {
-      await user.click(await screen.findByRole("button", { name: "Driver money" }));
-      await user.click(await screen.findByText("Pay the driver"));
-      await user.click(await screen.findByRole("button", { name: amountButton }));
-      await user.click(screen.getByRole("button", { name: digit }));
-      await user.click(screen.getByRole("button", { name: "Save" }));
-    };
+    const { user, unanswered } = await filledPayDriver();
     const paid = { direction: "paid", partyType: "driver", partyId: "d1" };
+    const pickDate = (value: string) =>
+      fireEvent.change(screen.getByLabelText("Date"), { target: { value } });
 
-    await enter("Enter amount", "5");
-    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-07-14" } });
+    pickDate("2026-07-14");
     await expectHeldEntryKeptApart(user, "Pay driver", unanswered, {
       ending,
       fillSecond: async () => {
         await user.click(screen.getByRole("button", { name: "Close" }));
-        // This sheet keeps what was typed until it is saved: 5 becomes 59.
-        await enter(/^Rs/, "9");
-        fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-07-15" } });
+        await fillPayDriver(user, "9");
+        pickDate("2026-07-15");
       },
       first: { ...paid, amountMinor: "5", occurredOn: "2026-07-14" },
-      second: { ...paid, amountMinor: "59", occurredOn: "2026-07-15" },
+      second: { ...paid, amountMinor: "9", occurredOn: "2026-07-15" },
     });
   },
 );
+
+test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
+  const { user, unanswered } = await filledPayDriver();
+  await expectNothingLeftToSave(user, "Pay driver", unanswered, {
+    reopen: async () => {
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      await openPayDriver(user);
+    },
+    expectEmpty: async () => {
+      expect(await screen.findByText("Enter amount")).toBeInTheDocument();
+    },
+  });
+});
 
 test("GAP-64 — Record an advance posts to /api/advance", async () => {
   const user = userEvent.setup();

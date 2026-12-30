@@ -128,3 +128,30 @@ export async function expectHeldEntryKeptApart(
     onlineManager.setOnline(true);
   }
 }
+
+/**
+ * GAP-274, for a money sheet already filled in: Save is tapped, and the sheet
+ * is closed and opened again before the answer comes. The entry must not still
+ * be there to save a second time once the first is saved, and the empty sheet
+ * must say what became of it (M-54).
+ */
+export async function expectNothingLeftToSave(
+  user: ReturnType<typeof userEvent.setup>,
+  saveButton: string | RegExp,
+  unanswered: ReturnType<typeof unansweredPost>,
+  { reopen, expectEmpty }: { reopen: () => Promise<void>; expectEmpty: () => void | Promise<void> },
+): Promise<void> {
+  await user.click(screen.getByRole("button", { name: saveButton }));
+  await waitFor(() => expect(unanswered.post).toHaveBeenCalledTimes(1));
+  await reopen();
+  await expectEmpty();
+  expect(screen.getByText("Your last entry is still being sent.")).toBeInTheDocument();
+
+  unanswered.answer({ id: "first" });
+  expect(await screen.findByText("Your last entry was saved.")).toBeInTheDocument();
+  await expectEmpty();
+  // Some sheets grey the button, some refuse the empty form, one shows no button yet.
+  const save = screen.queryByRole("button", { name: saveButton });
+  if (save !== null) await user.click(save);
+  expect(unanswered.post).toHaveBeenCalledTimes(1);
+}

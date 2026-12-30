@@ -2,9 +2,11 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { PaymentResponse, recordPaymentRequestSchema } from "@fleetsettle/shared/schemas";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { DateField } from "../../components/DateField.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
@@ -63,6 +65,13 @@ export function QuickPaymentSheet({
     defaultValues: { occurredOn: today },
   });
 
+  useEffect(() => {
+    if (open) reset({ occurredOn: today });
+    // On opening, not after a save: the sheet may be opened again before the
+    // save is answered, and must not offer the same entry twice (GAP-274).
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
+  }, [open]);
+
   const mutation = useMutation({
     mutationFn: (request: QuickPaymentWireRequest) =>
       api.post<PaymentResponse>("/api/payment", request),
@@ -85,7 +94,6 @@ export function QuickPaymentSheet({
         void queryClient.invalidateQueries({ queryKey: ["driver-view"] });
       }
       if (savedKey !== requestKey()) return;
-      reset({ occurredOn: today });
       onRecorded();
       onOpenChange(false);
     },
@@ -112,6 +120,7 @@ export function QuickPaymentSheet({
         ) : (
           <p className="text-body-sm text-critical-ink">Choose who this payment is for.</p>
         )}
+        <LastEntryNote open={open} mutation={mutation} />
         <Controller
           control={control}
           name="amountMinor"

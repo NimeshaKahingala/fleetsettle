@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { AllocationPreview, type AllocationLine } from "../../components/AllocationPreview.js";
 import { AmountPad } from "../../components/AmountPad.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { DateField } from "../../components/DateField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
@@ -123,6 +124,7 @@ export function CollectPaymentSheet({
     <Sheet open={open} onOpenChange={onOpenChange} title="Collect payment">
       {step === "enter" ? (
         <div className="flex flex-col gap-4">
+          <LastEntryNote open={open} mutation={mutation} />
           <DateField label="Date" value={occurredOn} onChange={setOccurredOn} today={today} />
           <AmountPad
             title="Amount received"
@@ -137,6 +139,7 @@ export function CollectPaymentSheet({
         </div>
       ) : amountMinor !== null ? (
         <div className="flex flex-col gap-3">
+          <LastEntryNote open={open} mutation={mutation} />
           <AllocationPreview
             totalMinor={amountMinor}
             partyLabel={customerName}
