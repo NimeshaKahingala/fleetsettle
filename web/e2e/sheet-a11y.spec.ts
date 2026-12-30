@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { closeTopSheet, press, waitUntilTopSheetTakesKeys, WAYS_OUT } from "./support/keyboard.js";
 import { ME_OPERATE, SESSION_OPERATE, mockJson } from "./support/mocks.js";
 import { mockVehicles } from "./support/vehicles.js";
 
@@ -123,30 +124,6 @@ const SIZES = [
   { width: 360, height: 640 },
   { width: 1280, height: 800 },
 ];
-const WAYS_OUT = ["Escape", "Close"] as const;
-
-async function press(page: Page, name: string) {
-  const button = page.getByRole("button", { name, exact: true });
-  await button.focus();
-  await page.keyboard.press("Enter");
-}
-
-async function closeTopSheet(page: Page, title: string, way: (typeof WAYS_OUT)[number]) {
-  const sheet = page.getByRole("dialog", { name: title, exact: true });
-  await expect(sheet).toBeVisible();
-  // The sheet or menu it replaced has finished leaving, and Radix has had a
-  // frame to hand Escape over to this one; pressed sooner, the key is lost.
-  await expect(page.locator('[role="dialog"][data-state="closed"]')).toHaveCount(0);
-  await page.evaluate(
-    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-  );
-  if (way === "Escape") await page.keyboard.press("Escape");
-  else {
-    await sheet.getByRole("button", { name: "Close", exact: true }).focus();
-    await page.keyboard.press("Enter");
-  }
-  await expect(sheet).toHaveCount(0);
-}
 
 for (const size of SIZES) {
   for (const way of WAYS_OUT) {
@@ -288,31 +265,31 @@ test("going back to another vehicle closes a sheet opened from the list, and lea
   await expect(list.getByRole("heading", { name: "Vehicles", exact: true })).toBeFocused();
 });
 
+const EXPENSE = {
+  id: "e1",
+  vehicleId: "v1",
+  tripId: null,
+  incidentId: null,
+  category: "repairs",
+  amountMinor: "800000",
+  spentOn: "2026-12-20",
+  borneBy: "us",
+  borneByDriverId: null,
+  borneByCustomerId: null,
+  paidByUserId: null,
+  litres: null,
+  note: null,
+  odometerReadingId: null,
+  odometerReadingKm: null,
+  odometerReadingSource: null,
+  replacesId: null,
+  voidedAt: null,
+  voidedReason: null,
+};
+
 async function openVehicleWithExpense(page: Page): Promise<Locator> {
   await mockVehicles(page);
-  await mockJson(page, "**/api/vehicle/v1/expense", 200, [
-    {
-      id: "e1",
-      vehicleId: "v1",
-      tripId: null,
-      incidentId: null,
-      category: "repairs",
-      amountMinor: "800000",
-      spentOn: "2026-12-20",
-      borneBy: "us",
-      borneByDriverId: null,
-      borneByCustomerId: null,
-      paidByUserId: null,
-      litres: null,
-      note: null,
-      odometerReadingId: null,
-      odometerReadingKm: null,
-      odometerReadingSource: null,
-      replacesId: null,
-      voidedAt: null,
-      voidedReason: null,
-    },
-  ]);
+  await mockJson(page, "**/api/vehicle/v1/expense", 200, [EXPENSE]);
   await mockJson(page, "**/api/attachment?*", 200, []);
   await page.goto("/vehicles/v1");
   await expect(page.getByText("Payments · 1")).toBeVisible();
@@ -339,4 +316,88 @@ async function scrollSoThatTopIs(
     region.scrollTop += el.getBoundingClientRect().top - region.getBoundingClientRect().bottom + px;
   }, overlap);
   return scrollTopAround(row);
+}
+
+/** GAP-265: the refresh after a save lands once the sheet has closed and focus has gone back. */
+for (const delay of [0, 600, 2000]) {
+  test(`a void whose refresh takes ${delay.toString()}ms leaves focus on the row's section, not the top of the page`, async ({
+    page,
+  }) => {
+    const row = await openVehicleWithExpense(page);
+    await page.route("**/api/expense/e1/void", async (route) => {
+      await page.route("**/api/vehicle/v1/expense", async (refresh) => {
+        await new Promise((done) => setTimeout(done, delay));
+        const voided = { voidedAt: "2026-12-21T04:00:00Z", voidedReason: "Entered twice" };
+        await refresh.fulfill({ status: 200, json: [{ ...EXPENSE, ...voided }] });
+      });
+      await route.fulfill({ status: 200, json: { id: "e1" } });
+    });
+    await row.focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog").getByRole("button", { name: "Void", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const sheet = page.getByRole("dialog", { name: "Void expense" });
+    await sheet.getByLabel("Reason").fill("Entered twice");
+    await sheet.getByRole("button", { name: "Void expense" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    if (delay === 2000) await expect(row).toBeFocused();
+
+    await expect(row).toHaveCount(0);
+    const heading = page.getByRole("heading", { name: "Costs · 0" });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport({ ratio: 1 });
+  });
+}
+
+for (const way of [...WAYS_OUT, "outside"] as const) {
+  test(`the centred dialog, closed by ${way}, gives focus back to its button`, async ({ page }) => {
+    await mockJson(page, "**/api/session", 200, SESSION_OPERATE);
+    await mockJson(page, "**/api/payment", 200, []);
+    await mockJson(page, "**/api/accounting-period/checklist", 200, {
+      period: { id: "p1", periodStart: "2026-12-01", periodEnd: "2026-12-31" },
+      checklist: {
+        unconfirmedDays: 0,
+        openTrips: 0,
+        unreconciledAdvances: 0,
+        pendingObligations: 0,
+        openIncidents: 0,
+      },
+    });
+    await page.goto("/period/close");
+    await press(page, "Close this month");
+    const title = "Close 1 December 2026 – 31 December 2026 permanently";
+    if (way === "outside") {
+      await waitUntilTopSheetTakesKeys(page, title);
+      await page.mouse.click(180, 20);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    } else {
+      await closeTopSheet(page, title, way);
+    }
+    await expect(page.getByRole("button", { name: "Close this month" })).toBeFocused();
+  });
+}
+
+for (const way of WAYS_OUT) {
+  test(`a receipt photo, closed by ${way}, gives focus back to its thumbnail`, async ({ page }) => {
+    await openVehicleWithExpense(page);
+    const photo = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    await mockJson(page, "**/api/attachment?*", 200, [{ id: "r1", sizeBytes: photo.length }]);
+    await page.route("**/api/attachment/r1", (route) =>
+      route.fulfill({ status: 200, contentType: "image/png", body: photo }),
+    );
+    await page.reload();
+    await press(page, "1 receipt");
+    const thumbnail = page.getByRole("button", { name: "Receipt 1 of 1" });
+    await thumbnail.focus();
+    await page.keyboard.press("Enter");
+    const viewer = await waitUntilTopSheetTakesKeys(page, "Receipt");
+    if (way === "Escape") await page.keyboard.press("Escape");
+    else await viewer.getByRole("button", { name: "Close receipt view" }).click();
+    await expect(viewer).toHaveCount(0);
+    await expect(thumbnail).toBeFocused();
+  });
 }

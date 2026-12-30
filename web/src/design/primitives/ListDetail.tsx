@@ -94,6 +94,8 @@ export function ListDetail({
         <div
           ref={panes.detailRef}
           {...(wide ? { role: "region", "aria-label": detailLabel } : {})}
+          // `returnFocus`: on arriving here, focus goes to this heading, not the list's.
+          data-chosen-pane={listActive ? undefined : ""}
           className="h-full min-w-0 flex-1 outline-none"
         >
           {listActive ? (
@@ -123,7 +125,8 @@ export function ListDetail({
  * `Sheet` recognises that by `data-inactive-pane` and leaves the move to this.
  *
  * On a narrow window a route change is left alone — one screen replacing
- * another there is what every other route does.
+ * another there is what every other route does, and `useScreenFocus` moves
+ * focus for all of them.
  */
 function usePaneFocus(wide: boolean, selectedKey: string | null) {
   const listRef = useRef<HTMLDivElement>(null);
