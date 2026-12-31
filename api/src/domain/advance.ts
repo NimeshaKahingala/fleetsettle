@@ -27,6 +27,7 @@ import {
   voidAdvanceSettlementRow,
   type AdvanceRow,
 } from "../queries/driver-money.js";
+import { findTripForBusiness } from "../queries/trip.js";
 import { assertSameEntry, saveOnce } from "./request-key.js";
 
 export interface IssueAdvanceInput {
@@ -96,6 +97,13 @@ async function insertNewAdvance(writer: Writer, input: IssueAdvanceInput): Promi
     // withActor (db/client.ts) also only attributes writes inside a real
     // transaction, which is why this was already wrapped (F-8.6).
     await writer.transaction(async (tx) => {
+      // GAP-353: missing and not-yours are one answer. Migration 0051's foreign
+      // key refuses both as well, but as an error the caller could not read.
+      if (input.tripId !== undefined) {
+        const trip = await findTripForBusiness(tx, input.businessId, input.tripId);
+        if (!trip) throw new NotFoundError("No such trip in this business");
+      }
+
       const linkage = await resolvePeriodLinkage(tx, input.businessId, input.issuedOn);
       if (!linkage)
         throw new PeriodClosedError("No accounting period covers this business date yet");

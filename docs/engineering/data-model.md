@@ -1,6 +1,8 @@
 # Data Model
 
-**Status:** v1.1.41 — **§6: what keeps a month from being billed early, and the lock it takes (GAP-350), 30 Dec 2026.** `UNIQUE (lease_id, seq)` stops one period being written twice and not the next one being written too soon. No migration. **Declined: a constraint or trigger for it** — the rule turns on the business's today, which the database is never asked for (§13.2 takes a date from the application for the same reason). Versions 1.1.39 and 1.1.40 belong to changes made alongside this one.
+**Status:** v1.1.43 — **§8, §10.4, §13: an advance and its trip belong to one business, and a voided advance does not hold a trip open (GAP-353, migration `0051`, 30 Dec 2026).** `advance.trip_id` was checked against `trip(id)` alone, so one business's advance could name another's trip and stop its owner closing it. A composite key now ties the two, and `assert_advances_settled()` counts only live advances of the trip's own business. It used to count voided ones too, and a voided advance cannot be settled, so that trip could never be closed. ⚑ The key is `NOT VALID` (§10.4). **Declined: validating it here** — one bad row already stored would fail the migration. **Declined: repairing or voiding such rows** — which business's money it is, and whether it was settled by the wrong one, is for a person to look at. **Declined: dropping `0001`'s single-column key** — it is the one known to hold for the older rows. Versions 1.1.39 to 1.1.42 belong to changes made alongside this one.
+
+**v1.1.41** — **§6: what keeps a month from being billed early, and the lock it takes (GAP-350), 30 Dec 2026.** `UNIQUE (lease_id, seq)` stops one period being written twice and not the next one being written too soon. No migration. **Declined: a constraint or trigger for it** — the rule turns on the business's today, which the database is never asked for (§13.2 takes a date from the application for the same reason). Versions 1.1.39 and 1.1.40 belong to changes made alongside this one.
 
 **v1.1.39** — **§10.2: every money entry a person saves by hand is recorded once, however many times it is sent (GAP-279, GAP-288, migration `0049`, 30 Dec 2026).** `0043`'s `request_key` goes on the thirteen other tables those entries are saved in, each under the same partial unique index. Five tables also gain `request_details`, for what a request said that its row does not keep, and `deposit_movement` gains `applied_with_id`, joining the movements of one apply. ⚑ The server now reads the key **before** it writes as well as after a refusal. `0043` relied on the index alone, and the index is looked at last: a first save that used up the advance, the deposit or the loan made its own repeat be refused for the limit, and a month closed or a party archived since refused it too. No new table, so §13's array is unchanged. No golden fixture moves. **Declined: a table of keys, again** — a repeat is answered from the record, and a second table would need every one of these tables' ids. **Declined: a key on a deposit put on hold, on closing a rental, a loan or a month, and on confirming a day** — each is refused the second time by the state it leaves, and records no money twice. **Declined: `business_id` on `vehicle_loan`** — §4.4 leaves it out on purpose, and the vehicle stands in for it. **Declined: comparing the note on a late charge** — it is accepted and stored nowhere, so there is nothing to compare it with. **Declined: one fingerprint of the whole request in place of comparing details** — it could not say an ignored detail is ignored, and it would turn away a repeat from a newer copy of the app that sends one detail more. Versions 1.1.36 to 1.1.38 belong to changes made alongside this one.
 
@@ -1039,7 +1041,8 @@ CREATE TABLE trip (
   CHECK (end_date >= start_date),
   CHECK (status <> 'closed' OR (closing_date IS NOT NULL AND posted_period_id IS NOT NULL)),
   CHECK (status = 'hold' OR hold_expires_on IS NULL),
-  UNIQUE (id, vehicle_id)          -- ⚑ D-14/GAP-59: lets expense hold a composite FK (§9)
+  UNIQUE (id, vehicle_id),         -- ⚑ D-14/GAP-59: lets expense hold a composite FK (§9)
+  UNIQUE (id, business_id)         -- 0051/GAP-353: lets advance hold one (§10.4)
 );
 ```
 
@@ -1570,7 +1573,9 @@ CREATE TABLE advance (
   request_key  uuid,                         -- GAP-279, migration 0049 (§10.2)
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
-  voided_by    uuid REFERENCES app_user(id)
+  voided_by    uuid REFERENCES app_user(id),
+  -- 0051/GAP-353: the trip is this business's. NOT VALID, see below.
+  FOREIGN KEY (trip_id, business_id) REFERENCES trip (id, business_id) NOT VALID
 );
 CREATE UNIQUE INDEX advance_request_key_key ON advance (business_id, request_key)
   WHERE request_key IS NOT NULL;
@@ -1591,6 +1596,14 @@ CREATE TABLE advance_settlement (
 );
 CREATE UNIQUE INDEX advance_settlement_request_key_key ON advance_settlement (business_id, request_key)
   WHERE request_key IS NOT NULL;
+```
+
+**An advance and its trip belong to one business** *(migration `0051`, GAP-353, 30 Dec 2026)*. `trip_id` alone said only that the trip exists. ⚑ The composite key is `NOT VALID`: every new row is checked, and a row stored before it is not. Such a row can still be settled and voided by its own business, because the key is looked at again only when `trip_id` or `business_id` changes. Closing or cancelling a trip reads only advances of the trip's own business, so an older bad row neither blocks the trip nor is settled with it. **Settling or voiding such a row does not make it pass:** it still names the other business's trip, validating the key checks every row, voided ones included, and nothing in the app clears an advance's trip (in a closed month the period trigger refuses the change as well). Each one has to be dealt with by hand before the key is validated (GAP-359). To find them:
+
+```sql
+SELECT a.id, a.business_id, a.status, t.id AS trip_id, t.business_id AS trip_business_id
+  FROM advance a JOIN trip t ON t.id = a.trip_id
+ WHERE t.business_id <> a.business_id;
 ```
 
 ### 10.5 Cash movement and partner money
@@ -2078,7 +2091,11 @@ END $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION assert_advances_settled() RETURNS trigger AS $$
 BEGIN
   IF NEW.status = 'closed' AND EXISTS (
-       SELECT 1 FROM advance WHERE trip_id = NEW.id AND status <> 'settled') THEN
+       SELECT 1 FROM advance
+        WHERE trip_id = NEW.id
+          AND business_id = NEW.business_id      -- 0051, GAP-353
+          AND status <> 'settled'
+          AND voided_at IS NULL) THEN            -- 0051: a voided advance is not against the trip
     RAISE EXCEPTION 'trip % has an unreconciled driver advance (INV-17)', NEW.id;
   END IF;
   RETURN NEW;
@@ -2236,7 +2253,7 @@ CREATE TRIGGER platform_admin_audit
 **Verification, after any migration:**
 
 ```sql
-SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 70 (at 0047)
+SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 70 (at 0051)
 ```
 
 **⚑ Corrected 18 Aug 2026 — this read "expect 18" against a schema that, measured directly against QA (`br-square-sound-afb68wft`), carries 43 today, not 18.** The 18 in the original count was only ever the `_period_open` array's own length; it was never the total `pg_trigger` count even when first written, since `write_audit_log()`'s discovery loop (§12) attaches a matching `_audit` trigger to the same tables, plus `business_member_audit`, `business_has_owner`, `ownership_shares_total`, `trip_advances_settled` and `split_sums` besides. **Measuring it precisely found a second, independent drift**, not only a stale total: the live database carries **19** `_period_open`/`_audit` table pairs, not 18 — `trip` has both triggers live (consistent with INV-30 and `trip.posted_period_id`) but was missing from the array immediately above, silently, exactly the failure mode CLAUDE.md names by its own history ("the list is hand-maintained and has drifted once already"). Added back above. The full count: 19 period-open + 19 matching audit + `business_member_audit` + 4 others (`business_has_owner`, `ownership_shares_total`, `trip_advances_settled`, `split_sums`) = 43, **measured, not assumed** — this document's own convention for exactly this class of error. Plus the two added here (`platform_has_admin`, `platform_admin_audit`), **45**. Whoever next adds a trigger should re-run both this query and the `table_missing_period_trigger` check above rather than trust either comment. **⚑ Corrected again 23 Dec 2026 — measured, 60.** Re-run against the shared test branch, which holds exactly `0001`–`0041`: **60**. Migration `0041` adds three (`driver_audit`, `customer_audit`, `vehicle_audit`), so the schema stood at **57** at `0040` — this line's 45 had already drifted by twelve through migrations `0029`–`0040` without anyone re-running it, which is the reason the instruction above exists. **Re-measured 25 Dec 2026 — 61** on the shared test branch at `0001`–`0042`: `0042` adds one, `business_settings_audit`. **Measured again 29 Dec 2026 — 68**, on an empty database built from `0001`–`0044`: `0043` adds none, `0044` adds seven (§13.2).
@@ -2319,7 +2336,7 @@ Every invariant in `user-flows.md` §5, and where it actually lives.
 | 14 waiver ≠ write-off | Two separate tables, never unioned | **Schema shape** |
 | 15 recovery links to write-off | `write_off_recovery.write_off_id` NOT NULL | **DB** |
 | 16 shares total 100%, dated | Exclusion constraint + `assert_shares_total()` | **DB** |
-| 17 no close with open advance | `assert_advances_settled()` trigger | **DB** |
+| 17 no close with open advance | `assert_advances_settled()` trigger, from `0051` live advances of the trip's own business only | **DB** |
 | 18 outstandings before deposit | Call ordering — `getLeaseClosureSummary` (step 4) is the wizard's own step before `settleLeaseDeposit` (step 6); ⚑ not a stored-flag gate, corrected 19 Aug 2026, §13 | **App** (§13), **not server-enforced** |
 | 19 reading records its source | `odometer_reading.source NOT NULL` + CHECK | **DB** |
 | 20 integer minor units | `bigint` columns; codec at both edges | **DB + app** |
@@ -2818,7 +2835,7 @@ Every flow in `user-flows.md` §6, and the tables it reads or writes. A flow wit
 | INV-11 | A duplicate `(trigger, subject, stage)` → rejected |
 | INV-13 | `UPDATE` and `DELETE` on `message_event` → silently ignored, row unchanged |
 | INV-16 | An overlapping share → rejected by the exclusion constraint. A lone 60% share → **rejected at commit**. 60 + 40 in one transaction → accepted |
-| INV-17 | Closing a trip with an open advance → rejected; after settling it → accepted |
+| INV-17 | Closing a trip with an open advance → rejected; after settling it, or voiding it → accepted |
 | INV-23 | `discrepancy_minor` computed 300,000 from 30,000,000 − 29,700,000 |
 | INV-24 | An expense with `vehicle_id` NULL → accepted |
 | INV-26 | Split 380,000 + 370,000 = 750,000 → accepted; 380,000 + 369,000 → **rejected** |

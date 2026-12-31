@@ -708,6 +708,8 @@ export class TestContext {
       amountMinor?: bigint;
       issuedOn?: string;
       status?: "open" | "part_settled" | "settled";
+      /** A trip of the same business: migration 0051 refuses any other. */
+      tripId?: string;
     } = {},
   ): Promise<string> {
     const id = newId();
@@ -715,6 +717,7 @@ export class TestContext {
       id,
       businessId,
       driverId,
+      tripId: overrides.tripId,
       amountMinor: overrides.amountMinor ?? 5_000n,
       issuedOn: overrides.issuedOn ?? "2026-07-05",
       status: overrides.status ?? "open",
