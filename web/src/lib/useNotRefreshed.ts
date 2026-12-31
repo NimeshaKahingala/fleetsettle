@@ -8,28 +8,17 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import { ApiError } from "./api.js";
-import { isSlow } from "./slowReads.js";
+import { oldReads } from "./oldReads.js";
 import { replacesData } from "./useQueryState.js";
 
 export interface NotRefreshed {
-  why: "signed-out" | "offline" | "failed";
+  /** `checking`: being asked for now, and nothing has failed; it is only taking long, or was asked for late. */
+  why: "signed-out" | "offline" | "failed" | "checking";
   /** When the oldest of what is shown was read. Null if only the sign-in is in question. */
   readAt: number | null;
   /** It is being read again now. */
   trying: boolean;
-  /** All that is old is shown beside the form, such as who did what before: nothing saved could come from it. */
-  besideOnly: boolean;
 }
-
-/** `meta: { beside: true }` on every use of the read that is on screen. */
-const isBeside = (query: Query): boolean =>
-  query.observers.every(({ options }) => options.meta?.["beside"] === true);
-
-/** It was asked for and did not come: it failed, waits for a connection, or is taking too long. */
-const didNotCome = (query: Query): boolean =>
-  query.state.fetchStatus === "paused" ||
-  isSlow(query) ||
-  (query.state.status === "error" && !replacesData(query.state.error));
 
 /**
  * The read whose figures are on screen in place of one that has none yet: the
@@ -49,8 +38,7 @@ function standIn(cache: QueryCache, query: Query): Query | undefined {
 
 /** When what is on screen for this read was read, if that is too long ago to pass for now. Otherwise null. */
 function oldSince(cache: QueryCache, query: Query): number | null {
-  // Not the session: it is not something shown, and its age says nothing of what is.
-  if (query.queryKey[0] === "session" || !didNotCome(query)) return null;
+  if (!oldReads(cache).isOld(query)) return null;
   const { state } = query.state.data === undefined ? (standIn(cache, query) ?? query) : query;
   return state.data === undefined ? null : state.dataUpdatedAt;
 }
@@ -58,53 +46,97 @@ function oldSince(cache: QueryCache, query: Query): number | null {
 const isSignedOut = ({ state: { data, status, error } }: Query): boolean =>
   data !== undefined && status === "error" && error instanceof ApiError && error.status === 401;
 
-function notRefreshed(queryClient: QueryClient): NotRefreshed | null {
-  const cache = queryClient.getQueryCache();
-  const shown = cache.findAll({ type: "active" });
-  const since = shown.map((query) => oldSince(cache, query));
-  const old = shown.filter((_, i) => since[i] !== null);
-  const signedOut = shown.some(isSignedOut);
+/** What is on screen or, given their keys, just those reads. */
+function readsOf(cache: QueryCache, keys: readonly QueryKey[] | undefined): Query[] {
+  if (keys !== undefined) {
+    return keys.flatMap((queryKey) => cache.find({ queryKey, exact: true }) ?? []);
+  }
+  return cache.findAll({ type: "active" });
+}
+
+function oldOnes(cache: QueryCache, keys: readonly QueryKey[] | undefined): Query[] {
+  return readsOf(cache, keys).filter(
+    (query) =>
+      oldSince(cache, query) !== null &&
+      // On a screen: not the session, which is not something shown, nor what an answer has replaced.
+      (keys !== undefined || (query.queryKey[0] !== "session" && !replacesData(query.state.error))),
+  );
+}
+
+function notRefreshed(
+  cache: QueryCache,
+  keys: readonly QueryKey[] | undefined,
+): NotRefreshed | null {
+  const { isOverdue } = oldReads(cache);
+  const old = oldOnes(cache, keys);
+  const signedOut = readsOf(cache, keys).some(isSignedOut);
   if (old.length === 0 && !signedOut) return null;
-  const waiting = old.some(({ state }) => state.fetchStatus === "paused");
+  const inFlight = old.filter((q) => q.state.fetchStatus === "fetching" && !isOverdue(q));
+  const why = signedOut
+    ? "signed-out"
+    : old.some(({ state }) => state.fetchStatus === "paused")
+      ? "offline"
+      : old.every((query) => inFlight.includes(query) && query.state.status !== "error")
+        ? "checking"
+        : "failed";
   return {
-    why: signedOut ? "signed-out" : waiting ? "offline" : "failed",
-    readAt: old.length === 0 ? null : Math.min(...since.filter((at) => at !== null)),
-    trying: old.some((query) => query.state.fetchStatus === "fetching" && !isSlow(query)),
-    besideOnly: !signedOut && old.every(isBeside),
+    why,
+    readAt:
+      old.length === 0
+        ? null
+        : Math.min(...old.map((query) => oldSince(cache, query)).filter((at) => at !== null)),
+    trying: inFlight.length > 0,
   };
 }
 
 /**
- * M-28 (GAP-321): whether anything on screen is from an earlier read that could
- * not be made again. Asked of every read on screen at once, so that a new
+ * M-28 (GAP-321): whether something is from an earlier read that could not be
+ * made again. Of the reads named, or of every one on screen, so that a new
  * screen is covered without saying so. Null without a query client, as in a
  * primitive's own tests.
  */
-export function useNotRefreshed(): NotRefreshed | null {
-  const queryClient = useContext(QueryClientContext);
+export function useNotRefreshed(keys?: readonly QueryKey[]): NotRefreshed | null {
+  const cache = useContext(QueryClientContext)?.getQueryCache();
   const subscribe = useCallback(
-    (listener: () => void) =>
+    (listener: () => void) => {
+      if (cache === undefined) return () => undefined;
+      // First, so that it has heard of a change before the listener asks.
+      oldReads(cache);
       // Batched: the cache also speaks while a screen is being drawn.
-      queryClient?.getQueryCache().subscribe(notifyManager.batchCalls(listener)) ??
-      (() => undefined),
-    [queryClient],
+      return cache.subscribe(notifyManager.batchCalls(listener));
+    },
+    [cache],
   );
   // As words, so that an unchanged answer is the same one.
   const now = useSyncExternalStore(subscribe, () =>
-    queryClient === undefined ? "null" : JSON.stringify(notRefreshed(queryClient)),
+    cache === undefined ? "null" : JSON.stringify(notRefreshed(cache, keys)),
   );
   return useMemo(() => JSON.parse(now) as NotRefreshed | null, [now]);
 }
 
-/** Reads again everything on screen that is from an earlier read. */
-export async function readAgain(queryClient: QueryClient): Promise<void> {
+/**
+ * Asks again for what is old. Not for one that is being asked for already and
+ * has not failed: starting it over would put the answer further off. Unless it
+ * has had its time, and then it is given up.
+ */
+export async function readAgain(
+  queryClient: QueryClient,
+  keys?: readonly QueryKey[],
+): Promise<void> {
   const cache = queryClient.getQueryCache();
-  const old = new Set(
-    cache.findAll({ type: "active" }).filter((query) => oldSince(cache, query) !== null),
+  const { isOverdue } = oldReads(cache);
+  const ask = new Set(
+    oldOnes(cache, keys).filter(
+      (query) =>
+        query.state.fetchStatus !== "fetching" ||
+        query.state.fetchFailureCount > 0 ||
+        isOverdue(query),
+    ),
   );
-  // One that never came is given up first, or asking again would wait for it.
-  await queryClient.cancelQueries({ predicate: isSlow });
-  await queryClient.refetchQueries({ predicate: (query) => old.has(query) });
+  const isAsked = (query: Query) => ask.has(query);
+  // One with nothing read yet would otherwise go on waiting for its first request.
+  await queryClient.cancelQueries({ predicate: isAsked });
+  await queryClient.refetchQueries({ predicate: isAsked });
 }
 
 /** M-51: figures may be handed over unless they could not be read again, which a file would not say. With no connection they are the newest there are. */

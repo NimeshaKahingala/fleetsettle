@@ -73,12 +73,7 @@ export function MarkVehicleUnavailableSheet({
   }
 
   return (
-    <Sheet
-      onOldFigures="typed-only"
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Mark unavailable"
-    >
+    <Sheet open={open} onOpenChange={onOpenChange} title="Mark unavailable">
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {

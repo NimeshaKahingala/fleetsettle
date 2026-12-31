@@ -1,8 +1,9 @@
 import type { SessionResponse, VehicleResponse } from "@fleetsettle/shared/schemas";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { ApiError, MAY_HAVE_BEEN_SAVED, NoAnswerError } from "../lib/api.js";
+import { leaveScreen, watchEntryFields } from "../lib/entryOnScreen.js";
 import { createAppQueryClient } from "../lib/queryClient.js";
 import { renderWithRouter } from "../test/renderWithRouter.js";
 
@@ -83,11 +84,13 @@ async function fillIn() {
   await user.click(screen.getByRole("button", { name: "Save" }));
 }
 const formIsThere = () => {
-  expect(screen.getByRole("button", { name: /Sunil/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Sunil/ }).closest(".covered")).toBeNull();
   expect(screen.getByRole("button", { name: "Rs 0.05" })).toBeInTheDocument();
 };
 
+beforeAll(watchEntryFields);
 afterEach(() => {
+  leaveScreen();
   vi.restoreAllMocks();
 });
 
@@ -155,10 +158,11 @@ test("GAP-321: with no save at all, signed out on coming back leaves the filled-
   comeBack();
   expect(await screen.findByText(ENDS[0][2])).toBeInTheDocument();
   expect(line.reads).toContain("/api/vehicle/v1");
+  expect(screen.queryByRole("alert")).toBeNull();
   formIsThere();
 });
 
-test("a read that never comes is called old after ten seconds, and Try again asks for it anew", async () => {
+test("a read that never comes is called old after ten seconds, and asked for anew by Try again after thirty", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const { line } = openApp("/vehicles/v1/daily-lease/new");
   await screen.findByRole("button", { name: "Choose driver" });
@@ -167,6 +171,14 @@ test("a read that never comes is called old after ten seconds, and Try again ask
   await act(() => vi.advanceTimersByTimeAsync(8_000));
   expect(screen.queryByText(/may have changed/)).toBeNull();
   await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(
+    await screen.findByText(/^Checking the latest figure… What is shown was read on/),
+  ).toBeVisible();
+  // Not started over while it may still come: only once it has had its time.
+  line.reads = [];
+  act(() => screen.getByRole("button", { name: "Try again" }).click());
+  expect(line.reads).toEqual([]);
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
   expect(await screen.findByText(/^Couldn't refresh\. What is shown was read on/)).toBeVisible();
   line.hangs = null;
   line.reads = [];
@@ -199,6 +211,7 @@ test("Home past midnight, while the new day's list never comes: yesterday's card
   await act(() => vi.advanceTimersByTimeAsync(12_000));
   expect(screen.getByRole("button", { name: "Paid in full" })).toBeInTheDocument();
   expect(await screen.findByText(/read on 30 Dec 2026, 23:59 and may have changed/)).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
   // Asked anew, not left waiting for the one that never comes.
   line.hangs = null;
   act(() => screen.getByRole("button", { name: "Try again" }).click());

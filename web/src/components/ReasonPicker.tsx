@@ -36,7 +36,7 @@ export function ReasonPicker({
   pending = false,
 }: ReasonPickerProps) {
   return (
-    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title={title}>
+    <Sheet open={open} onOpenChange={onOpenChange} title={title}>
       {error !== undefined ? (
         <QueryStateFailure error={error.error} retry={error.retry} of={error.of} />
       ) : pending ? (

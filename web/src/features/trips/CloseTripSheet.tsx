@@ -117,7 +117,7 @@ export function CloseTripSheet({
   const canSave = !hasReading || (readingKm.trim() !== "" && source !== null);
 
   return (
-    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Close trip">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Close trip">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <DateField

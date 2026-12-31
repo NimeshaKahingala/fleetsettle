@@ -141,12 +141,7 @@ function CapitalContributionSheet({
   }
 
   return (
-    <Sheet
-      onOldFigures="typed-only"
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Capital contribution"
-    >
+    <Sheet open={open} onOpenChange={onOpenChange} title="Capital contribution">
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -225,7 +220,7 @@ function PartnerPayoutSheet({
   }
 
   return (
-    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Partner payout">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Partner payout">
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -316,7 +311,7 @@ function VoidPartnerRowSheet({
   }
 
   return (
-    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title={title}>
+    <Sheet open={open} onOpenChange={onOpenChange} title={title}>
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">{explanation}</p>

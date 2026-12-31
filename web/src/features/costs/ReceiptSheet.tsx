@@ -83,7 +83,12 @@ export function ReceiptSheet({ open, onOpenChange, subjectType, subjectId }: Rec
 
   return (
     <>
-      <Sheet open={open} onOpenChange={onOpenChange} title="Receipts">
+      <Sheet
+        open={open}
+        onOpenChange={onOpenChange}
+        title="Receipts"
+        showsFrom={[["attachments", subjectType, subjectId]]}
+      >
         <div className="flex flex-col gap-4">
           {attachmentsState.kind === "error" ? (
             <QueryStateFailure
@@ -188,7 +193,7 @@ function RemoveReceiptSheet({
   const canSave = reason.trim().length > 0;
 
   return (
-    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Remove receipt">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Remove receipt">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">

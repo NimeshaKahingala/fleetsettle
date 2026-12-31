@@ -11,7 +11,7 @@ import type {
   DepositResponse,
   LeaseObligationRow,
 } from "@fleetsettle/shared/schemas";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -26,6 +26,7 @@ import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { OBLIGATION_KIND_LABEL } from "../../lib/obligationStatusLabel.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
 
 export interface DepositMovementSheetProps {
   open: boolean;
@@ -34,6 +35,8 @@ export interface DepositMovementSheetProps {
   party: { type: "driver" | "customer"; id: string };
   depositId: string | null;
   obligations: LeaseObligationRow[];
+  /** The read the arrears come from. They are only shown: the amount is typed (M-28). */
+  obligationsFrom?: QueryKey;
   today: BusinessDate;
   /**
    * Which movements to offer; all of them when absent (the driver's screen).
@@ -81,6 +84,7 @@ export function DepositMovementSheet({
   party,
   depositId,
   obligations,
+  obligationsFrom,
   today,
   movementTypes,
 }: DepositMovementSheetProps) {
@@ -189,6 +193,7 @@ export function DepositMovementSheet({
                 );
               })}
             </NativeSelect>
+            {obligationsFrom !== undefined ? <MayBeOld reads={[obligationsFrom]} /> : null}
           </Field>
         ) : null}
         <Controller

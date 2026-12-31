@@ -14,6 +14,7 @@ import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 import { usePrefill } from "../../lib/usePrefill.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
 
 export interface SettleInsuranceClaimSheetProps {
   open: boolean;
@@ -56,7 +57,7 @@ export function SettleInsuranceClaimSheet({
   const queryClient = useQueryClient();
   const recoverableMinor = subtract(claimedAmountMinor, excessBorneMinor);
   const initialMinor = receivedAmountMinor ?? recoverableMinor;
-  const [amountMinor, setAmountMinor] = usePrefill<Minor>(open, initialMinor);
+  const [amountMinor, setAmountMinor, was] = usePrefill<Minor>(open, initialMinor);
   const [receivedOn, setReceivedOn] = useState<BusinessDate>(today);
   const [status, setStatus] = useState<"settled" | "rejected">("settled");
 
@@ -90,7 +91,12 @@ export function SettleInsuranceClaimSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Settle insurance claim">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Settle insurance claim"
+      heldBy={[["incident", incidentId]]}
+    >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-muted">
@@ -129,6 +135,7 @@ export function SettleInsuranceClaimSheet({
             new instalment — which would replace the running total with it
             and under-report every earlier payment. */}
         <MoneyField label="Received so far" valueMinor={amountMinor} onChange={setAmountMinor} />
+        <ChangedSince was={was} />
         <DateField label="Received on" value={receivedOn} today={today} onChange={setReceivedOn} />
 
         {mutation.isError ? (

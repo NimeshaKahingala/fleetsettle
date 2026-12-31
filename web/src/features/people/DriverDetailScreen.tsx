@@ -65,6 +65,7 @@ import { useAtOpening } from "../../lib/useAtOpening.js";
 import { useBusinessToday, useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { asItIsNow } from "../../lib/asItIsNow.js";
 
 export interface DriverDetailScreenProps {
   driverId: string;
@@ -503,12 +504,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
         recordId={driverId}
         of="this driver"
       />
-      <Sheet
-        onOldFigures="typed-only"
-        open={linkInviteOpen}
-        onOpenChange={setLinkInviteOpen}
-        title="Driver account link"
-      >
+      <Sheet open={linkInviteOpen} onOpenChange={setLinkInviteOpen} title="Driver account link">
         <div className="flex flex-col gap-4">
           {linkInviteMutation.isPending ? (
             <p className="text-body-sm text-ink-muted">Creating link…</p>
@@ -571,12 +567,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
           </div>
         </Sheet>
       ) : null}
-      <Sheet
-        onOldFigures="typed-only"
-        open={unlinkOpen}
-        onOpenChange={setUnlinkOpen}
-        title="Unlink account?"
-      >
+      <Sheet open={unlinkOpen} onOpenChange={setUnlinkOpen} title="Unlink account?">
         <div className="flex flex-col gap-4 pb-2">
           <p className="text-body text-ink-secondary">
             The driver will lose app access. Their driver record and history stay unchanged.
@@ -650,7 +641,10 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
         onOpenChange={setDepositMovementOpen}
         party={{ type: "driver", id: driverId }}
         depositId={depositMovementView?.deposit?.id ?? null}
-        obligations={depositMovementView?.owedToUsObligations ?? []}
+        obligations={(depositMovementView?.owedToUsObligations ?? []).map(
+          (due) => asItIsNow(due, historyQuery.data?.owedToUsObligations, "id") ?? due,
+        )}
+        obligationsFrom={["driver", driverId, "view", from, today]}
         today={depositMovementDate}
       />
       <VoidDepositMovementSheet

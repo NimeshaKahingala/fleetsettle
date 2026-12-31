@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Timeline } from "../../components/Timeline.js";
@@ -87,14 +88,11 @@ export function CorrectPaymentSheet({
       return api.get<{ entries: AuditLogEntry[] }>(`/api/audit-log/payment/${payment.id}`);
     },
     enabled: open && payment !== null,
-    // The history under the form. What is corrected is the payment, which the screen behind read.
-    meta: { beside: true },
   });
   // allow: reasoned out below — a failed/pending membersQuery degrades
   // each entry to the honest "A former member" label, never a wrong name.
   const membersQuery = useQuery({
     queryKey: ["business-member"],
-    meta: { beside: true },
     queryFn: () => api.get<BusinessMemberResponse[]>("/api/business-member"),
     enabled: open,
   });
@@ -142,7 +140,12 @@ export function CorrectPaymentSheet({
   );
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Correct this payment">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Correct this payment"
+      heldBy={[["payment"]]}
+    >
       {payment !== null ? (
         <div className="flex flex-col gap-4 pb-2">
           <LastEntryNote mutation={mutation} />
@@ -201,6 +204,7 @@ export function CorrectPaymentSheet({
           ) : timelineEntries.length > 0 ? (
             <div className="flex flex-col gap-3 border-t border-line-hairline pt-4">
               <Label>History</Label>
+              <MayBeOld reads={[["audit-log", "payment", payment.id]]} />
               <Timeline entries={timelineEntries} />
             </div>
           ) : auditState.kind === "pending" || auditState.kind === "idle" ? (

@@ -233,6 +233,7 @@ export function ConfirmDayCard({
         open={somethingElseOpen}
         onOpenChange={setSomethingElseOpen}
         expectedMinor={expectedMinor}
+        expectedFrom={[dayQueryKey, ["daily-lease", dailyLeaseId]]}
         onSave={(earnedMinor, receivedMinor) => {
           setSomethingElseOpen(false);
           confirmMutation.mutate({

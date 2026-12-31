@@ -69,12 +69,7 @@ export function WriteOffRecoverySheet({
   }
 
   return (
-    <Sheet
-      onOldFigures="typed-only"
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Record recovery"
-    >
+    <Sheet open={open} onOpenChange={onOpenChange} title="Record recovery">
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {

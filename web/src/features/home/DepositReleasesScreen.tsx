@@ -174,6 +174,7 @@ export function DepositReleasesScreen({
           }}
           depositId={releasing.depositId}
           heldMinor={parse(releasing.heldMinor)}
+          heldFrom={["home", "deposit-releases", "with-upcoming"]}
           today={today}
         />
       ) : null}

@@ -106,12 +106,7 @@ export function ReadOdometerSheet({
   const canSave = readingKm.trim() !== "" && source !== null;
 
   return (
-    <Sheet
-      onOldFigures="typed-only"
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Read the odometer"
-    >
+    <Sheet open={open} onOpenChange={onOpenChange} title="Read the odometer">
       {result === null ? (
         <div className="flex flex-col gap-4">
           <LastEntryNote mutation={mutation} />

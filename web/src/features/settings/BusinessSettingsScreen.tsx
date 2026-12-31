@@ -21,6 +21,7 @@ import { can } from "../../lib/capabilities.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { useMe } from "../../lib/useMe.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
 
 const BUSINESS_SETTINGS_QUERY_KEY = ["business-settings"] as const;
 
@@ -169,6 +170,10 @@ function SettingsForm({
   // an old figure would be sent back over a newer one (M-28).
   const [typed, setTyped] = useState<Partial<Draft>>({});
   const draft: Draft = { ...toDraft(settings), ...typed };
+  const [opening, setOpening] = useState(draft);
+  /** What a figure nobody has touched was at the opening, if it has changed. */
+  const was = (key: FieldKey) =>
+    key in typed || opening[key] === draft[key] ? undefined : opening[key];
   const [errors, setErrors] = useState<Partial<Record<FieldKey, string>>>({});
   const [note, setNote] = useState<"saved" | "unchanged" | null>(null);
 
@@ -178,6 +183,7 @@ function SettingsForm({
     onSuccess: (saved) => {
       queryClient.setQueryData(BUSINESS_SETTINGS_QUERY_KEY, saved);
       const now = toDraft(saved);
+      setOpening(now);
       setTyped((t) =>
         Object.fromEntries(
           Object.entries(t).filter(([key, value]) => now[key as FieldKey] !== value),
@@ -215,7 +221,7 @@ function SettingsForm({
     <Screen
       title="Settings"
       onBack={onBack}
-      holdsSavesWhenOld
+      heldBy={[BUSINESS_SETTINGS_QUERY_KEY]}
       primaryAction={{
         label: mutation.isPending ? "Saving…" : "Save settings",
         onClick: save,
@@ -240,6 +246,7 @@ function SettingsForm({
             valueMinor={draft.autoWaiveThresholdMinor}
             onChange={(value) => edit({ autoWaiveThresholdMinor: value })}
           />
+          <ChangedSince was={was("autoWaiveThresholdMinor")} />
           <p className="text-caption text-ink-muted">{WAIVER_HELP}</p>
           <FieldError
             id={fieldErrorId("autoWaiveThresholdMinor")}
@@ -262,6 +269,7 @@ function SettingsForm({
                 onChange={(e) => edit({ [key]: e.target.value })}
               />
             </Field>
+            <ChangedSince was={was(key)} />
             <p id={`${key}-help`} className="text-caption text-ink-muted">
               {help}
             </p>

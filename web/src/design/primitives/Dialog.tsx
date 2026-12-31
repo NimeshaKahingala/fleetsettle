@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
+import { useIsCovered } from "../../lib/signedOutCover.js";
 import { Button } from "./Button.js";
 
 export interface DialogProps {
@@ -25,7 +26,16 @@ export interface DialogProps {
  * Never put it on one that saves, whose refusal is what opened the dialog; focus
  * then goes to the sheet or heading around it (`returnFocus` has the reason).
  */
-export function Dialog({ open, onOpenChange, title, description, children, footer }: DialogProps) {
+export function Dialog({
+  open: isOpen,
+  onOpenChange,
+  title,
+  description,
+  children,
+  footer,
+}: DialogProps) {
+  // Signed out, it goes with the screen it is about (M-28).
+  const open = useIsCovered() ? false : isOpen;
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>

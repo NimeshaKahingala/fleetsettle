@@ -52,10 +52,40 @@ function rememberEntryField(): void {
   if (pageHasEntryField()) entryAddress = window.location.pathname;
 }
 
+/** Where the person has put something in: sheets, and the address of the screen if it was on that. */
+const typedIn = new WeakSet<Element>();
+let typedAddress: string | null = null;
+
+/** Besides a key pressed in a field: a picker or amount opened, a choice pressed. */
+const CHOICE = "[data-entry-field], [aria-pressed], [role=checkbox], [role=radio]";
+
+function rememberTyping({ type, target }: Event): void {
+  if (!(target instanceof Element) || target.closest(VIEW_FIELDS) !== null) return;
+  if (type === "click" && target.closest(CHOICE) === null) return;
+  const dialog = target.closest(DIALOG);
+  if (dialog === null) {
+    if (isEntryPage()) typedAddress = window.location.pathname;
+  } else if ([...dialog.querySelectorAll(FIELD)].some((f) => f.closest(VIEW_FIELDS) === null)) {
+    typedIn.add(dialog);
+  }
+}
+
+/** A screen that takes an entry, whichever of its steps it is on. */
+function isEntryPage(): boolean {
+  return entryAddress === window.location.pathname || pageHasEntryField();
+}
+
+const isTypedIn = (): boolean =>
+  typedAddress === window.location.pathname ||
+  [...document.querySelectorAll(DIALOG)].some((dialog) => typedIn.has(dialog));
+
 /** Called once. No step of a form is left without a tap or a key, and this runs before the app answers it. */
 export function watchEntryFields(): void {
   document.addEventListener("click", rememberEntryField, true);
   document.addEventListener("input", rememberEntryField, true);
+  for (const type of ["click", "input", "change"]) {
+    document.addEventListener(type, rememberTyping, true);
+  }
 }
 
 function tellListeners(): void {
@@ -67,6 +97,7 @@ export function leaveScreen(): void {
   visit += 1;
   refusedHere = false;
   doubtHere = false;
+  typedAddress = null;
   tellListeners();
 }
 
@@ -87,8 +118,8 @@ export function noteDoubt(sentOn: number | undefined): void {
   tellListeners();
 }
 
-/** Something would be lost with this screen: an entry, or that a save on it may have been saved. */
-export const isWorkOnScreen = (): boolean => doubtHere || entryOnScreen() !== null;
+/** Something would be lost with this screen: what has been typed in it, or that a save on it may have been saved. */
+export const isWorkOnScreen = (): boolean => doubtHere || isTypedIn();
 
 export function entryOnScreen(): EntryOnScreen {
   const address = window.location.pathname;

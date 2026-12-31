@@ -99,12 +99,7 @@ export function AdvanceSettlementsSheet({
 
   if (voidTarget !== null) {
     return (
-      <Sheet
-        onOldFigures="typed-only"
-        open={open}
-        onOpenChange={onOpenChange}
-        title="Void settlement"
-      >
+      <Sheet open={open} onOpenChange={onOpenChange} title="Void settlement">
         <div className="flex flex-col gap-4">
           <LastEntryNote mutation={voidMutation} />
           <p className="text-body-sm text-ink-secondary">
@@ -132,7 +127,12 @@ export function AdvanceSettlementsSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Settlements">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Settlements"
+      showsFrom={[["advance", advanceId, "settlement"]]}
+    >
       {settlementsState.kind === "error" ? (
         <QueryStateFailure
           error={settlementsState.error}

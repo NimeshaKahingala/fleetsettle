@@ -33,12 +33,7 @@ export function SignOutRow() {
         </Card>
       </button>
 
-      <Sheet
-        onOldFigures="typed-only"
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title="Sign out?"
-      >
+      <Sheet open={confirmOpen} onOpenChange={setConfirmOpen} title="Sign out?">
         <div className="flex flex-col gap-4 pb-2">
           <p className="text-body text-ink-secondary">
             You will need to sign in again to use FleetSettle on this device.

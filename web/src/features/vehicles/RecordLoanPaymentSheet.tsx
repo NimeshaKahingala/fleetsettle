@@ -13,6 +13,8 @@ import { LoanClosedNotice } from "./LoanClosedNotice.js";
 import { useDateAtOpening, useTodayNow } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useLoanEntry } from "./useLoanEntry.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
+import { vehicleLoansKey } from "./loanQueries.js";
 
 export interface RecordLoanPaymentSheetProps {
   open: boolean;
@@ -101,12 +103,14 @@ export function RecordLoanPaymentSheet({
           {loan !== null ? (
             <p className="text-body-sm break-words text-ink-secondary">
               {loan.lender} · remaining to pay <Money value={parse(loan.remainingToPayMinor)} />
+              <MayBeOld reads={[vehicleLoansKey(vehicleId)]} />
             </p>
           ) : null}
           <MoneyField
             label="Amount paid"
             valueMinor={amountMinor}
             onChange={setAmountMinor}
+            expectedFrom={[vehicleLoansKey(vehicleId)]}
             {...(loan !== null && loan.monthlyPaymentMinor !== null
               ? { expectedMinor: parse(loan.monthlyPaymentMinor) }
               : {})}

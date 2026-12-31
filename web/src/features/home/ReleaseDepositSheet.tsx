@@ -4,7 +4,7 @@ import type {
   releaseDepositRequestSchema,
   ReleaseDepositResponse,
 } from "@fleetsettle/shared/schemas";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -20,12 +20,15 @@ import { cn } from "../../lib/cn.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
 
 export interface ReleaseDepositSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   depositId: string;
   heldMinor: Minor;
+  /** The read that figure comes from. It is only shown: a refund sends no amount (M-28). */
+  heldFrom?: QueryKey;
   today: BusinessDate;
   /**
    * GAP-231 review (B1): a `held` deposit on a lease already closed out — a
@@ -93,6 +96,7 @@ export function ReleaseDepositSheet({
   onOpenChange,
   depositId,
   heldMinor,
+  heldFrom,
   today: todayNow,
   settleThroughLeaseId,
   retainHint = "Anything you don't retain stays held, and stays on this list to refund.",
@@ -160,6 +164,7 @@ export function ReleaseDepositSheet({
           <p className="text-body text-ink-primary">Currently held</p>
           <Money value={heldMinor} />
         </Card>
+        {heldFrom !== undefined ? <MayBeOld reads={[heldFrom]} /> : null}
 
         <div className="flex flex-col gap-2">
           <Label>Action</Label>

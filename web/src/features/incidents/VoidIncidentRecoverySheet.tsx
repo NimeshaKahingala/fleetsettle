@@ -56,12 +56,7 @@ export function VoidIncidentRecoverySheet({
   }
 
   return (
-    <Sheet
-      onOldFigures="typed-only"
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Void contribution"
-    >
+    <Sheet open={open} onOpenChange={onOpenChange} title="Void contribution">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">

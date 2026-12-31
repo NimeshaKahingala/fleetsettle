@@ -60,12 +60,7 @@ export function SkipDailyLeaseDaySheet({
   }
 
   return (
-    <Sheet
-      onOldFigures="typed-only"
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Skip daily lease day"
-    >
+    <Sheet open={open} onOpenChange={onOpenChange} title="Skip daily lease day">
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {

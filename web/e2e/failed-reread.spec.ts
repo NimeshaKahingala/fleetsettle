@@ -339,6 +339,191 @@ test("GAP-321: Renew does not put an old rent back", async ({ page }) => {
   expect(writes[0]?.body).toEqual({ rentAmountMinor: "6000000", mileageDailyLimitKm: 150 });
 });
 
+/** The two whose old figure the server would write over the new one, each open with the old figure in it. */
+const OVERWRITERS = [
+  {
+    name: "Renew",
+    address: "/leases/l1",
+    record: "/api/lease/l1",
+    was: rental("7000000"),
+    now: rental("8000000"),
+    open: async (page: Page) => {
+      await page.getByRole("button", { name: "Lease actions" }).click();
+      await page.getByRole("button", { name: "Renew" }).click();
+    },
+    old: "Rs 70,000",
+    fresh: "Rs 80,000",
+    save: "Save new terms",
+    sends: { rentAmountMinor: "8000000" },
+  },
+  {
+    name: "Mark received",
+    address: "/incidents/i1",
+    record: "/api/incident/i1",
+    was: incident("2000000"),
+    now: incident("3500000"),
+    open: (page: Page) => page.getByRole("button", { name: "Mark received", exact: true }).click(),
+    old: "Rs 20,000",
+    fresh: "Rs 35,000",
+    save: "Save",
+    sends: { receivedAmountMinor: "3500000" },
+  },
+] as const;
+
+for (const form of OVERWRITERS) {
+  const start = async (page: Page) => {
+    const it = await changedElsewhere(page, form.address, {
+      [form.record]: form.was,
+      "/api/customer/c1": { id: "c1", name: "Kamal", customerType: "person" },
+    });
+    await expect(page.getByText(form.old).first()).toBeVisible();
+    const sheet = page.getByRole("dialog", { name: form.name });
+    const save = sheet.getByRole("button", { name: form.save, exact: true });
+    const expectHeld = async () => {
+      await expect(sheet.getByRole("button", { name: form.old })).toBeVisible();
+      await expect(sheet.getByText(/may have changed/)).toBeVisible();
+      await expect(save).toBeDisabled();
+      expect(it.writes).toEqual([]);
+    };
+    const expectFree = async () => {
+      await expect(sheet.getByRole("button", { name: form.fresh })).toBeVisible();
+      await expect(
+        sheet.getByText(`Changed since you opened this: was ${form.old}.`),
+      ).toBeVisible();
+      await expectNoHorizontalScrollAt360And320(page);
+      await save.click();
+      await expect.poll(() => it.writes.length).toBe(1);
+      expect(it.writes[0]?.body).toMatchObject(form.sends);
+    };
+    return { ...it, sheet, save, expectHeld, expectFree };
+  };
+
+  test(`GAP-321: ${form.name} stays held when its read hangs, and hangs again after Try again`, async ({
+    page,
+  }, testInfo) => {
+    const { state, sheet, save, expectHeld, expectFree } = await start(page);
+    await form.open(page);
+    await expect(save).toBeEnabled();
+    state.records[form.record] = form.now;
+    state.hanging = ALL_BUT_SESSION;
+    await comeBack(page);
+    await secondsPass(page, 15);
+    await expect(sheet.getByText(/^Checking the latest figure…/)).toBeVisible();
+    await expectHeld();
+    await expectNoHorizontalScrollAt360And320(page);
+    await testInfo.attach("checking", { body: await page.screenshot(), contentType: "image/png" });
+    await sheet.getByRole("button", { name: "Try again" }).click();
+    await expect(sheet.getByRole("button", { name: "Still trying…" })).toBeVisible();
+    await page.clock.runFor(2_000);
+    await expectHeld();
+    // Given up after its thirty seconds, asked for anew, and hanging still.
+    await secondsPass(page, 20);
+    await sheet.getByRole("button", { name: "Try again" }).click();
+    await page.clock.runFor(2_000);
+    await expectHeld();
+    state.hanging = null;
+    await secondsPass(page, 35);
+    await sheet.getByRole("button", { name: "Try again" }).click();
+    await expectFree();
+  });
+
+  test(`GAP-321: ${form.name} stays held when the connection is back, until it has been read again`, async ({
+    page,
+  }) => {
+    const { state, sheet, expectHeld, expectFree } = await start(page);
+    // Seen once, so that nothing of the app itself is still to be fetched.
+    await form.open(page);
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await page.context().setOffline(true);
+    await comeBack(page);
+    await form.open(page);
+    await expect(sheet.getByText(/^No connection\./)).toBeVisible();
+    await expectHeld();
+    state.records[form.record] = form.now;
+    state.hanging = ALL_BUT_SESSION;
+    await page.context().setOffline(false);
+    await page.clock.runFor(2_000);
+    await expectHeld();
+    state.hanging = null;
+    await secondsPass(page, 35);
+    await sheet.getByRole("button", { name: "Try again" }).click();
+    await expectFree();
+  });
+
+  test(`GAP-321: ${form.name} is not held by another read on the screen that fails`, async ({
+    page,
+  }) => {
+    const { state, writes, sheet, save } = await start(page);
+    state.failing = new RegExp(`^/api/(?!session|${form.record.slice("/api/".length)}$)`);
+    await comeBack(page);
+    await secondsPass(page, 20);
+    await expect(page.getByText(/may have changed/).first()).toBeVisible();
+    await form.open(page);
+    await expect(sheet.getByText(/may have changed/)).toHaveCount(0);
+    await save.click();
+    await expect.poll(() => writes.length).toBe(1);
+  });
+}
+
+test("GAP-321: signed out with a list to look at open, its figures go with the screen's", async ({
+  page,
+}) => {
+  await changedElsewhere(page, "/people/drivers/d1", {
+    "/api/driver/d1": {
+      id: "d1",
+      name: "Sunil",
+      mobile: null,
+      driverDayFeeMinor: null,
+      driverTripFeeMinor: null,
+      licenceExpiry: null,
+      archivedAt: null,
+    },
+    "/api/driver/d1/balances": { driverId: "d1", owedToUsMinor: "750000", owedByUsMinor: "0" },
+    "/api/driver/d1/view": {
+      owedToUsMinor: "750000",
+      owedByUsMinor: "0",
+      days: [],
+      trips: [],
+      advances: [
+        { id: "a1", issuedOn: "2026-12-01", amountMinor: "250000", status: "part_settled" },
+      ],
+      offsets: [],
+      deposit: null,
+      owedToUsObligations: [],
+    },
+    "/api/advance/a1/settlement": [
+      {
+        id: "s1",
+        advanceId: "a1",
+        kind: "spent",
+        amountMinor: "123400",
+        occurredOn: "2026-12-02",
+        voidedAt: null,
+        voidedReason: null,
+        replacesId: null,
+      },
+    ],
+  });
+  await page
+    .getByRole("button", { name: /View settlements/ })
+    .first()
+    .click();
+  await expect(page.getByText("Rs 1,234")).toBeVisible();
+  await page.route("**/api/**", (route) =>
+    route.fulfill({
+      status: 401,
+      json: { code: "INVALID_TOKEN", error: "Invalid token", requestId: "r1" },
+    }),
+  );
+  await comeBack(page);
+  await secondsPass(page, 20);
+  await expect(page.getByRole("alert")).toContainText("You've been signed out.");
+  await expect(page.getByText("Rs 1,234")).toBeHidden();
+  await expect(page.getByText("Rs 7,500").first()).toBeHidden();
+});
+
 test("GAP-321: the driver statement is not printed from old figures, and the browser's own print says that they are old", async ({
   page,
 }) => {

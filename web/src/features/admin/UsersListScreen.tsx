@@ -18,6 +18,7 @@ import { adminIdentityLabel } from "../../lib/adminIdentityLabel.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { usePrefill } from "../../lib/usePrefill.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
 
 /**
  * Fixes a review finding on PR #75 (gitar-bot): `Number("")` is `0`, an
@@ -66,7 +67,7 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
   });
   const usersState = useQueryState(usersQuery);
   const users = usersQuery.data ?? [];
-  const [allowanceValue, setAllowanceValue] = usePrefill(
+  const [allowanceValue, setAllowanceValue, allowanceWas] = usePrefill(
     allowanceOpen,
     String(users.find(({ id }) => id === selected?.id)?.businessAllowance ?? ""),
   );
@@ -169,7 +170,12 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
         actions={userActions}
       />
 
-      <Sheet open={allowanceOpen} onOpenChange={setAllowanceOpen} title="Business allowance">
+      <Sheet
+        open={allowanceOpen}
+        heldBy={[["admin", "users"]]}
+        onOpenChange={setAllowanceOpen}
+        title="Business allowance"
+      >
         {(() => {
           const validated = validateAllowance(allowanceValue);
           const allowanceError = "error" in validated ? validated.error : undefined;
@@ -201,6 +207,7 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
                   aria-describedby={fieldErrorId("allowance")}
                 />
               </Field>
+              <ChangedSince was={allowanceWas} />
               {allowanceMutation.isError ? (
                 <p className="text-body-sm text-critical-ink">{allowanceMutation.error.message}</p>
               ) : null}
@@ -216,12 +223,7 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
         })()}
       </Sheet>
 
-      <Sheet
-        onOldFigures="typed-only"
-        open={grantOpen}
-        onOpenChange={setGrantOpen}
-        title="Grant admin access?"
-      >
+      <Sheet open={grantOpen} onOpenChange={setGrantOpen} title="Grant admin access?">
         <div className="flex flex-col gap-4 pb-2">
           <p className="text-body text-ink-secondary">
             {selected !== null ? adminIdentityLabel(selected) : "This user"} will be able to review

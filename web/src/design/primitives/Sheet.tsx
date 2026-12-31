@@ -1,9 +1,10 @@
+import type { QueryKey } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { Drawer } from "vaul";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
-import type { OnOldFigures } from "../../lib/savesHeld.js";
+import { useIsCovered } from "../../lib/signedOutCover.js";
 import { useCloseWatcherDismiss } from "../../lib/useCloseWatcherDismiss.js";
 import { HoldsSaves } from "./HoldsSaves.js";
 import { NotRefreshed } from "./NotRefreshed.js";
@@ -16,12 +17,15 @@ export interface SheetProps {
   children: React.ReactNode;
   className?: string;
   /**
-   * M-28: what it does while something on screen is old. `"hold"` if nothing is
-   * said: its Save waits, and it says why under its title, because the screen's
-   * own row is behind it. Every sheet's choice is listed in
+   * M-28: the reads that what it sends comes from, filled in or unseen. While
+   * one is old its Save waits, and it says why under its title, because the
+   * screen's own row is behind it. Not for a figure it only shows: that says
+   * so itself (`MayBeOld`). What each sheet names is listed in
    * `sheetsOnOldFigures.test.ts`.
    */
-  onOldFigures?: OnOldFigures;
+  heldBy?: readonly QueryKey[];
+  /** For a sheet that is a list to look at: the reads it shows. It says when they are old, and nothing waits. */
+  showsFrom?: readonly QueryKey[];
 }
 
 /**
@@ -53,14 +57,18 @@ export interface SheetProps {
  * that is still there (GAP-252): `returnFocus` has the order.
  */
 export function Sheet({
-  open,
+  open: isOpen,
   onOpenChange,
   title,
   description,
   children,
   className,
-  onOldFigures = "hold",
+  heldBy,
+  showsFrom,
 }: SheetProps) {
+  // Signed out, what it shows goes with the screen's figures (M-28).
+  const open = useIsCovered() ? false : isOpen;
+  const reads = heldBy ?? showsFrom;
   useCloseWatcherDismiss(open, onOpenChange);
 
   return (
@@ -104,8 +112,8 @@ export function Sheet({
               <X className="size-5" aria-hidden />
             </Drawer.Close>
           </div>
-          <HoldsSaves rule={onOldFigures}>
-            {onOldFigures === "hold" ? <NotRefreshed place="sheet" /> : null}
+          <HoldsSaves heldBy={heldBy}>
+            {reads !== undefined ? <NotRefreshed place="sheet" reads={reads} /> : null}
             <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
               {children}
             </div>

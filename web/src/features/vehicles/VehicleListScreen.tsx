@@ -165,12 +165,7 @@ export function VehicleListScreen({
         <p className="text-body text-ink-secondary">No vehicles yet.</p>
       )}
 
-      <Sheet
-        onOldFigures="typed-only"
-        open={addOpen}
-        onOpenChange={setAddOpen}
-        title="Add a vehicle"
-      >
+      <Sheet open={addOpen} onOpenChange={setAddOpen} title="Add a vehicle">
         <CreateVehicleForm
           today={today}
           onCreated={() => {

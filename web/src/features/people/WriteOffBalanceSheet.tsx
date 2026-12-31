@@ -93,12 +93,7 @@ export function WriteOffBalanceSheet({
   }
 
   return (
-    <Sheet
-      onOldFigures="typed-only"
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Write off balance"
-    >
+    <Sheet open={open} onOpenChange={onOpenChange} title="Write off balance">
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {

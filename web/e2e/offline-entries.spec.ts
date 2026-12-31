@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { lease, openHomeWith } from "./support/homeWorkload.js";
+import { earlierDay, lease, openHomeWith } from "./support/homeWorkload.js";
 import { expectNoHorizontalScrollAt360And320, mockJson } from "./support/mocks.js";
 import { mockPeople } from "./support/people.js";
+import { mockVehicles } from "./support/vehicles.js";
 
 /**
  * GAP-280 (M-61): an entry saved with no connection is sent as it stood when
@@ -224,3 +225,301 @@ test("one advance settled, then another opened: the first is what is sent, again
   ]);
   await expect(sheet.getByRole("button", { name: "Rs 0.09" })).toBeVisible();
 });
+
+/**
+ * M-28 and M-61: the entries made in the field are saved with no connection,
+ * and are no less so once the person has been away and back, when every read
+ * behind them has been asked for and could not be made.
+ */
+interface FieldEntry {
+  name: string;
+  open: (page: Page) => Promise<void>;
+  /** To where Save can be tapped. It is gone through once with a connection, as a day's work has. */
+  fill: (page: Page) => Promise<void>;
+  save: (page: Page) => Promise<void>;
+  path: string;
+  sends: Record<string, unknown>;
+}
+
+const button = (page: Page, name: string | RegExp) =>
+  page.getByRole("button", { name, exact: true });
+const inSheet = (page: Page, name: string | RegExp) =>
+  page.getByRole("dialog").last().getByRole("button", { name, exact: true });
+
+const openWork = async (page: Page) => {
+  await mockVehicles(page);
+  await mockPeople(page);
+  await openHomeWith(page, {
+    today: [lease(1, "Nimal Silva")],
+    earlier: [earlierDay(2, 2, "Kamal Fernando"), earlierDay(2, 1, "Kamal Fernando")],
+  });
+  await expect(button(page, "Paid in full")).toBeVisible();
+};
+const DUE = "44444444-4444-4444-8444-444444444444";
+const openDriver = async (page: Page) => {
+  await mockPeople(page);
+  const due = {
+    id: DUE,
+    kind: "daily_lease",
+    dueOn: "2026-12-01",
+    amountMinor: "750000",
+    effectiveDueOn: "2026-12-01",
+    settledMinor: "0",
+    waivedMinor: "0",
+    writtenOffMinor: "0",
+    status: "pending",
+  };
+  await mockJson(page, "**/api/driver/d1/view?*", 200, {
+    owedToUsMinor: "750000",
+    owedByUsMinor: "0",
+    days: [],
+    trips: [],
+    advances: [],
+    offsets: [],
+    deposit: { id: "dep1", status: "held", heldMinor: "500000", movements: [] },
+    owedToUsObligations: [due],
+  });
+  await page.goto("/people/drivers/d1");
+  await expect(button(page, "Driver money")).toBeVisible();
+};
+const driverMoney = (action: string) => async (page: Page) => {
+  await button(page, "Driver money").click();
+  await button(page, action).click();
+};
+const add = (what: RegExp) => async (page: Page) => {
+  await button(page, "Add").click();
+  await page.getByRole("button", { name: what }).click();
+};
+const five = (page: Page) => enterAmount(page, "5");
+const tap = (name: string | RegExp) => (page: Page) => inSheet(page, name).click();
+const nothing = () => Promise.resolve();
+
+const payment = (what: RegExp, save: string, direction: string): FieldEntry => ({
+  name: `Payment ${direction}`,
+  open: openWork,
+  fill: async (page) => {
+    await add(what)(page);
+    await page
+      .getByRole("button", { name: /Driver 1/ })
+      .last()
+      .click();
+    await five(page);
+  },
+  save: tap(save),
+  path: "/api/payment",
+  sends: { direction, partyId: "d1", amountMinor: "5" },
+});
+
+const FIELD_ENTRIES: FieldEntry[] = [
+  {
+    name: "Fuel",
+    open: openWork,
+    fill: async (page) => {
+      await add(/^Fuel/)(page);
+      // It keeps the vehicle from the last time.
+      const choose = inSheet(page, "Choose vehicle");
+      await expect(choose.or(inSheet(page, /^Vehicle: /))).toBeVisible();
+      if (await choose.isVisible()) {
+        await choose.click();
+        await page
+          .getByRole("button", { name: /CAB-1001/ })
+          .last()
+          .click();
+      }
+      await five(page);
+    },
+    save: tap(/^(Save|Log|Record)/),
+    path: "/api/expense",
+    sends: { category: "fuel", amountMinor: "5" },
+  },
+  {
+    name: "Expense",
+    open: openWork,
+    fill: async (page) => {
+      await openExpense(page);
+      await enterExpense(page, "5", "Repairs");
+    },
+    save: tap("Record expense"),
+    path: "/api/expense",
+    sends: { category: "repairs", amountMinor: "5" },
+  },
+  payment(/^Payment received/, "Record payment", "received"),
+  payment(/^Payment made/, "Record payment made", "paid"),
+  {
+    name: "Home: Paid in full",
+    open: openWork,
+    fill: nothing,
+    save: (page) => button(page, "Paid in full").click(),
+    path: "/api/day-record/confirm",
+    sends: { action: "paid_in_full" },
+  },
+  {
+    name: "Home: Confirm all",
+    open: openWork,
+    fill: nothing,
+    save: (page) => button(page, /^Confirm all 2/).click(),
+    path: "/api/day-record/dl2/confirm-week",
+    sends: { dates: [expect.any(String), expect.any(String)] },
+  },
+  {
+    name: "Home: Something else",
+    open: openWork,
+    fill: async (page) => {
+      await button(page, "Something else").click();
+      for (const field of [/^Enter earned/, /^Enter received/]) {
+        await inSheet(page, field).click();
+        await inSheet(page, "5").click();
+        await inSheet(page, "Save").click();
+      }
+    },
+    save: tap("Save"),
+    path: "/api/day-record/confirm",
+    sends: { action: "something_else", earnedMinor: "5", receivedMinor: "5" },
+  },
+  {
+    name: "Advance",
+    open: openDriver,
+    fill: async (page) => {
+      await driverMoney("Record an advance")(page);
+      await five(page);
+    },
+    save: tap("Record advance"),
+    path: "/api/advance",
+    sends: { driverId: "d1", amountMinor: "5" },
+  },
+  {
+    name: "Pay the driver",
+    open: openDriver,
+    fill: async (page) => {
+      await driverMoney("Pay the driver")(page);
+      await five(page);
+    },
+    save: tap("Pay driver"),
+    path: "/api/payment",
+    sends: { partyId: "d1", amountMinor: "5" },
+  },
+  {
+    name: "Deposit",
+    open: openDriver,
+    fill: async (page) => {
+      await driverMoney("Record a deposit")(page);
+      await five(page);
+    },
+    save: tap("Record deposit"),
+    path: "/api/deposit",
+    sends: { amountMinor: "5" },
+  },
+  {
+    name: "Deposit movement, against arrears",
+    open: openDriver,
+    fill: async (page) => {
+      await driverMoney("Record deposit movement")(page);
+      const sheet = page.getByRole("dialog");
+      await sheet.getByLabel("Movement").selectOption("applied");
+      await sheet.getByLabel("Arrears").selectOption(DUE);
+      await five(page);
+    },
+    save: tap("Record movement"),
+    path: "/api/deposit/dep1/movement",
+    sends: { movementType: "applied", amountMinor: "5", obligationId: DUE },
+  },
+  {
+    name: "Loan payment",
+    open: async (page) => {
+      await mockVehicles(page);
+      await page.goto("/vehicles/v1");
+      await expect(button(page, "Record a payment")).toBeVisible();
+    },
+    fill: async (page) => {
+      await button(page, "Record a payment").click();
+      await enterAmount(page, "5");
+    },
+    save: tap("Record the payment"),
+    path: "/api/vehicle-loan/11111111-1111-4111-8111-111111111111/payment",
+    sends: { amountMinor: "5" },
+  },
+  {
+    name: "Banking",
+    open: async (page) => {
+      await mockPeople(page);
+      await mockJson(page, "**/api/banking-event", 200, []);
+      await mockJson(page, "**/api/reports/cash-position", 200, {
+        depositsHeldMinor: "0",
+        partners: [],
+        banked: [],
+        driverAdvances: [],
+      });
+      await page.goto("/cash");
+      await expect(button(page, "Record banking")).toBeVisible();
+    },
+    fill: async (page) => {
+      await button(page, "Record banking").click();
+      for (const field of [/^Enter recorded/, /^Enter counted/]) {
+        await inSheet(page, field).click();
+        await inSheet(page, "5").click();
+        await inSheet(page, "Save").click();
+      }
+      await page.getByLabel("Destination").fill("Bank");
+    },
+    save: tap(/^(Save|Record)/),
+    path: "/api/banking-event",
+    sends: { amountRecordedMinor: "5", amountCountedMinor: "5" },
+  },
+  {
+    name: "Start daily lease",
+    open: async (page) => {
+      await mockVehicles(page);
+      await mockJson(page, "**/api/driver", 200, [{ id: "d1", name: "Sunil", mobile: null }]);
+      await page.goto("/vehicles/v1/daily-lease/new");
+      await expect(button(page, "Choose driver")).toBeVisible();
+    },
+    fill: async (page) => {
+      await button(page, "Choose driver").click();
+      await page.getByRole("button", { name: /Sunil/ }).last().click();
+      await button(page, "Enter daily lease amount").click();
+      await inSheet(page, "5").click();
+      await inSheet(page, "Save").click();
+    },
+    save: (page) => button(page, "Start daily lease").click(),
+    path: "/api/daily-lease",
+    sends: { driverId: "d1" },
+  },
+];
+
+for (const entry of FIELD_ENTRIES) {
+  for (const returned of [false, true]) {
+    test(`${entry.name}: saved ${returned ? "with no connection, after a return to the tab" : "with no connection"}`, async ({
+      page,
+    }) => {
+      const sent: { path: string; body: unknown }[] = [];
+      await entry.open(page);
+      await page.route("**/api/**", (route) => {
+        const request = route.request();
+        if (request.method() === "GET") return route.fallback();
+        sent.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
+        return route.fulfill({ status: 201, json: { id: "saved" } });
+      });
+      if (!entry.path.endsWith("/daily-lease")) {
+        await entry.fill(page);
+        while ((await page.getByRole("dialog").count()) > 0) {
+          await page.keyboard.press("Escape");
+          await page.waitForTimeout(400);
+        }
+      }
+      await page.context().setOffline(true);
+      if (returned) {
+        await page.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
+        );
+        await expect(page.getByText(/^No connection\. What is shown was read on/)).toBeVisible();
+      }
+      await entry.fill(page);
+      await entry.save(page);
+      await settle(page);
+      expect(sent).toEqual([]);
+      await page.context().setOffline(false);
+      await expect.poll(() => sent.length).toBe(1);
+      expect(sent[0]).toMatchObject({ path: entry.path, body: entry.sends });
+    });
+  }
+}

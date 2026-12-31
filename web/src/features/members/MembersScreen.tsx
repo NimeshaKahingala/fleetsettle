@@ -24,6 +24,7 @@ import {
 import { can } from "../../lib/capabilities.js";
 import { useMe } from "../../lib/useMe.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
 
 export interface MembersScreenProps {
   onBack: () => void;
@@ -205,12 +206,7 @@ export function MembersScreen({ onBack }: MembersScreenProps) {
         />
       )}
 
-      <Sheet
-        onOldFigures="typed-only"
-        open={inviteOpen}
-        onOpenChange={setInviteOpen}
-        title="Invite member"
-      >
+      <Sheet open={inviteOpen} onOpenChange={setInviteOpen} title="Invite member">
         {inviteResult === null ? (
           <form
             className="flex flex-col gap-4"
@@ -261,6 +257,7 @@ export function MembersScreen({ onBack }: MembersScreenProps) {
           }}
         >
           <RolePicker value={newRole} onChange={setNewRole} />
+          <MayBeOld reads={[["business-member"]]} />
           {changeRoleMutation.isError ? (
             <p className="text-body-sm text-critical-ink">{changeRoleMutation.error.message}</p>
           ) : null}
@@ -270,12 +267,7 @@ export function MembersScreen({ onBack }: MembersScreenProps) {
         </form>
       </Sheet>
 
-      <Sheet
-        onOldFigures="typed-only"
-        open={revokeOpen}
-        onOpenChange={setRevokeOpen}
-        title="Revoke access?"
-      >
+      <Sheet open={revokeOpen} onOpenChange={setRevokeOpen} title="Revoke access?">
         <div className="flex flex-col gap-4 pb-2">
           <p className="text-body text-ink-secondary">
             This member will lose access. Their past records stay attributed to them.

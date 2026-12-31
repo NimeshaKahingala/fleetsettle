@@ -3,7 +3,7 @@ import { ApiError, isFromApi, NoAnswerError } from "./api.js";
 import { checkForUpdate } from "./appUpdate.js";
 import { currentVisit, isDialogOpen, noteDoubt, noteSave, whenNoDialog } from "./entryOnScreen.js";
 import { shouldRetryQuery } from "./queryRetry.js";
-import { SLOW_READ_MS, watchSlowReads } from "./slowReads.js";
+import { oldReads, SLOW_READ_MS } from "./oldReads.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
 /**
@@ -239,7 +239,8 @@ export function createAppQueryClient(ask: () => Promise<unknown>): QueryClient {
       },
     },
   });
-  watchSlowReads(queryClient);
+  // From the start: what is old before anything asks would otherwise be missed.
+  oldReads(queryClient.getQueryCache());
   const rereadInDoubt = rereadWhenAnswered(queryClient, ask);
   return queryClient;
 }

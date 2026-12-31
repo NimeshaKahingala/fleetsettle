@@ -90,12 +90,7 @@ export function AdjustObligationSheet({
   const isWaiver = adjustmentType === "waiver";
 
   return (
-    <Sheet
-      onOldFigures="typed-only"
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Adjust or waive"
-    >
+    <Sheet open={open} onOpenChange={onOpenChange} title="Adjust or waive">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <div className="flex flex-col gap-2">

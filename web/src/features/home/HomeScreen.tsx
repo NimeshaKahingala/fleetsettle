@@ -876,6 +876,13 @@ export function HomeScreen({
         open={bellOpen}
         onOpenChange={setBellOpen}
         title="What needs attention"
+        showsFrom={[
+          ["home", "paperwork-warnings"],
+          UNCONFIRMED_DAYS_KEY,
+          ["reports", "receivables"],
+          ["home", "deposit-releases"],
+          ["trip", "in-progress"],
+        ]}
         description={
           badgeHasError
             ? "Some of this couldn't load. Close this and press retry on the home screen."

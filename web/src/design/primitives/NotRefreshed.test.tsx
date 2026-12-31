@@ -1,9 +1,9 @@
-import { onlineManager, useQuery } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { onlineManager, useMutation, useQuery } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
-import { currentVisit, leaveScreen, noteDoubt } from "../../lib/entryOnScreen.js";
+import { currentVisit, leaveScreen, noteDoubt, watchEntryFields } from "../../lib/entryOnScreen.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { AppShell } from "./AppShell.js";
@@ -21,6 +21,9 @@ const refuse = (status: number) => () =>
   Promise.reject<string>(new ApiError(status, "INTERNAL_ERROR", "no", "r"));
 
 let read: Read;
+let screens = 0;
+
+beforeAll(watchEntryFields);
 
 function Figures({ name = "driver" }: { name?: string }) {
   const query = useQuery({ queryKey: [name], queryFn: () => read() });
@@ -40,7 +43,9 @@ const row = () => screen.queryByText(/may have changed|signed out/);
 
 beforeEach(() => {
   read = () => Promise.resolve("Rs 500");
-  window.history.pushState(null, "", "/");
+  // Another address for each: that a screen has shown a field is kept by its address.
+  window.history.pushState(null, "", `/screen/${(screens += 1).toString()}`);
+  leaveScreen();
   vi.useFakeTimers({ toFake: ["Date"], now: READ_AT });
 });
 afterEach(() => {
@@ -134,21 +139,110 @@ test("signed out: Sign in is not taken for a tap on what stood there, and nothin
   await new Promise((resolve) => setTimeout(resolve, 550));
   await user.click(button);
   expect(signOut).toHaveBeenCalledOnce();
-  expect(screen.getByRole("alert")).toBeInTheDocument();
+  expect(screen.queryByText("Rs 500")).toBeNull();
 });
 
-test("signed out with something being entered: it stays, and the row says it", async () => {
-  await signedOut(
+/** A list to look at in one sheet, or a form with a field in it. */
+function InASheet({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <>
+      <Figures />
+      <Sheet open onOpenChange={() => undefined} title={title} heldBy={[["driver"]]}>
+        Owed Rs 900
+        {children}
+      </Sheet>
+    </>
+  );
+}
+const ROW = /^You've been signed out\. What is shown was read on/;
+
+test("signed out with something typed: it stays, and the row says it; a form nobody touched does not", async () => {
+  const user = userEvent.setup();
+  const form = (
     <>
       <Figures />
       <input aria-label="Amount" />
-    </>,
+    </>
   );
-  expect(
-    await screen.findByText(/^You've been signed out\. What is shown was read on/),
-  ).toBeVisible();
+  const untouched = await signedOut(form);
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  untouched.unmount();
+  act(() => leaveScreen());
+
+  read = () => Promise.resolve("Rs 500");
+  const { queryClient } = open(form);
+  await screen.findByText("Rs 500");
+  await user.type(screen.getByLabelText("Amount"), "5");
+  read = refuse(401);
+  await act(() => queryClient.refetchQueries());
+  expect(await screen.findByText(ROW)).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByLabelText("Amount").closest(".hidden")).toBeNull();
+});
+
+test("signed out with a sheet open that takes no entry: its figures go too, and are back with the sign-in", async () => {
+  const user = userEvent.setup();
+  const { queryClient } = open(<InASheet title="Settlements">{null}</InASheet>);
+  await screen.findByText("Rs 500");
+  await user.click(await screen.findByText("Owed Rs 900"));
+  read = refuse(401);
+  await act(() => queryClient.refetchQueries());
+  expect(await screen.findByRole("alert", { hidden: true })).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText("Owed Rs 900")).toBeNull());
+  read = () => Promise.resolve("Rs 500");
+  await act(() => queryClient.refetchQueries());
+  expect(await screen.findByText("Owed Rs 900")).toBeInTheDocument();
+});
+
+test("signed out with something typed in a sheet: it stays; whoever signs in next sees nothing of it", async () => {
+  const user = userEvent.setup();
+  const signOut = vi.fn(() => Promise.resolve());
+  const { queryClient } = open(
+    <InASheet title="Pay the driver">
+      <input aria-label="Amount" />
+    </InASheet>,
+    signOut,
+  );
+  await screen.findByText("Rs 500");
+  await user.type(await screen.findByLabelText("Amount"), "5");
+  vi.useRealTimers();
+  read = refuse(401);
+  await act(() => queryClient.refetchQueries());
+  expect(await within(screen.getByRole("dialog")).findByText(ROW)).toBeInTheDocument();
+  expect(screen.getByText("Owed Rs 900")).toBeInTheDocument();
+  expect(screen.getByLabelText("Amount")).toHaveValue("5");
+
+  // The next member's own figures, in the same page.
+  read = () => Promise.resolve("Rs 1");
+  await new Promise((resolve) => setTimeout(resolve, 550));
+  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Sign in" }));
+  expect(signOut).toHaveBeenCalledOnce();
+  expect(await screen.findByText("Rs 1")).toBeInTheDocument();
+  expect(screen.queryByText("Rs 500")).toBeNull();
+  expect(screen.getByLabelText("Amount")).toHaveValue("");
+});
+
+test("signed out while a save is waiting to be sent: what it was sent from stays", async () => {
+  function Save() {
+    const { mutate } = useMutation({ mutationFn: () => new Promise(() => undefined) });
+    return (
+      <button type="button" onClick={() => mutate()}>
+        Send
+      </button>
+    );
+  }
+  const { queryClient } = open(
+    <>
+      <Figures />
+      <Save />
+    </>,
+  );
+  await screen.findByText("Rs 500");
+  await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  read = refuse(401);
+  await act(() => queryClient.refetchQueries());
+  expect(await screen.findByText(ROW)).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("signed out after a save that may have been saved: the screen that says so stays", async () => {
@@ -171,7 +265,7 @@ test("once the figures have gone, a sheet opened after that does not bring them 
       </Sheet>
     </AppShell>,
   );
-  await screen.findByRole("dialog");
+  expect(screen.queryByText("list")).toBeNull();
   expect(screen.getByText("Rs 500").closest(".hidden")).not.toBeNull();
 });
 
@@ -221,29 +315,65 @@ test("at the foot, except on a screen that takes an entry, where it leaves the s
   await waitFor(() => expect(strip).toHaveClass("order-first"));
 });
 
-test("a sheet says it only if it shows what was saved before", async () => {
-  const sheets = (
-    <>
-      <Figures />
-      <Sheet open onOpenChange={() => undefined} title="Settlements">
-        list
-      </Sheet>
-    </>
-  );
-  const { again, rerender } = open(sheets);
-  await screen.findByText("Rs 500");
-  read = down;
-  await again();
-  await waitFor(() => expect(screen.getAllByText(/Couldn't refresh/)).toHaveLength(2));
-  rerender(
+test("a sheet says it only of the reads it names, and tries only those again", async () => {
+  const sheet = (showsFrom?: readonly [string][]) => (
     <AppShell shell="operate">
       <Figures />
-      <Sheet open onOpenChange={() => undefined} title="Pay the driver" onOldFigures="typed-only">
-        form
+      <Figures name="other" />
+      <Sheet
+        open
+        onOpenChange={() => undefined}
+        title="Settlements"
+        {...(showsFrom !== undefined ? { showsFrom } : {})}
+      >
+        list
       </Sheet>
-    </AppShell>,
+    </AppShell>
   );
+  const { rerender, queryClient } = renderWithProviders(sheet([["driver"]]));
+  await waitFor(() => expect(screen.getAllByText("Rs 500")).toHaveLength(2));
+  const inSheet = () => within(screen.getByRole("dialog")).queryByText(/Couldn't refresh/);
+  read = down;
+  await act(() => queryClient.refetchQueries({ queryKey: ["other"] }));
   await waitFor(() => expect(screen.getAllByText(/Couldn't refresh/)).toHaveLength(1));
+  expect(inSheet()).toBeNull();
+  await act(() => queryClient.refetchQueries({ queryKey: ["driver"] }));
+  await waitFor(() => expect(inSheet()).toBeVisible());
+
+  const asked = vi.fn(down);
+  read = asked;
+  vi.useRealTimers();
+  await userEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Try again" }),
+  );
+  await waitFor(() => expect(asked).toHaveBeenCalledOnce());
+  rerender(sheet());
+  await waitFor(() => expect(inSheet()).toBeNull());
+});
+
+test("reads that are only slow are let be by Try again, and all come", async () => {
+  vi.useRealTimers();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTimeAsync(ms) });
+  const { queryClient } = open();
+  await screen.findByText("Rs 500");
+  const slowly = vi.fn(
+    () => new Promise<string>((resolve) => setTimeout(() => resolve("Rs 700"), 20_000)),
+  );
+  read = slowly;
+  await act(async () => {
+    void queryClient.refetchQueries();
+    await Promise.resolve();
+  });
+  await act(() => vi.advanceTimersByTimeAsync(11_000));
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(screen.getByRole("button", { name: "Still trying…" })).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(7_000));
+  await user.click(screen.getByRole("button", { name: "Still trying…" }));
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(await screen.findByText("Rs 700")).toBeVisible();
+  expect(slowly).toHaveBeenCalledOnce();
+  await waitFor(() => expect(row()).toBeNull());
 });
 
 test("without a query client, as in a primitive's own tests, there is no row", () => {

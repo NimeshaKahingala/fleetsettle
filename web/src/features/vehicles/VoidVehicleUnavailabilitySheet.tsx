@@ -50,12 +50,7 @@ export function VoidVehicleUnavailabilitySheet({
   }
 
   return (
-    <Sheet
-      onOldFigures="typed-only"
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Void unavailable period"
-    >
+    <Sheet open={open} onOpenChange={onOpenChange} title="Void unavailable period">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">

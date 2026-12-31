@@ -1,31 +1,39 @@
+import type { QueryKey } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
-import { SavesHeldContext, useSavesHeld, type OnOldFigures } from "../../lib/savesHeld.js";
+import { SavesHeldContext, useSavesHeld } from "../../lib/savesHeld.js";
 import { useNotRefreshed, type NotRefreshed } from "../../lib/useNotRefreshed.js";
 
-/** M-28: every button in it that saves waits while what is on screen is old. */
+const NOTHING: readonly QueryKey[] = [];
+
+/**
+ * M-28: every button in it that saves waits while one of the reads named is
+ * old, because what it sends came from there. No other read on the screen holds
+ * it, and naming none holds nothing.
+ */
 export function HoldsSaves({
-  rule,
+  heldBy = NOTHING,
   children,
 }: {
-  rule: OnOldFigures | undefined;
+  heldBy: readonly QueryKey[] | undefined;
   children: React.ReactNode;
 }) {
-  const note = useNotRefreshed();
+  const old = useNotRefreshed(heldBy);
   const [buttons, setButtons] = useState(0);
   const join = useCallback(() => {
     setButtons((n) => n + 1);
     return () => setButtons((n) => n - 1);
   }, []);
-  const old = rule === "hold" && note?.besideOnly === false ? note : null;
   const saves = buttons > 0;
-  const value = useMemo(() => ({ rule, old, saves, join }), [rule, old, saves, join]);
+  const value = useMemo(() => ({ old, saves, join }), [old, saves, join]);
   return <SavesHeldContext.Provider value={value}>{children}</SavesHeldContext.Provider>;
 }
 
 const WHY_NOT_SAVED: Record<NotRefreshed["why"], string> = {
   "signed-out": "You've been signed out. Sign in before saving.",
-  offline: "No connection to check what is recorded. It can be saved once the connection is back.",
+  offline:
+    "No connection to check what is recorded. It can be saved once that has been read again.",
   failed: "Couldn't refresh what is recorded. Try again before saving.",
+  checking: "Checking what is recorded. It can be saved once that has been read.",
 };
 
 /** On a screen, over its action. The button to try again is in the screen's own row; a sheet's row says both. */

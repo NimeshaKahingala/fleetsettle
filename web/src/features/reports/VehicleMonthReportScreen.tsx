@@ -357,7 +357,7 @@ function PeriodPickerSheet({
   onSelect: (periodId: string) => void;
 }) {
   return (
-    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Choose a month">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Choose a month">
       <div className="flex flex-col gap-1 pb-2">
         {periods.map((p) => (
           <button

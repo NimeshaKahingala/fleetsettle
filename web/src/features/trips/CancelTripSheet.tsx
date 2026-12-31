@@ -82,7 +82,7 @@ export function CancelTripSheet({ open, onOpenChange, tripId, onCancelled }: Can
   const canSave = !needsDisposition || disposition !== null;
 
   return (
-    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Cancel trip">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Cancel trip">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <NoteField label="Reason (optional)" value={reason} onChange={setReason} />

@@ -109,12 +109,7 @@ export function AdjustmentsSheet({
 
   if (voidTarget !== null) {
     return (
-      <Sheet
-        onOldFigures="typed-only"
-        open={open}
-        onOpenChange={onOpenChange}
-        title="Void adjustment"
-      >
+      <Sheet open={open} onOpenChange={onOpenChange} title="Void adjustment">
         <div className="flex flex-col gap-4">
           <LastEntryNote mutation={voidMutation} />
           <p className="text-body-sm text-ink-secondary">
@@ -141,7 +136,12 @@ export function AdjustmentsSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Adjustments">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Adjustments"
+      showsFrom={[["adjustment", obligationId]]}
+    >
       {adjustmentsState.kind === "error" ? (
         <QueryStateFailure
           error={adjustmentsState.error}

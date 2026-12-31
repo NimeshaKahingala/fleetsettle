@@ -200,6 +200,7 @@ export function CustomerDepositsSection({
           }}
           depositId={settleTarget.id}
           heldMinor={parse(settleTarget.heldMinor)}
+          heldFrom={["customer", party.id, "deposit"]}
           today={today}
           {...(settleTarget.status === "held" && settleTarget.leaseId !== null
             ? { settleThroughLeaseId: settleTarget.leaseId }

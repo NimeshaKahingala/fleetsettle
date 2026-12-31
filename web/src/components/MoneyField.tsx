@@ -1,9 +1,9 @@
+import type { QueryKey } from "@tanstack/react-query";
 import { format, fromInput, type Minor } from "@fleetsettle/shared";
 import { useEffect, useId, useState } from "react";
 import { Input } from "../design/primitives/Input.js";
 import { Label } from "../design/primitives/Label.js";
 import { Sheet } from "../design/primitives/Sheet.js";
-import { useSavesHeld } from "../lib/savesHeld.js";
 import { AmountPad } from "./AmountPad.js";
 import { Money } from "./Money.js";
 
@@ -12,6 +12,8 @@ export interface MoneyFieldProps {
   valueMinor: Minor | null;
   onChange: (value: Minor) => void;
   expectedMinor?: Minor;
+  /** The reads the expected amount comes from: it says so if they are old (M-28). */
+  expectedFrom?: readonly QueryKey[];
   /** "Where a native keyboard is genuinely better (a long expense form already using the keyboard)" (§6.2) — degrades to a plain text input instead of opening `AmountPad`. */
   degrade?: boolean;
 }
@@ -28,11 +30,10 @@ export function MoneyField({
   valueMinor,
   onChange,
   expectedMinor,
+  expectedFrom,
   degrade = false,
 }: MoneyFieldProps) {
   const [open, setOpen] = useState(false);
-  // The pad covers its form, so it says and does what the form would.
-  const { rule } = useSavesHeld();
   const inputId = useId();
   const [text, setText] = useState(() => (valueMinor !== null ? format(valueMinor) : ""));
 
@@ -80,22 +81,12 @@ export function MoneyField({
           <span className="text-ink-muted">Enter {label.toLowerCase()}</span>
         )}
       </button>
-      <Sheet
-        open={open}
-        onOpenChange={setOpen}
-        title={label}
-        onOldFigures={
-          expectedMinor !== undefined
-            ? rule === "own-rule"
-              ? rule
-              : "hold"
-            : (rule ?? "typed-only")
-        }
-      >
+      <Sheet open={open} onOpenChange={setOpen} title={label}>
         <AmountPad
           title={label}
           {...(valueMinor !== null ? { initialValueMinor: valueMinor } : {})}
           {...(expectedMinor !== undefined ? { expectedMinor } : {})}
+          {...(expectedFrom !== undefined ? { expectedFrom } : {})}
           onSave={(value) => {
             onChange(value);
             setOpen(false);

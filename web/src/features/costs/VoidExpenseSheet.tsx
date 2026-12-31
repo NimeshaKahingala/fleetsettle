@@ -61,7 +61,7 @@ export function VoidExpenseSheet({
   const canSave = reason.trim().length > 0;
 
   return (
-    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Void expense">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Void expense">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">

@@ -1,6 +1,18 @@
-import { QueryClientContext, useQueryClient } from "@tanstack/react-query";
+import {
+  QueryClientContext,
+  useQueryClient,
+  type Mutation,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
-import { useContext, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useAuthActions } from "../../lib/AuthActionsContext.js";
 import { cn } from "../../lib/cn.js";
 import { entryOnScreen, isWorkOnScreen, subscribeToPage } from "../../lib/entryOnScreen.js";
@@ -11,6 +23,7 @@ import {
   type NotRefreshed as Note,
 } from "../../lib/useNotRefreshed.js";
 import { useSavesHeld } from "../../lib/savesHeld.js";
+import { setCovered } from "../../lib/signedOutCover.js";
 import { useTapGuard } from "../../lib/useTapGuard.js";
 import { Button } from "./Button.js";
 
@@ -18,6 +31,7 @@ const WHY: Record<Note["why"], string> = {
   "signed-out": "You've been signed out.",
   offline: "No connection.",
   failed: "Couldn't refresh.",
+  checking: "Checking the latest figure…",
 };
 
 export const wordsOf = ({ why, readAt }: Note): string =>
@@ -28,8 +42,9 @@ export const wordsOf = ({ why, readAt }: Note): string =>
 /** In a sheet whose Save waits for it. On a screen that is said over its own action (`WhyNotSaved`). */
 const BEFORE_SAVING: Record<Note["why"], string> = {
   "signed-out": "Sign in before saving.",
-  offline: "It can be saved once the connection is back.",
+  offline: "It can be saved once it has been read again.",
   failed: "Try again before saving.",
+  checking: "It can be saved once that is here.",
 };
 
 function SignInButton() {
@@ -48,17 +63,27 @@ function SignInButton() {
   );
 }
 
-function TryAgainButton({ trying }: { trying: boolean }) {
+function TryAgainButton({ note, reads }: { note: Note; reads: readonly QueryKey[] | undefined }) {
   const queryClient = useQueryClient();
+  const [tapped, setTapped] = useState(false);
+  // One that is only slow is let be: asked for again it would take longer still.
+  const label = !note.trying
+    ? "Try again"
+    : note.why !== "checking"
+      ? "Trying…"
+      : tapped
+        ? "Still trying…"
+        : "Try again";
   return (
     <Button
       variant="outline"
       className="shrink-0"
       onClick={() => {
-        if (!trying) void readAgain(queryClient);
+        setTapped(true);
+        void readAgain(queryClient, reads);
       }}
     >
-      {trying ? "Trying…" : "Try again"}
+      {label}
     </Button>
   );
 }
@@ -86,6 +111,8 @@ const subscribeToNothing = () => () => undefined;
 export interface NotRefreshedProps {
   /** `shell` for the screen, once, in `AppShell`; `sheet` under a sheet's title. */
   place: "shell" | "sheet";
+  /** In a sheet: the reads it is about. The screen's row is about them all. */
+  reads?: readonly QueryKey[];
   /** True when no tab bar follows it, as for `UpdatePrompt`. */
   lowest?: boolean;
 }
@@ -99,9 +126,9 @@ export interface NotRefreshedProps {
  * the top of a screen that takes an entry, where it leaves the save button in
  * its place. In a sheet it is at the top: a sheet grows upwards.
  */
-export function NotRefreshed({ place, lowest = false }: NotRefreshedProps) {
-  const note = useNotRefreshed();
-  const { saves } = useSavesHeld();
+export function NotRefreshed({ place, reads, lowest = false }: NotRefreshedProps) {
+  const note = useNotRefreshed(reads);
+  const { old, saves } = useSavesHeld();
   const standing = useLeavesSlowly(note);
   const shown = standing !== null;
   const watches = shown && place === "shell";
@@ -126,14 +153,14 @@ export function NotRefreshed({ place, lowest = false }: NotRefreshedProps) {
       <p aria-live="polite" className="min-w-0 flex-1 text-body-sm text-ink-primary lg:flex-none">
         {standing === null
           ? null
-          : place === "sheet" && saves
+          : place === "sheet" && saves && old !== null
             ? `${wordsOf(standing)} ${BEFORE_SAVING[standing.why]}`
             : wordsOf(standing)}
       </p>
       {standing === null || standing.why === "offline" ? null : standing.why === "signed-out" ? (
         <SignInButton />
       ) : (
-        <TryAgainButton trying={standing.trying} />
+        <TryAgainButton note={standing} reads={reads} />
       )}
     </div>
   );
@@ -141,25 +168,41 @@ export function NotRefreshed({ place, lowest = false }: NotRefreshedProps) {
 
 /**
  * M-28: signed out, the figures go, because whoever is looking may no longer be
- * who they were shown to. True until something can be read again.
+ * who they were shown to. True until something can be read again. Open sheets
+ * go with them.
  *
- * Not while an entry is on the screen, or a save that may have been saved: those
- * would be lost with it (GAP-343, M-61), and the row says it instead. Once gone
- * the figures stay gone, or opening a sheet would bring them back behind it.
+ * Not while something typed is on the screen or in a sheet, or a save is waiting
+ * or may have been saved: those would be lost (GAP-343, M-61), and the row says
+ * it instead. A form nobody has put anything in, or a list to look at, keeps
+ * nothing. Once gone the figures stay gone.
  */
 export function useSignedOutCover(): boolean {
   const note = useNotRefreshed();
   const signedOut = note?.why === "signed-out";
-  const work = useSyncExternalStore(signedOut ? subscribeToPage : subscribeToNothing, () =>
-    signedOut ? isWorkOnScreen() : false,
+  const saves = useContext(QueryClientContext)?.getMutationCache();
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const stops = [subscribeToPage(listener), saves?.subscribe(listener)];
+      return () => {
+        for (const stop of stops) stop?.();
+      };
+    },
+    [saves],
   );
-  const [covered, setCovered] = useState(false);
-  // Sign in empties the cache before the browser goes, which is not an answer.
-  const emptied = useContext(QueryClientContext)?.getQueryCache().getAll().length === 0;
-  const cover = (covered && (note !== null || emptied)) || (signedOut && !work);
-  if (cover !== covered) setCovered(cover);
+  const work = useSyncExternalStore(signedOut ? subscribe : subscribeToNothing, () =>
+    signedOut ? isWorkOnScreen() || saves?.find({ predicate: isBeingSaved }) !== undefined : false,
+  );
+  const [covered, setIsCovered] = useState(false);
+  const cover = (covered && note !== null) || (signedOut && !work);
+  if (cover !== covered) setIsCovered(cover);
+  useLayoutEffect(() => {
+    setCovered(cover);
+    return () => setCovered(false);
+  }, [cover]);
   return cover;
 }
+
+const isBeingSaved = ({ state }: Mutation): boolean => state.status === "pending";
 
 /** In place of the screen. The screen is only hidden: if the sign-in is renewed by itself, it is there as it was left. */
 export function SignedOutCover() {

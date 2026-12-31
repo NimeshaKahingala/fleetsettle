@@ -117,7 +117,7 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
       : null);
 
   return (
-    <Screen title="Close the month" onBack={onBack} holdsSavesWhenOld>
+    <Screen title="Close the month" onBack={onBack} heldBy={[["accounting-period", "checklist"]]}>
       <div className="flex flex-col gap-4">
         {closedResult !== null ? (
           <Card className="flex flex-col gap-1 border-l-4 border-brand">

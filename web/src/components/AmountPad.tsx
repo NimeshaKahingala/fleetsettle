@@ -1,4 +1,5 @@
 import { MAX_MONEY_MINOR, parse, type Minor } from "@fleetsettle/shared";
+import type { QueryKey } from "@tanstack/react-query";
 import { Delete } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../design/primitives/Button.js";
@@ -6,6 +7,7 @@ import { Checkbox } from "../design/primitives/Checkbox.js";
 import { Label } from "../design/primitives/Label.js";
 import { cn } from "../lib/cn.js";
 import { rowButtonFocus } from "../lib/rowButtonFocus.js";
+import { MayBeOld } from "./MayBeOld.js";
 import { Money } from "./Money.js";
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫"] as const;
@@ -15,6 +17,8 @@ export interface AmountPadProps {
   initialValueMinor?: Minor;
   /** The caption below the hero figure — "expected 5,000" (M-7). */
   expectedMinor?: Minor;
+  /** The reads that amount comes from: it says so if they are old (M-28). */
+  expectedFrom?: readonly QueryKey[];
   /** UC-32: absent for a pad that isn't about a recurring daily amount. */
   showMakeNewDailyAmount?: boolean;
   /** F-4.3's editable effective date — `DateField` isn't built yet, so the call site supplies whatever date control it has. */
@@ -37,6 +41,7 @@ export function AmountPad({
   title,
   initialValueMinor,
   expectedMinor,
+  expectedFrom,
   showMakeNewDailyAmount = false,
   effectiveDateControl,
   onSave,
@@ -68,6 +73,7 @@ export function AmountPad({
         {expectedMinor !== undefined ? (
           <p className="text-caption text-ink-muted">
             expected <Money value={expectedMinor} />
+            {expectedFrom !== undefined ? <MayBeOld reads={expectedFrom} /> : null}
           </p>
         ) : null}
       </div>

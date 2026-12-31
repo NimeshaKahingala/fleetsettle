@@ -59,7 +59,7 @@ export function VoidObligationSheet({
   }
 
   return (
-    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Void charge">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Void charge">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">

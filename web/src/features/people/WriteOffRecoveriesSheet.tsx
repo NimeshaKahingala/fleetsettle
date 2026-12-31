@@ -99,12 +99,7 @@ export function WriteOffRecoveriesSheet({
 
   if (voidTarget !== null) {
     return (
-      <Sheet
-        onOldFigures="typed-only"
-        open={open}
-        onOpenChange={onOpenChange}
-        title="Void recovery"
-      >
+      <Sheet open={open} onOpenChange={onOpenChange} title="Void recovery">
         <div className="flex flex-col gap-4">
           <LastEntryNote mutation={voidMutation} />
           <p className="text-body-sm text-ink-secondary">
@@ -131,7 +126,12 @@ export function WriteOffRecoveriesSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Recoveries">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Recoveries"
+      showsFrom={[["write-off", writeOffId, "recovery"]]}
+    >
       {recoveriesState.kind === "error" ? (
         <QueryStateFailure
           error={recoveriesState.error}

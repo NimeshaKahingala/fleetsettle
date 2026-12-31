@@ -201,12 +201,7 @@ export function ReviewVehicleDetailScreen({
         </div>
       </div>
 
-      <Sheet
-        onOldFigures="typed-only"
-        open={pickerOpen}
-        onOpenChange={setPickerOpen}
-        title="Choose a month"
-      >
+      <Sheet open={pickerOpen} onOpenChange={setPickerOpen} title="Choose a month">
         <div className="flex flex-col gap-1 pb-2">
           {periodsState.kind === "error" ? (
             <QueryStateFailure

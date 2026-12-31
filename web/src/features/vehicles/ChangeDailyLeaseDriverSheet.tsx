@@ -81,12 +81,7 @@ export function ChangeDailyLeaseDriverSheet({
 
   return (
     <>
-      <Sheet
-        onOldFigures="typed-only"
-        open={open}
-        onOpenChange={onOpenChange}
-        title="Change driver"
-      >
+      <Sheet open={open} onOpenChange={onOpenChange} title="Change driver">
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => {
@@ -129,12 +124,7 @@ export function ChangeDailyLeaseDriverSheet({
           </Button>
         </form>
       </Sheet>
-      <Sheet
-        onOldFigures="typed-only"
-        open={addDriverOpen}
-        onOpenChange={setAddDriverOpen}
-        title="Add a driver"
-      >
+      <Sheet open={addDriverOpen} onOpenChange={setAddDriverOpen} title="Add a driver">
         <CreateDriverForm
           onCreated={(created) => {
             setDriver({ id: created.id, label: created.name });

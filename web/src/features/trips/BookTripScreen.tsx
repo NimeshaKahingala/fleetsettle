@@ -40,6 +40,8 @@ import { CreateCustomerForm } from "../people/CreateCustomerForm.js";
 import { CreateDriverForm } from "../people/CreateDriverForm.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
 
 const SOURCE_TYPE_LABEL: Record<VehicleDoubleBookedDetails["conflict"]["sourceType"], string> = {
   lease: "a monthly lease",
@@ -146,6 +148,15 @@ export function BookTripScreen({
 
   // The fee is the driver's own until another is typed, as the record has it now.
   const recordedFee = driversQuery.data?.find((d) => d.id === driver?.id)?.driverTripFeeMinor;
+  const feeIsHis = !driverFeeTouched && typeof recordedFee === "string";
+  // As it was when he was chosen.
+  const [feeChosen, setFeeChosen] = useState<string | null>();
+  const feeWas =
+    driverFeeTouched || recordedFee === undefined || feeChosen === recordedFee
+      ? undefined
+      : typeof feeChosen === "string"
+        ? BigInt(feeChosen)
+        : feeChosen;
   const [feeFollowed, setFeeFollowed] = useState(recordedFee);
   if (feeFollowed !== recordedFee) {
     setFeeFollowed(recordedFee);
@@ -297,8 +308,8 @@ export function BookTripScreen({
       title={vehicleQuery.data?.registration ?? "Book a trip"}
       onBack={goBack}
       primaryAction={primaryAction}
-      // The driver trip fee comes from the driver's record, and the paused days from the calendar.
-      holdsSavesWhenOld={step === STEP_LABELS.length - 1}
+      // The driver trip fee of his that was filled in is sent; the rest is typed.
+      heldBy={step === STEP_LABELS.length - 1 && feeIsHis ? [["driver"]] : undefined}
     >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
@@ -379,8 +390,9 @@ export function BookTripScreen({
               value={driver}
               onChange={(option) => {
                 setDriver(option);
+                const row = (driversQuery.data ?? []).find((d) => d.id === option.id);
+                setFeeChosen(row?.driverTripFeeMinor);
                 if (!driverFeeTouched) {
-                  const row = (driversQuery.data ?? []).find((d) => d.id === option.id);
                   setDriverFeeMinor(
                     row?.driverTripFeeMinor !== null && row?.driverTripFeeMinor !== undefined
                       ? (BigInt(row.driverTripFeeMinor) as Minor)
@@ -399,6 +411,7 @@ export function BookTripScreen({
                 setDriverFeeMinor(value);
               }}
             />
+            <ChangedSince was={feeWas} />
           </div>
         ) : null}
 
@@ -424,6 +437,12 @@ export function BookTripScreen({
                   </>
                 ) : null}
                 .
+                <MayBeOld
+                  reads={[
+                    ["vehicle", vehicleId, "calendar", startDate, endDate],
+                    ["vehicle", vehicleId, "daily-lease"],
+                  ]}
+                />
               </AlertStrip>
             ) : null}
             {paperworkState.kind === "error" ? (
@@ -444,6 +463,14 @@ export function BookTripScreen({
               {customer !== null ? ` · ${customer.label}` : ""}
               {destination.trim() !== "" ? ` · ${destination.trim()}` : ""}
             </p>
+            {feeIsHis && driverFeeMinor !== null ? (
+              <div>
+                <p className="text-body text-ink-secondary">
+                  Driver trip fee <Money value={driverFeeMinor} />
+                </p>
+                <ChangedSince was={feeWas} />
+              </div>
+            ) : null}
             {mutation.isError && doubleBooked === null ? (
               <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
             ) : null}
@@ -459,12 +486,7 @@ export function BookTripScreen({
           </div>
         ) : null}
 
-        <Sheet
-          onOldFigures="typed-only"
-          open={addCustomerOpen}
-          onOpenChange={setAddCustomerOpen}
-          title="Add a new customer"
-        >
+        <Sheet open={addCustomerOpen} onOpenChange={setAddCustomerOpen} title="Add a new customer">
           <CreateCustomerForm
             onCreated={(created) => {
               setCustomer({ id: created.id, label: created.name });
@@ -472,15 +494,11 @@ export function BookTripScreen({
             }}
           />
         </Sheet>
-        <Sheet
-          onOldFigures="typed-only"
-          open={addDriverOpen}
-          onOpenChange={setAddDriverOpen}
-          title="Add a new driver"
-        >
+        <Sheet open={addDriverOpen} onOpenChange={setAddDriverOpen} title="Add a new driver">
           <CreateDriverForm
             onCreated={(created) => {
               setDriver({ id: created.id, label: created.name });
+              setFeeChosen(created.driverTripFeeMinor);
               if (!driverFeeTouched) {
                 setDriverFeeMinor(
                   created.driverTripFeeMinor !== null

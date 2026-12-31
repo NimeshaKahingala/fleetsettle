@@ -8,6 +8,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 import { usePrefill } from "../../lib/usePrefill.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
 
 export interface SetServiceIntervalSheetProps {
   open: boolean;
@@ -30,7 +31,7 @@ export function SetServiceIntervalSheet({
 }: SetServiceIntervalSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const [text, setText] = usePrefill(open, currentServiceIntervalKm?.toString() ?? "");
+  const [text, setText, was] = usePrefill(open, currentServiceIntervalKm?.toString() ?? "");
 
   const mutation = useEntryMutation(open, {
     entry: "service-interval",
@@ -58,7 +59,12 @@ export function SetServiceIntervalSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Service interval">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Service interval"
+      heldBy={[["vehicle", vehicleId]]}
+    >
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -84,6 +90,7 @@ export function SetServiceIntervalSheet({
             onChange={(e) => setText(e.target.value)}
           />
         </Field>
+        <ChangedSince was={was} />
 
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>

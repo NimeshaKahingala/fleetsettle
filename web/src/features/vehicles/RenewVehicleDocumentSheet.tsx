@@ -23,6 +23,8 @@ import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 import { useFollowRecord } from "../../lib/useFollowRecord.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
+import { formatShortDate } from "../../lib/formatShortDate.js";
 
 export interface RenewVehicleDocumentSheetProps {
   open: boolean;
@@ -59,7 +61,7 @@ export function RenewVehicleDocumentSheet({
     expiryDate: (initialDocument?.expiryDate ?? today) as BusinessDate,
     reference: initialDocument?.reference ?? "",
   };
-  const { control, register, handleSubmit, setValue, watch, reset, formState } =
+  const { control, register, handleSubmit, setValue, watch, reset, getValues, formState } =
     useForm<RenewVehicleDocumentValues>({
       resolver: zodResolver(renewVehicleDocumentSchema),
       defaultValues: recorded,
@@ -97,10 +99,15 @@ export function RenewVehicleDocumentSheet({
     // Sync when the sheet opens; while open, user edits should stay local.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
   }, [open]);
-  useFollowRecord({ reset, formState }, open, recorded);
+  const was = useFollowRecord({ reset, watch, getValues }, open, recorded);
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Renew paperwork">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Renew paperwork"
+      heldBy={[["vehicle", vehicleId, "document"]]}
+    >
       <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
         <LastEntryNote mutation={mutation} />
         <div className="flex flex-col gap-1">
@@ -136,6 +143,7 @@ export function RenewVehicleDocumentSheet({
             />
           )}
         />
+        <ChangedSince was={was.expiryDate && formatShortDate(was.expiryDate)} />
 
         <Field
           label="Reference"
@@ -150,6 +158,7 @@ export function RenewVehicleDocumentSheet({
             {...register("reference")}
           />
         </Field>
+        <ChangedSince was={was.reference} />
 
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>

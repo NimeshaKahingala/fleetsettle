@@ -83,7 +83,7 @@ export function OffRoadSheet({
   const canSave = offRoadTo >= offRoadFrom;
 
   return (
-    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Off-road days">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Off-road days">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <DateField label="From" value={offRoadFrom} today={today} onChange={setOffRoadFrom} />

@@ -13,6 +13,7 @@ import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 import { usePrefill } from "../../lib/usePrefill.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
 
 export interface WriteOffObligationSheetProps {
   open: boolean;
@@ -39,7 +40,7 @@ export function WriteOffObligationSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
-  const [amountMinor, setAmountMinor] = usePrefill<Minor | null>(open, outstandingMinor);
+  const [amountMinor, setAmountMinor, was] = usePrefill<Minor | null>(open, outstandingMinor);
   const [reason, setReason] = useState("");
   const [writtenOffOn, setWrittenOffOn] = useState<BusinessDate>(today);
 
@@ -78,7 +79,12 @@ export function WriteOffObligationSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Write off">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Write off"
+      heldBy={[["lease", leaseId, "obligation"]]}
+    >
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {
@@ -88,6 +94,7 @@ export function WriteOffObligationSheet({
       >
         <LastEntryNote mutation={mutation} />
         <MoneyField label="Amount" valueMinor={amountMinor} onChange={setAmountMinor} />
+        <ChangedSince was={was} />
         <Field label="Reason" htmlFor="writeOffReason">
           <Input
             id="writeOffReason"
