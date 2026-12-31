@@ -160,7 +160,7 @@ export const changeDailyLeaseRateRoute = createRoute({
     },
     400: {
       description:
-        "This daily lease's last day has passed, or effectiveFrom is not after the current rate's own start date, or is after the lease's last day",
+        "This daily lease's last day has passed, or effectiveFrom is not after the day the newest amount starts, or is after the lease's last day",
     },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot change a daily lease's rate" },

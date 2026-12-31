@@ -124,6 +124,25 @@ export interface ReleasedExpiredHolds {
   affected: { businessId: string; vehicleId: string; freedFrom: string }[];
 }
 
+/** ST-5: the holds that have run out by `today`, whether or not anything has released them yet. For one vehicle, or for every business's (the nightly sweep). */
+export async function listExpiredHolds(db: ReadDb, today: string, vehicleId?: string) {
+  return db
+    .select({
+      id: trip.id,
+      vehicleId: trip.vehicleId,
+      businessId: trip.businessId,
+      startDate: trip.startDate,
+    })
+    .from(trip)
+    .where(
+      and(
+        eq(trip.status, "hold"),
+        lt(trip.holdExpiresOn, today),
+        ...(vehicleId !== undefined ? [eq(trip.vehicleId, vehicleId)] : []),
+      ),
+    );
+}
+
 /**
  * GAP-7/ST-5: release is synchronous, never only by cron — `bookTrip`,
  * `startDailyLease` and `startLease` each call this for their own vehicle
@@ -144,21 +163,7 @@ export async function releaseExpiredHolds(
   /** Who caused the release — the user whose booking/lease-start triggered it. `undefined` for the nightly sweep, which has no actor. */
   voidedBy?: string,
 ): Promise<ReleasedExpiredHolds> {
-  const expired = await db
-    .select({
-      id: trip.id,
-      vehicleId: trip.vehicleId,
-      businessId: trip.businessId,
-      startDate: trip.startDate,
-    })
-    .from(trip)
-    .where(
-      and(
-        eq(trip.status, "hold"),
-        lt(trip.holdExpiresOn, today),
-        ...(vehicleId !== undefined ? [eq(trip.vehicleId, vehicleId)] : []),
-      ),
-    );
+  const expired = await listExpiredHolds(db, today, vehicleId);
   if (expired.length === 0) return { released: 0, affected: [] };
   const expiredIds = expired.map((r) => r.id);
   // GAP-146: a vehicle can have more than one expired hold outstanding —
