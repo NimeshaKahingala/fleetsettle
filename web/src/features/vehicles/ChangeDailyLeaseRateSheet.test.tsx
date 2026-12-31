@@ -3,6 +3,7 @@ import type { DailyLeaseRateResponse } from "@fleetsettle/shared/schemas";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import { dailyLeaseRow } from "../../test/dailyLeases.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { ChangeDailyLeaseRateSheet } from "./ChangeDailyLeaseRateSheet.js";
 
@@ -29,7 +30,7 @@ test("submits the new amount with today's date by default, on this lease's own i
       open
       onOpenChange={() => {}}
       vehicleId="v1"
-      dailyLeaseId="dl1"
+      dailyLeases={[dailyLeaseRow("dl1", "2026-06-01", null)]}
       today={today}
     />,
     { post },
@@ -52,7 +53,7 @@ test("the submit button stays disabled until an amount is entered", () => {
       open
       onOpenChange={() => {}}
       vehicleId="v1"
-      dailyLeaseId="dl1"
+      dailyLeases={[dailyLeaseRow("dl1", "2026-06-01", null)]}
       today={today}
     />,
     {},
