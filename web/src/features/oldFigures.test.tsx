@@ -1297,8 +1297,10 @@ test("the skipped days stay when they could not be read again, with no error of 
   expect(await screen.findByText("Festival")).toBeVisible();
   state.fails = everything;
   await act(() => queryClient.refetchQueries());
+  // What comes of the failure is drawn a moment after it.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
   expect(screen.getByText("Festival")).toBeVisible();
-  expect(screen.queryByText(/Couldn't load/)).toBeNull();
+  expect(screen.queryByText(/Couldn't (load|reach)/)).toBeNull();
 });
 
 test.each([
