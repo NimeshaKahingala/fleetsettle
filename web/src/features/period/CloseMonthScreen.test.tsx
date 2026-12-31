@@ -7,7 +7,7 @@ import type {
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { ApiError } from "../../lib/api.js";
+import { ApiError, NoAnswerError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { CloseMonthScreen } from "./CloseMonthScreen.js";
 
@@ -341,4 +341,34 @@ test("a manager sees the payments list but cannot tap into a correction — reve
   // affordance to correct it is not (reverseReceipt is owners-only) — no
   // button wraps the row at all for this role.
   expect(screen.queryByRole("button", { name: /Received — Customer/ })).not.toBeInTheDocument();
+});
+
+test("GAP-271: no answer to the close is said, and a next month then open is explained", async () => {
+  const user = userEvent.setup();
+  const reads: Record<string, unknown> = {};
+  const post = vi.fn().mockRejectedValue(new NoAnswerError(new TypeError("Failed to fetch")));
+  const { queryClient } = renderWithProviders(
+    <CloseMonthScreen today={today} onBack={() => {}} />,
+    { get: baseGet(reads), post },
+    () => Promise.resolve(),
+    OWNER_MANAGER,
+  );
+  await user.click(await screen.findByRole("button", { name: "Close this month" }));
+  await user.click(await screen.findByRole("button", { name: "Close August permanently" }));
+  expect(await screen.findByText(/this may have been saved/)).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  // Read again and still open: it was not closed, and can be.
+  await queryClient.invalidateQueries({ queryKey: ["accounting-period"] });
+  expect(screen.getByText(/this may have been saved/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Close this month" })).toBeEnabled();
+  // Read again and another month is open: the one sent was closed.
+  reads["/api/accounting-period/checklist"] = {
+    ...checklist,
+    period: { id: "p2", periodStart: "2026-09-01", periodEnd: "2026-09-30" },
+  };
+  await queryClient.invalidateQueries({ queryKey: ["accounting-period"] });
+  expect(await screen.findByText(/August.*is closed\./)).toBeInTheDocument();
+  expect(screen.queryByText(/this may have been saved/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Close this month" })).not.toBeInTheDocument();
+  expect(post).toHaveBeenCalledTimes(1);
 });

@@ -176,7 +176,7 @@ export const renewLeaseHandler: RouteHandler<typeof renewLeaseRoute, Env> = asyn
   );
 };
 
-/** F-2.1's invisible step, made callable — idempotent on `(lease_id, seq)` (domain/billing-period.ts); P13's cron will call the same function on a schedule. */
+/** F-2.1's invisible step, made callable. While the latest period still covers today a repeat answers with that one (GAP-350, domain/billing-period.ts); P13's cron calls the same function on a schedule. */
 export const generateBillingPeriodHandler: RouteHandler<
   typeof generateBillingPeriodRoute,
   Env
@@ -192,6 +192,7 @@ export const generateBillingPeriodHandler: RouteHandler<
   const { billingPeriod, created } = await generateNextBillingPeriod(c.get("writer"), {
     businessId,
     leaseId: id,
+    today: businessToday(requireBusinessTimezone(c)),
   });
 
   return c.json(billingPeriodToResponse(billingPeriod), created ? 201 : 200);

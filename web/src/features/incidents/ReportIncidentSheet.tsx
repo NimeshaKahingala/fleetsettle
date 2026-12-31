@@ -7,6 +7,7 @@ import { Button } from "../../design/primitives/Button.js";
 import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface ReportIncidentSheetProps {
   open: boolean;
@@ -28,9 +29,10 @@ export function ReportIncidentSheet({
   open,
   onOpenChange,
   vehicleId,
-  today,
+  today: todayNow,
   onCreated,
 }: ReportIncidentSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [occurredOn, setOccurredOn] = useState<BusinessDate>(today);

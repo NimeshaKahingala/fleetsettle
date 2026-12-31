@@ -15,7 +15,8 @@ import { Button } from "../../design/primitives/Button.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Dialog, DialogConfirmFooter } from "../../design/primitives/Dialog.js";
 import { Screen } from "../../design/primitives/Screen.js";
-import { ApiError } from "../../lib/api.js";
+import { NoAnswerError } from "../../lib/api.js";
+import { writeErrorMessage } from "../../lib/writeErrorMessage.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { can } from "../../lib/capabilities.js";
 import { PARTY_TYPE_LABEL } from "../../lib/partyTypeLabel.js";
@@ -92,18 +93,26 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
   // server refuses with PERIOD_NOT_OPEN if that is no longer the open period,
   // so a retry after a lost reply cannot close the successor month instead.
   const closeMutation = useMutation({
-    mutationFn: (periodId: string) =>
-      api.post<CloseAccountingPeriodResponse>("/api/accounting-period/close", { periodId }),
+    mutationFn: ({ id }: CloseChecklistResponse["period"]) =>
+      api.post<CloseAccountingPeriodResponse>("/api/accounting-period/close", { periodId: id }),
     onSuccess: () => {
       setConfirmOpen(false);
       void queryClient.invalidateQueries({ queryKey: ["accounting-period"] });
     },
+    // The reason is on the screen behind. And left open after an answer that
+    // never came, this would go on to offer the next month under the same button.
+    onError: () => setConfirmOpen(false),
   });
 
-  const isLocked = closeMutation.isError && closeMutation.error instanceof ApiError;
-
   const period = checklistQuery.data?.period ?? null;
-  const closedResult = closeMutation.data ?? null;
+  // GAP-271: no answer came, and another month is open now. Months close in
+  // order and never reopen (W-35), so the one that was sent is closed.
+  const sent = closeMutation.error instanceof NoAnswerError ? closeMutation.variables : undefined;
+  const closedResult =
+    closeMutation.data ??
+    (sent !== undefined && period !== null && period.id !== sent.id
+      ? { closedPeriod: sent, newPeriod: period }
+      : null);
 
   return (
     <Screen title="Close the month" onBack={onBack}>
@@ -162,6 +171,11 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
           </div>
         ) : null}
 
+        {/* Above the button: below it, the tab bar hides it on a phone. */}
+        {closeMutation.isError && closedResult === null ? (
+          <p className="text-body-sm text-critical-ink">{writeErrorMessage(closeMutation.error)}</p>
+        ) : null}
+
         {closedResult === null ? (
           <Can cap="closePeriod">
             <Button
@@ -174,10 +188,6 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
               Close this month
             </Button>
           </Can>
-        ) : null}
-
-        {isLocked ? (
-          <p className="text-body-sm text-critical-ink">{closeMutation.error.message}</p>
         ) : null}
 
         <div className="flex flex-col gap-2 border-t border-line-hairline pt-4">
@@ -253,7 +263,7 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
             // depth.
             confirmDisabled={period === null || closeMutation.isPending}
             onConfirm={() => {
-              if (period !== null) closeMutation.mutate(period.id);
+              if (period !== null) closeMutation.mutate(period);
             }}
             onCancel={() => setConfirmOpen(false)}
           />

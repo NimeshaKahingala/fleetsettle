@@ -8,6 +8,7 @@ import { MoneyField } from "../../components/MoneyField.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface ChangeDailyLeaseRateSheetProps {
   open: boolean;
@@ -29,8 +30,9 @@ export function ChangeDailyLeaseRateSheet({
   onOpenChange,
   vehicleId,
   dailyLeaseId,
-  today,
+  today: todayNow,
 }: ChangeDailyLeaseRateSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [dailyLeaseAmountMinor, setDailyLeaseAmountMinor] = useState<Minor | null>(null);

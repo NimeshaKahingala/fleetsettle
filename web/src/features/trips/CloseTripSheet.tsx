@@ -17,6 +17,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { ApiError } from "../../lib/api.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
+import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface CloseTripSheetProps {
   open: boolean;
@@ -61,9 +62,10 @@ export function CloseTripSheet({
   open,
   onOpenChange,
   tripId,
-  today,
+  today: todayNow,
   onClosed,
 }: CloseTripSheetProps) {
+  const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [closingDate, setClosingDate] = useState<BusinessDate>(today);

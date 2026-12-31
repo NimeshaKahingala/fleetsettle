@@ -82,9 +82,9 @@ export const renewLeaseRoute = createRoute({
 
 /**
  * F-2.1's invisible step, made callable: the next `billing_period` for this
- * lease, plus the rent due it raises. Idempotent on `(lease_id, seq)` — this
- * is the exact function P13's cron will call on a schedule; until that cron
- * exists, tapping this is how a second and later period gets generated.
+ * lease, plus the rent due it raises. The function P13's cron calls every
+ * night, for a night it missed: a period is added only once the latest one has
+ * ended (GAP-350), so this cannot bill a month ahead.
  */
 export const generateBillingPeriodRoute = createRoute({
   method: "post",
@@ -93,11 +93,13 @@ export const generateBillingPeriodRoute = createRoute({
   responses: {
     201: {
       content: { "application/json": { schema: billingPeriodResponseSchema } },
-      description: "The next billing period for this lease",
+      description: "The next billing period for this lease, the latest one having ended",
     },
     200: {
       content: { "application/json": { schema: billingPeriodResponseSchema } },
-      description: "Already generated — the idempotent replay (same seq, no new due)",
+      description:
+        "Already generated — the latest billing period still covers today, or has not begun, and " +
+        "is returned as it is (same seq, no new due)",
     },
     400: { description: "This lease is not active — no further billing periods generate" },
     401: { description: "Missing or invalid access token" },

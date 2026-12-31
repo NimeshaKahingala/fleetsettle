@@ -326,7 +326,7 @@ describe("scheduled jobs (P13)", () => {
         rentAmountMinor: 50_000_00n,
       });
 
-      const result = await rollDueBillingPeriods(db, "2026-09-01");
+      const result = await rollDueBillingPeriods(db, asBusinessDate("2026-09-01"));
       const ownRolled = result.rolled.filter((r) => r.leaseId === leaseId);
       expect(ownRolled.map((r) => r.seq)).toEqual([2, 3, 4]);
       expect(result.errors.some((e) => e.leaseId === leaseId)).toBe(false);
@@ -341,7 +341,7 @@ describe("scheduled jobs (P13)", () => {
       expect(newObligations.every((o) => o.amountMinor === 50_000_00n)).toBe(true);
 
       // Idempotent — caught up, so a second call at the same "today" rolls nothing further for this lease.
-      const second = await rollDueBillingPeriods(db, "2026-09-01");
+      const second = await rollDueBillingPeriods(db, asBusinessDate("2026-09-01"));
       expect(second.rolled.some((r) => r.leaseId === leaseId)).toBe(false);
 
       ctx.trackCreatedLease(leaseId);

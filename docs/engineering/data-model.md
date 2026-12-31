@@ -1,8 +1,14 @@
 # Data Model
 
-**Status:** v1.1.42 — **§6: what closing a rental leaves of the billing periods after it (GAP-310, 30 Dec 2026).** The rows stay as they were raised, and the rent obligation of each is reduced by an `agreed_discount` to what was waived or lost on it. Payments on it are taken off it first and are left as credit. **§10.2: a payment behind a live `write_off_recovery` is not credit (INV-15).** No migration. **Declined: deleting the periods, or a column that marks them** — `lease.end_date` before `period_start` already says it, once the lease is `closing` or `closed`. **Declined: setting `allowance_km` to 0** — a combined reading would still be split over a period nobody had; the reader leaves the period out instead. Version 1.1.41 belongs to a change made alongside this one.
+**Status:** v1.1.43 — **§8, §10.4, §13: an advance and its trip belong to one business, and a voided advance does not hold a trip open (GAP-353, migration `0051`, 30 Dec 2026).** `advance.trip_id` was checked against `trip(id)` alone, so one business's advance could name another's trip and stop its owner closing it. A composite key now ties the two, and `assert_advances_settled()` counts only live advances of the trip's own business. It used to count voided ones too, and a voided advance cannot be settled, so that trip could never be closed. ⚑ The key is `NOT VALID` (§10.4). **Declined: validating it here** — one bad row already stored would fail the migration. **Declined: repairing or voiding such rows** — which business's money it is, and whether it was settled by the wrong one, is for a person to look at. **Declined: dropping `0001`'s single-column key** — it is the one known to hold for the older rows. Versions 1.1.39 to 1.1.42 belong to changes made alongside this one.
+
+**v1.1.42** — **§6: what closing a rental leaves of the billing periods after it (GAP-310, 30 Dec 2026).** The rows stay as they were raised, and the rent obligation of each is reduced by an `agreed_discount` to what was waived or lost on it. Payments on it are taken off it first and are left as credit. **§10.2: a payment behind a live `write_off_recovery` is not credit (INV-15).** No migration. **Declined: deleting the periods, or a column that marks them** — `lease.end_date` before `period_start` already says it, once the lease is `closing` or `closed`. **Declined: setting `allowance_km` to 0** — a combined reading would still be split over a period nobody had; the reader leaves the period out instead.
+
+**v1.1.41** — **§6: what keeps a month from being billed early, and the lock it takes (GAP-350), 30 Dec 2026.** `UNIQUE (lease_id, seq)` stops one period being written twice and not the next one being written too soon. No migration. **Declined: a constraint or trigger for it** — the rule turns on the business's today, which the database is never asked for (§13.2 takes a date from the application for the same reason). Versions 1.1.39 and 1.1.40 belong to changes made alongside this one.
 
 **v1.1.40** — **§4.1, §13.3: a rental that is given more days takes them on the calendar, and is refused over a booking (GAP-346, GAP-320, 30 Dec 2026).** `0047` compares rentals only with rentals, so a late closing date or an extension could run over a booked trip. `takeAddedLeaseDays` (`domain/lease-days.ts`) looks with the lookup a starting rental uses, in the same transaction and after the `lease` row is updated, then writes the added rows. A late close wrote none before, and the nightly job reads only `active` rentals, so its days looked free for good. Also corrected: a closed rental of one day keeps only the calendar row for that day against a trip; any other row it still has is freed (GAP-348). No migration. **Declined: a trigger on `lease` that reads the calendar** — the calendar holds a rental's days only from the open month to the horizon, and a refusal has to name the trip and a date that would be accepted. **Declined: writing the days at close-out** — between the two steps the days would look free. Versions 1.1.38 and 1.1.39 belong to changes made alongside this one.
+
+**v1.1.38** — **§4.1, §7: a driver change does not copy a skip of a day the vehicle ran (GAP-341), and what Home's list asks (GAP-340), 30 Dec 2026.** No migration. **Declined: a constraint that refuses a skip on such a day** — it would have to look across daily leases, so it could only be a trigger, and the lock on the lease already leaves no race to close (§7). Version 1.1.37 belongs to a change made alongside this one.
 
 **v1.1.37** — **§4.1, §13.3: a trip reads `lease_claimed_days` too (GAP-334, 30 Dec 2026).** `findLeaseOverlappingRange` left closed rentals out, so a trip could be booked over days whose rent stands. It now asks the function §13.3 defines, and frees a closed rental's row for its last day, unless that is its only day. No migration. **Declined: giving a one-day rental its day inside `lease_claimed_days`** — another rental may start on that day (GAP-278), and the trigger reads the same function. **Declined: a second function or a trigger on `trip` for this** — a rule written twice drifts, and a trip still has the application's check at any distance (§13.3). **Declined: dropping the row for a rental's last day when it is closed out** — the calendar would show the day free while the rental was charged for it and nothing had followed. §13.3 also said confirming a hold beyond the horizon over a running rental is refused by nothing; GAP-309 had already changed that.
 
@@ -552,7 +558,7 @@ The same write runs from the nightly job, `startDailyLease`, `changeDailyLeaseDr
 
 **`effective_to` in the future is an agreed last day, not an end** *(GAP-292, GAP-293)*. Two predicates, both taking the business date as a parameter:
 
-- **Running on `d`**: `effective_from <= d AND (effective_to IS NULL OR effective_to >= d)`. Home's list and the borne-by default.
+- **Running on `d`**: `effective_from <= d AND (effective_to IS NULL OR effective_to >= d)`. The borne-by default, and Home's list, which then also leaves out a day that is not an operating day (above) unless it is already recorded *(GAP-340)*.
 - **Has days from `d` on**: `effective_to IS NULL OR effective_to >= d`, which also finds a lease agreed to start later. Moving the vehicle off arrangement B (`d` is the move), and giving back the days a cancelled trip or an expired hold freed (`d` is the first of them, or today if that is earlier).
 
 The second can return several rows. The exclusion constraint means no day belongs to two of them.
@@ -831,6 +837,8 @@ CREATE TABLE billing_period (
 
 > `days_count` is a **generated column**, so `12 Jan – 11 Feb = 31` is arithmetic the database does, not arithmetic anyone can get wrong. It is the single line that makes §7.3's 31 / 28 / 31 / 30 reproducible.
 
+> **`UNIQUE (lease_id, seq)` does not stop a period being created early** *(GAP-350)*. The next `seq` is worked out from the latest row, so a second call that begins after the first has committed asks for a new one, and the constraint has nothing to refuse. `generateNextBillingPeriodTx` therefore reads the latest period first, and answers with that one when its `period_end` is on or after the business date it was given (FL F-2.1). That check stops an early one, and the constraint stops two of the same one. **It also locks the `lease` row, for another reason:** a cancel, a close or a renew at the same moment. Without the lock it could read the rental as it was before, and bill one that has just been closed, or at the rent it had before. With it two calls never reach the constraint together, so the read-back after a unique violation is a backstop that nothing reaches today. **Lock order:** the lease row first, holding nothing; then what the inserts take, a share of the customer and a key share of the vehicle; then the customer's payments. Closing, cancelling, renewing and extending a rental reach the lease row holding none of these in a way it would have to wait for, and a starting rental (§13.3) locks only its own new row.
+
 ```sql
 -- INV-19, W-18. How a reading was obtained is part of the reading.
 CREATE TABLE odometer_reading (
@@ -876,7 +884,7 @@ CREATE TABLE mileage_assessment_split (
 );
 ```
 
-**A `billing_period` that begins after its lease's `end_date`, on a lease `closing` or `closed`,** *(GAP-310, F-2.6)* is one raised before the lease was closed. `closeLease` leaves the row and takes everything still owed off its rent `obligation` in its own transaction (`takeRentDueToNothing`, `domain/rent-not-owed.ts`, which a cancellation uses too). First, `giveBackAll` (`domain/rent-paid-ahead.ts`) voids each live `payment_allocation` on it, so the money is §10.2's unallocated credit and no `payment` row changes, and voids each `applied` `deposit_movement`, so the deposit is held again. ⚑ **A `deposit_movement` posted in a month since closed cannot be voided (`0008`), and no `movement_type` puts an applied deposit back, so that close is refused.** Allowing it needs a new type in the `CHECK`, one that adds to the balance and names the movement it undoes. `replaces_id` is not that name: it points at a voided row. ⚑ A payment corrected with `absorbed_loss` holds less than it settled; the shortfall stays in `settled_minor`, with no allocation behind it when the rest of that payment was released. Then `applyCreditToUnpaid` (`domain/credit-forward.ts`) puts the credit against the customer's open dues, by the lookup and the draw `applyCreditForward` uses for a new one. A payment has one live allocation for a due (`payment_allocation_live_pair`), so more from the same payment voids that row, with the reason and who closed the rental, and inserts one for the new total, `allocated_on` the day the close was entered. No amount is raised in place (W-50). `voidWriteOff` on such a period's rent posts an `agreed_discount` for what it brings back. Locks are taken payment, deposit, due, and dues oldest first, the customer's other open dues with them; `correctPayment` now locks its dues in that order too. `isAfterRentalEnded` (shared) is what names such a period; `assessMileage` leaves it out. ⚑ A lease closed before GAP-310 may still have a live due on one. Nothing corrects those, because a due like that may since have been paid or agreed.
+**A `billing_period` that begins after its lease's `end_date`, on a lease `closing` or `closed`,** *(GAP-310, F-2.6)* is one raised before the lease was closed. `closeLease` leaves the row and takes everything still owed off its rent `obligation` in its own transaction (`takeRentDueToNothing`, `domain/rent-not-owed.ts`, which a cancellation uses too). First, `giveBackAll` (`domain/rent-paid-ahead.ts`) voids each live `payment_allocation` on it, so the money is §10.2's unallocated credit and no `payment` row changes, and voids each `applied` `deposit_movement`, so the deposit is held again. ⚑ **A `deposit_movement` posted in a month since closed cannot be voided (`0008`), and no `movement_type` puts an applied deposit back, so that close is refused.** Allowing it needs a new type in the `CHECK`, one that adds to the balance and names the movement it undoes. `replaces_id` is not that name: it points at a voided row. ⚑ A payment corrected with `absorbed_loss` holds less than it settled; the shortfall stays in `settled_minor`, with no allocation behind it when the rest of that payment was released. Then `applyCreditToUnpaid` (`domain/credit-forward.ts`) puts the credit against the customer's open dues, by the lookup and the draw `applyCreditForward` uses for a new one. A payment has one live allocation for a due (`payment_allocation_live_pair`), so more from the same payment voids that row, with the reason and who closed the rental, and inserts one for the new total, `allocated_on` the day the close was entered. No amount is raised in place (W-50). `voidWriteOff` on such a period's rent posts an `agreed_discount` for what it brings back. Locks are taken lease, payment, deposit, due, and dues oldest first, the customer's other open dues with them; `correctPayment` now locks its dues in that order too. `isAfterRentalEnded` (shared) is what names such a period; `assessMileage` leaves it out. ⚑ A lease closed before GAP-310 may still have a live due on one. Nothing corrects those, because a due like that may since have been paid or agreed.
 
 **`excess_km >= 0` is W-25 as a constraint.** Mileage can only ever add. A schema that allowed a negative excess would permit the refund the decision explicitly forbids.
 
@@ -986,7 +994,7 @@ The index says how many cards may be live, not which voided card may be followed
 
 **`lease_day_exception` stays outside `assert_period_open()`'s array (§13), the same reasoning `attachment` already carries (§12).** It has no `posted_period_id` — a skip decided at lease setup is not itself a money-bearing fact, only an input to whether one is ever generated — so it is not a money table by this document's own definition, and the hand-maintained array must not grow to include it.
 
-**Skips and a driver change** *(GAP-312, 30 Dec 2026)*. F-4.7 ends one `daily_lease` and opens another. In the same transaction, before the new lease's cards are made, each live exception from the change date to the lease's last day is inserted again under the new `daily_lease_id`, with its `reason` and, in `copied_from_id`, the row it was copied from; `created_by` is whoever changed the driver. The old rows are not touched. Voiding an exception also voids its copy, that one's copy, and so on *(GAP-337)*, with the same `voided_reason` and `voided_by`; never the row it was copied from, never a row that is not linked, and never one already voided. A row with no `copied_from_id` was made on its own lease, or copied before migration `0048`, and is voided only by itself. Skipping, undoing and changing the driver each lock the `daily_lease` row first (`FOR NO KEY UPDATE`), so a skip saved at the same moment is either copied or refused as after the lease's last day.
+**Skips and a driver change** *(GAP-312, 30 Dec 2026)*. F-4.7 ends one `daily_lease` and opens another. In the same transaction, before the new lease's cards are made, each live exception from the change date to the lease's last day is inserted again under the new `daily_lease_id`, with its `reason` and, in `copied_from_id`, the row it was copied from; `created_by` is whoever changed the driver. One on a day the vehicle ran (a live `ran_*` card on any of its leases) is not copied *(GAP-341)*; a new one is refused, and since a confirm refuses a day outside its own lease, no such card can appear on another lease meanwhile. The old rows are not touched. Voiding an exception also voids its copy, that one's copy, and so on *(GAP-337)*, with the same `voided_reason` and `voided_by`; never the row it was copied from, never a row that is not linked, and never one already voided. A row with no `copied_from_id` was made on its own lease, or copied before migration `0048`, and is voided only by itself. Skipping, undoing and changing the driver each lock the `daily_lease` row first (`FOR NO KEY UPDATE`), so a skip saved at the same moment is either copied or refused as after the lease's last day.
 
 **Two things this table deliberately does not hold.**
 
@@ -1026,7 +1034,8 @@ CREATE TABLE trip (
   CHECK (end_date >= start_date),
   CHECK (status <> 'closed' OR (closing_date IS NOT NULL AND posted_period_id IS NOT NULL)),
   CHECK (status = 'hold' OR hold_expires_on IS NULL),
-  UNIQUE (id, vehicle_id)          -- ⚑ D-14/GAP-59: lets expense hold a composite FK (§9)
+  UNIQUE (id, vehicle_id),         -- ⚑ D-14/GAP-59: lets expense hold a composite FK (§9)
+  UNIQUE (id, business_id)         -- 0051/GAP-353: lets advance hold one (§10.4)
 );
 ```
 
@@ -1505,7 +1514,9 @@ CREATE TABLE advance (
   belongs_to_period_id uuid REFERENCES accounting_period(id),  -- W-35
   voided_at    timestamptz,                  -- W-50: voided, never deleted
   voided_reason text,
-  voided_by    uuid REFERENCES app_user(id)
+  voided_by    uuid REFERENCES app_user(id),
+  -- 0051/GAP-353: the trip is this business's. NOT VALID, see below.
+  FOREIGN KEY (trip_id, business_id) REFERENCES trip (id, business_id) NOT VALID
 );
 
 CREATE TABLE advance_settlement (
@@ -1521,6 +1532,14 @@ CREATE TABLE advance_settlement (
   voided_reason text,
   voided_by    uuid REFERENCES app_user(id)
 );
+```
+
+**An advance and its trip belong to one business** *(migration `0051`, GAP-353, 30 Dec 2026)*. `trip_id` alone said only that the trip exists. ⚑ The composite key is `NOT VALID`: every new row is checked, and a row stored before it is not. Such a row can still be settled and voided by its own business, because the key is looked at again only when `trip_id` or `business_id` changes. Closing or cancelling a trip reads only advances of the trip's own business, so an older bad row neither blocks the trip nor is settled with it. **Settling or voiding such a row does not make it pass:** it still names the other business's trip, validating the key checks every row, voided ones included, and nothing in the app clears an advance's trip (in a closed month the period trigger refuses the change as well). Each one has to be dealt with by hand before the key is validated (GAP-359). To find them:
+
+```sql
+SELECT a.id, a.business_id, a.status, t.id AS trip_id, t.business_id AS trip_business_id
+  FROM advance a JOIN trip t ON t.id = a.trip_id
+ WHERE t.business_id <> a.business_id;
 ```
 
 ### 10.5 Cash movement and partner money
@@ -2005,7 +2024,11 @@ END $$ LANGUAGE plpgsql;
 CREATE OR REPLACE FUNCTION assert_advances_settled() RETURNS trigger AS $$
 BEGIN
   IF NEW.status = 'closed' AND EXISTS (
-       SELECT 1 FROM advance WHERE trip_id = NEW.id AND status <> 'settled') THEN
+       SELECT 1 FROM advance
+        WHERE trip_id = NEW.id
+          AND business_id = NEW.business_id      -- 0051, GAP-353
+          AND status <> 'settled'
+          AND voided_at IS NULL) THEN            -- 0051: a voided advance is not against the trip
     RAISE EXCEPTION 'trip % has an unreconciled driver advance (INV-17)', NEW.id;
   END IF;
   RETURN NEW;
@@ -2163,7 +2186,7 @@ CREATE TRIGGER platform_admin_audit
 **Verification, after any migration:**
 
 ```sql
-SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 70 (at 0047)
+SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal;  -- expect 70 (at 0051)
 ```
 
 **⚑ Corrected 18 Aug 2026 — this read "expect 18" against a schema that, measured directly against QA (`br-square-sound-afb68wft`), carries 43 today, not 18.** The 18 in the original count was only ever the `_period_open` array's own length; it was never the total `pg_trigger` count even when first written, since `write_audit_log()`'s discovery loop (§12) attaches a matching `_audit` trigger to the same tables, plus `business_member_audit`, `business_has_owner`, `ownership_shares_total`, `trip_advances_settled` and `split_sums` besides. **Measuring it precisely found a second, independent drift**, not only a stale total: the live database carries **19** `_period_open`/`_audit` table pairs, not 18 — `trip` has both triggers live (consistent with INV-30 and `trip.posted_period_id`) but was missing from the array immediately above, silently, exactly the failure mode CLAUDE.md names by its own history ("the list is hand-maintained and has drifted once already"). Added back above. The full count: 19 period-open + 19 matching audit + `business_member_audit` + 4 others (`business_has_owner`, `ownership_shares_total`, `trip_advances_settled`, `split_sums`) = 43, **measured, not assumed** — this document's own convention for exactly this class of error. Plus the two added here (`platform_has_admin`, `platform_admin_audit`), **45**. Whoever next adds a trigger should re-run both this query and the `table_missing_period_trigger` check above rather than trust either comment. **⚑ Corrected again 23 Dec 2026 — measured, 60.** Re-run against the shared test branch, which holds exactly `0001`–`0041`: **60**. Migration `0041` adds three (`driver_audit`, `customer_audit`, `vehicle_audit`), so the schema stood at **57** at `0040` — this line's 45 had already drifted by twelve through migrations `0029`–`0040` without anyone re-running it, which is the reason the instruction above exists. **Re-measured 25 Dec 2026 — 61** on the shared test branch at `0001`–`0042`: `0042` adds one, `business_settings_audit`. **Measured again 29 Dec 2026 — 68**, on an empty database built from `0001`–`0044`: `0043` adds none, `0044` adds seven (§13.2).
@@ -2208,12 +2231,14 @@ The last day is left out because a rental starting on it takes it (W-46). A runn
 
 **Cancelled before it started** *(GAP-278, F-2.6)*: `status = 'closed'` with `end_date` the day before `start_date`. No close can produce that, so it needs no column, and every reader that goes by dates finds no days, `lease_claimed_days` included. `neverRan` (shared) and `RENTAL_NEVER_RAN` (SQL) are the two places that name it; the first-entry query, the vehicle's latest reading and its history leave such a rental out. Its rent obligation stays, reduced by an `agreed_discount` in the open month, because a void is refused once the month it was posted in has closed (`0008`). Not a `waiver`: UC-77 counts those as goodwill given. The writes that would bring its days or its due back refuse it (`domain/cancelled-rental.ts`): an adjustment on its rent or the void of one, renew, a mileage reading, a new incident, *extend* and *credit days* on an incident already open, and a post-closure charge. Its deposit goes to `hold_window` with today as `hold_release_date`.
 
-**Two pairs of saves can still deadlock** (read from the code, not produced). A starting rental takes the vehicle row, then its days, and so does one that is given more days (GAP-346; its own `lease` row comes before both). These take them the other way round:
+**Some pairs of saves can still deadlock** (read from the code, not produced). A starting rental takes the vehicle row, then its days, and so does one that is given more days (GAP-346): its own `lease` row first, `FOR UPDATE`, then the vehicle row, then the days. These take two of them the other way round:
 
 | Save | First | Then |
 |---|---|---|
 | Confirming a trip hold | a closed rental's last day, if the trip takes it, and the hold's own days, as they become a booking | the vehicle row, when the trip's status changes and `0044`'s guard reads it |
 | A daily-lease day that has no card: confirming it, the nightly job, or opening Home | the day | the vehicle row |
+| Opening an incident on a rental, while that rental is closed late or extended | the vehicle row, for `0044`'s guard | the `lease` row, for the foreign key |
+| Recording a cost against an incident, while that incident extends its rental | the vehicle row, for `0044`'s guard | the `incident` row, for the foreign key; an extension holds it before the rest |
 
 Postgres ends one of the two, which is rolled back whole. The request answers 409 `TRY_AGAIN`: nothing was recorded, try again. The job and Home log it, and make the card the next time. **Declined for now: one lock order everywhere** — it changes how confirming a day and a trip lock, and needs a review of its own.
 
@@ -2247,7 +2272,7 @@ Every invariant in `user-flows.md` §5, and where it actually lives.
 | 14 waiver ≠ write-off | Two separate tables, never unioned | **Schema shape** |
 | 15 recovery links to write-off | `write_off_recovery.write_off_id` NOT NULL | **DB** |
 | 16 shares total 100%, dated | Exclusion constraint + `assert_shares_total()` | **DB** |
-| 17 no close with open advance | `assert_advances_settled()` trigger | **DB** |
+| 17 no close with open advance | `assert_advances_settled()` trigger, from `0051` live advances of the trip's own business only | **DB** |
 | 18 outstandings before deposit | Call ordering — `getLeaseClosureSummary` (step 4) is the wizard's own step before `settleLeaseDeposit` (step 6); ⚑ not a stored-flag gate, corrected 19 Aug 2026, §13 | **App** (§13), **not server-enforced** |
 | 19 reading records its source | `odometer_reading.source NOT NULL` + CHECK | **DB** |
 | 20 integer minor units | `bigint` columns; codec at both edges | **DB + app** |
@@ -2746,7 +2771,7 @@ Every flow in `user-flows.md` §6, and the tables it reads or writes. A flow wit
 | INV-11 | A duplicate `(trigger, subject, stage)` → rejected |
 | INV-13 | `UPDATE` and `DELETE` on `message_event` → silently ignored, row unchanged |
 | INV-16 | An overlapping share → rejected by the exclusion constraint. A lone 60% share → **rejected at commit**. 60 + 40 in one transaction → accepted |
-| INV-17 | Closing a trip with an open advance → rejected; after settling it → accepted |
+| INV-17 | Closing a trip with an open advance → rejected; after settling it, or voiding it → accepted |
 | INV-23 | `discrepancy_minor` computed 300,000 from 30,000,000 − 29,700,000 |
 | INV-24 | An expense with `vehicle_id` NULL → accepted |
 | INV-26 | Split 380,000 + 370,000 = 750,000 → accepted; 380,000 + 369,000 → **rejected** |

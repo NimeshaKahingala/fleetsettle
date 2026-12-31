@@ -153,6 +153,15 @@ export function isPeriodClosedViolation(err: unknown): boolean {
   return pgError?.code === RAISE_EXCEPTION && (pgError.message?.includes("is closed") ?? false);
 }
 
+/** True if `err` is `assert_advances_settled()`'s `RAISE EXCEPTION` (INV-17, migrations/0001), told apart by its message the same way `isPeriodClosedViolation` is. */
+export function isAdvancesUnsettledViolation(err: unknown): boolean {
+  const pgError = pgErrorOf(err);
+  return (
+    pgError?.code === RAISE_EXCEPTION &&
+    (pgError.message?.includes("has an unreconciled driver advance") ?? false)
+  );
+}
+
 /** True if `err` is `assert_shares_total()`'s `RAISE EXCEPTION` (INV-16, migrations/0001) — disambiguated from the other `P0001` raisers by its fixed message text, the same way `isPeriodClosedViolation` is. */
 export function isSharesNotFullViolation(err: unknown): boolean {
   const pgError = pgErrorOf(err);

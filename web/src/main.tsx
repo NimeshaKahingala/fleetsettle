@@ -1,5 +1,4 @@
 import { AuthProvider } from "@asgardeo/auth-react";
-import { businessToday } from "@fleetsettle/shared";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App.js";
@@ -34,9 +33,9 @@ const signOut = stubbed ? createStubSignOut() : createAsgardeoSignOutGetter();
 watchForUpdates();
 watchEntryFields();
 
-const queryClient = createAppQueryClient();
 const apiClient = createApiClient(apiBaseUrl, getToken, getSelectedBusinessId);
-const router = createAppRouteTree(businessToday());
+const queryClient = createAppQueryClient(() => apiClient.get("/api/session"));
+const router = createAppRouteTree();
 router.subscribe("onBeforeNavigate", ({ pathChanged }) => {
   if (pathChanged) leaveScreen();
 });
