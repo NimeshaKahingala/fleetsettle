@@ -4,7 +4,13 @@ import { EntityPicker } from "../../components/EntityPicker.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Button } from "../../design/primitives/Button.js";
 import { formatShortDate } from "../../lib/formatShortDate.js";
-import { dailyLeaseDates, type DailyLeaseEntry, type DateProblem } from "./dailyLeaseChoice.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
+import {
+  dailyLeaseDates,
+  dailyLeasesKey,
+  type DailyLeaseEntry,
+  type DateProblem,
+} from "./dailyLeaseChoice.js";
 
 /**
  * GAP-323: names the daily lease a sheet is about to change, by its driver and
@@ -13,8 +19,10 @@ import { dailyLeaseDates, type DailyLeaseEntry, type DateProblem } from "./daily
  */
 export function DailyLeaseField({
   entry: { reading, options, dailyLease, running, choose, today },
+  vehicleId,
 }: {
   entry: DailyLeaseEntry;
+  vehicleId: string;
 }) {
   if (reading.kind === "error") {
     return (
@@ -43,6 +51,7 @@ export function DailyLeaseField({
 
   const dates = dailyLease !== undefined ? dailyLeaseDates(dailyLease, today) : "";
   // The driver alone does not tell two of the same driver's apart.
+  const old = <MayBeOld reads={[dailyLeasesKey(vehicleId)]} />;
   const spoken = dates.charAt(0).toLowerCase() + dates.slice(1);
   const picker = {
     label: "Daily lease",
@@ -62,6 +71,7 @@ export function DailyLeaseField({
           <p className="text-label font-medium text-ink-secondary">Daily lease</p>
           <p className="break-words text-body text-ink-primary">{dailyLease.driverName}</p>
           <p className="text-body-sm text-ink-secondary">{dates}</p>
+          {old}
         </div>
         {options.length > 1 ? (
           <EntityPicker
@@ -90,6 +100,7 @@ export function DailyLeaseField({
           ? dates
           : `This vehicle has ${options.length.toString()} daily leases agreed and none running. Choose which one.`}
       </p>
+      {old}
     </div>
   );
 }

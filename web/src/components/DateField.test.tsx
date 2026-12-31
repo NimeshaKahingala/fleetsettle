@@ -105,3 +105,28 @@ test("a date left half typed goes back to the one shown", () => {
   expect(field).toHaveValue(today);
   expect(onChange).not.toHaveBeenCalled();
 });
+
+test("M-28: from the first key the field is the person's: the record read again meanwhile does not replace it", () => {
+  const field = (value: string) => (
+    <DateField label="Date" value={asBusinessDate(value)} onChange={vi.fn()} today={today} />
+  );
+  const { rerender } = render(field("2027-01-31"));
+  const input = screen.getByLabelText(/^Date: /);
+  // The "1" of 12, which the browser does not call a change.
+  fireEvent.keyDown(input, { key: "1" });
+  rerender(field("2027-06-30"));
+  expect(input).toHaveValue("2027-01-31");
+  fireEvent.blur(input);
+  expect(input).toHaveValue("2027-06-30");
+});
+
+test("M-28: a date with a part missing is left so when the record is read again", () => {
+  const field = (value: string) => (
+    <DateField label="Date" value={asBusinessDate(value)} onChange={vi.fn()} today={today} />
+  );
+  const { rerender } = render(field("2027-01-31"));
+  const input = screen.getByLabelText(/^Date: /);
+  fireEvent.change(input, { target: { value: "" } });
+  rerender(field("2027-06-30"));
+  expect(input).toHaveValue("");
+});

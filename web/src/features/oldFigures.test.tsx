@@ -33,6 +33,7 @@ import { CloseMonthScreen } from "./period/CloseMonthScreen.js";
 import { VehicleMonthReportScreen } from "./reports/VehicleMonthReportScreen.js";
 import { BusinessSettingsScreen } from "./settings/BusinessSettingsScreen.js";
 import { BookTripScreen } from "./trips/BookTripScreen.js";
+import { VehicleOverviewScreen } from "./vehicles/VehicleOverviewScreen.js";
 import { EditVehicleSheet } from "./vehicles/EditVehicleSheet.js";
 import { ChangeVehicleArrangementSheet } from "./vehicles/ChangeVehicleArrangementSheet.js";
 import { RenewVehicleDocumentSheet } from "./vehicles/RenewVehicleDocumentSheet.js";
@@ -1250,4 +1251,109 @@ test("a month closed elsewhere, whose own figures will not come: the ones shown 
   await waitFor(() => expect(screen.queryByText(/may have changed/)).toBeNull(), {
     timeout: 3_000,
   });
+});
+
+const DAILY_LEASE = {
+  id: "dl1",
+  effectiveFrom: "2026-06-01",
+  effectiveTo: null,
+  dailyLeaseAmountMinor: "500000",
+  amounts: [{ dailyLeaseAmountMinor: "500000", effectiveFrom: "2026-06-01", effectiveTo: null }],
+  driverId: "d1",
+  driverName: "Sunil Perera",
+};
+const skipped = { id: "x1", exceptionDate: "2026-08-21", reason: "Festival" };
+const overviewWithDailyLease = () => {
+  const it = server({
+    "/api/vehicle/v1/daily-lease": [DAILY_LEASE],
+    "/api/daily-lease/dl1/exception": [skipped],
+    "/api/vehicle/v1/": [],
+    "/api/vehicle/v1": {
+      id: "v1",
+      registration: "NB-1234",
+      vehicleType: "Bus",
+      lifecycle: "active",
+      serviceIntervalKm: null,
+      arrangement: "B",
+    },
+  });
+  const view = renderWithProviders(
+    <VehicleOverviewScreen
+      vehicleId="v1"
+      onBack={none}
+      onViewCalendar={none}
+      onStartDailyLease={none}
+      onBookTrip={none}
+      onSelectLease={none}
+      onSelectIncident={none}
+    />,
+    { get: it.get },
+  );
+  return { ...it, ...view };
+};
+
+test("the skipped days stay when they could not be read again, with no error of their own", async () => {
+  const { state, queryClient } = overviewWithDailyLease();
+  expect(await screen.findByText("Festival")).toBeVisible();
+  state.fails = everything;
+  await act(() => queryClient.refetchQueries());
+  expect(screen.getByText("Festival")).toBeVisible();
+  expect(screen.queryByText(/Couldn't load/)).toBeNull();
+});
+
+test.each([
+  ["Change daily lease driver", "Change driver"],
+  ["Change the daily lease amount", "Change the daily lease amount"],
+  ["Skip daily lease day", "Skip daily lease day"],
+  ["End daily lease", "End daily lease"],
+])("%s names its daily lease from an old list, says so, and is not held", async (action, title) => {
+  const user = userEvent.setup();
+  const { state, queryClient } = overviewWithDailyLease();
+  await screen.findByText("Festival");
+  state.fails = everything;
+  await act(() => queryClient.refetchQueries());
+  await user.click(screen.getByRole("button", { name: "Vehicle actions" }));
+  await user.click(await screen.findByRole("button", { name: action }));
+  const sheet = await screen.findByRole("dialog", { name: title });
+  expect(await within(sheet).findByText("Sunil Perera")).toBeVisible();
+  expect(within(sheet).getByText(/^May be out of date: read on/)).toBeVisible();
+  expect(within(sheet).queryByText(/before saving/)).toBeNull();
+});
+
+test("what a trip pauses is the amounts in force on its days, and says when they are old", async () => {
+  const user = userEvent.setup();
+  const day = {
+    businessDate: today,
+    arrangement: "B",
+    sourceId: "dl1",
+    dayRecordState: null,
+  };
+  const raised = {
+    ...DAILY_LEASE,
+    dailyLeaseAmountMinor: "700000",
+    amounts: [
+      { dailyLeaseAmountMinor: "500000", effectiveFrom: "2026-06-01", effectiveTo: "2026-06-30" },
+      { dailyLeaseAmountMinor: "700000", effectiveFrom: "2026-07-01", effectiveTo: null },
+    ],
+  };
+  const { state, get } = server({
+    "/api/vehicle/v1/calendar": [day],
+    "/api/vehicle/v1/daily-lease": [raised],
+    "/api/vehicle/v1/": [],
+    "/api/vehicle/v1": partOf({ id: "v1", registration: "NB-1234", lifecycle: "active" }),
+  });
+  const { queryClient } = renderWithProviders(
+    <BookTripScreen vehicleId="v1" today={today} onBack={none} onBooked={none} />,
+    { get },
+  );
+  const next = async () => user.click(await screen.findByRole("button", { name: "Next" }));
+  await next();
+  await next();
+  expect(await screen.findByText(/This pauses 1 day/)).toHaveTextContent("Rs 7,000");
+  state.fails = (path) => path.includes("daily-lease");
+  await act(() => queryClient.refetchQueries());
+  expect(await screen.findByText(/^May be out of date: read on/)).toBeVisible();
+  expect(screen.getByText(/This pauses 1 day/)).toHaveTextContent(
+    /Rs 7,000\s*\) disappears\s*\.\s*May be out of date: read on/,
+  );
 });

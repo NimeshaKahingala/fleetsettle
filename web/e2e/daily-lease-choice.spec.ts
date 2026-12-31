@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { goOffline, goOnline } from "./support/connection.js";
 import { expectNoHorizontalScrollAt360And320, mockJson } from "./support/mocks.js";
 import { mockVehicles } from "./support/vehicles.js";
 
@@ -194,17 +195,19 @@ for (const { action, title, fill, path, body, setDate } of SHEETS) {
       await page.clock.fastForward(10_000);
       await expect.poll(() => failed).toBeGreaterThanOrEqual(tries);
     }
-    await expect(page.getByText(/^Couldn't reach the server/).first()).toBeVisible();
+    // The list stays, and the screen says that it is old (M-28).
+    await expect(page.getByText(/^Couldn't refresh\. What is shown was read on/)).toBeVisible();
 
-    await page.context().setOffline(true);
+    await goOffline(page);
     await page.getByRole("button", { name: "Vehicle actions" }).click();
     await page.getByRole("button", { name: action }).click();
     await expect(sheet.getByText("Running since 1 Jun 2026, last day 5 Jan 2027")).toBeVisible();
+    await expect(sheet.getByText(/^May be out of date: read on/)).toBeVisible();
     await fill(page);
     await sheet.getByRole("button", { name: title, exact: true }).click();
     await expect(sheet.getByText(/^Your last entry is waiting for a connection/)).toBeVisible();
     expect(sent).toEqual([]);
-    await page.context().setOffline(false);
+    await goOnline(page);
     await expect.poll(() => sent.map((one) => one.path)).toEqual([path.replace("dl2", "dl1")]);
     expect(JSON.stringify(sent[0]?.body)).toContain("2027-01-01");
   });

@@ -123,7 +123,7 @@ export function ChangeDailyLeaseDriverSheet({
           }}
         >
           <LastEntryNote mutation={mutation} />
-          <DailyLeaseField entry={entry} />
+          <DailyLeaseField entry={entry} vehicleId={vehicleId} />
           {entry.nothing ? null : (
             <>
               {driversState.kind === "error" ? (

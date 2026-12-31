@@ -132,6 +132,8 @@ const SHEETS: Record<string, string> = {
   "features/trips/CancelTripSheet.tsx: Cancel trip": "free",
   "features/trips/CloseTripSheet.tsx: Close trip": "free",
   "features/vehicles/ChangeDailyLeaseDriverSheet.tsx: Add a driver": "free",
+  // Change driver, the amount, End and Skip send which daily lease, a date and
+  // what was entered. They wait only for a list a save has made out of date (GAP-323).
   "features/vehicles/ChangeDailyLeaseDriverSheet.tsx: Change driver": "free",
   "features/vehicles/ChangeDailyLeaseRateSheet.tsx: Change the daily lease amount": "free",
   "features/vehicles/EndDailyLeaseSheet.tsx: End daily lease": "free",

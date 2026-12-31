@@ -57,7 +57,7 @@ import {
   INCIDENT_STATUS_LABEL,
 } from "../../lib/incidentStatusLabel.js";
 import { asItIsNow } from "../../lib/asItIsNow.js";
-import { useQueryState } from "../../lib/useQueryState.js";
+import { stateOfQuery, useQueryState } from "../../lib/useQueryState.js";
 import { VEHICLE_DOC_TYPE_LABEL } from "../../lib/vehicleDocumentLabel.js";
 import { VEHICLE_LIFECYCLE_LABEL, VEHICLE_LIFECYCLE_VARIANT } from "../../lib/vehicleLifecycle.js";
 import { ChangeVehicleArrangementSheet } from "./ChangeVehicleArrangementSheet.js";
@@ -678,11 +678,12 @@ export function VehicleOverviewScreen({
 
           {leaseDayExceptionQueries.map((query, i) => {
             const row = currentDailyLeases[i];
-            return query.isError && row !== undefined ? (
+            const state = stateOfQuery(query);
+            return state.kind === "error" && row !== undefined ? (
               <QueryStateFailure
                 key={row.id}
-                error={query.error}
-                retry={() => void query.refetch()}
+                error={state.error}
+                retry={state.retry}
                 of={`the skipped days of ${row.driverName}'s daily lease from ${formatShortDate(row.effectiveFrom)}`}
               />
             ) : null;

@@ -703,3 +703,40 @@ test("GAP-321: the confirm to close the month, already open, says why it waits",
   await dialog.getByRole("button", { name: "Try again" }).click();
   await expect(confirm).toBeEnabled();
 });
+
+test("GAP-321: a date half typed is left alone when the paper is read again with another", async ({
+  page,
+}) => {
+  const paper = (expiryDate: string) => [
+    { id: "doc1", docType: "insurance", expiryDate, reference: "P-1" },
+  ];
+  const { state } = await changedElsewhere(page, "/vehicles/v1", {
+    "/api/vehicle/v1": {
+      id: "v1",
+      registration: "NB-1234",
+      vehicleType: "Bus",
+      lifecycle: "active",
+      serviceIntervalKm: null,
+      arrangement: "B",
+    },
+    "/api/vehicle/v1/document": paper("2027-01-31"),
+  });
+  await expect(page.getByRole("button", { name: /P-1/ })).toBeVisible();
+  state.failing = /document$/;
+  await comeBack(page);
+  await secondsPass(page, 20);
+  await page.getByRole("button", { name: /P-1/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Renew paperwork" });
+  const date = sheet.locator('input[type="date"]');
+  await expect(date).toHaveValue("2027-01-31");
+  await expect(sheet.getByText(WAITS)).toBeVisible();
+  await date.focus();
+  // The "1" of 12, which leaves January as it was: the browser says nothing of it.
+  await page.keyboard.press("1");
+  state.records["/api/vehicle/v1/document"] = paper("2027-06-30");
+  state.failing = null;
+  await comeBack(page);
+  await expect(sheet.getByText(/^Changed since you opened this/)).toBeVisible();
+  await page.keyboard.press("2");
+  await expect(date).toHaveValue("2027-12-31");
+});
