@@ -73,6 +73,9 @@ export async function mockVehicles(page: Page): Promise<void> {
       effectiveFrom: "2026-06-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "450000",
+      amounts: [
+        { dailyLeaseAmountMinor: "450000", effectiveFrom: "2026-06-01", effectiveTo: null },
+      ],
       driverId: "d1",
       driverName: "Sunil Perera",
     },

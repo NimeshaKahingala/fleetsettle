@@ -15,9 +15,9 @@ import {
   voidLeaseDayException,
 } from "../domain/dailyLease.js";
 import { isPatternDay } from "../domain/day-card-plan.js";
-import { NotFoundError, VehicleArrangementMismatchError } from "../errors/app-error.js";
+import { NotFoundError } from "../errors/app-error.js";
 import {
-  findCurrentDailyLeaseRate,
+  findDailyLeaseAmountInForce,
   findDailyLeaseForBusiness,
   listActiveDailyLeasesForBusiness,
   listLeaseDayExceptionsForLease,
@@ -62,16 +62,6 @@ export const startDailyLeaseHandler: RouteHandler<typeof startDailyLeaseRoute, E
 
   const vehicle = await findVehicleForBusiness(reader, businessId, body.vehicleId);
   if (!vehicle) throw new NotFoundError("No such vehicle in this business");
-  // GAP-84/F1: a daily lease is arrangement B, or a vehicle with no current
-  // arrangement yet (VehicleOverviewScreen's own `canStartDailyLease` reads
-  // exactly this pair) — never A or C.
-  if (vehicle.arrangement !== "B" && vehicle.arrangement !== null) {
-    throw new VehicleArrangementMismatchError(
-      `This vehicle is configured for arrangement ${vehicle.arrangement}, not a daily lease`,
-    );
-  }
-  const driver = await findDriverForBusiness(reader, businessId, body.driverId);
-  if (!driver) throw new NotFoundError("No such driver in this business");
 
   const { dailyLeaseId } = await startDailyLease(c.get("writer"), {
     businessId,
@@ -111,10 +101,11 @@ export const getDailyLeaseHandler: RouteHandler<typeof getDailyLeaseRoute, Env> 
 
   const row = await findDailyLeaseForBusiness(c.get("reader"), businessId, id);
   if (!row) throw new NotFoundError();
-  const rate = await findCurrentDailyLeaseRate(c.get("reader"), id);
-  if (!rate) throw new NotFoundError();
+  const today = businessToday(requireBusinessTimezone(c));
+  const amountMinor = await findDailyLeaseAmountInForce(c.get("reader"), id, today);
+  if (amountMinor === undefined) throw new NotFoundError();
 
-  return c.json(toResponse(row, rate.dailyLeaseAmountMinor), 200);
+  return c.json(toResponse(row, amountMinor), 200);
 };
 
 /** F-4.7/UC-36/GAP-62. `leaseAndTripLifecycle` — the same gate as starting one. */
