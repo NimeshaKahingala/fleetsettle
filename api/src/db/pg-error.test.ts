@@ -10,6 +10,7 @@ import {
   isPartyArchivedViolation,
   isPeriodClosedViolation,
   isPlatformHasNoAdminViolation,
+  isRequestKeyTakenViolation,
   isSharesNotFullViolation,
   isUniqueViolation,
   isUnstorableTextViolation,
@@ -167,6 +168,25 @@ describe("the other pg-error classifiers, for completeness — none had a test b
         "loan_payment_replaces_id_key",
       ),
     ).toBe(false);
+  });
+
+  test("isRequestKeyTakenViolation knows every request-key index, and only those", () => {
+    const names = [
+      "0043_idempotency_request_key.sql",
+      "0049_idempotency_request_key_other_money.sql",
+    ].flatMap((file) =>
+      [...readMigration(file).matchAll(/CREATE UNIQUE INDEX (\S+)/g)].map((match) => match[1]),
+    );
+    expect(names).toHaveLength(16);
+    for (const name of names) {
+      expect(isRequestKeyTakenViolation(pgError("23505", undefined, name))).toBe(true);
+    }
+    expect(isRequestKeyTakenViolation(pgError("23505", undefined, "advance_replaces_id_key"))).toBe(
+      false,
+    );
+    expect(isRequestKeyTakenViolation(pgError("23514", undefined, "advance_request_key_key"))).toBe(
+      false,
+    );
   });
 
   test("isExclusionViolation requires both the 23P01 code and the named constraint", () => {

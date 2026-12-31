@@ -1,10 +1,12 @@
 import type { VoidedResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "../../design/primitives/Button.js";
 import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface VoidVehicleUnavailabilitySheetProps {
   open: boolean;
@@ -28,24 +30,29 @@ export function VoidVehicleUnavailabilitySheet({
     if (open) setReason("");
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      if (unavailabilityId === null) throw new Error("Choose an unavailable period");
-      return api.post<VoidedResponse>(
-        `/api/vehicle/${vehicleId}/unavailability/${unavailabilityId}/void`,
-        { reason: reason.trim() },
-      );
-    },
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "void-unavailability",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "unavailability"] });
       void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "calendar"] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    if (unavailabilityId === null) return;
+    mutation.mutate({
+      path: `/api/vehicle/${vehicleId}/unavailability/${unavailabilityId}/void`,
+      body: { reason: reason.trim() },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Void unavailable period">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">
           This reopens the vehicle for these dates. The original period stays in history.
         </p>
@@ -57,7 +64,7 @@ export function VoidVehicleUnavailabilitySheet({
           size="cta"
           variant="destructive"
           disabled={reason.trim() === "" || mutation.isPending}
-          onClick={() => mutation.mutate()}
+          onClick={save}
         >
           Void period
         </Button>

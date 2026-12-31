@@ -1438,6 +1438,53 @@ export class TestContext {
     });
   }
 
+  /**
+   * GAP-279: every money row a business holds, whichever endpoint wrote it —
+   * for a test that runs the same steps over many endpoints. Call it last,
+   * just before `cleanup()`, so these go before the rows they point at.
+   */
+  trackAllMoneyOf(businessId: string): void {
+    this.track(async () => {
+      const db = this.#db;
+      const vehicles = db
+        .select({ id: vehicle.id })
+        .from(vehicle)
+        .where(eq(vehicle.businessId, businessId));
+      const offsets = db
+        .select({ id: offsetRecord.id })
+        .from(offsetRecord)
+        .where(eq(offsetRecord.businessId, businessId));
+      const payments = db
+        .select({ id: payment.id })
+        .from(payment)
+        .where(eq(payment.businessId, businessId));
+
+      await db.delete(loanPayment).where(eq(loanPayment.businessId, businessId));
+      await db.delete(vehicleLoan).where(inArray(vehicleLoan.vehicleId, vehicles));
+      await db.delete(writeOffRecovery).where(eq(writeOffRecovery.businessId, businessId));
+      await db.delete(writeOff).where(eq(writeOff.businessId, businessId));
+      await db.delete(paymentCorrection).where(eq(paymentCorrection.businessId, businessId));
+      await db.delete(paymentAllocation).where(inArray(paymentAllocation.paymentId, payments));
+      await db.delete(offsetAllocation).where(inArray(offsetAllocation.offsetId, offsets));
+      for (const table of [
+        payment,
+        offsetRecord,
+        adjustment,
+        depositMovement,
+        advanceSettlement,
+        advance,
+        expense,
+        bankingEvent,
+        partnerPayout,
+        capitalContribution,
+        obligation,
+      ]) {
+        await db.delete(table).where(eq(table.businessId, businessId));
+      }
+      await db.delete(odometerReading).where(inArray(odometerReading.vehicleId, vehicles));
+    });
+  }
+
   /** Unwinds every tracked row, most-recently-created first. */
   async cleanup(): Promise<void> {
     for (const fn of this.#cleanups.reverse()) {

@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { BusinessDate } from "@fleetsettle/shared";
 import type { DailyLeaseResponse, EndDailyLeaseRequest } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -10,6 +10,8 @@ import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface EndDailyLeaseSheetProps {
   open: boolean;
@@ -52,18 +54,24 @@ export function EndDailyLeaseSheet({
     defaultValues: { effectiveTo: today },
   });
 
-  const mutation = useMutation({
-    mutationFn: (values: EndDailyLeaseValues) => {
-      const body: EndDailyLeaseRequest = { effectiveTo: values.effectiveTo };
-      return api.post<DailyLeaseResponse>(`/api/daily-lease/${dailyLeaseId}/end`, body);
-    },
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "end-daily-lease",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<DailyLeaseResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "daily-lease"] });
       void queryClient.invalidateQueries({ queryKey: ["daily-lease"] });
-      onOpenChange(false);
-      onEnded?.();
+      if (onScreen) {
+        onOpenChange(false);
+        onEnded?.();
+      }
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(values: EndDailyLeaseValues) {
+    const body: EndDailyLeaseRequest = { effectiveTo: values.effectiveTo };
+    mutation.mutate({ path: `/api/daily-lease/${dailyLeaseId}/end`, body });
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -75,10 +83,8 @@ export function EndDailyLeaseSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="End daily lease">
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => void handleSubmit((values) => mutation.mutate(values))(e)}
-      >
+      <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
+        <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">
           Past days and whatever the driver owes or is owed stay exactly as they are, on his own
           page.

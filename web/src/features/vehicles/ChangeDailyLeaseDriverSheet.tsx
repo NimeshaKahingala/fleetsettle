@@ -4,7 +4,7 @@ import type {
   DailyLeaseResponse,
   DriverResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
@@ -15,6 +15,8 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CreateDriverForm } from "../people/CreateDriverForm.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface ChangeDailyLeaseDriverSheetProps {
   open: boolean;
@@ -62,15 +64,20 @@ export function ChangeDailyLeaseDriverSheet({
     setAddDriverOpen(false);
   }, [open, today]);
 
-  const mutation = useMutation({
-    mutationFn: (body: ChangeDailyLeaseDriverRequest) =>
-      api.post<DailyLeaseResponse>(`/api/daily-lease/${dailyLeaseId}/change-driver`, body),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "change-daily-lease-driver",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<DailyLeaseResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "daily-lease"] });
       void queryClient.invalidateQueries({ queryKey: ["daily-lease"] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(body: ChangeDailyLeaseDriverRequest) {
+    mutation.mutate({ path: `/api/daily-lease/${dailyLeaseId}/change-driver`, body });
+  }
 
   return (
     <>
@@ -79,9 +86,10 @@ export function ChangeDailyLeaseDriverSheet({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (driver !== null) mutation.mutate({ driverId: driver.id, effectiveFrom });
+            if (driver !== null) save({ driverId: driver.id, effectiveFrom });
           }}
         >
+          <LastEntryNote mutation={mutation} />
           {driversState.kind === "error" ? (
             <QueryStateFailure
               error={driversState.error}

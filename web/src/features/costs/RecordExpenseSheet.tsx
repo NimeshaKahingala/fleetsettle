@@ -6,7 +6,7 @@ import type {
   OdometerSource,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
@@ -33,6 +33,7 @@ import {
   parseOdometerReadingKm,
 } from "./OdometerReadingField.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { useEntryMutation } from "../../lib/useEntryMutation.js";
 
 const US: EntityOption = { id: "us", label: "Us (the business)" };
 
@@ -234,7 +235,9 @@ export function RecordExpenseSheet({
     }
   }, [open, editing, membersQuery.data]);
 
-  const mutation = useMutation({
+  const mutation = useEntryMutation(open, {
+    entry: "expense",
+    sameEntry: true,
     // GAP-224: "Edit" is one request either way — void-and-replace
     // happens inside this one PATCH (domain/expense.ts), never a second
     // call from here. It has its own guard, so only a create sends the key.
@@ -242,7 +245,7 @@ export function RecordExpenseSheet({
       edit !== undefined
         ? api.patch<ExpenseResponse>(`/api/expense/${edit.id}`, { ...fields, reason: edit.reason })
         : api.post<ExpenseResponse>("/api/expense", { ...fields, requestKey: key }),
-    onSuccess: (expense, { fields, key, flushPhotos }) => {
+    onSuccess: (expense, { fields, flushPhotos }, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["expenses"] });
       if (fields.vehicleId !== undefined) {
         void queryClient.invalidateQueries({
@@ -271,7 +274,7 @@ export function RecordExpenseSheet({
       // one just voided underneath it.
       // GAP-274: the sheet may hold the next entry by now. Its photos and
       // details stay with it.
-      if (key !== requestKey()) {
+      if (!onScreen) {
         flushPhotos(expense.id);
         return;
       }
@@ -404,7 +407,7 @@ export function RecordExpenseSheet({
       title={editing !== undefined ? "Edit expense" : "Record expense"}
     >
       <div className="flex flex-col gap-4">
-        <LastEntryNote open={open} mutation={mutation} />
+        <LastEntryNote mutation={mutation} />
         <MoneyField label="Amount" valueMinor={amountMinor} onChange={setAmountMinor} />
 
         <div className="flex flex-col gap-1">

@@ -365,6 +365,7 @@ export const settleLeaseDepositHandler: RouteHandler<typeof settleLeaseDepositRo
     ...(body.reason !== undefined ? { reason: body.reason } : {}),
     occurredOn: body.occurredOn,
     userId,
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

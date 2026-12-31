@@ -10,25 +10,20 @@ import {
   findExpenseForBusiness,
   insertExpense,
   voidExpenseRow,
-  type ExpenseByRequestKeyRow,
   type NewExpense,
 } from "../queries/expense.js";
 import { insertOdometerReading } from "../queries/odometer-reading.js";
 import { findVehicleArrangementAsOf } from "../queries/vehicle.js";
 import { insertAttachment, listLiveAttachmentsForCopy } from "../queries/attachment.js";
 import { findLiveLoanPaymentByExpenseId } from "../queries/vehicle-loan.js";
-import {
-  isDatedAfterVehicleArchivedViolation,
-  isPeriodClosedViolation,
-  isUniqueViolation,
-} from "../db/pg-error.js";
+import { assertSameEntry, noChecks, saveOnce } from "./request-key.js";
+import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
 import {
   ExpenseAlreadyVoidedError,
   NotFoundError,
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
-  RequestKeyReusedError,
   ValidationError,
   VoidBlockedError,
 } from "../errors/app-error.js";
@@ -109,6 +104,8 @@ export interface CreateExpenseInput {
   borneBy: BorneBy;
   borneByDriverId?: string;
   borneByCustomerId?: string;
+  /** The person did not say who bears it and the three above are the server's answer. A repeat has to leave it out too; what the answer would be by then is not compared. */
+  borneByAssumed?: true;
   paidByUserId: string;
   /**
    * GAP-207/NM-5: the real authenticated actor, and a third fact distinct
@@ -134,6 +131,10 @@ export interface CreateExpenseInput {
 export interface CreatedExpense {
   expenseId: string;
   odometerReadingId: string | null;
+  /** As saved, which for a repeat need not be what would be worked out now. */
+  borneBy: BorneBy;
+  borneByDriverId: string | null;
+  borneByCustomerId: string | null;
 }
 
 /**
@@ -218,34 +219,75 @@ function buildNewExpenseValues(
   };
 }
 
-/** GAP-274: whether a repeated request asks for the expense already recorded under its key. Answering a different one as saved would lose the difference silently. */
-function isSameExpense(existing: ExpenseByRequestKeyRow, input: CreateExpenseInput): boolean {
+/** GAP-274: what the first request recorded, for a repeat of it. */
+async function findCreatedExpense(
+  writer: Writer,
+  input: CreateExpenseInput,
+  requestKey: string,
+): Promise<CreatedExpense | undefined> {
+  const saved = await findExpenseByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
   // `litres` is stored to two decimals, so it is compared to that precision.
   const sameLitres =
-    existing.litres === null || input.litres === undefined
-      ? existing.litres === (input.litres ?? null)
+    saved.litres === null || input.litres === undefined
+      ? saved.litres === (input.litres ?? null)
       : // eslint-disable-next-line no-restricted-syntax -- litres of fuel, not money
-        Math.abs(existing.litres - input.litres) < 0.006;
-  return (
-    sameLitres &&
-    existing.vehicleId === (input.vehicleId ?? null) &&
-    existing.tripId === (input.tripId ?? null) &&
-    existing.incidentId === (input.incidentId ?? null) &&
-    existing.category === input.category &&
-    existing.amountMinor === input.amountMinor &&
-    existing.spentOn === input.spentOn &&
-    existing.borneBy === input.borneBy &&
-    existing.borneByDriverId === (input.borneByDriverId ?? null) &&
-    existing.borneByCustomerId === (input.borneByCustomerId ?? null) &&
-    existing.paidByUserId === input.paidByUserId &&
-    existing.note === (input.note ?? null) &&
-    existing.replacesId === (input.replacesId ?? null) &&
-    existing.odometerReadingKm === (input.odometerReadingKm ?? null) &&
-    existing.odometerSource === (input.odometerSource ?? null)
+        Math.abs(saved.litres - input.litres) < 0.006;
+  // Who bears it is compared as it was sent, when the row says what that was:
+  // a cost with a key from before migration 0049 does not.
+  const sentWithout = saved.requestDetails?.borneByAssumed;
+  const leftOut = sentWithout !== undefined && input.borneByAssumed === true;
+  assertSameEntry(
+    {
+      ...saved,
+      litres: sameLitres ? (input.litres ?? null) : saved.litres,
+      ...(sentWithout === true
+        ? { borneBy: null, borneByDriverId: null, borneByCustomerId: null }
+        : {}),
+    },
+    {
+      vehicleId: input.vehicleId,
+      tripId: input.tripId,
+      incidentId: input.incidentId,
+      category: input.category,
+      amountMinor: input.amountMinor,
+      spentOn: input.spentOn,
+      borneBy: leftOut ? null : input.borneBy,
+      borneByDriverId: leftOut ? null : input.borneByDriverId,
+      borneByCustomerId: leftOut ? null : input.borneByCustomerId,
+      paidByUserId: input.paidByUserId,
+      note: input.note,
+      replacesId: input.replacesId,
+      odometerReadingKm: input.odometerReadingKm,
+      odometerSource: input.odometerSource,
+      litres: input.litres,
+    },
   );
+  return {
+    expenseId: saved.id,
+    odometerReadingId: saved.odometerReadingId,
+    borneBy: saved.borneBy,
+    borneByDriverId: saved.borneByDriverId,
+    borneByCustomerId: saved.borneByCustomerId,
+  };
 }
 
 export async function createExpense(
+  writer: Writer,
+  input: CreateExpenseInput,
+  checks = noChecks,
+): Promise<CreatedExpense> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findCreatedExpense(writer, input, requestKey),
+    async () => {
+      await checks();
+      return insertNewExpense(writer, input);
+    },
+  );
+}
+
+async function insertNewExpense(
   writer: Writer,
   input: CreateExpenseInput,
 ): Promise<CreatedExpense> {
@@ -287,9 +329,8 @@ export async function createExpense(
         });
       }
 
-      await insertExpense(
-        tx,
-        buildNewExpenseValues(
+      await insertExpense(tx, {
+        ...buildNewExpenseValues(
           expenseId,
           input,
           linkage,
@@ -297,33 +338,26 @@ export async function createExpense(
           input.replacesId,
           input.requestKey,
         ),
-      );
+        ...(input.requestKey !== undefined
+          ? { requestDetails: { borneByAssumed: input.borneByAssumed === true } }
+          : {}),
+      });
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
-    const alreadyReplaced = isUniqueViolation(err, "expense_replaces_id_key");
-    // GAP-274: a repeat that also carries `replacesId` breaks both indexes, and
-    // Postgres names only one, so the key is looked up for either. GAP-264: and
-    // for a vehicle archived between the two tries, whose guard runs before the
-    // index and would answer "refused" about a cost that was saved.
-    if (
-      input.requestKey !== undefined &&
-      (alreadyReplaced ||
-        isUniqueViolation(err, "expense_request_key_key") ||
-        isDatedAfterVehicleArchivedViolation(err))
-    ) {
-      const existing = await findExpenseByRequestKey(writer, input.businessId, input.requestKey);
-      if (existing) {
-        if (existing.voidedAt !== null) throw RequestKeyReusedError.sinceCancelled();
-        if (!isSameExpense(existing, input)) throw new RequestKeyReusedError();
-        return { expenseId: existing.id, odometerReadingId: existing.odometerReadingId };
-      }
+    if (isUniqueViolation(err, "expense_replaces_id_key")) {
+      throw new ReplacesTargetAlreadyReplacedError();
     }
-    if (alreadyReplaced) throw new ReplacesTargetAlreadyReplacedError();
     throw err;
   }
 
-  return { expenseId, odometerReadingId: odometerReadingId ?? null };
+  return {
+    expenseId,
+    odometerReadingId: odometerReadingId ?? null,
+    borneBy: input.borneBy,
+    borneByDriverId: input.borneByDriverId ?? null,
+    borneByCustomerId: input.borneByCustomerId ?? null,
+  };
 }
 
 export interface VoidExpenseInput {

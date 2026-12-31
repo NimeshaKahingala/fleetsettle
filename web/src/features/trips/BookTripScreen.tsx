@@ -16,7 +16,7 @@ import type {
   VehicleDailyLeaseHistoryRow,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import type { z } from "zod";
@@ -38,6 +38,8 @@ import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CreateCustomerForm } from "../people/CreateCustomerForm.js";
 import { CreateDriverForm } from "../people/CreateDriverForm.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 const SOURCE_TYPE_LABEL: Record<VehicleDoubleBookedDetails["conflict"]["sourceType"], string> = {
   lease: "a monthly lease",
@@ -200,9 +202,21 @@ export function BookTripScreen({
     return sum === undefined || amount === undefined ? undefined : sum + amount;
   }, 0n);
 
-  const mutation = useMutation({
-    mutationFn: (asHold: boolean) =>
-      api.post<TripResponse>("/api/trip", {
+  const mutation = useEntryMutation(true, {
+    entry: "book-trip",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<TripResponse>(path, body),
+    onSuccess: (trip, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId] });
+      void queryClient.invalidateQueries({ queryKey: ["trip"] });
+      if (onScreen) onBooked(trip.id);
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(asHold: boolean) {
+    mutation.mutate({
+      path: "/api/trip",
+      body: {
         vehicleId,
         startDate,
         endDate,
@@ -212,13 +226,9 @@ export function BookTripScreen({
         ...(agreedAmountMinor !== null ? { agreedAmountMinor: toWire(agreedAmountMinor) } : {}),
         ...(driverFeeMinor !== null ? { driverFeeMinor: toWire(driverFeeMinor) } : {}),
         asHold,
-      } satisfies BookTripWireRequest),
-    onSuccess: (trip) => {
-      void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId] });
-      void queryClient.invalidateQueries({ queryKey: ["trip"] });
-      onBooked(trip.id);
-    },
-  });
+      } satisfies BookTripWireRequest,
+    });
+  }
 
   // GAP-44/INV-1: `VEHICLE_DOUBLE_BOOKED` gets the Dialog its own doc
   // comment reserves it for, instead of the bare `mutation.error.message`
@@ -267,7 +277,7 @@ export function BookTripScreen({
     step === STEP_LABELS.length - 1
       ? {
           label: "Book trip",
-          onClick: () => mutation.mutate(false),
+          onClick: () => save(false),
           disabled: mutation.isPending,
         }
       : { label: "Next", onClick: goNext };
@@ -279,6 +289,7 @@ export function BookTripScreen({
       primaryAction={primaryAction}
     >
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <div className="flex flex-col gap-1">
           <p className="text-caption text-ink-muted">
             Step {step + 1} of {STEP_LABELS.length} · {STEP_LABELS[step]}
@@ -427,7 +438,7 @@ export function BookTripScreen({
             <Button
               type="button"
               variant="outline"
-              onClick={() => mutation.mutate(true)}
+              onClick={() => save(true)}
               disabled={mutation.isPending}
             >
               Hold instead

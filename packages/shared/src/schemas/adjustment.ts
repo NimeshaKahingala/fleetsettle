@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { businessDateSchema, positiveMoneyWireSchema, uuidSchema } from "./common.js";
+import {
+  businessDateSchema,
+  positiveMoneyWireSchema,
+  requestKeySchema,
+  uuidSchema,
+} from "./common.js";
 
 /** DM §10.3's `CHECK` on `adjustment.adjustment_type`. `waiver`/`auto_waiver` never share a bucket with a write-off (W-28/INV-14, P10's own table). */
 export const adjustmentTypeSchema = z.enum([
@@ -43,6 +48,8 @@ export const createAdjustmentRequestSchema = z
     // replacement for one already voided — the target must belong to this
     // business and already be voided, checked server-side.
     replacesId: uuidSchema.optional(),
+    // GAP-279 (migration 0049): see requestKeySchema.
+    requestKey: requestKeySchema.optional(),
   })
   .refine(
     (v) =>

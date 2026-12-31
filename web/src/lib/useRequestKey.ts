@@ -9,10 +9,9 @@ import { useCallback, useEffect, useRef } from "react";
  * Opening the sheet again is a new entry and gets a new key.
  *
  * Call it where the button is tapped, and hand `mutate` the key and every
- * detail of the entry. `mutationFn` only sends them: offline, it runs when the
- * connection returns, and by then the sheet may hold the next entry. For the
- * same reason a sheet closes on success only if the key that was saved is
- * still its own.
+ * detail of the entry (`useEntryMutation`, M-61). `mutationFn` only sends them:
+ * offline, it runs when the connection returns, and by then the sheet may hold
+ * the next entry.
  *
  * Deliberately not cleared on success: a tap that lands while the sheet is
  * still closing must be a repeat of the write that just landed, not a new one.

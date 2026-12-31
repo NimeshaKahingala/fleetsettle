@@ -6,7 +6,7 @@ import {
   type UpdateVehicleRequest,
   type VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -18,6 +18,8 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { invalidateIdentityReads } from "../../lib/invalidateIdentityReads.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface EditVehicleSheetProps {
   open: boolean;
@@ -82,14 +84,19 @@ export function EditVehicleSheet({ open, onOpenChange, vehicle }: EditVehicleShe
     defaultValues: defaultsFor(vehicle),
   });
 
-  const mutation = useMutation({
-    mutationFn: (body: UpdateVehicleRequest) =>
-      api.patch<VehicleResponse>(`/api/vehicle/${vehicle.id}`, body),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "edit-vehicle",
+    mutationFn: ({ path, body }: HeldRequest) => api.patch<VehicleResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       invalidateIdentityReads(queryClient);
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(body: UpdateVehicleRequest) {
+    mutation.mutate({ path: `/api/vehicle/${vehicle.id}`, body });
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -114,10 +121,11 @@ export function EditVehicleSheet({ open, onOpenChange, vehicle }: EditVehicleShe
               return;
             }
             setNothingChanged(false);
-            mutation.mutate(body);
+            save(body);
           })(e)
         }
       >
+        <LastEntryNote mutation={mutation} />
         <Field
           label="Registration"
           htmlFor="edit-vehicle-registration"

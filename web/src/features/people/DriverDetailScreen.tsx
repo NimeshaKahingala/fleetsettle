@@ -63,6 +63,8 @@ import { WriteOffRecoveriesSheet } from "./WriteOffRecoveriesSheet.js";
 import { WriteOffRecoverySheet } from "./WriteOffRecoverySheet.js";
 import { useAtOpening } from "../../lib/useAtOpening.js";
 import { useBusinessToday, useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface DriverDetailScreenProps {
   driverId: string;
@@ -227,37 +229,41 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
   ];
 
   const linkInviteMutation = useMutation({
-    mutationFn: () => api.post<DriverLinkInviteResponse>(`/api/driver/${driverId}/link-invite`, {}),
+    mutationFn: (id: string) =>
+      api.post<DriverLinkInviteResponse>(`/api/driver/${id}/link-invite`, {}),
     onSuccess: (issued) => setLinkInvite(issued),
   });
 
   const unlinkMutation = useMutation({
-    mutationFn: () => api.post<DriverResponse>(`/api/driver/${driverId}/unlink`, {}),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["driver", driverId] });
+    mutationFn: (id: string) => api.post<DriverResponse>(`/api/driver/${id}/unlink`, {}),
+    onSuccess: (_unlinked, id) => {
+      void queryClient.invalidateQueries({ queryKey: ["driver", id] });
       setUnlinkOpen(false);
     },
   });
 
-  const archiveMutation = useMutation({
-    mutationFn: () => {
-      if (driverQuery.data === undefined) throw new Error("Choose a driver");
-      if (driverQuery.data.archivedAt !== null && driverQuery.data.archivedAt !== undefined) {
-        return api.post<DriverResponse>(`/api/driver/${driverId}/unarchive`, {});
-      }
-      return api.post<DriverResponse>(`/api/driver/${driverId}/archive`, {
-        reason: archiveReason.trim(),
-      });
-    },
-    onSuccess: () => {
+  const archiveMutation = useEntryMutation(archiveOpen, {
+    entry: "archive-driver",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<DriverResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["driver", driverId] });
       void queryClient.invalidateQueries({ queryKey: ["drivers"] });
-      setArchiveOpen(false);
+      if (onScreen) setArchiveOpen(false);
     },
   });
 
   const isArchived =
     driverQuery.data?.archivedAt !== null && driverQuery.data?.archivedAt !== undefined;
+
+  // M-61: the whole request is fixed here, at the tap.
+  function saveArchive() {
+    archiveMutation.mutate(
+      isArchived
+        ? { path: `/api/driver/${driverId}/unarchive`, body: {} }
+        : { path: `/api/driver/${driverId}/archive`, body: { reason: archiveReason.trim() } },
+    );
+  }
+
   const driverActions: ActionSheetAction[] = [
     // GAP-239/F-1.12: an archived driver's details are frozen with him (the
     // API refuses with PARTY_ARCHIVED) — unarchive first, so the action is
@@ -300,7 +306,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
       onSelect: () => {
         setLinkInvite(null);
         setLinkInviteOpen(true);
-        linkInviteMutation.mutate();
+        linkInviteMutation.mutate(driverId);
       },
     },
     {
@@ -526,6 +532,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
           }
         >
           <div className="flex flex-col gap-4 pb-2">
+            <LastEntryNote mutation={archiveMutation} />
             <p className="text-body text-ink-secondary">
               {driverQuery.data.archivedAt !== null && driverQuery.data.archivedAt !== undefined
                 ? "This puts the driver back into pickers. Existing history is unchanged."
@@ -550,7 +557,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
                   driverQuery.data.archivedAt === undefined) &&
                   archiveReason.trim() === "")
               }
-              onClick={() => archiveMutation.mutate()}
+              onClick={saveArchive}
             >
               {driverQuery.data.archivedAt !== null && driverQuery.data.archivedAt !== undefined
                 ? "Unarchive driver"
@@ -570,7 +577,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
           <DialogConfirmFooter
             confirmLabel="Unlink account"
             variant="destructive"
-            onConfirm={() => unlinkMutation.mutate()}
+            onConfirm={() => unlinkMutation.mutate(driverId)}
             onCancel={() => setUnlinkOpen(false)}
           />
         </div>

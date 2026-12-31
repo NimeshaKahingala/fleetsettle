@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { businessDateSchema, positiveMoneyWireSchema, uuidSchema } from "./common.js";
+import {
+  businessDateSchema,
+  positiveMoneyWireSchema,
+  requestKeySchema,
+  uuidSchema,
+} from "./common.js";
 
 /**
  * F-8.3/UC-90/W-28: a loss you were handed, never pooled with a waiver
@@ -22,6 +27,8 @@ export const writeOffRequestSchema = z
     // replacement for one already voided — the target must belong to this
     // business and already be voided, checked server-side.
     replacesId: uuidSchema.optional(),
+    // GAP-279 (migration 0049): see requestKeySchema.
+    requestKey: requestKeySchema.optional(),
   })
   .refine((v) => v.partyType !== "customer" || v.partyCustomerId !== undefined, {
     message: "partyCustomerId is required when partyType is 'customer'",
@@ -81,6 +88,8 @@ export const recordWriteOffRecoveryRequestSchema = z.object({
   occurredOn: businessDateSchema,
   // GAP-60/D-16/F-8.5: see writeOffRequestSchema's own comment.
   replacesId: uuidSchema.optional(),
+  // GAP-279 (migration 0049): see requestKeySchema.
+  requestKey: requestKeySchema.optional(),
 });
 export type RecordWriteOffRecoveryRequest = z.infer<typeof recordWriteOffRecoveryRequestSchema>;
 

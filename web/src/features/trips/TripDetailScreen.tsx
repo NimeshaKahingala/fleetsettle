@@ -152,9 +152,9 @@ export function TripDetailScreen({ tripId, today, onBack }: TripDetailScreenProp
     trip?.status === "closed" && trip.customerId !== null && trip.customerId !== undefined;
 
   const confirmMutation = useMutation({
-    mutationFn: () => api.post<TripResponse>(`/api/trip/${tripId}/confirm`, {}),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["trip", tripId] });
+    mutationFn: (id: string) => api.post<TripResponse>(`/api/trip/${id}/confirm`, {}),
+    onSuccess: (_confirmed, id) => {
+      void queryClient.invalidateQueries({ queryKey: ["trip", id] });
     },
   });
 
@@ -205,7 +205,7 @@ export function TripDetailScreen({ tripId, today, onBack }: TripDetailScreenProp
         ? {
             primaryAction: {
               label: "Confirm",
-              onClick: () => confirmMutation.mutate(),
+              onClick: () => confirmMutation.mutate(tripId),
               disabled: confirmMutation.isPending,
             },
           }

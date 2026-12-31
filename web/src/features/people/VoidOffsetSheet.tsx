@@ -1,10 +1,12 @@
 import type { DriverViewOffset, VoidedResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "../../design/primitives/Button.js";
 import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface VoidOffsetSheetProps {
   open: boolean;
@@ -23,25 +25,33 @@ export function VoidOffsetSheet({ open, onOpenChange, driverId, offset }: VoidOf
     if (open) setReason("");
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      if (offset === null) throw new Error("Choose an offset");
-      return api.post<VoidedResponse>(`/api/offset/${offset.id}/void`, {
-        reason: reason.trim(),
-      });
-    },
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "void-offset",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "view"] });
       void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
       void queryClient.invalidateQueries({ queryKey: ["home"] });
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    if (offset === null) return;
+    mutation.mutate({
+      path: `/api/offset/${offset.id}/void`,
+      body: {
+        reason: reason.trim(),
+      },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Void offset">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">
           This corrects an offset entered by mistake and lets the system unwind both sides.
         </p>
@@ -53,7 +63,7 @@ export function VoidOffsetSheet({ open, onOpenChange, driverId, offset }: VoidOf
           size="cta"
           variant="destructive"
           disabled={reason.trim() === "" || mutation.isPending}
-          onClick={() => mutation.mutate()}
+          onClick={save}
         >
           Void offset
         </Button>

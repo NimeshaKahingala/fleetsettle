@@ -4,7 +4,7 @@ import type {
   UpsertVehicleDocumentRequest,
   VehicleDocumentResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -20,6 +20,8 @@ import {
   VEHICLE_DOC_TYPE_OPTIONS,
 } from "../../lib/vehicleDocumentLabel.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface RenewVehicleDocumentSheetProps {
   open: boolean;
@@ -68,22 +70,26 @@ export function RenewVehicleDocumentSheet({
     },
   });
 
-  const mutation = useMutation({
-    mutationFn: (values: RenewVehicleDocumentValues) => {
-      const reference = values.reference.trim();
-      const body: UpsertVehicleDocumentRequest = {
-        docType: values.docType,
-        expiryDate: values.expiryDate,
-        ...(reference.length > 0 ? { reference } : {}),
-      };
-      return api.put<VehicleDocumentResponse>(`/api/vehicle/${vehicleId}/document`, body);
-    },
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "renew-paperwork",
+    mutationFn: ({ path, body }: HeldRequest) => api.put<VehicleDocumentResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "document"] });
       void queryClient.invalidateQueries({ queryKey: ["home", "paperwork-warnings"] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(values: RenewVehicleDocumentValues) {
+    const reference = values.reference.trim();
+    const body: UpsertVehicleDocumentRequest = {
+      docType: values.docType,
+      expiryDate: values.expiryDate,
+      ...(reference.length > 0 ? { reference } : {}),
+    };
+    mutation.mutate({ path: `/api/vehicle/${vehicleId}/document`, body });
+  }
 
   const docType = watch("docType");
 
@@ -101,10 +107,8 @@ export function RenewVehicleDocumentSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Renew paperwork">
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => void handleSubmit((values) => mutation.mutate(values))(e)}
-      >
+      <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
+        <LastEntryNote mutation={mutation} />
         <div className="flex flex-col gap-1">
           <span className="text-label font-medium text-ink-secondary">Document</span>
           <div className="grid grid-cols-2 gap-2">

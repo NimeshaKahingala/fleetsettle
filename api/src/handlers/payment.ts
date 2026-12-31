@@ -67,29 +67,35 @@ export const recordPaymentHandler: RouteHandler<typeof recordPaymentRoute, Env> 
   const body = c.req.valid("json");
   const reader = c.get("reader");
 
-  if (body.partyType === "customer") {
-    const customer = await findCustomerForBusiness(reader, businessId, body.partyId);
-    if (!customer) throw new NotFoundError("No such customer in this business");
-  } else if (body.partyType === "driver") {
-    const driver = await findDriverForBusiness(reader, businessId, body.partyId);
-    if (!driver) throw new NotFoundError("No such driver in this business");
-  } else if (body.partyType === "partner") {
-    const member = await findBusinessMemberUserId(reader, businessId, body.partyId);
-    if (!member) throw new NotFoundError("No such active member in this business");
-  }
+  const checks = async () => {
+    if (body.partyType === "customer") {
+      const customer = await findCustomerForBusiness(reader, businessId, body.partyId);
+      if (!customer) throw new NotFoundError("No such customer in this business");
+    } else if (body.partyType === "driver") {
+      const driver = await findDriverForBusiness(reader, businessId, body.partyId);
+      if (!driver) throw new NotFoundError("No such driver in this business");
+    } else if (body.partyType === "partner") {
+      const member = await findBusinessMemberUserId(reader, businessId, body.partyId);
+      if (!member) throw new NotFoundError("No such active member in this business");
+    }
 
-  assertNotFutureBusinessDate(c, body.occurredOn, "occurredOn");
+    assertNotFutureBusinessDate(c, body.occurredOn, "occurredOn");
+  };
 
-  const result = await recordPayment(c.get("writer"), {
-    businessId,
-    direction: body.direction,
-    partyType: body.partyType,
-    partyId: body.partyId,
-    amountMinor: body.amountMinor,
-    occurredOn: body.occurredOn,
-    userId,
-    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
-  });
+  const result = await recordPayment(
+    c.get("writer"),
+    {
+      businessId,
+      direction: body.direction,
+      partyType: body.partyType,
+      partyId: body.partyId,
+      amountMinor: body.amountMinor,
+      occurredOn: body.occurredOn,
+      userId,
+      ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
+    },
+    checks,
+  );
 
   return c.json(
     {
@@ -124,6 +130,7 @@ export const correctPaymentHandler: RouteHandler<typeof correctPaymentRoute, Env
     reason: body.reason,
     correctedOn: body.correctedOn,
     userId,
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

@@ -3,7 +3,7 @@ import type {
   CreateLeaseDayExceptionRequest,
   LeaseDayExceptionResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { Button } from "../../design/primitives/Button.js";
@@ -12,6 +12,8 @@ import { Input } from "../../design/primitives/Input.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface SkipDailyLeaseDaySheetProps {
   open: boolean;
@@ -41,16 +43,21 @@ export function SkipDailyLeaseDaySheet({
     setReason("");
   }, [open, today]);
 
-  const mutation = useMutation({
-    mutationFn: (body: CreateLeaseDayExceptionRequest) =>
-      api.post<LeaseDayExceptionResponse>(`/api/daily-lease/${dailyLeaseId}/exception`, body),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "skip-daily-lease-day",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<LeaseDayExceptionResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "calendar"] });
       void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "daily-lease"] });
       void queryClient.invalidateQueries({ queryKey: ["daily-lease"] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(body: CreateLeaseDayExceptionRequest) {
+    mutation.mutate({ path: `/api/daily-lease/${dailyLeaseId}/exception`, body });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Skip daily lease day">
@@ -59,12 +66,13 @@ export function SkipDailyLeaseDaySheet({
         onSubmit={(event) => {
           event.preventDefault();
           const trimmedReason = reason.trim();
-          mutation.mutate({
+          save({
             exceptionDate,
             ...(trimmedReason !== "" ? { reason: trimmedReason } : {}),
           });
         }}
       >
+        <LastEntryNote mutation={mutation} />
         <DateField
           label="Skipped date"
           today={today}

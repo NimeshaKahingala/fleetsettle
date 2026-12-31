@@ -1,6 +1,6 @@
 import { type BusinessDate } from "@fleetsettle/shared";
 import type { RecordOffRoadResponse, RentTreatment } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { Button } from "../../design/primitives/Button.js";
@@ -9,6 +9,8 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface OffRoadSheetProps {
   open: boolean;
@@ -57,24 +59,33 @@ export function OffRoadSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      api.post<RecordOffRoadResponse>(`/api/incident/${incidentId}/off-road`, {
+  const mutation = useEntryMutation(open, {
+    entry: "off-road",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<RecordOffRoadResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
+      if (onScreen) onRecorded();
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    mutation.mutate({
+      path: `/api/incident/${incidentId}/off-road`,
+      body: {
         offRoadFrom,
         offRoadTo,
         rentTreatment,
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
-      onRecorded();
-    },
-  });
+      },
+    });
+  }
 
   const canSave = offRoadTo >= offRoadFrom;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Off-road days">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <DateField label="From" value={offRoadFrom} today={today} onChange={setOffRoadFrom} />
         <DateField label="To" value={offRoadTo} today={today} onChange={setOffRoadTo} />
         <div className="flex flex-col gap-2">
@@ -102,11 +113,7 @@ export function OffRoadSheet({
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
         ) : null}
-        <Button
-          size="cta"
-          disabled={!canSave || mutation.isPending}
-          onClick={() => mutation.mutate()}
-        >
+        <Button size="cta" disabled={!canSave || mutation.isPending} onClick={save}>
           Save
         </Button>
       </div>

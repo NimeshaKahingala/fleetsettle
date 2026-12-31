@@ -32,7 +32,10 @@ export const recordVehicleLoanRoute = createRoute({
     404: {
       description: "No such vehicle, downPaymentByUserId or liabilityOwnerUserId in this business",
     },
-    409: { description: "That accounting period is closed (only reachable with a down payment)" },
+    409: {
+      description:
+        "That accounting period is closed (only reachable with a down payment), or requestKey already recorded a different loan, or one whose down payment has since been voided (GAP-279)",
+    },
   },
 });
 
@@ -71,7 +74,7 @@ export const recordLoanPaymentRoute = createRoute({
     404: { description: "No such loan or replacesId payment in this business" },
     409: {
       description:
-        "That accounting period is closed, this loan is already closed, the payment exceeds what is left to pay, or replacesId names a payment that isn't voided yet or has already been replaced (GAP-60)",
+        "That accounting period is closed, this loan is already closed, the payment exceeds what is left to pay, replacesId names a payment that isn't voided yet or has already been replaced (GAP-60), or requestKey already recorded something different or since voided (GAP-279)",
     },
   },
 });

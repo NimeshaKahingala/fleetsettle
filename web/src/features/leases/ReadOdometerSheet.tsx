@@ -4,7 +4,7 @@ import type {
   OdometerSource,
   recordOdometerReadingRequestSchema,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
@@ -17,6 +17,8 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface ReadOdometerSheetProps {
   open: boolean;
@@ -77,24 +79,29 @@ export function ReadOdometerSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      const km = Number.parseInt(readingKm, 10);
-      if (Number.isNaN(km) || source === null) {
-        throw new Error("a reading and its source are required");
-      }
-      return api.post<MileageAssessmentResponse>("/api/mileage-assessment", {
+  const mutation = useEntryMutation(open, {
+    entry: "read-odometer",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<MileageAssessmentResponse>(path, body),
+    onSuccess: (assessment, _request, onScreen) => {
+      if (onScreen) setResult(assessment);
+      void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "obligation"] });
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    const km = Number.parseInt(readingKm, 10);
+    if (Number.isNaN(km) || source === null) return;
+    mutation.mutate({
+      path: "/api/mileage-assessment",
+      body: {
         leaseId,
         readingKm: km,
         readOn,
         source,
-      } satisfies OdometerWireRequest);
-    },
-    onSuccess: (assessment) => {
-      setResult(assessment);
-      void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "obligation"] });
-    },
-  });
+      } satisfies OdometerWireRequest,
+    });
+  }
 
   const canSave = readingKm.trim() !== "" && source !== null;
 
@@ -102,6 +109,7 @@ export function ReadOdometerSheet({
     <Sheet open={open} onOpenChange={onOpenChange} title="Read the odometer">
       {result === null ? (
         <div className="flex flex-col gap-4">
+          <LastEntryNote mutation={mutation} />
           <DateField label="Date" value={readOn} onChange={setReadOn} today={today} />
           <Field label="Reading (km)" htmlFor="odometer-reading">
             <Input
@@ -132,11 +140,7 @@ export function ReadOdometerSheet({
           {mutation.isError ? (
             <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
           ) : null}
-          <Button
-            size="cta"
-            disabled={!canSave || mutation.isPending}
-            onClick={() => mutation.mutate()}
-          >
+          <Button size="cta" disabled={!canSave || mutation.isPending} onClick={save}>
             Save reading
           </Button>
         </div>

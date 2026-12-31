@@ -1,6 +1,6 @@
 import { toWire, type Minor } from "@fleetsettle/shared";
 import type { renewLeaseRequestSchema, LeaseResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { MoneyField } from "../../components/MoneyField.js";
@@ -10,6 +10,8 @@ import { Field } from "../../design/primitives/Field.js";
 import { Input } from "../../design/primitives/Input.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 /** `RenewLeaseRequest` (the schema's `z.infer`/output type) is post-transform — `Minor`, not the wire string this call actually sends. `z.input` is the pre-transform shape, the same fix `OffsetSheet`'s own doc comment already records for the identical mismatch. */
 type RenewLeaseWireRequest = z.input<typeof renewLeaseRequestSchema>;
@@ -52,10 +54,21 @@ export function RenewLeaseSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset-on-close only, see above
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: (value: Minor) => {
-      const limitKm = Number.parseInt(mileageDailyLimitKm, 10);
-      return api.patch<LeaseResponse>(`/api/lease/${leaseId}/renew`, {
+  const mutation = useEntryMutation(open, {
+    entry: "renew-lease",
+    mutationFn: ({ path, body }: HeldRequest) => api.patch<LeaseResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["lease", leaseId] });
+      if (onScreen) onOpenChange(false);
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(value: Minor) {
+    const limitKm = Number.parseInt(mileageDailyLimitKm, 10);
+    mutation.mutate({
+      path: `/api/lease/${leaseId}/renew`,
+      body: {
         rentAmountMinor: toWire(value),
         ...(mileageDailyLimitKm.trim() !== "" && !Number.isNaN(limitKm)
           ? { mileageDailyLimitKm: limitKm }
@@ -63,17 +76,14 @@ export function RenewLeaseSheet({
         ...(mileageExcessRateMinor !== null
           ? { mileageExcessRateMinor: toWire(mileageExcessRateMinor) }
           : {}),
-      } satisfies RenewLeaseWireRequest);
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["lease", leaseId] });
-      onOpenChange(false);
-    },
-  });
+      } satisfies RenewLeaseWireRequest,
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Renew">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <MoneyField
           label="New monthly amount"
           valueMinor={rentAmountMinor}
@@ -107,7 +117,7 @@ export function RenewLeaseSheet({
           size="cta"
           disabled={rentAmountMinor === null || mutation.isPending}
           onClick={() => {
-            if (rentAmountMinor !== null) mutation.mutate(rentAmountMinor);
+            if (rentAmountMinor !== null) save(rentAmountMinor);
           }}
         >
           Save new terms

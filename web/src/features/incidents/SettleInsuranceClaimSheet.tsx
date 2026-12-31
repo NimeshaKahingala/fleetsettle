@@ -1,6 +1,6 @@
 import { subtract, toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { SettledInsuranceClaimResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
@@ -11,6 +11,8 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface SettleInsuranceClaimSheetProps {
   open: boolean;
@@ -67,23 +69,30 @@ export function SettleInsuranceClaimSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      api.post<SettledInsuranceClaimResponse>(
-        `/api/incident/${incidentId}/insurance-claim/${claimId}/settle`,
-        { receivedAmountMinor: toWire(amountMinor), receivedOn, status },
-      ),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "settle-insurance-claim",
+    mutationFn: ({ path, body }: HeldRequest) =>
+      api.post<SettledInsuranceClaimResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
       // Counted in the month the money came, which may be closed already (GAP-259).
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
-      onSettled();
+      if (onScreen) onSettled();
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    mutation.mutate({
+      path: `/api/incident/${incidentId}/insurance-claim/${claimId}/settle`,
+      body: { receivedAmountMinor: toWire(amountMinor), receivedOn, status },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Settle insurance claim">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-muted">
           Recoverable <Money value={recoverableMinor} />
         </p>
@@ -120,7 +129,7 @@ export function SettleInsuranceClaimSheet({
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
         ) : null}
-        <Button size="cta" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+        <Button size="cta" disabled={mutation.isPending} onClick={save}>
           Save
         </Button>
       </div>
