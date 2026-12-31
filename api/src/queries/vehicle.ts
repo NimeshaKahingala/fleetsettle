@@ -252,6 +252,30 @@ export async function setVehicleLifecycle(
     .where(and(eq(vehicle.id, vehicleId), eq(vehicle.businessId, businessId)));
 }
 
+/**
+ * GAP-316: what a move of the vehicle and a daily lease being started both take
+ * before anything else, so that whichever is second sees what the first did.
+ * Every row of the vehicle and not just the current one: the move closes that
+ * one and opens another, and somebody who waited must still have a row to wait
+ * for. It answers nothing itself: read the arrangement after it, not before.
+ *
+ * Nothing else locks this table, and both take it first, so it cannot be part
+ * of a deadlock. The vehicle's own row could be: a rental being started locks
+ * that and then its days, where a move and a confirm hold days first.
+ */
+export async function lockVehicleArrangements(
+  tx: Tx,
+  vehicleId: string,
+  strength: "share" | "no key update",
+): Promise<void> {
+  await tx
+    .select({ id: vehicleArrangement.id })
+    .from(vehicleArrangement)
+    .where(eq(vehicleArrangement.vehicleId, vehicleId))
+    .orderBy(asc(vehicleArrangement.effectiveFrom))
+    .for(strength);
+}
+
 export interface CurrentVehicleArrangementRow {
   id: string;
   arrangement: "A" | "B" | "C";

@@ -361,10 +361,9 @@ export async function findRunningDailyLeaseForVehicle(
  * Scoped by `businessId` — the same shape every P2+ read gets (CLAUDE.md → Tenancy).
  *
  * `forUpdate` makes two people changing one lease take turns, and makes them
- * and the day-card job take turns (`lockDailyLeaseEnd`). `NO KEY`, because a
- * confirm holds the day's reservation while it inserts a card that references
- * this row: a full `FOR UPDATE` would block that insert while itself waiting
- * for the reservation, and the two would deadlock.
+ * take turns with the day-card job and with a confirm (`lockDailyLeaseEnd`).
+ * `NO KEY`, because nothing here changes the key: a full `FOR UPDATE` would
+ * also stop a write that only refers to this row.
  */
 export async function findDailyLeaseForBusiness(
   db: ReadDb,

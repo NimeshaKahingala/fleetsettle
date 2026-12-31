@@ -21,7 +21,11 @@ import { listLiveExceptionDatesForLease } from "../queries/dailyLease.js";
 import { findDriverSettlementConfig, type DriverSettlementConfig } from "../queries/driver.js";
 import { findDayRecordObligation, insertObligation } from "../queries/obligation.js";
 import { insertPayment, insertPaymentAllocation } from "../queries/payment.js";
-import { insertAllocationDaysIdempotent, lockDayHolders } from "../queries/scheduled.js";
+import {
+  insertAllocationDaysIdempotent,
+  lockDailyLeaseEnd,
+  lockDayHolders,
+} from "../queries/scheduled.js";
 import { namedDays, planBulkConfirm } from "./bulk-confirm-plan.js";
 import { applyCreditForward } from "./credit-forward.js";
 import { computeObligationStatus } from "./obligation-status.js";
@@ -89,6 +93,26 @@ function deriveEffectiveDueOn(
   return dueOn;
 }
 
+/**
+ * GAP-316: what every confirm does before it reads anything about a day, once
+ * however many days it names. A move, an end and a driver change lock the daily
+ * lease and then look for its reservations and cards, so on a day with neither
+ * they found nothing to wait for and the day was recorded on a lease that no
+ * longer had it. Taken first, as they take it, so either their change is seen
+ * here or the recorded day is seen there.
+ *
+ * `FOR SHARE`, as the day-card job takes it: enough to make all three wait. A
+ * stronger lock would also stop a trip being cancelled, which holds the day
+ * when it asks for the lease, and the two would deadlock.
+ */
+async function beginConfirming(
+  tx: Tx,
+  input: { dailyLeaseId: string; driverId: string },
+): Promise<DriverSettlementConfig> {
+  await lockDailyLeaseEnd(tx, input.dailyLeaseId);
+  return await resolveDriverSettlementConfig(tx, input.driverId);
+}
+
 /** Reads back the row a lost race just wrote — used by both the genuinely-already-confirmed path and the 0-rows-affected UPDATE path below. */
 async function asNoOpResult(
   tx: Tx,
@@ -117,8 +141,8 @@ async function asNoOpResult(
  * lease's own. A trip or a rental that has the day refuses it; a hold does not,
  * because it reserves the calendar without suppressing the daily card (ST-5).
  *
- * A day with no card is reserved for the lease first, so it always has a row
- * to lock: `one_arrangement_per_vehicle_day` makes a booking arriving at the
+ * The lease itself is already locked (`beginConfirming`). A day with no card is
+ * then reserved for it, so there is always a row to lock: `one_arrangement_per_vehicle_day` makes a booking arriving at the
  * same moment either finish first and be seen here, or wait for this. The skip
  * is read again for the same reason; the handler's own read was earlier.
  *
@@ -427,7 +451,7 @@ export async function confirmDay(
   }
   const attempt = () =>
     writer.transaction(async (tx) => {
-      const settlement = await resolveDriverSettlementConfig(tx, input.driverId);
+      const settlement = await beginConfirming(tx, input);
       return await confirmDayInTx(tx, input, settlement);
     });
   try {
@@ -486,7 +510,7 @@ export async function confirmDaysBulk(
   const named = namedDays(input.dates, input.today);
   try {
     return await writer.transaction(async (tx) => {
-      const settlement = await resolveDriverSettlementConfig(tx, input.driverId);
+      const settlement = await beginConfirming(tx, input);
       const cards = await listDayRecordsForLeaseOnDates(tx, input.dailyLeaseId, named);
 
       const confirmed: ConfirmDayResult[] = [];

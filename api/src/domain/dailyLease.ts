@@ -16,6 +16,7 @@ import {
   NotFoundError,
   PeriodClosedError,
   ValidationError,
+  VehicleArrangementMismatchError,
 } from "../errors/app-error.js";
 import {
   cardThatRan,
@@ -44,6 +45,7 @@ import {
   type LeaseDayExceptionRow,
 } from "../queries/dailyLease.js";
 import { releaseExpiredHolds } from "../queries/trip.js";
+import { findCurrentVehicleArrangementRow, lockVehicleArrangements } from "../queries/vehicle.js";
 import { freeLeaseDaysAfter } from "./lease-closeout.js";
 import {
   logUnrestorableDailyLeaseDates,
@@ -88,6 +90,19 @@ export async function startDailyLease(
   let restoreResult: RestoreDailyLeaseOccupancyResult | undefined;
   try {
     const started = await writer.transaction(async (tx) => {
+      // GAP-84/F1: a daily lease is arrangement B, or a vehicle with no current
+      // arrangement yet (VehicleOverviewScreen's own `canStartDailyLease` reads
+      // exactly this pair) — never A or C. Asked here, under the lock a move
+      // takes first (GAP-316): asked any earlier, a move finishing in between
+      // would leave a rental vehicle with a daily lease.
+      await lockVehicleArrangements(tx, input.vehicleId, "share");
+      const current = await findCurrentVehicleArrangementRow(tx, input.businessId, input.vehicleId);
+      if (current !== undefined && current.arrangement !== "B") {
+        throw new VehicleArrangementMismatchError(
+          `This vehicle is configured for arrangement ${current.arrangement}, not a daily lease`,
+        );
+      }
+
       // GAP-7: this vehicle's own expired holds release before the horizon
       // below claims their dates — the same synchronous-ahead-of-conflict
       // relationship `bookTrip` gives its own booking.
