@@ -41,6 +41,16 @@ async function server(page: Page) {
 const comeBack = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
 
+/**
+ * After a failure, until no read is still being tried. A return to the tab asks
+ * for none that is under way, so one whose last try is out would keep its old
+ * answer and the return would read nothing.
+ */
+async function readsHaveFailed(page: Page) {
+  await expect(page.locator("button", { hasText: /^Try again$/ }).first()).toBeAttached();
+  await expect(page.locator("button", { hasText: /^(Trying|Still trying)…$/ })).toHaveCount(0);
+}
+
 /** In steps, so that each retry has its turn. */
 async function secondsPass(page: Page, seconds: number) {
   for (let i = 0; i < seconds; i += 5) {
@@ -149,6 +159,7 @@ test("GAP-321: with no save at all, a filled-in form stays through a return to t
     await secondsPass(page, 20);
     await expect(page.getByText(`${why} ${READ}`)).toBeVisible();
     await expectForm(page);
+    if (fault === "broken") await readsHaveFailed(page);
   }
 });
 
@@ -549,6 +560,7 @@ test("GAP-321: the driver statement is not printed from old figures, and the bro
   await page.emulateMedia({ media: null });
 
   // Signed out, the figures go: from the screen, and from paper.
+  await readsHaveFailed(page);
   await page.unroute("**/api/**");
   await page.route("**/api/**", (route) =>
     route.fulfill({
@@ -578,6 +590,7 @@ test("GAP-343: after a save with no answer, one read that never comes is called 
   await expect(page.getByText(`Couldn't refresh. ${READ}`)).toBeVisible();
   await expect(page.getByText(MAY_HAVE_BEEN_SAVED)).toBeVisible();
   await expectForm(page);
+  await readsHaveFailed(page);
   api.reads = [];
   await comeBack(page);
   await expect.poll(() => api.reads).toContain("/api/vehicle/v1");
@@ -745,6 +758,7 @@ test("GAP-321: a date half typed is left alone when the paper is read again with
   await date.focus();
   // The "1" of 12, which leaves January as it was: the browser says nothing of it.
   await page.keyboard.press("1");
+  await readsHaveFailed(page);
   state.records["/api/vehicle/v1/document"] = paper("2027-06-30");
   state.failing = null;
   await comeBack(page);
@@ -753,10 +767,10 @@ test("GAP-321: a date half typed is left alone when the paper is read again with
   await expect(date).toHaveValue("2027-12-31");
 });
 
-test("GAP-321: signed out, a pad opened and closed again is no entry, and one saved is", async ({
+test("GAP-321: signed out, a pad opened and closed again is no entry, even with the amount read again after it, and one saved is", async ({
   page,
-}) => {
-  await withDue(page);
+}, testInfo) => {
+  const { state } = await withDue(page);
   let isOut = false;
   await page.route("**/api/**", (route) =>
     isOut
@@ -774,6 +788,10 @@ test("GAP-321: signed out, a pad opened and closed again is no entry, and one sa
     await page.getByRole("button", { name: "Write off" }).click();
     await sheet.getByRole("button", { name: "Rs 70,000" }).click();
     await expect(pad).toBeVisible();
+    // Until it has the focus, Escape is still for the sheet beneath it.
+    await expect
+      .poll(() => pad.evaluate((element) => element.contains(document.activeElement)))
+      .toBe(true);
   };
   const signOut = async () => {
     isOut = true;
@@ -784,11 +802,17 @@ test("GAP-321: signed out, a pad opened and closed again is no entry, and one sa
   await page.keyboard.press("Escape");
   await expect(pad).toHaveCount(0);
   await expect(sheet).toBeVisible();
+  // The due has gone up on the server, and the sheet follows it.
+  state.records[DUES] = [rentDue({ amountMinor: "9000000" })];
+  await comeBack(page);
+  await expect(sheet.getByText("Changed since you opened this: was Rs 70,000.")).toBeVisible();
   await signOut();
   await expect(cover).toBeVisible();
   await expect(sheet).toHaveCount(0);
+  await expect.poll(() => page.innerText("body")).not.toMatch(/Kamal|Rs \d/);
 
   isOut = false;
+  state.records[DUES] = [rentDue({})];
   await page.reload();
   await openPad();
   await pad.getByRole("button", { name: "5", exact: true }).click();
@@ -798,5 +822,42 @@ test("GAP-321: signed out, a pad opened and closed again is no entry, and one sa
   await expect(
     sheet.getByText(/^You've been signed out\. What is shown was read on/),
   ).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "Rs 700,000.05" })).toBeVisible();
+  // Behind it is the cover: nothing of the page is drawn, in words or dimmed.
+  const behind = page.locator("#root");
+  await expect(behind).toContainText("You've been signed out.");
+  await expect.poll(() => behind.innerText()).not.toMatch(/Kamal|Rent|Rs \d/);
+  await testInfo.attach("kept", { body: await page.screenshot(), contentType: "image/png" });
+
+  // Closed, the sheet goes under the cover too.
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(cover).toBeVisible();
+  await expect.poll(() => page.innerText("body")).not.toMatch(/Kamal|Rs \d/);
+});
+
+test("GAP-321: signed out with an amount half keyed, only its pad is shown, and what it is saved to comes back with it", async ({
+  page,
+}, testInfo) => {
+  await withDue(page);
+  await page.getByRole("button", { name: /Rent.*Rs 70,000/ }).click();
+  await page.getByRole("button", { name: "Write off" }).click();
+  const sheet = page.locator("[role=dialog]", { has: page.getByText("Reason") });
+  await sheet.getByRole("button", { name: "Rs 70,000" }).click();
+  const pad = page.getByRole("dialog", { name: "Amount" });
+  await pad.getByRole("button", { name: "5", exact: true }).click();
+  await expect(sheet).toBeVisible();
+  await page.route("**/api/**", (route) =>
+    route.fulfill({
+      status: 401,
+      json: { code: "INVALID_TOKEN", error: "Invalid token", requestId: "r1" },
+    }),
+  );
+  await comeBack(page);
+  await secondsPass(page, 20);
+  await expect(sheet).toBeHidden();
+  await expect(pad).toBeVisible();
+  await testInfo.attach("pad", { body: await page.screenshot(), contentType: "image/png" });
+  await pad.getByRole("button", { name: "Save" }).click();
   await expect(sheet.getByRole("button", { name: "Rs 700,000.05" })).toBeVisible();
 });

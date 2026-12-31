@@ -258,7 +258,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const wide = useIsWide();
-  const covered = useSignedOutCover();
+  const covered = useSignedOutCover() !== "none";
   const { columnRef, host } = useNavHost(wide);
   const tabs = shell === "operate" ? OPERATE_TABS : shell === "review" ? REVIEW_TABS : null;
   const nav =

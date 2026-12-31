@@ -441,6 +441,11 @@
   line-height: 1.72;
 }
 
+/* Signed out (M-28): only the sheet that holds the entry is shown, not one it was opened over. */
+:root[data-only-top-sheet] [role="dialog"]:has(~ [role="dialog"]) {
+  visibility: hidden;
+}
+
 /* 5 — print (GAP-170/F-6.6). `AppShell` is `h-[100svh]` and `Screen`'s
    content region is `overflow-y-auto` (both viewport-locked, internally
    scrolling) — printing that as-is yields one clipped screenful. This

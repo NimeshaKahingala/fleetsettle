@@ -15,7 +15,7 @@ export const isOwed = ({ status }: LeaseObligationRow): boolean =>
   OPEN_OBLIGATION_STATUSES.has(status);
 
 const NOT_OWED = "That due is no longer owed, so there is nothing to write off.";
-const OWN_SAVED = "Your write-off was saved.";
+const OWN_SAVED = "Your write-off was saved. Nothing more is owed on that due.";
 const OWN_IN_DOUBT =
   "That due is no longer owed. The write-off you sent may have been saved: check the due before writing off anything else.";
 

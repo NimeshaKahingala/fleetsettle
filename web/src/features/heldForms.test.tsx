@@ -1,8 +1,11 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
-import { MAY_HAVE_BEEN_SAVED, NoAnswerError } from "../lib/api.js";
+import { beforeAll, describe, expect, test, vi } from "vitest";
+import { AppShell } from "../design/primitives/AppShell.js";
+import { ApiError, MAY_HAVE_BEEN_SAVED, NoAnswerError } from "../lib/api.js";
+import { watchEntryFields } from "../lib/entryOnScreen.js";
+import { dailyLeaseRow } from "../test/dailyLeases.js";
 import { enterMoney, openLoan } from "../test/loanFixtures.js";
 import { renderWithProviders } from "../test/renderWithProviders.js";
 import { UsersListScreen } from "./admin/UsersListScreen.js";
@@ -35,7 +38,7 @@ function server(answers: Answers) {
     if (state.fails(path)) return down();
     return Promise.resolve(state.answers[path] ?? []);
   });
-  return { state, get: get as never };
+  return { state, get: get as never, answer: get };
 }
 
 const vehicle = {
@@ -609,15 +612,16 @@ describe("Write off, the person's own save", () => {
   const DUES = "/api/lease/l1/obligation";
 
   /** Sent from the real sheet, and not answered yet. */
-  async function sent() {
+  async function sent(dues: unknown[] = [due]) {
     const user = userEvent.setup();
-    const { state, get } = server({ ...RENTAL });
-    const answer = { ok: () => {}, lost: () => {} };
+    const { state, get } = server({ ...RENTAL, [DUES]: dues });
+    const answer = { ok: () => {}, lost: () => {}, refused: () => {} };
     const post = vi.fn(
       () =>
         new Promise((resolve, reject) => {
           answer.ok = () => resolve({ id: "w1" });
           answer.lost = () => reject(new NoAnswerError(MAY_HAVE_BEEN_SAVED));
+          answer.refused = () => reject(new ApiError(409, "PERIOD_CLOSED", "Closed", "r"));
         }),
     );
     const { queryClient } = renderWithProviders(
@@ -663,17 +667,207 @@ describe("Write off, the person's own save", () => {
     );
   });
 
-  test("closed and opened again before the answer: it says that their own was saved", async () => {
-    const { user, answer, reread, openIt } = await sent();
-    await user.keyboard("{Escape}");
+  const OWN = /^Your write-off was saved\. Nothing more is owed on that due\.$/;
+  const NO_LINE = /no longer owed|Nothing more is owed/;
+  /** Closed, and opened again, while it is on its way. */
+  const reopened = async () => {
+    const it = await sent();
+    await it.user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await openIt(user);
+    await it.openIt(it.user);
+    return it;
+  };
+
+  test("closed and opened again before the answer: it says that their own was saved", async () => {
+    const { answer, reread } = await reopened();
     answer.ok();
     await reread();
-    await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(/^Your write-off was saved\.$/),
-    );
+    expect(await screen.findByText(OWN)).toBeVisible();
   });
+
+  test("the due had risen, and somebody else paid the rest: it says both, their own and why it closed", async () => {
+    const { answer, reread } = await reopened();
+    answer.ok();
+    await reread([
+      {
+        ...due,
+        amountMinor: "9000000",
+        settledMinor: "2000000",
+        writtenOffMinor: "7000000",
+        status: "paid",
+      },
+    ]);
+    expect(await screen.findByText(OWN)).toBeVisible();
+  });
+
+  const PART = [{ ...due, amountMinor: "9000000", writtenOffMinor: "7000000" }];
+
+  test("their own left something owing: the sheet it was sent from closes as saved, and the due shows the rest", async () => {
+    const { user, answer, reread } = await sent();
+    await reread(PART);
+    answer.ok();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText(NO_LINE)).toBeNull();
+    await tap(/Rs 90,000/, "Write off")(user);
+    const sheet = await screen.findByRole("dialog", { name: "Write off" });
+    expect(within(sheet).getByRole("button", { name: "Rs 20,000" })).toBeVisible();
+  });
+
+  test("their own left something owing, and the sheet had been opened again: it stays, with the rest", async () => {
+    const { answer, reread } = await reopened();
+    answer.ok();
+    await reread(PART);
+    const sheet = screen.getByRole("dialog", { name: "Write off" });
+    expect(await within(sheet).findByRole("button", { name: "Rs 20,000" })).toBeVisible();
+    expect(screen.queryByText(NO_LINE)).toBeNull();
+  });
+
+  test("theirs was refused, and somebody else wrote it off: it is not called theirs", async () => {
+    const { answer, reread } = await sent();
+    answer.refused();
+    await reread();
+    expect(await screen.findByText(GONE)).toBeVisible();
+  });
+
+  test("theirs was of another due: it is not called theirs", async () => {
+    const other = { ...due, id: "o2", dueOn: "2026-02-12", effectiveDueOn: "2026-02-12" };
+    const { user, answer, reread } = await sent([due, { ...other, amountMinor: "8000000" }]);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await tap(/Rs 80,000/, "Write off")(user);
+    answer.ok();
+    await reread();
+    expect(await screen.findByText(GONE)).toBeVisible();
+  });
+
+  test("theirs was saved before this sheet was opened, and the due was owed again since: it is not called theirs", async () => {
+    const { user, answer, reread, openIt } = await sent();
+    answer.ok();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await reread([due]);
+    await openIt(user);
+    await reread();
+    expect(await screen.findByText(GONE)).toBeVisible();
+  });
+});
+
+/** M-28: a figure that a read fills in again is not the person's entry; what they put in is. */
+describe("signed out, with a sheet whose figures a read filled in again", () => {
+  beforeAll(watchEntryFields);
+  const lookAtAmount = (was: RegExp | string, pad: string) => async (user: UserEvent) => {
+    await user.click(front().getByRole("button", { name: was }));
+    await screen.findByRole("dialog", { name: pad });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: pad })).toBeNull());
+  };
+  const running = dailyLeaseRow("dl1", "2026-06-01", null, "Sunil Perera", "d1");
+  const DAILY = "/api/vehicle/v1/daily-lease";
+
+  interface Refilled extends Pick<Held, "form" | "screen" | "answers" | "read" | "now" | "open"> {
+    look: (user: UserEvent) => Promise<unknown>;
+    shows: string | RegExp;
+    enter: (user: UserEvent) => Promise<unknown>;
+    entered: () => unknown;
+  }
+  const of = (form: string): Held => {
+    const held = FORMS.find((one) => one.form === form);
+    if (held === undefined) throw new Error(form);
+    return held;
+  };
+  const SHEETS: Refilled[] = [
+    {
+      ...of("Write off a due"),
+      now: [{ ...due, amountMinor: "9000000" }],
+      open: tap(/Rs 70,000/, "Write off"),
+      look: lookAtAmount("Rs 70,000", "Amount"),
+      shows: "Changed since you opened this: was Rs 70,000.",
+      enter: (user) => user.type(screen.getByLabelText("Reason"), "Left"),
+      entered: () => field("Reason", "Left"),
+    },
+    {
+      ...of("Renew"),
+      look: lookAtAmount("Rs 70,000", "New monthly amount"),
+      shows: "Changed since you opened this: was Rs 70,000.",
+      enter: async (user) => {
+        await tap("More")(user);
+        await user.type(screen.getByLabelText(/^Daily km limit/), "150");
+      },
+      entered: () => expect(screen.getByLabelText(/^Daily km limit/)).toHaveValue(150),
+    },
+    {
+      ...of("Mark received"),
+      look: lookAtAmount("Rs 20,000", "Received so far"),
+      shows: "Changed since you opened this: was Rs 20,000.",
+      enter: (user) => {
+        const date = screen.getByLabelText(/^Received on/);
+        fireEvent.change(date, { target: { value: "2026-08-04" } });
+        return user.tab();
+      },
+      entered: () => [field(/^Received on/, "2026-08-04"), changedFrom("Rs 20,000")],
+    },
+    {
+      ...of("Service interval"),
+      look: async (user) => {
+        await user.click(screen.getByLabelText(/^Kilometres between/));
+        await user.tab();
+      },
+      shows: "Changed since you opened this: was 5000.",
+      enter: async (user) => {
+        await user.clear(screen.getByLabelText(/^Kilometres between/));
+        await user.type(screen.getByLabelText(/^Kilometres between/), "6000");
+      },
+      entered: () => expect(screen.getByLabelText(/^Kilometres between/)).toHaveValue(6000),
+    },
+    {
+      form: "Change the daily lease amount",
+      screen: overview,
+      answers: { "/api/vehicle/v1": { ...vehicle, arrangement: "B" }, [DAILY]: [running] },
+      read: DAILY,
+      now: [{ ...running, driverName: "Nimal Silva", effectiveTo: "2026-12-04" }],
+      open: async (user) => {
+        await screen.findByText(/^History · /);
+        await tap("Vehicle actions", "Change the daily lease amount")(user);
+      },
+      look: lookAtAmount(/^Enter new daily lease amount/, "New daily lease amount"),
+      shows: /Changed since you opened this: was Sunil Perera, running since/,
+      enter: (user) => enterMoney(user, "New daily lease amount", "6"),
+      entered: () => front().getByRole("button", { name: "Rs 0.06" }),
+    },
+  ];
+
+  test.each(SHEETS.flatMap((sheet) => [false, true].map((enters) => ({ ...sheet, enters }))))(
+    "$form, something entered: $enters",
+    async ({ screen: page, answers, read, now, open, look, shows, enter, entered, enters }) => {
+      const user = userEvent.setup();
+      const { state, get, answer } = server({ ...answers });
+      const { queryClient } = renderWithProviders(
+        <AppShell shell="operate">{page}</AppShell>,
+        { get },
+        undefined,
+        owner,
+      );
+      await open(user);
+      await look(user);
+      if (enters) await enter(user);
+      state.answers[read] = now;
+      const reread = async () => {
+        await act(() =>
+          queryClient.refetchQueries({ predicate: (q) => q.queryKey[0] !== "session" }),
+        );
+        await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      };
+      await reread();
+      if (!enters) expect(screen.getByRole("dialog")).toHaveTextContent(shows);
+      answer.mockImplementation(() =>
+        Promise.reject(new ApiError(401, "INVALID_TOKEN", "Invalid token", "r")),
+      );
+      await reread();
+      expect(await screen.findByText("You've been signed out.")).toBeInTheDocument();
+      expect(document.querySelector(".covered")).not.toBeNull();
+      if (enters) entered();
+      else await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    },
+  );
 });
 
 test("the line that a due is no longer owed is put in once, and goes at the next tap", async () => {

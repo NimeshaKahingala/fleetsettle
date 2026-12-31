@@ -1,7 +1,14 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import type { DriverResponse, VehicleDailyLeaseHistoryRow } from "@fleetsettle/shared/schemas";
-import { onlineManager, type Query } from "@tanstack/react-query";
-import { act as inAct, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager, QueryClient, QueryClientProvider, type Query } from "@tanstack/react-query";
+import {
+  act as inAct,
+  fireEvent,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
@@ -9,6 +16,7 @@ import { dailyLeaseRow } from "../../test/dailyLeases.js";
 import { chooseAction } from "../../test/entityActions.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { BusinessClock } from "../../lib/useBusinessToday.js";
+import { READY, useDailyLeaseEntry } from "./dailyLeaseChoice.js";
 import { SkipDailyLeaseDaySheet } from "./SkipDailyLeaseDaySheet.js";
 import { VehicleOverviewScreen } from "./VehicleOverviewScreen.js";
 
@@ -943,4 +951,50 @@ test("M-28: one not begun that is put off while the sheet is open: said, and the
   expect(dateField()).toHaveValue("2027-01-06");
   expect(sheet).toHaveTextContent("This daily lease starts on 10 Jan 2027.");
   expect(save("Skip daily lease day")).toBeDisabled();
+});
+
+test.each(SHEETS.filter(({ path }) => path !== "exception"))(
+  "M-28: with a skip not answered yet, $title opened after it says what the newest list says",
+  async ({ action, title }) => {
+    const server = { rows: [running] };
+    const { user, post, queryClient } = await open(
+      () => Promise.resolve(server.rows),
+      "Skip daily lease day",
+    );
+    post.mockImplementation(() => new Promise(() => undefined));
+    await user.click(save("Skip daily lease day"));
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await chooseAction(user, "Vehicle actions", action);
+    const sheet = await theSheet(title);
+    server.rows = [{ ...running, effectiveTo: "2026-12-31" }];
+    await inAct(() => queryClient.refetchQueries({ queryKey: ["vehicle", "v1"] }));
+    expect(
+      await within(sheet).findByText("Ran from 1 Jun 2026, last day 31 Dec 2026"),
+    ).toBeVisible();
+    expect(save(title)).toBeDisabled();
+  },
+);
+
+test("M-28: while the sheet slides away, what it says stays as it was", () => {
+  const client = new QueryClient();
+  const { result, rerender } = renderHook(
+    ({ isOpen, rows }: { isOpen: boolean; rows: VehicleDailyLeaseHistoryRow[] }) =>
+      useDailyLeaseEntry(isOpen, asBusinessDate(TODAY), { dailyLeases: rows }, READY, () => ({
+        first: asBusinessDate("2026-06-01"),
+        last: null,
+        taken: [],
+      })),
+    {
+      initialProps: { isOpen: true, rows: [running] },
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    },
+  );
+  rerender({ isOpen: false, rows: [running] });
+  rerender({ isOpen: false, rows: [runningToTheFifth] });
+  expect(result.current.dailyLease).toMatchObject({ effectiveTo: null });
+  expect(result.current.changed).toBeNull();
 });

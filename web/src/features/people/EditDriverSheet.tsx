@@ -98,7 +98,7 @@ function RemovableFee({
       {value !== null ? (
         <Button
           type="button"
-          data-entry-choice
+          data-entry-choice="kept"
           variant="ghost"
           className="self-start"
           onClick={() => onChange(null)}
@@ -206,7 +206,12 @@ export function EditDriverSheet({
           name="licenceExpiry"
           render={({ field }) =>
             field.value === null ? (
-              <Button type="button" variant="outline" onClick={() => field.onChange(today)}>
+              <Button
+                type="button"
+                data-entry-choice="kept"
+                variant="outline"
+                onClick={() => field.onChange(today)}
+              >
                 Add licence expiry
               </Button>
             ) : (
@@ -219,7 +224,7 @@ export function EditDriverSheet({
                 />
                 <Button
                   type="button"
-                  data-entry-choice
+                  data-entry-choice="kept"
                   variant="ghost"
                   className="self-start"
                   onClick={() => field.onChange(null)}

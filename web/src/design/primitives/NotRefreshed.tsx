@@ -15,7 +15,7 @@ import {
 } from "react";
 import { useAuthActions } from "../../lib/AuthActionsContext.js";
 import { cn } from "../../lib/cn.js";
-import { entryOnScreen, isWorkOnScreen, subscribeToPage } from "../../lib/entryOnScreen.js";
+import { entryOnScreen, subscribeToPage, workOnScreen } from "../../lib/entryOnScreen.js";
 import { formatTimestamp } from "../../lib/formatTimestamp.js";
 import {
   readAgain,
@@ -23,7 +23,7 @@ import {
   type NotRefreshed as Note,
 } from "../../lib/useNotRefreshed.js";
 import { useSavesHeld } from "../../lib/savesHeld.js";
-import { setCovered } from "../../lib/signedOutCover.js";
+import { setCover, type Cover } from "../../lib/signedOutCover.js";
 import { useTapGuard } from "../../lib/useTapGuard.js";
 import { Button } from "./Button.js";
 
@@ -171,12 +171,13 @@ export function NotRefreshed({ place, reads, lowest = false }: NotRefreshedProps
  * who they were shown to. True until something can be read again. Open sheets
  * go with them.
  *
- * Not while something typed is on the screen or in a sheet, or a save is waiting
- * or may have been saved: those would be lost (GAP-343, M-61), and the row says
- * it instead. A form nobody has put anything in, or a list to look at, keeps
- * nothing. Once gone the figures stay gone.
+ * Not while something entered is on the screen, or a save is waiting or may have
+ * been saved: those would be lost (GAP-343, M-61), and the row says it instead.
+ * Entered in a sheet, only the sheet stays, over the cover. A form nobody has
+ * put anything in, or a list to look at, keeps nothing. Once gone the figures
+ * stay gone.
  */
-export function useSignedOutCover(): boolean {
+export function useSignedOutCover(): Cover {
   const note = useNotRefreshed();
   const signedOut = note?.why === "signed-out";
   const saves = useContext(QueryClientContext)?.getMutationCache();
@@ -190,14 +191,23 @@ export function useSignedOutCover(): boolean {
     [saves],
   );
   const work = useSyncExternalStore(signedOut ? subscribe : subscribeToNothing, () =>
-    signedOut ? isWorkOnScreen() || saves?.find({ predicate: isBeingSaved }) !== undefined : false,
+    signedOut ? workOnScreen(saves?.find({ predicate: isBeingSaved }) !== undefined) : "none",
   );
-  const [covered, setIsCovered] = useState(false);
-  const cover = (covered && note !== null) || (signedOut && !work);
-  if (cover !== covered) setIsCovered(cover);
+  const [before, setBefore] = useState<Cover>("none");
+  const cover =
+    note === null
+      ? "none"
+      : !signedOut || before === "all"
+        ? before
+        : work === "none"
+          ? "all"
+          : work === "sheet"
+            ? "behind"
+            : before;
+  if (cover !== before) setBefore(cover);
   useLayoutEffect(() => {
-    setCovered(cover);
-    return () => setCovered(false);
+    setCover(cover);
+    return () => setCover("none");
   }, [cover]);
   return cover;
 }

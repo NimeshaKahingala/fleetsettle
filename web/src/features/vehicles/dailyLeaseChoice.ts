@@ -1,7 +1,7 @@
 import type { BusinessDate } from "@fleetsettle/shared";
 import type { VehicleDailyLeaseHistoryRow } from "@fleetsettle/shared/schemas";
 import {
-  useIsMutating,
+  useMutationState,
   type QueryClient,
   type QueryKey,
   type UseQueryResult,
@@ -288,16 +288,23 @@ export function useDailyLeaseEntry<TList extends { dailyLeases: VehicleDailyLeas
 
   // The choice is made from the list the sheet opened with, and does not move.
   // What is said of the one chosen is what the newest list says (M-28), except
-  // while the person's own save is on its way or the sheet slides away.
-  const saving =
-    useIsMutating({
-      mutationKey: ["entry"],
-      predicate: ({ state: { variables } }) =>
-        chosen !== undefined &&
-        (variables as { request?: HeldRequest } | undefined)?.request?.path.startsWith(
-          `/api/daily-lease/${chosen.id}/`,
-        ) === true,
-    }) > 0;
+  // while the save made in this very sheet is on its way or the sheet slides away.
+  const unanswered = useMutationState({
+    filters: { mutationKey: ["entry"], status: "pending" },
+    select: ({ mutationId, state: { variables } }) => ({
+      id: mutationId,
+      path: (variables as { request?: HeldRequest } | undefined)?.request?.path,
+    }),
+  });
+  // One sent before this sheet opened is another sheet's, or an earlier entry's.
+  const [atOpening, setAtOpening] = useState({ open, unanswered });
+  if (atOpening.open !== open) setAtOpening({ open, unanswered });
+  const saving = unanswered.some(
+    ({ id, path }) =>
+      chosen !== undefined &&
+      path?.startsWith(`/api/daily-lease/${chosen.id}/`) === true &&
+      !atOpening.unanswered.some((one) => one.id === id),
+  );
   const newest = useKeptWhile(!open || saving, list);
   const now = (row: VehicleDailyLeaseHistoryRow) =>
     newest.dailyLeases.find(({ id }) => id === row.id);

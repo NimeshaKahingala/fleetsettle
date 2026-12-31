@@ -1,9 +1,10 @@
 import { asBusinessDate, type Minor } from "@fleetsettle/shared";
+import type { DriverResponse } from "@fleetsettle/shared/schemas";
 import { useQuery } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { useState } from "react";
-import { beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { AmountPad } from "../components/AmountPad.js";
 import { DateField } from "../components/DateField.js";
 import { EntityPicker, type EntityOption } from "../components/EntityPicker.js";
@@ -16,9 +17,12 @@ import { NativeSelect } from "../design/primitives/NativeSelect.js";
 import { NoteField } from "../design/primitives/NoteField.js";
 import { Sheet } from "../design/primitives/Sheet.js";
 import { renderWithProviders } from "../test/renderWithProviders.js";
+import { CreateCustomerForm } from "../features/people/CreateCustomerForm.js";
+import { CreateDriverForm } from "../features/people/CreateDriverForm.js";
+import { EditDriverSheet } from "../features/people/EditDriverSheet.js";
 import { LeaseHubScreen } from "../features/leases/LeaseHubScreen.js";
 import { ApiError } from "./api.js";
-import { leaveScreen, watchEntryFields } from "./entryOnScreen.js";
+import { leaveScreen, noteChosen, watchEntryFields, workOnScreen } from "./entryOnScreen.js";
 
 /**
  * M-28: signed out, the figures go, but never something the person has put in.
@@ -92,9 +96,12 @@ function Fields() {
 function TheSheet() {
   useQuery({ queryKey: ["figure"], queryFn: () => read() });
   return (
-    <Sheet open onOpenChange={none} title="The form">
-      <Fields />
-    </Sheet>
+    <>
+      <p>Due from Nimal: Rs 90,000</p>
+      <Sheet open onOpenChange={none} title="The form">
+        <Fields />
+      </Sheet>
+    </>
   );
 }
 
@@ -190,8 +197,10 @@ test.each(WAYS)("signed out after %s: the sheet stays, with it", async (_how, en
   await enter(user);
   await signedOutNow(queryClient);
   expect(await screen.findByRole("dialog", { name: "The form" })).toBeVisible();
-  expect(screen.queryByText("You've been signed out.")).toBeNull();
   kept();
+  // Behind it is the cover, and not the page.
+  expect(screen.getByText("You've been signed out.")).toBeInTheDocument();
+  expect(screen.getByText(/^Due from/).closest(".covered")).not.toBeNull();
 });
 
 const UNDONE: [how: string, act: (user: UserEvent) => unknown][] = [
@@ -394,4 +403,203 @@ test("signed out on Collect payment's last step: the amount and how it is split 
   await act(() => queryClient.refetchQueries());
   expect(await screen.findByRole("dialog", { name: "Collect payment" })).toBeVisible();
   expect(screen.getAllByText("Rs 700").length).toBeGreaterThan(0);
+});
+
+/** A figure filled in from a read until the person sets it, and one that only the person fills in. */
+function Prefilled() {
+  const { data } = useQuery({ queryKey: ["figure"], queryFn: () => read() });
+  const [own, setOwn] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  return (
+    <Sheet open onOpenChange={none} title="The form">
+      <input
+        aria-label="Figure"
+        value={own ?? (typeof data === "string" ? data : "")}
+        onChange={(e) => setOwn(e.target.value)}
+      />
+      <NoteField value={note} onChange={setNote} />
+      <button type="button">More</button>
+    </Sheet>
+  );
+}
+
+test.each<[string, ((user: UserEvent) => unknown)[], boolean]>([
+  ["not touched", [], false],
+  ["tapped before", [(user) => user.click(screen.getByLabelText("Figure")), tap("More")], false],
+  ["another field entered", [type("Note", "rain")], true],
+  ["another field entered and rubbed out", [type("Note", "rain"), clear("Note")], false],
+  ["itself entered", [type("Figure", "1")], true],
+])("a figure a read filled in again is no entry: %s", async (_how, acts, stays) => {
+  const user = userEvent.setup();
+  const { queryClient } = renderWithProviders(
+    <AppShell shell="operate">
+      <Prefilled />
+    </AppShell>,
+  );
+  await waitFor(() => expect(screen.getByLabelText("Figure")).toHaveValue("Rs 500"));
+  for (const one of acts) await one(user);
+  read = () => Promise.resolve("Rs 900");
+  await act(() => queryClient.refetchQueries());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  // And whatever is tapped after it.
+  await tap("More")(user);
+  await signedOutNow(queryClient);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(screen.queryByRole("dialog") !== null).toBe(stays);
+  expect(screen.getByText("You've been signed out.")).toBeInTheDocument();
+});
+
+/** A list to look at, or a form, and what is opened over it. */
+function SheetOverSheet({ onAdd }: { onAdd?: () => void }) {
+  useQuery({ queryKey: ["figure"], queryFn: () => read() });
+  const [over, setOver] = useState(true);
+  const [note, setNote] = useState("");
+  return (
+    <>
+      <Sheet open onOpenChange={none} title="Beneath">
+        Rs 7,500
+      </Sheet>
+      <Sheet open={over} onOpenChange={setOver} title="Above">
+        <NoteField value={note} onChange={setNote} />
+        <button
+          type="button"
+          onClick={() => {
+            onAdd?.();
+            setOver(false);
+          }}
+        >
+          Put in
+        </button>
+      </Sheet>
+    </>
+  );
+}
+
+test("signed out with an entry in a sheet over another: only the top one is shown, and with it closed both go", async () => {
+  const user = userEvent.setup();
+  const { queryClient } = renderWithProviders(
+    <AppShell shell="operate">
+      <SheetOverSheet />
+    </AppShell>,
+  );
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  await type("Note", "rain")(user);
+  expect(document.documentElement).not.toHaveAttribute("data-only-top-sheet");
+  await signedOutNow(queryClient);
+  await waitFor(() => expect(document.documentElement).toHaveAttribute("data-only-top-sheet"));
+  expect(screen.getByLabelText("Note")).toHaveValue("rain");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByText("Rs 7,500")).toBeNull());
+  expect(document.documentElement).not.toHaveAttribute("data-only-top-sheet");
+});
+
+test("signed out after somebody was added from a form, which the server answers after the tap: it stays", async () => {
+  const user = userEvent.setup();
+  const { queryClient } = renderWithProviders(
+    <AppShell shell="operate">
+      <SheetOverSheet onAdd={() => setTimeout(noteChosen, 20)} />
+    </AppShell>,
+  );
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  await user.click(screen.getByText("Put in"));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 40)));
+  await signedOutNow(queryClient);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(screen.getByRole("dialog", { name: "Beneath" })).toBeInTheDocument();
+});
+
+test.each([
+  ["driver", CreateDriverForm],
+  ["customer", CreateCustomerForm],
+])("a %s just added is an entry in the sheet it was added from", async (_who, Form) => {
+  const user = userEvent.setup();
+  function Beneath() {
+    const [adding, setAdding] = useState(true);
+    return (
+      <>
+        <div role="dialog" aria-label="Beneath" />
+        {adding ? (
+          <div role="dialog" aria-label="Adding">
+            <Form onCreated={() => setAdding(false)} />
+          </div>
+        ) : null}
+      </>
+    );
+  }
+  renderWithProviders(<Beneath />, { post: vi.fn().mockResolvedValue({ id: "n1" }) });
+  await user.type(screen.getByLabelText("Name"), "Kamal");
+  const more = screen.queryByRole("button", { name: /^More/ });
+  if (more !== null) await user.click(more);
+  await user.type(screen.getByLabelText(/^Mobile/), "0771234567");
+  await user.click(screen.getByRole("button", { name: /^(Create|Add|Save)/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Adding" })).toBeNull());
+  expect(workOnScreen(false)).toBe("sheet");
+});
+
+test.each<[string, string | null]>([
+  ["Remove licence expiry", "2026-12-31"],
+  ["Add licence expiry", null],
+])("Edit driver, %s: an entry, which leaves no field to read it from", async (name, expiry) => {
+  const user = userEvent.setup();
+  const driver: DriverResponse = {
+    id: "d1",
+    name: "Sunil",
+    mobile: null,
+    driverDayFeeMinor: null,
+    driverTripFeeMinor: null,
+    licenceExpiry: expiry,
+    settlementRhythm: "daily",
+    settlementWeekday: null,
+    archivedAt: null,
+  };
+  renderWithProviders(<EditDriverSheet open onOpenChange={none} driver={driver} today={today} />);
+  expect(workOnScreen(false)).toBe("none");
+  await user.click(screen.getByRole("button", { name }));
+  expect(workOnScreen(false)).toBe("sheet");
+});
+
+/** A screen with a list on it, and a sheet over it that adds to the list. */
+function ListUnderSheet({ adds }: { adds: boolean }) {
+  const [rows, setRows] = useState(0);
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <input aria-label="From" />
+      {rows > 0 ? (
+        <button type="button" data-entry-choice="kept">
+          Remove
+        </button>
+      ) : null}
+      {open ? (
+        <div role="dialog">
+          <button
+            type="button"
+            onClick={() => {
+              if (adds) setRows(1);
+              setOpen(false);
+            }}
+          >
+            Done
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+test.each([
+  [true, "page"],
+  [false, "none"],
+])("a list added to from a sheet over it (%s): %s", async (adds, work) => {
+  const user = userEvent.setup();
+  renderWithProviders(<ListUnderSheet adds={adds} />);
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(workOnScreen(false)).toBe(work);
+});
+
+test("a save not answered yet: only the sheet stays if one is open, and the screen if none is", () => {
+  const { rerender } = renderWithProviders(<div role="dialog" />);
+  expect(workOnScreen(true)).toBe("sheet");
+  rerender(<p>Saving</p>);
+  expect(workOnScreen(true)).toBe("page");
 });
