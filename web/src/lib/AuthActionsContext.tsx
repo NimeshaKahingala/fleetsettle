@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
+import { noteLostEntries } from "./heldEntries.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
 export interface AuthActions {
@@ -16,8 +17,13 @@ export interface AuthActions {
    * **Not** `AuthGate.tsx`: that fires on every unauthenticated render,
    * including a transient token refresh, and would wipe the selection out
    * from under a still-live session.
+   *
+   * GAP-347: clearing also discards the entries this page still holds.
+   * `entriesAgreed` says the person was shown the waiting ones and chose that.
+   * Without it, as when a lapsed session is signed in again, they are noted
+   * first, and the next sign-in says so.
    */
-  signOut: () => Promise<void>;
+  signOut: (options?: { entriesAgreed: boolean }) => Promise<void>;
 }
 
 const AuthActionsContext = createContext<AuthActions | null>(null);
@@ -37,7 +43,8 @@ export function AuthActionsProvider({
   rawSignOut: () => Promise<void>;
   children: React.ReactNode;
 }) {
-  const signOut = async () => {
+  const signOut: AuthActions["signOut"] = async ({ entriesAgreed } = { entriesAgreed: false }) => {
+    noteLostEntries(queryClient, entriesAgreed);
     queryClient.clear();
     clearSelectedBusinessId();
     await rawSignOut();

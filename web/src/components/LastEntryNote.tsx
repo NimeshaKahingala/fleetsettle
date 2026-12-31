@@ -1,8 +1,8 @@
-import { onlineManager } from "@tanstack/react-query";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
 import { NoAnswerError } from "../lib/api.js";
 import { useAtOpening } from "../lib/useAtOpening.js";
 import { markTold, type EarlierEntry } from "../lib/useEntryMutation.js";
+import { useOffline } from "../lib/useOffline.js";
 
 interface LastEntryNoteProps {
   /** From `useEntryMutation`. */
@@ -12,12 +12,6 @@ interface LastEntryNoteProps {
 }
 
 const NOT_SETTLING = { open: true, now: false };
-
-const useOffline = () =>
-  !useSyncExternalStore(
-    (listener) => onlineManager.subscribe(listener),
-    () => onlineManager.isOnline(),
-  );
 
 /** "Your last entry is", "Your last 2 entries are". */
 const lastEntries = (count: number, one: string, more: string) =>

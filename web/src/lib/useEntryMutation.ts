@@ -1,6 +1,7 @@
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { isFromApi } from "./api.js";
+import { savedUnder, sendUnder, type SavedUnder } from "./savedUnder.js";
 
 /** One opening of a sheet. Compared by identity. */
 interface Opening {
@@ -13,6 +14,8 @@ interface Held<TRequest> {
   request: TRequest;
   opening: Opening;
   sameEntry: boolean;
+  /** GAP-347: who saved it, and for which business. It is sent for no other. */
+  by: SavedUnder;
 }
 
 /**
@@ -37,6 +40,7 @@ const told = new WeakSet<object>();
 export const markTold = (sent: object): void => {
   told.add(sent);
 };
+export const isTold = (sent: object): boolean => told.has(sent);
 
 /** Every held entry goes in one queue, so they reach the server in the order they were saved. */
 const ENTRIES = { id: "entries" };
@@ -81,7 +85,8 @@ export function useEntryMutation<TData, TRequest>(
     onError?: (error: Error, request: TRequest, onScreen: boolean) => void;
   },
 ) {
-  const cache = useQueryClient().getMutationCache();
+  const queryClient = useQueryClient();
+  const cache = queryClient.getMutationCache();
   const mutationKey = ["entry", options.entry].flat();
 
   const begin = (): Opening => ({
@@ -110,7 +115,7 @@ export function useEntryMutation<TData, TRequest>(
     scope: ENTRIES,
     // A failure nobody was looking at has to be there when the sheet is opened.
     gcTime: Infinity,
-    mutationFn: ({ request }) => options.mutationFn(request),
+    mutationFn: ({ request, by }) => sendUnder(by, queryClient, () => options.mutationFn(request)),
     onSuccess: (data, held) => {
       const onScreen = isOnScreen(held);
       // The sheet closing, or the next screen, says so.
@@ -163,7 +168,12 @@ export function useEntryMutation<TData, TRequest>(
     ...own,
     mutate: (request: TRequest) => {
       if (current.current === null) return;
-      mutate({ request, opening: current.current, sameEntry: options.sameEntry === true });
+      mutate({
+        request,
+        opening: current.current,
+        sameEntry: options.sameEntry === true,
+        by: savedUnder(queryClient),
+      });
     },
     /** What this opening's own save sent. */
     request: own.variables?.request,

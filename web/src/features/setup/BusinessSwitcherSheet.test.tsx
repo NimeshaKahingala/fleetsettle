@@ -1,11 +1,11 @@
 import type { SessionMembership } from "@fleetsettle/shared/schemas";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ApiClient } from "../../lib/api.js";
 import { ApiProvider } from "../../lib/ApiContext.js";
-import { getSelectedBusinessId } from "../../lib/storage.js";
+import { getSelectedBusinessId, setSelectedBusinessId } from "../../lib/storage.js";
 import { BusinessSwitcherSheet } from "./BusinessSwitcherSheet.js";
 
 beforeEach(() => {
@@ -265,4 +265,95 @@ test("dismissing the create form without submitting does not leave it open on re
   expect(screen.queryByLabelText("Business name")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Create a business" })).toBeInTheDocument();
   expect(screen.getByText("First Fleet")).toBeInTheDocument();
+});
+
+describe("GAP-347: while an entry waits for a connection", () => {
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+  const send = vi.fn(() => Promise.resolve(1));
+
+  afterEach(() => {
+    onlineManager.setOnline(true);
+    send.mockClear();
+  });
+
+  function renderHolding(overrides: Partial<React.ComponentProps<typeof BusinessSwitcherSheet>>) {
+    setSelectedBusinessId("b1");
+    const onSelected = vi.fn();
+    const rendered = renderSheet({ onSelected, currentBusinessId: "b1", ...overrides });
+    onlineManager.setOnline(false);
+    const cache = rendered.queryClient.getMutationCache();
+    const hold = (kind: string) =>
+      void cache
+        .build(rendered.queryClient, {
+          mutationKey: ["entry", kind],
+          mutationFn: send,
+          scope: { id: "entries" },
+        })
+        .execute(undefined);
+    act(() => {
+      hold("fuel");
+      hold("advance");
+    });
+    return { ...rendered, onSelected };
+  }
+
+  test("another business is asked about first, and staying keeps the entries", async () => {
+    const user = userEvent.setup();
+    const { onSelected } = renderHolding({});
+    await user.click(screen.getByText("Second Fleet"));
+
+    const sheet = await screen.findByRole("dialog", { name: "Change business?" });
+    expect(sheet).toHaveTextContent("2 entries are waiting for a connection:Fuel fillAdvance");
+    expect(sheet).toHaveTextContent("Changing business discards them. They will not be recorded.");
+    await user.click(screen.getByRole("button", { name: "Stay in this business" }));
+    expect(getSelectedBusinessId()).toBe("b1");
+    expect(onSelected).not.toHaveBeenCalled();
+    act(() => onlineManager.setOnline(true));
+    await settle();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  test("changing discards them: nothing is sent, and nothing more is said", async () => {
+    const user = userEvent.setup();
+    const { onSelected } = renderHolding({});
+    await user.click(screen.getByText("Second Fleet"));
+    await user.click(await screen.findByRole("button", { name: "Change and discard 2 entries" }));
+    expect(getSelectedBusinessId()).toBe("b2");
+    expect(onSelected).toHaveBeenCalledTimes(1);
+    act(() => onlineManager.setOnline(true));
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    expect(localStorage.getItem("fleetsettle.lostEntries")).toBeNull();
+  });
+
+  test.each([
+    ["business_member", "Change business?"],
+    ["driver_link", null],
+  ])("a %s invite redeemed: nothing is discarded unasked", async (kind, asks) => {
+    const user = userEvent.setup();
+    const { post, queryClient, onOpenChange, onSelected } = renderHolding({
+      createBusiness: { pendingRequest: null },
+    });
+    post.mockResolvedValue({ kind, businessId: "b9", driverId: "d1", role: "manager" });
+    await user.click(screen.getByRole("button", { name: "Join a business" }));
+    await user.type(screen.getByLabelText("Invite code"), "ABC123");
+    // The first entry is still waiting for its answer when the invite gets one.
+    send.mockReturnValue(new Promise(() => undefined));
+    act(() => onlineManager.setOnline(true));
+    await user.click(screen.getByRole("button", { name: "Join" }));
+
+    if (asks !== null) {
+      expect(await screen.findByRole("dialog", { name: asks })).toHaveTextContent(
+        "1 entry has been sent and not answered yet:Fuel fill",
+      );
+      await user.click(screen.getByRole("button", { name: "Stay in this business" }));
+    }
+    await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(getSelectedBusinessId()).toBe("b1");
+    expect(onSelected).not.toHaveBeenCalled();
+    expect(
+      queryClient.getMutationCache().findAll({ mutationKey: ["entry"], status: "pending" }),
+    ).toHaveLength(2);
+    send.mockReset().mockResolvedValue(1);
+  });
 });

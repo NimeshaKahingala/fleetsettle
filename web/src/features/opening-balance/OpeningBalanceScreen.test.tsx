@@ -6,10 +6,13 @@ import type {
   OpeningBalanceBatchResponse,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import { businessIdToSend } from "../../lib/savedUnder.js";
+import { setSelectedBusinessId } from "../../lib/storage.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { OpeningBalanceScreen } from "./OpeningBalanceScreen.js";
 
@@ -210,6 +213,46 @@ test("Confirm and go live saves then commits, in order", async () => {
   const putOrder = put.mock.invocationCallOrder[0];
   const postOrder = post.mock.invocationCallOrder[0];
   expect(putOrder).toBeLessThan(postOrder as number);
+});
+
+test("GAP-364 (b): held offline, the list and the going live both go to the business they were saved under", async () => {
+  const user = userEvent.setup();
+  const sentTo: [string, string | null][] = [];
+  const saved: OpeningBalanceBatchResponse = {
+    id: "ob1",
+    goLiveDate: today,
+    status: "draft",
+    committedAt: null,
+    entries: [],
+  };
+  const send = vi.fn((path: string) => {
+    sentTo.push([path, businessIdToSend()]);
+    return Promise.resolve(saved as never);
+  });
+  setSelectedBusinessId("b1");
+  try {
+    renderWithProviders(<OpeningBalanceScreen today={today} onBack={() => {}} />, {
+      get: baseGet(),
+      put: send,
+      post: send,
+    });
+    await screen.findByText("Nothing entered yet.");
+    onlineManager.setOnline(false);
+    await user.click(await screen.findByRole("button", { name: "Confirm and go live" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm and go live" }));
+    // Another tab changes business.
+    setSelectedBusinessId("b2");
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() =>
+      expect(sentTo).toEqual([
+        ["/api/opening-balance", "b1"],
+        ["/api/opening-balance/commit", "b1"],
+      ]),
+    );
+  } finally {
+    onlineManager.setOnline(true);
+    localStorage.clear();
+  }
 });
 
 test("loads an existing draft batch and resolves party names for display", async () => {

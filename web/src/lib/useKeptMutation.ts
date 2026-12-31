@@ -7,6 +7,10 @@ import {
   type UseMutationResult,
 } from "@tanstack/react-query";
 import { useState } from "react";
+import { savedUnder, sendUnder, type SavedUnder } from "./savedUnder.js";
+
+/** GAP-347: who tapped, and for which business, by what was sent. */
+const tappedBy = new WeakMap<object, SavedUnder>();
 
 type Shown = "variables" | "context" | "error" | "isPending" | "isSuccess" | "isError";
 
@@ -25,14 +29,15 @@ export type KeptMutation<TData, TVariables, TContext> = Pick<
  * The original `onSuccess`/`onError` still run, so they must do their work
  * through the query cache and not only through component state.
  */
-export function useKeptMutation<TData, TVariables, TContext>(options: {
+export function useKeptMutation<TData, TVariables extends object, TContext>(options: {
   mutationKey: MutationKey;
   mutationFn: (variables: TVariables) => Promise<TData>;
   onMutate: (variables: TVariables) => TContext;
   onSuccess: (data: TData) => Promise<void>;
   onError: () => void;
 }): KeptMutation<TData, TVariables, TContext> {
-  const cache = useQueryClient().getMutationCache();
+  const queryClient = useQueryClient();
+  const cache = queryClient.getMutationCache();
   const [keptId] = useState(
     () =>
       cache.find({ mutationKey: options.mutationKey, exact: true, status: "pending" })?.mutationId,
@@ -46,7 +51,12 @@ export function useKeptMutation<TData, TVariables, TContext>(options: {
   const [sent, setSent] = useState<TContext | undefined>(undefined);
   const own = useMutation<TData, Error, TVariables, TContext>({
     ...options,
+    mutationFn: (variables) =>
+      sendUnder(tappedBy.get(variables) ?? savedUnder(queryClient), queryClient, () =>
+        options.mutationFn(variables),
+      ),
     onMutate: (variables) => {
+      tappedBy.set(variables, savedUnder(queryClient));
       const context = options.onMutate(variables);
       setSent(context);
       return context;

@@ -28,6 +28,7 @@ import {
 } from "./AddOpeningBalanceEntrySheet.js";
 import { TriangleAlert } from "lucide-react";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { sameBusiness } from "../../lib/savedUnder.js";
 import { useEntryMutation } from "../../lib/useEntryMutation.js";
 
 const KIND_LABEL: Record<OpeningBalanceEntryKind, string> = {
@@ -133,8 +134,9 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
     entry: "opening-balance",
     sameEntry: true,
     mutationFn: async (batch: ReturnType<typeof wireBatch>) => {
+      const again = sameBusiness();
       await api.put<OpeningBalanceBatchResponse>("/api/opening-balance", batch);
-      return api.post<OpeningBalanceBatchResponse>("/api/opening-balance/commit", {});
+      return again(() => api.post<OpeningBalanceBatchResponse>("/api/opening-balance/commit", {}));
     },
     onSuccess: (saved, _batch, onScreen) => {
       keepSaved(saved);
