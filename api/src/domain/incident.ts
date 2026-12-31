@@ -60,6 +60,7 @@ import {
 import { applyAdjustmentTx } from "./adjustment.js";
 import { assertRentalNotCancelled } from "./cancelled-rental.js";
 import { applyCreditForward } from "./credit-forward.js";
+import { takeAddedLeaseDays } from "./lease-days.js";
 import { computeObligationStatus } from "./obligation-status.js";
 
 export interface OpenIncidentInput {
@@ -113,7 +114,8 @@ export interface RecordedOffRoad {
  * further (the safe, do-nothing default). `credit_days` applies a pro-rata
  * discount (largest-remainder, the same convention as INV-26's mileage
  * split) against the billing period's own rent obligation. `extend` pushes
- * `lease.end_date` out and records why (D-7) — the added days' own mileage
+ * `lease.end_date` out and records why (D-7), unless somebody else has one of
+ * the added days (GAP-320, `takeAddedLeaseDays`) — the added days' own mileage
  * allowance follows automatically the next time F-2.3 runs, no recalculation.
  *
  * GAP-204/H-2/D3 (decided 30 Aug 2026): refuses a second call while a live
@@ -209,6 +211,17 @@ export async function recordOffRoad(
       const newEndDate = addDays(previousEndDate as BusinessDate, daysAdded);
 
       await updateLeaseEndDate(tx, lease.id, newEndDate);
+      // GAP-320: refused when a trip has one of the days it adds.
+      await takeAddedLeaseDays(tx, {
+        businessId: input.businessId,
+        leaseId: lease.id,
+        vehicleId: lease.vehicleId,
+        previousEndDate: previousEndDate as BusinessDate,
+        endDate: newEndDate,
+        change: "extended",
+        today: input.occurredOn,
+        userId: input.userId,
+      });
       const leaseExtensionId = newId();
       await insertLeaseExtension(tx, {
         id: leaseExtensionId,

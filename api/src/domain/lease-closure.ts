@@ -26,6 +26,7 @@ import {
   type OutstandingObligation,
 } from "../queries/obligation.js";
 import { applyAdjustmentTx } from "./adjustment.js";
+import { takeAddedLeaseDays } from "./lease-days.js";
 import { assessMileage } from "./mileage.js";
 import { stillOwed } from "./obligation-status.js";
 import {
@@ -69,6 +70,8 @@ export interface CloseLeaseInput {
   closingOdometerKm?: number;
   odometerSource?: OdometerSource;
   userId: string;
+  /** Injected — `businessToday()` (IG §4.5). GAP-346: how much of the days a late closing date adds is reserved. */
+  today: BusinessDate;
 }
 
 export interface ClosedLeaseFinalPeriod {
@@ -98,6 +101,10 @@ export interface ClosedLease {
  * period's natural end, so mileage measured against a truncated period
  * cannot draw on days that were never used.
  *
+ * GAP-346: a closing date after the agreed last day gives the rental more days,
+ * so `takeAddedLeaseDays` refuses it over a booked trip. The rental is read
+ * under a lock because that answer depends on the last day it had.
+ *
  * "Final mileage" is a *second*, separately-transactional call into the
  * existing `assessMileage` (F-2.3's own engine, unchanged) rather than
  * composed into the transaction above — `assessMileage` is already
@@ -109,7 +116,7 @@ export interface ClosedLease {
  */
 export async function closeLease(writer: Writer, input: CloseLeaseInput): Promise<ClosedLease> {
   const finalPeriod = await writer.transaction(async (tx) => {
-    const l = await findLeaseForBusiness(tx, input.businessId, input.leaseId);
+    const l = await findLeaseForBusiness(tx, input.businessId, input.leaseId, true);
     if (!l) throw new NotFoundError("No such lease in this business");
     if (l.status !== "active") {
       throw new ValidationError("Only an active lease can be closed");
@@ -197,6 +204,16 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
       input.closingDate,
       FINAL_PERIOD_TREATMENT[input.finalPeriodMode],
     );
+    await takeAddedLeaseDays(tx, {
+      businessId: input.businessId,
+      leaseId: l.id,
+      vehicleId: l.vehicleId,
+      previousEndDate: l.endDate as BusinessDate | null,
+      endDate: input.closingDate,
+      change: "closed",
+      today: input.today,
+      userId: input.userId,
+    });
 
     return {
       billingPeriodId: period.id,

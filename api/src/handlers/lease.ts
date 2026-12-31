@@ -270,6 +270,7 @@ export const closeLeaseHandler: RouteHandler<typeof closeLeaseRoute, Env> = asyn
     ...(body.closingOdometerKm !== undefined ? { closingOdometerKm: body.closingOdometerKm } : {}),
     ...(body.odometerSource !== undefined ? { odometerSource: body.odometerSource } : {}),
     userId,
+    today: businessToday(requireBusinessTimezone(c)),
   });
 
   return c.json(
