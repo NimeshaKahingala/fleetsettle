@@ -1,5 +1,5 @@
 import { asBusinessDate } from "@fleetsettle/shared";
-import { act, screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { cloneElement } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
@@ -195,8 +195,9 @@ test.each(REPORTS)(
     expect(await screen.findByRole("button", { name: "Download CSV" })).toBeInTheDocument();
     answer = () => Promise.reject(new ApiError(500, "INTERNAL_ERROR", "No", "r1"));
     await act(() => queryClient.invalidateQueries({ queryKey: ["reports"] }));
-    expect(await screen.findByRole("alert")).toBeInTheDocument();
-    expectNothingToTake();
+    await waitFor(expectNothingToTake);
+    // The figures stay (GAP-321): the app's own row says that they are old.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   },
 );
 

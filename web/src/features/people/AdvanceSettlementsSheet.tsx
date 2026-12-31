@@ -127,7 +127,7 @@ export function AdvanceSettlementsSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Settlements">
+    <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Settlements">
       {settlementsState.kind === "error" ? (
         <QueryStateFailure
           error={settlementsState.error}

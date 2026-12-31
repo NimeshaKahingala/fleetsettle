@@ -83,7 +83,7 @@ export function ReceiptSheet({ open, onOpenChange, subjectType, subjectId }: Rec
 
   return (
     <>
-      <Sheet open={open} onOpenChange={onOpenChange} title="Receipts">
+      <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Receipts">
         <div className="flex flex-col gap-4">
           {attachmentsState.kind === "error" ? (
             <QueryStateFailure
@@ -112,7 +112,7 @@ export function ReceiptSheet({ open, onOpenChange, subjectType, subjectId }: Rec
               ))}
             </div>
           )}
-          {!attachmentsQuery.isError && !attachmentsQuery.isPending && !hasAnything ? (
+          {attachmentsState.kind === "ready" && !hasAnything ? (
             <p className="text-body text-ink-muted">No receipts yet</p>
           ) : null}
         </div>

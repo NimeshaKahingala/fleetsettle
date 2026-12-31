@@ -75,7 +75,7 @@ export function RecoveryReceivedSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Mark received">
+    <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Mark received">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-muted">

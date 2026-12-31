@@ -1,5 +1,5 @@
 import type { AttachmentResponse, ListAttachmentsResponse } from "@fleetsettle/shared/schemas";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
@@ -206,4 +206,17 @@ test("Remove receipt in the lightbox opens a reason-required confirm sheet; conf
     }),
   );
   await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+});
+
+test("GAP-321: no receipts, and then a read that fails, is still 'No receipts yet'", async () => {
+  const get = vi.fn().mockResolvedValue([] satisfies ListAttachmentsResponse);
+  const { queryClient } = renderWithProviders(
+    <ReceiptSheet open onOpenChange={vi.fn()} subjectType="expense" subjectId="e1" />,
+    { get },
+  );
+  expect(await screen.findByText("No receipts yet")).toBeInTheDocument();
+  get.mockRejectedValue(new TypeError("Failed to fetch"));
+  await act(() => queryClient.refetchQueries());
+  expect(screen.getByText("No receipts yet")).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn't refresh/)).toBeInTheDocument();
 });

@@ -397,6 +397,16 @@ test.each([500, 502, 504, 522, 524])(
   },
 );
 
+test.each([
+  ["no request id", '{"code":"INTERNAL_ERROR","error":"Internal error"}'],
+  ["an empty request id", '{"code":"INTERNAL_ERROR","error":"Internal error","requestId":""}'],
+])(
+  "GAP-343: a 500 worded like the API's own but with %s is no answer to a write",
+  async (_, body) => {
+    expect(await outcome("post", replies(500, body))).toBeInstanceOf(NoAnswerError);
+  },
+);
+
 test("GAP-271: a 4xx is a refusal whoever sent it", async () => {
   expect(await outcome("post", replies(403, "<html>"))).toBeInstanceOf(ApiError);
 });

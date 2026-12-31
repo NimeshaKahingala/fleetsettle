@@ -444,6 +444,16 @@ test("GAP-290: when the dues cannot be read, Confirm waits and the read can be t
   await waitFor(() => expect(confirm()).toBeEnabled());
 });
 
+test("GAP-321: dues that were read and then could not be read again are not paid against", async () => {
+  const { user, get, queryClient } = renderCollect({ owed: julyAndAugust });
+  await typeAmount(user, "700");
+  await waitFor(() => expect(confirm()).toBeEnabled());
+  get.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await act(() => queryClient.refetchQueries({ queryKey: ["dues-to-pay"] }));
+  await screen.findByRole("alert");
+  expect(confirm()).toBeDisabled();
+});
+
 /** Rs 700 of rent with Rs 400 written off, then Rs 700 in full: the payment is Rs 500. */
 const reduced = (part: Partial<LeaseObligationRow>): LeaseObligationRow[] => [
   { ...olderDue, amountMinor: "70000", status: "part_paid", ...part },

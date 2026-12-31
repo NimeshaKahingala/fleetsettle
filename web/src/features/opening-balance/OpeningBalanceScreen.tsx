@@ -152,7 +152,8 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
     membersQuery.data !== undefined &&
     vehiclesQuery.data !== undefined;
 
-  const batchState = useQueryState(batchQuery);
+  // A save replaces the whole list, so one that may be old must not start it.
+  const batchState = useQueryState(batchQuery, { latestOnly: true });
   const driversLookupState = useQueryState(driversQuery);
   const customersLookupState = useQueryState(customersQuery);
   const membersLookupState = useQueryState(membersQuery);

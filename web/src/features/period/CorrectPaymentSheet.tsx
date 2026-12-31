@@ -139,7 +139,7 @@ export function CorrectPaymentSheet({
   );
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Correct this payment">
+    <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Correct this payment">
       {payment !== null ? (
         <div className="flex flex-col gap-4 pb-2">
           <LastEntryNote mutation={mutation} />

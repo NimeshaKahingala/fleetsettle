@@ -84,7 +84,8 @@ export function useCustomerDues(customerId: string, open: boolean) {
     queryFn: () => api.get<LeaseObligationRow[]>(`/api/customer/${customerId}/obligation`),
     staleTime: Infinity,
   });
-  const state = useQueryState(query);
+  // A payment is not split over dues that may since have been paid (M-57).
+  const state = useQueryState(query, { latestOnly: true });
   const newest = newestRead(queryClient, customerId);
 
   let dues: LeaseObligationRow[] | undefined;

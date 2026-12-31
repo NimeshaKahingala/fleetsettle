@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useIsWide } from "../../lib/useIsWide.js";
+import { NotRefreshed } from "./NotRefreshed.js";
 import { ToastViewport } from "./Toast.js";
 import { UpdatePrompt } from "./UpdatePrompt.js";
 
@@ -331,6 +332,7 @@ export function AppShell({
         <div className="min-h-0 flex-1">
           <AppBarMergeContext.Provider value={topLevel}>{children}</AppBarMergeContext.Provider>
         </div>
+        <NotRefreshed place="shell" lowest={wide || nav === null} />
         <UpdatePrompt lowest={wide || nav === null} />
         {/* Inside the content column here: as a sibling of a row it would be a third column. */}
         {wide ? <ToastViewport /> : null}

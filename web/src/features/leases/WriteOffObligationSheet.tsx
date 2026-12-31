@@ -78,7 +78,7 @@ export function WriteOffObligationSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Write off">
+    <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Write off">
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {

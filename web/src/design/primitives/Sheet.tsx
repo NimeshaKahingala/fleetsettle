@@ -4,6 +4,7 @@ import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
 import { useCloseWatcherDismiss } from "../../lib/useCloseWatcherDismiss.js";
+import { NotRefreshed } from "./NotRefreshed.js";
 
 export interface SheetProps {
   open: boolean;
@@ -12,6 +13,8 @@ export interface SheetProps {
   description?: string;
   children: React.ReactNode;
   className?: string;
+  /** M-28: it shows figures or records already saved, so it says when they are old. The screen's own row is behind it. */
+  showsRecords?: boolean;
 }
 
 /**
@@ -42,7 +45,15 @@ export interface SheetProps {
  * On closing, focus goes back to the opener, or to the nearest thing to it
  * that is still there (GAP-252): `returnFocus` has the order.
  */
-export function Sheet({ open, onOpenChange, title, description, children, className }: SheetProps) {
+export function Sheet({
+  open,
+  onOpenChange,
+  title,
+  description,
+  children,
+  className,
+  showsRecords = false,
+}: SheetProps) {
   useCloseWatcherDismiss(open, onOpenChange);
 
   return (
@@ -86,6 +97,7 @@ export function Sheet({ open, onOpenChange, title, description, children, classN
               <X className="size-5" aria-hidden />
             </Drawer.Close>
           </div>
+          {showsRecords ? <NotRefreshed place="sheet" /> : null}
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
             {children}
           </div>

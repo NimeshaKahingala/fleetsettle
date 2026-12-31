@@ -13,7 +13,7 @@ import type {
   ReceivableRow,
   UnconfirmedDayRecordRow,
 } from "@fleetsettle/shared/schemas";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   Banknote,
   Bell,
@@ -416,8 +416,11 @@ export function HomeScreen({
     queryFn: () => api.get<PaperworkWarningRow[]>("/api/home/paperwork-warnings"),
   });
   const activeLeasesQuery = useQuery({
-    queryKey: ["daily-lease", "active"],
+    // GAP-349: a list for one day. The first draw after midnight asks for the
+    // new day's, and the last one stays up while it is read (M-50).
+    queryKey: ["daily-lease", "active", today],
     queryFn: () => api.get<ActiveDailyLeaseRow[]>("/api/daily-lease"),
+    placeholderData: keepPreviousData,
   });
   const unconfirmedQuery = useQuery({
     queryKey: UNCONFIRMED_DAYS_KEY,

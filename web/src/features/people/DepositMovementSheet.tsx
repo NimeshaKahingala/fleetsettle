@@ -146,7 +146,7 @@ export function DepositMovementSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Record deposit movement">
+    <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Record deposit movement">
       <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
         <LastEntryNote mutation={mutation} />
         <Field

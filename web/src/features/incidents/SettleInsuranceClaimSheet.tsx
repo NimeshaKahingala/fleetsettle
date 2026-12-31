@@ -90,7 +90,7 @@ export function SettleInsuranceClaimSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Settle insurance claim">
+    <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Settle insurance claim">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-muted">

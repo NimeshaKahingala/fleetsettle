@@ -81,7 +81,7 @@ export function RecordLoanPaymentSheet({
   const canSave = amountMinor !== null && amountMinor > 0n && !dateInFuture;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Record a loan payment">
+    <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Record a loan payment">
       {loan !== null && loan.closedOn !== null ? (
         // GAP-238 review 4/2: settled meanwhile — the server would refuse any payment.
         <LoanClosedNotice

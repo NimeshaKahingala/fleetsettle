@@ -126,6 +126,9 @@ test("GAP-274: 'already saved, with different details' has every list read again
   expect(client.getQueryState(["session"])?.isInvalidated).toBe(false);
 });
 
+const openSheet = () => {
+  document.body.innerHTML = '<div role="dialog"></div>';
+};
 const down = () => new NoAnswerError(new TypeError("Failed to fetch"));
 const unanswered = () => Promise.reject(down());
 
@@ -226,15 +229,17 @@ test("GAP-271: the connection going again during the re-read leaves the screen a
   );
   show(read);
   await pass(0);
-  const seen = new Set<string>();
+  const seen = new Set<unknown>();
   client.getQueryCache().subscribe(() => {
-    setTimeout(() => seen.add(client.getQueryState(MONTH)?.status ?? "gone"), 0);
+    setTimeout(() => seen.add(client.getQueryData(MONTH)), 0);
   });
   up = false;
   await write(unanswered).catch(() => undefined);
   await pass(20_000);
   expect(read.mock.calls.length).toBeGreaterThan(1);
-  expect(seen).toEqual(new Set(["success"]));
+  expect(seen).toEqual(new Set(["report"]));
+  // Kept, and known to be old, which is what the screen says (GAP-321).
+  expect(client.getQueryState(MONTH)?.status).toBe("error");
   up = true;
   await pass(120_000);
   const reads = read.mock.calls.length;
@@ -252,7 +257,8 @@ async function lostThenRefused(refusal: ApiError, ask: () => Promise<unknown>) {
   await pass(0);
   await write(unanswered).catch(() => undefined);
   await pass(20_000);
-  return { read, status: () => client.getQueryState(MONTH)?.status };
+  const now = () => client.getQueryState(MONTH);
+  return { read, status: () => now()?.status, kept: () => now()?.data };
 }
 
 test("GAP-271: a read the API answers with its own 500 shows its error, and the asking ends", async () => {
@@ -277,8 +283,9 @@ test("GAP-271: the API's own 500 to the question itself is an answer", async () 
 
 test("GAP-271: a read a gateway fails keeps what is on screen", async () => {
   const gateway = new ApiError(502, "INTERNAL_ERROR", "Bad Gateway", "");
-  const { status } = await lostThenRefused(gateway, () => Promise.resolve());
-  expect(status()).toBe("success");
+  const { status, kept } = await lostThenRefused(gateway, () => Promise.resolve());
+  expect(kept()).toBe("report");
+  expect(status()).toBe("error");
 });
 
 const signedOut = new ApiError(401, "INVALID_TOKEN", "no", "r");
@@ -296,13 +303,68 @@ test("GAP-271: signed out, nothing on screen is read until the sign-in works aga
 });
 
 test("GAP-271: a sign-in that runs out during the re-read keeps what is on screen", async () => {
-  const { status } = await lostThenRefused(signedOut, () => Promise.resolve());
-  expect(status()).toBe("success");
+  const { status, kept } = await lostThenRefused(signedOut, () => Promise.resolve());
+  expect(kept()).toBe("report");
+  expect(status()).toBe("error");
 });
 
-const openSheet = () => {
-  document.body.innerHTML = '<div role="dialog"></div>';
-};
+test("GAP-321: once the question goes unanswered, what is on screen is marked as not refreshed, but nothing behind a sheet, off screen or the session", async () => {
+  for (const sheet of [false, true]) {
+    const lost = new TypeError("Failed to fetch");
+    let fail: () => void = () => undefined;
+    const ask = () =>
+      new Promise((_resolve, reject) => {
+        fail = () => reject(lost);
+      });
+    const { client } = await lostWrite(ask);
+    const session = new QueryObserver(client, { queryKey: ["session"], staleTime: Infinity });
+    session.subscribe(() => undefined);
+    await pass(1_500);
+    expect(client.getQueryState(MONTH)?.status).toBe("success");
+    if (sheet) openSheet();
+    fail();
+    await pass(0);
+    expect(client.getQueryState(MONTH)).toMatchObject(
+      sheet ? { status: "success" } : { status: "error", error: lost, data: "report" },
+    );
+    expect(client.getQueryState(["driver", "d1"])?.status).toBe("success");
+    expect(client.getQueryState(["session"])?.status).toBe("success");
+    vi.useRealTimers();
+  }
+});
+
+test.each(["the tab", "the connection"])(
+  "GAP-343: %s coming back does not by itself read the screen while a save is in doubt, and does once it is not",
+  async (what) => {
+    const comeBack = () => {
+      if (what === "the tab") {
+        window.dispatchEvent(new Event("visibilitychange"));
+        return;
+      }
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    };
+    let up = false;
+    vi.useFakeTimers();
+    const { client, write } = setUp(() => (up ? Promise.resolve() : unanswered()));
+    const read = vi.fn(() => Promise.resolve("driver"));
+    new QueryObserver(client, { queryKey: ["driver"], queryFn: read }).subscribe(() => undefined);
+    await pass(0);
+    comeBack();
+    await pass(0);
+    expect(read).toHaveBeenCalledTimes(2);
+    await write(unanswered).catch(() => undefined);
+    comeBack();
+    await pass(10_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    up = true;
+    await pass(30_000);
+    expect(read).toHaveBeenCalledTimes(3);
+    comeBack();
+    await pass(0);
+    expect(read).toHaveBeenCalledTimes(4);
+  },
+);
 
 test("GAP-271: a sheet opened while the app waits to ask holds back the question until it closes", async () => {
   const ask = vi.fn(() => Promise.resolve());
