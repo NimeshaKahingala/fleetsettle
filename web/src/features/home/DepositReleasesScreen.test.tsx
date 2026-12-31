@@ -4,6 +4,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { withRequestKey } from "../../test/requestKey.js";
 import { DepositReleasesScreen } from "./DepositReleasesScreen.js";
 
 // Third-round review: the screen reads today itself (recomputed on render),
@@ -71,10 +72,13 @@ test("releasing (refund) posts the expected wire body and closes the sheet", asy
   await user.click(await screen.findByRole("button", { name: "Release" }));
   await user.click(screen.getByRole("button", { name: "Refund the deposit" }));
 
-  expect(post).toHaveBeenCalledWith("/api/deposit/dep1/release", {
-    action: "refund",
-    occurredOn: today,
-  });
+  expect(post).toHaveBeenCalledWith(
+    "/api/deposit/dep1/release",
+    withRequestKey({
+      action: "refund",
+      occurredOn: today,
+    }),
+  );
   await waitFor(() => {
     expect(screen.queryByText("Release this deposit")).not.toBeInTheDocument();
   });
@@ -128,11 +132,14 @@ test("GAP-232 — after retaining part, the row stays on the list with what is l
   }
   await user.click(screen.getByRole("button", { name: "Save" }));
   await user.click(screen.getByRole("button", { name: "Retain this amount" }));
-  expect(post).toHaveBeenCalledWith("/api/deposit/dep1/release", {
-    action: "retain",
-    amountMinor: "5000",
-    occurredOn: today,
-  });
+  expect(post).toHaveBeenCalledWith(
+    "/api/deposit/dep1/release",
+    withRequestKey({
+      action: "retain",
+      amountMinor: "5000",
+      occurredOn: today,
+    }),
+  );
 
   await waitFor(() => {
     expect(screen.queryByText("Release this deposit")).not.toBeInTheDocument();
@@ -172,10 +179,13 @@ test("deposits on hold but not yet due are listed in their own group, still rele
 
   await user.click(upcomingRelease);
   await user.click(screen.getByRole("button", { name: "Refund the deposit" }));
-  expect(post).toHaveBeenCalledWith("/api/deposit/dep2/release", {
-    action: "refund",
-    occurredOn: today,
-  });
+  expect(post).toHaveBeenCalledWith(
+    "/api/deposit/dep2/release",
+    withRequestKey({
+      action: "refund",
+      occurredOn: today,
+    }),
+  );
 });
 
 /**

@@ -20,6 +20,7 @@ import { cn } from "../../lib/cn.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface ReleaseDepositSheetProps {
   open: boolean;
@@ -100,6 +101,7 @@ export function ReleaseDepositSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const {
     control,
     formState: { errors },
@@ -121,6 +123,7 @@ export function ReleaseDepositSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "release-deposit",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<ReleaseDepositResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["home", "deposit-releases"] });
@@ -132,7 +135,7 @@ export function ReleaseDepositSheet({
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save(values: ReleaseDepositFormValues) {
     const reason = values.reason?.trim();
     const path =
@@ -148,6 +151,7 @@ export function ReleaseDepositSheet({
           : {}),
         occurredOn: values.occurredOn,
         ...(reason !== undefined && reason !== "" ? { reason } : {}),
+        requestKey: requestKey(),
       } satisfies ReleaseDepositWireRequest,
     });
   }

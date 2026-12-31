@@ -19,11 +19,14 @@ export function useLoanEntry<TData>(
   { open, onOpenChange, vehicleId }: LoanSheet,
   /** Names the kind of entry, as `useEntryMutation` takes it. */
   entry: string,
+  /** `sameEntry` from a sheet whose request carries a repeat key, and no other. */
+  repeat: { sameEntry?: true } = {},
 ) {
   const api = useApi();
   const queryClient = useQueryClient();
   return useEntryMutation(open, {
     entry,
+    ...repeat,
     mutationFn: ({ path, body }: HeldRequest) => api.post<TData>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       invalidateAfterLoanWrite(queryClient, vehicleId);

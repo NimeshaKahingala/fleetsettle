@@ -15,6 +15,7 @@ import { useQueryState } from "../../lib/useQueryState.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface WriteOffBalanceSheetProps {
   open: boolean;
@@ -33,6 +34,7 @@ export function WriteOffBalanceSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [reason, setReason] = useState("");
   const [writtenOffOn, setWrittenOffOn] = useState<BusinessDate>(today);
@@ -60,6 +62,7 @@ export function WriteOffBalanceSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "write-off-balance",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<WriteOffResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["write-off"] });
@@ -75,7 +78,7 @@ export function WriteOffBalanceSheet({
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save(value: Minor) {
     mutation.mutate({
       path: "/api/write-off",
@@ -88,6 +91,7 @@ export function WriteOffBalanceSheet({
         reason: reason.trim(),
         writtenOffOn,
         ...(selectedVehicle !== null ? { vehicleId: selectedVehicle.id } : {}),
+        requestKey: requestKey(),
       },
     });
   }
