@@ -56,6 +56,7 @@ import { VoidVehicleUnavailabilitySheet } from "../features/vehicles/VoidVehicle
 import { NoAnswerError } from "../lib/api.js";
 import { keepClosingSheets, tapAgain } from "./closingSheet.js";
 import { enterMoney, openLoan, payment } from "./loanFixtures.js";
+import { dailyLeaseRow } from "./dailyLeases.js";
 import { renderWithProviders } from "./renderWithProviders.js";
 
 /**
@@ -676,8 +677,7 @@ const cases: Case[] = [
       <ChangeDailyLeaseDriverSheet
         {...s}
         vehicleId="v"
-        dailyLeaseId={id("dl", n)}
-        currentDriverId="other"
+        dailyLeases={[dailyLeaseRow(id("dl", n), "2026-06-01", null)]}
         today={today}
       />
     ),
@@ -695,7 +695,12 @@ const cases: Case[] = [
   {
     name: "change the daily lease amount",
     sheet: ({ n, target: _target, ...s }) => (
-      <ChangeDailyLeaseRateSheet {...s} vehicleId="v" dailyLeaseId={id("dl", n)} today={today} />
+      <ChangeDailyLeaseRateSheet
+        {...s}
+        vehicleId="v"
+        dailyLeases={[dailyLeaseRow(id("dl", n), "2026-06-01", null)]}
+        today={today}
+      />
     ),
     fill: money("New daily lease amount"),
     save: "Change the daily lease amount",
@@ -838,7 +843,12 @@ const cases: Case[] = [
   {
     name: "skip a daily lease day",
     sheet: ({ n, target: _target, ...s }) => (
-      <SkipDailyLeaseDaySheet {...s} vehicleId="v" dailyLeaseId={id("dl", n)} today={today} />
+      <SkipDailyLeaseDaySheet
+        {...s}
+        vehicleId="v"
+        dailyLeases={[dailyLeaseRow(id("dl", n), "2026-06-01", null)]}
+        today={today}
+      />
     ),
     fill: reason,
     save: "Skip daily lease day",

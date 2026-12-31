@@ -66,6 +66,7 @@ import { EntityHistorySheet } from "../history/EntityHistorySheet.js";
 import { EditVehicleSheet } from "./EditVehicleSheet.js";
 import { EndDailyLeaseSheet } from "./EndDailyLeaseSheet.js";
 import { agreedAmountOn, agreedAmounts } from "./dailyLeaseAmounts.js";
+import { unendedDailyLeases } from "./dailyLeaseChoice.js";
 import { MarkVehicleUnavailableSheet } from "./MarkVehicleUnavailableSheet.js";
 import { RecordVehicleLoanSheet } from "./RecordVehicleLoanSheet.js";
 import { RenewVehicleDocumentSheet } from "./RenewVehicleDocumentSheet.js";
@@ -230,31 +231,27 @@ export function VehicleOverviewScreen({
     queryFn: () => api.get<VehicleDailyLeaseHistoryRow[]>(`/api/vehicle/${vehicleId}/daily-lease`),
   });
   // GAP-293: running until its last day has passed, whether or not one is
-  // agreed. With a next one already agreed there are two: the one running
-  // today is the one the driver, amount and skip actions act on.
-  const unendedDailyLeases = (dailyLeaseHistoryQuery.data ?? []).filter(
-    (row) => row.effectiveTo === null || row.effectiveTo >= today,
-  );
-  const activeDailyLease =
-    unendedDailyLeases.find((row) => row.effectiveFrom <= today) ?? unendedDailyLeases[0];
+  // agreed. With a next one already agreed there are two, and the driver,
+  // amount and skip sheets ask which one they are for (GAP-323).
+  const dailyLeases = dailyLeaseHistoryQuery.data ?? [];
+  const currentDailyLeases = unendedDailyLeases(dailyLeases, today);
+  const hasDailyLease = currentDailyLeases.length > 0;
   // GAP-264: one agreed with a last day still to come can be ended sooner, and
-  // has to be before its vehicle can be archived. With a next one already
-  // agreed there are two: the one running today is the one offered.
-  const endableDailyLeases = (dailyLeaseHistoryQuery.data ?? []).filter(
-    (row) => row.effectiveTo === null || row.effectiveTo > today,
-  );
-  const endableDailyLease =
-    endableDailyLeases.find((row) => row.effectiveFrom <= today) ?? endableDailyLeases[0];
-  const activeDailyLeaseId = activeDailyLease?.id;
+  // has to be before its vehicle can be archived. The one running today is the
+  // one offered, or the next to start when none is.
+  const endableDailyLease = currentDailyLeases.find((row) => row.effectiveTo !== today);
+  const currentDailyLeaseIds = currentDailyLeases.map((row) => row.id);
+  // A day can be skipped on one that has not begun, so all of them are read:
+  // a skip that was not listed could not be undone (GAP-323).
   const leaseDayExceptionsQuery = useQuery({
-    queryKey: ["daily-lease", activeDailyLeaseId, "exception"],
-    queryFn: () => {
-      if (activeDailyLeaseId === undefined) throw new Error("Choose a daily lease");
-      return api.get<LeaseDayExceptionResponse[]>(
-        `/api/daily-lease/${activeDailyLeaseId}/exception`,
-      );
-    },
-    enabled: activeDailyLeaseId !== undefined,
+    queryKey: ["daily-lease", "exception", currentDailyLeaseIds],
+    queryFn: () =>
+      Promise.all(
+        currentDailyLeaseIds.map((id) =>
+          api.get<LeaseDayExceptionResponse[]>(`/api/daily-lease/${id}/exception`),
+        ),
+      ),
+    enabled: hasDailyLease,
   });
   const incidentsQuery = useQuery({
     queryKey: ["vehicle", vehicleId, "incident"],
@@ -271,10 +268,18 @@ export function VehicleOverviewScreen({
   const documents = documentsQuery.data ?? [];
   const expenses = expensesQuery.data ?? [];
   const incidents = incidentsQuery.data ?? [];
-  const leaseDayExceptions = leaseDayExceptionsQuery.data ?? [];
+  // A driver change copies the skipped days it carries (GAP-312), so a day can
+  // be on two: it is listed once, from the first, whose undo undoes the copy.
+  const leaseDayExceptions = (leaseDayExceptionsQuery.data ?? [])
+    .flat()
+    .filter(
+      ({ exceptionDate }, i, all) =>
+        all.findIndex((other) => other.exceptionDate === exceptionDate) === i,
+    )
+    .sort((a, b) => (a.exceptionDate < b.exceptionDate ? 1 : -1));
   const historyEntries = buildHistoryEntries(
     leaseHistoryQuery.data ?? [],
-    dailyLeaseHistoryQuery.data ?? [],
+    dailyLeases,
     today,
     onSelectLease,
   );
@@ -364,7 +369,7 @@ export function VehicleOverviewScreen({
         ]
       : []),
     // A new driver is a new daily lease (F-4.7), so it goes with the rest.
-    ...(takesNewWork && activeDailyLease !== undefined
+    ...(takesNewWork && hasDailyLease
       ? [
           {
             key: "change-daily-lease-driver",
@@ -374,7 +379,7 @@ export function VehicleOverviewScreen({
           },
         ]
       : []),
-    ...(activeDailyLease !== undefined
+    ...(hasDailyLease
       ? [
           {
             key: "change-daily-lease-rate",
@@ -722,13 +727,12 @@ export function VehicleOverviewScreen({
             currentArrangement={vehicle.arrangement}
             today={today}
           />
-          {activeDailyLease !== undefined ? (
+          {hasDailyLease ? (
             <ChangeDailyLeaseDriverSheet
               open={changeDailyLeaseDriverOpen}
               onOpenChange={setChangeDailyLeaseDriverOpen}
               vehicleId={vehicleId}
-              dailyLeaseId={activeDailyLease.id}
-              currentDriverId={activeDailyLease.driverId}
+              dailyLeases={dailyLeases}
               today={today}
             />
           ) : null}
@@ -741,12 +745,12 @@ export function VehicleOverviewScreen({
               today={today}
             />
           ) : null}
-          {activeDailyLease !== undefined ? (
+          {hasDailyLease ? (
             <SkipDailyLeaseDaySheet
               open={skipDailyLeaseDayOpen}
               onOpenChange={setSkipDailyLeaseDayOpen}
               vehicleId={vehicleId}
-              dailyLeaseId={activeDailyLease.id}
+              dailyLeases={dailyLeases}
               today={today}
             />
           ) : null}
@@ -757,15 +761,15 @@ export function VehicleOverviewScreen({
               if (!open) setSelectedLeaseDayException(null);
             }}
             vehicleId={vehicleId}
-            dailyLeaseId={activeDailyLease?.id ?? null}
+            dailyLeaseId={selectedLeaseDayException?.dailyLeaseId ?? null}
             exception={selectedLeaseDayException}
           />
-          {activeDailyLease !== undefined ? (
+          {hasDailyLease ? (
             <ChangeDailyLeaseRateSheet
               open={changeDailyLeaseRateOpen}
               onOpenChange={setChangeDailyLeaseRateOpen}
               vehicleId={vehicleId}
-              dailyLeaseId={activeDailyLease.id}
+              dailyLeases={dailyLeases}
               today={today}
             />
           ) : null}

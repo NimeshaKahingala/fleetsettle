@@ -1,6 +1,9 @@
 import type { BusinessDate, Minor } from "@fleetsettle/shared";
-import { toWire } from "@fleetsettle/shared";
-import type { DailyLeaseRateResponse } from "@fleetsettle/shared/schemas";
+import { addDays, asBusinessDate, toWire } from "@fleetsettle/shared";
+import type {
+  DailyLeaseRateResponse,
+  VehicleDailyLeaseHistoryRow,
+} from "@fleetsettle/shared/schemas";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
@@ -11,12 +14,16 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { agreedAmounts } from "./dailyLeaseAmounts.js";
+import { DailyLeaseField } from "./DailyLeaseField.js";
+import { useDailyLeaseChoice } from "./dailyLeaseChoice.js";
 
 export interface ChangeDailyLeaseRateSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   vehicleId: string;
-  dailyLeaseId: string;
+  /** Every daily lease of the vehicle; the sheet names the one it changes, or asks (GAP-323). */
+  dailyLeases: VehicleDailyLeaseHistoryRow[];
   today: BusinessDate;
 }
 
@@ -25,27 +32,44 @@ export interface ChangeDailyLeaseRateSheetProps {
  * `effectiveFrom` defaults to today but is editable, not hard-coded, since a
  * catch-up week's own rate change usually took effect days ago. Past days
  * keep their own figure server-side; this form has no separate control for
- * that, it is simply what the write does.
+ * that, it is simply what the write does. On a daily lease that has not begun
+ * the date starts at the day after its newest amount does, the earliest the
+ * server takes.
  */
 export function ChangeDailyLeaseRateSheet({
   open,
   onOpenChange,
   vehicleId,
-  dailyLeaseId,
+  dailyLeases,
   today: todayNow,
 }: ChangeDailyLeaseRateSheetProps) {
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
   const [dailyLeaseAmountMinor, setDailyLeaseAmountMinor] = useState<Minor | null>(null);
-  const [effectiveFrom, setEffectiveFrom] = useState<BusinessDate>(today);
+  const choice = useDailyLeaseChoice(open, dailyLeases, today);
+  const { dailyLease } = choice;
+  const notBegun = dailyLease !== undefined && dailyLease.effectiveFrom > today;
+  // Null until the person sets it, so it follows the daily lease chosen.
+  const [pickedDate, setEffectiveFrom] = useState<BusinessDate | null>(null);
+  const effectiveFrom =
+    pickedDate ??
+    (notBegun
+      ? addDays(
+          asBusinessDate(
+            agreedAmounts(dailyLease).reduce(
+              (newest, agreed) => (agreed.effectiveFrom > newest ? agreed.effectiveFrom : newest),
+              dailyLease.effectiveFrom,
+            ),
+          ),
+          1,
+        )
+      : today);
 
   useEffect(() => {
     if (!open) return;
     setDailyLeaseAmountMinor(null);
-    setEffectiveFrom(today);
-    // Sync when the sheet opens; while open, user edits should stay local.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
+    setEffectiveFrom(null);
   }, [open]);
 
   const mutation = useEntryMutation(open, {
@@ -59,7 +83,7 @@ export function ChangeDailyLeaseRateSheet({
   });
 
   // M-61: the whole request is fixed here, at the tap.
-  function save(amountMinor: Minor) {
+  function save(dailyLeaseId: string, amountMinor: Minor) {
     mutation.mutate({
       path: `/api/daily-lease/${dailyLeaseId}/rate`,
       body: {
@@ -75,10 +99,13 @@ export function ChangeDailyLeaseRateSheet({
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (dailyLeaseAmountMinor !== null) save(dailyLeaseAmountMinor);
+          if (dailyLease !== undefined && dailyLeaseAmountMinor !== null) {
+            save(dailyLease.id, dailyLeaseAmountMinor);
+          }
         }}
       >
         <LastEntryNote mutation={mutation} />
+        <DailyLeaseField choice={choice} />
         <MoneyField
           label="New daily lease amount"
           valueMinor={dailyLeaseAmountMinor}
@@ -90,6 +117,11 @@ export function ChangeDailyLeaseRateSheet({
           value={effectiveFrom}
           onChange={setEffectiveFrom}
         />
+        {notBegun ? (
+          <p className="text-body-sm text-ink-secondary">
+            Days before this date keep the daily lease amount already agreed.
+          </p>
+        ) : null}
 
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
@@ -97,7 +129,9 @@ export function ChangeDailyLeaseRateSheet({
         <Button
           type="submit"
           size="cta"
-          disabled={dailyLeaseAmountMinor === null || mutation.isPending}
+          disabled={
+            dailyLease === undefined || dailyLeaseAmountMinor === null || mutation.isPending
+          }
         >
           Change the daily lease amount
         </Button>

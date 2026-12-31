@@ -1,8 +1,9 @@
-import type { BusinessDate } from "@fleetsettle/shared";
+import { addDays, asBusinessDate, type BusinessDate } from "@fleetsettle/shared";
 import type {
   ChangeDailyLeaseDriverRequest,
   DailyLeaseResponse,
   DriverResponse,
+  VehicleDailyLeaseHistoryRow,
 } from "@fleetsettle/shared/schemas";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
@@ -17,30 +18,43 @@ import { CreateDriverForm } from "../people/CreateDriverForm.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { DailyLeaseField } from "./DailyLeaseField.js";
+import { useDailyLeaseChoice } from "./dailyLeaseChoice.js";
 
 export interface ChangeDailyLeaseDriverSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   vehicleId: string;
-  dailyLeaseId: string;
-  currentDriverId: string;
+  /** Every daily lease of the vehicle; the sheet names the one it changes, or asks (GAP-323). */
+  dailyLeases: VehicleDailyLeaseHistoryRow[];
   today: BusinessDate;
 }
 
-/** F-4.7/UC-36/GAP-62: close the current daily-lease row and open the replacement with the new driver from an effective date. */
+/**
+ * F-4.7/UC-36/GAP-62: close the daily-lease row and open the replacement with
+ * the new driver from an effective date. On one that has not begun, the date
+ * starts at its second day, the earliest the server takes.
+ */
 export function ChangeDailyLeaseDriverSheet({
   open,
   onOpenChange,
   vehicleId,
-  dailyLeaseId,
-  currentDriverId,
+  dailyLeases,
   today: todayNow,
 }: ChangeDailyLeaseDriverSheetProps) {
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
-  const [driver, setDriver] = useState<EntityOption | null>(null);
-  const [effectiveFrom, setEffectiveFrom] = useState<BusinessDate>(today);
+  const choice = useDailyLeaseChoice(open, dailyLeases, today);
+  const { dailyLease } = choice;
+  const notBegun = dailyLease !== undefined && dailyLease.effectiveFrom > today;
+  const [pickedDriver, setDriver] = useState<EntityOption | null>(null);
+  // Chosen before the daily lease was: its own driver is not a change.
+  const driver = pickedDriver?.id === dailyLease?.driverId ? null : pickedDriver;
+  // Null until the person sets it, so it follows the daily lease chosen.
+  const [pickedDate, setEffectiveFrom] = useState<BusinessDate | null>(null);
+  const effectiveFrom =
+    pickedDate ?? (notBegun ? addDays(asBusinessDate(dailyLease.effectiveFrom), 1) : today);
   const [addDriverOpen, setAddDriverOpen] = useState(false);
 
   const driversQuery = useQuery({
@@ -50,7 +64,7 @@ export function ChangeDailyLeaseDriverSheet({
   });
   const driversState = useQueryState(driversQuery);
   const driverOptions: EntityOption[] = (driversQuery.data ?? [])
-    .filter((row) => row.id !== currentDriverId)
+    .filter((row) => row.id !== dailyLease?.driverId)
     .map((row) => ({
       id: row.id,
       label: row.name,
@@ -60,7 +74,7 @@ export function ChangeDailyLeaseDriverSheet({
   useEffect(() => {
     if (!open) return;
     setDriver(null);
-    setEffectiveFrom(today);
+    setEffectiveFrom(null);
     setAddDriverOpen(false);
   }, [open, today]);
 
@@ -75,7 +89,7 @@ export function ChangeDailyLeaseDriverSheet({
   });
 
   // M-61: the whole request is fixed here, at the tap.
-  function save(body: ChangeDailyLeaseDriverRequest) {
+  function save(dailyLeaseId: string, body: ChangeDailyLeaseDriverRequest) {
     mutation.mutate({ path: `/api/daily-lease/${dailyLeaseId}/change-driver`, body });
   }
 
@@ -86,10 +100,13 @@ export function ChangeDailyLeaseDriverSheet({
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (driver !== null) save({ driverId: driver.id, effectiveFrom });
+            if (dailyLease !== undefined && driver !== null) {
+              save(dailyLease.id, { driverId: driver.id, effectiveFrom });
+            }
           }}
         >
           <LastEntryNote mutation={mutation} />
+          <DailyLeaseField choice={choice} />
           {driversState.kind === "error" ? (
             <QueryStateFailure
               error={driversState.error}
@@ -115,11 +132,20 @@ export function ChangeDailyLeaseDriverSheet({
             value={effectiveFrom}
             onChange={setEffectiveFrom}
           />
+          {notBegun ? (
+            <p className="text-body-sm text-ink-secondary">
+              Days before this date stay with {dailyLease.driverName}.
+            </p>
+          ) : null}
 
           {mutation.isError ? (
             <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
           ) : null}
-          <Button type="submit" size="cta" disabled={driver === null || mutation.isPending}>
+          <Button
+            type="submit"
+            size="cta"
+            disabled={dailyLease === undefined || driver === null || mutation.isPending}
+          >
             Change driver
           </Button>
         </form>
