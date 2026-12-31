@@ -765,6 +765,7 @@ test("GAP-310: money already paid, a deposit used and a loss are each said in th
   const user = userEvent.setup();
   const post = vi.fn().mockResolvedValue({
     finalPeriod,
+    creditUsedMinor: "1500000",
     keptAsCreditMinor: "7000000",
     depositPutBackMinor: "2000000",
     laterRentWrittenOffMinor: "3000000",
@@ -774,6 +775,7 @@ test("GAP-310: money already paid, a deposit used and a loss are each said in th
   await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
   const said = await screen.findByRole("status");
   expect([...said.children].map((line) => line.textContent)).toEqual([
+    "Rs 15,000 already paid now covers what else they owed.",
     "Rs 70,000 already paid is not needed for this rent now. It is kept as the customer's credit, and goes towards whatever they are charged next.",
     "Rs 20,000 of a deposit had been used for rent no longer owed, and is held again.",
     "Rs 30,000 of rent for after the closing date was written off earlier. That was left as it is.",

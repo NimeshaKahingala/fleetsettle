@@ -107,6 +107,9 @@ function closedCopy(closed: CloseLeaseResponse): string[] {
       `${rs(rent.amountMinor)} of rent for ${months} after the closing date is no longer owed.`,
     );
   }
+  if (closed.creditUsedMinor !== undefined) {
+    lines.push(`${rs(closed.creditUsedMinor)} already paid now covers what else they owed.`);
+  }
   if (closed.keptAsCreditMinor !== undefined) {
     lines.push(
       `${rs(closed.keptAsCreditMinor)} already paid is not needed for this rent now. It is kept as the customer's credit, and goes towards whatever they are charged next.`,
