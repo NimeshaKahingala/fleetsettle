@@ -6,6 +6,7 @@ import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import {
   expectHeldEntryKeptApart,
+  expectNoDoubtLeft,
   expectNothingLeftToSave,
   expectOneKeyPerEntry,
   HELD_ENDINGS,
@@ -142,6 +143,13 @@ test.each(HELD_ENDINGS)(
     });
   },
 );
+
+test("GAP-280: tried again after no answer and saved, it leaves no doubt behind", async () => {
+  const { user, unanswered } = await filledBanking();
+  await expectNoDoubtLeft(user, "Save banking", unanswered, async () => {
+    await user.click(await screen.findByRole("button", { name: "Record banking" }));
+  });
+});
 
 test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
   const { user, unanswered } = await filledBanking();

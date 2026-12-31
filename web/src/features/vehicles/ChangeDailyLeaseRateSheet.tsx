@@ -1,7 +1,7 @@
 import type { BusinessDate, Minor } from "@fleetsettle/shared";
 import { toWire } from "@fleetsettle/shared";
 import type { DailyLeaseRateResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { MoneyField } from "../../components/MoneyField.js";
@@ -9,6 +9,8 @@ import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface ChangeDailyLeaseRateSheetProps {
   open: boolean;
@@ -46,18 +48,26 @@ export function ChangeDailyLeaseRateSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: (amountMinor: Minor) =>
-      api.post<DailyLeaseRateResponse>(`/api/daily-lease/${dailyLeaseId}/rate`, {
-        dailyLeaseAmountMinor: toWire(amountMinor),
-        effectiveFrom,
-      }),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "change-daily-lease-amount",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<DailyLeaseRateResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId, "daily-lease"] });
       void queryClient.invalidateQueries({ queryKey: ["daily-lease"] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(amountMinor: Minor) {
+    mutation.mutate({
+      path: `/api/daily-lease/${dailyLeaseId}/rate`,
+      body: {
+        dailyLeaseAmountMinor: toWire(amountMinor),
+        effectiveFrom,
+      },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Change the daily lease amount">
@@ -65,9 +75,10 @@ export function ChangeDailyLeaseRateSheet({
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (dailyLeaseAmountMinor !== null) mutation.mutate(dailyLeaseAmountMinor);
+          if (dailyLeaseAmountMinor !== null) save(dailyLeaseAmountMinor);
         }}
       >
+        <LastEntryNote mutation={mutation} />
         <MoneyField
           label="New daily lease amount"
           valueMinor={dailyLeaseAmountMinor}

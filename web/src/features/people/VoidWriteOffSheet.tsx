@@ -1,10 +1,12 @@
 import type { VoidedResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "../../design/primitives/Button.js";
 import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface VoidWriteOffSheetProps {
   open: boolean;
@@ -28,12 +30,10 @@ export function VoidWriteOffSheet({
     if (open) setReason("");
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      api.post<VoidedResponse>(`/api/write-off/${writeOffId}/void`, {
-        reason: reason.trim(),
-      }),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "void-write-off",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["write-off"] });
       if (party.type === "customer") {
         void queryClient.invalidateQueries({ queryKey: ["customer", party.id, "obligation"] });
@@ -43,13 +43,24 @@ export function VoidWriteOffSheet({
       }
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
       void queryClient.invalidateQueries({ queryKey: ["home"] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    mutation.mutate({
+      path: `/api/write-off/${writeOffId}/void`,
+      body: {
+        reason: reason.trim(),
+      },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Void write-off">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">
           This corrects a mistake in the write-off. The row stays visible with your reason.
         </p>
@@ -61,7 +72,7 @@ export function VoidWriteOffSheet({
           size="cta"
           variant="destructive"
           disabled={reason.trim() === "" || mutation.isPending}
-          onClick={() => mutation.mutate()}
+          onClick={save}
         >
           Void write-off
         </Button>

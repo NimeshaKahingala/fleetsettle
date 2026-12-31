@@ -1,10 +1,12 @@
 import type { VoidedExpenseResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "../../design/primitives/Button.js";
 import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface VoidExpenseSheetProps {
   open: boolean;
@@ -35,24 +37,33 @@ export function VoidExpenseSheet({
     if (open) setReason("");
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      api.post<VoidedExpenseResponse>(`/api/expense/${expenseId}/void`, {
-        reason: reason.trim(),
-      }),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "void-expense",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedExpenseResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       for (const key of invalidateKeys) {
         void queryClient.invalidateQueries({ queryKey: key });
       }
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    mutation.mutate({
+      path: `/api/expense/${expenseId}/void`,
+      body: {
+        reason: reason.trim(),
+      },
+    });
+  }
 
   const canSave = reason.trim().length > 0;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Void expense">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">
           This corrects a mistake, not a decision the business made. The record stays visible,
           struck through, with your reason attached.
@@ -65,7 +76,7 @@ export function VoidExpenseSheet({
           size="cta"
           variant="destructive"
           disabled={!canSave || mutation.isPending}
-          onClick={() => mutation.mutate()}
+          onClick={save}
         >
           Void expense
         </Button>

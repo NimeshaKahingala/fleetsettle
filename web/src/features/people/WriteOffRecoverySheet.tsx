@@ -1,6 +1,6 @@
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { WriteOffRecoveryResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { MoneyField } from "../../components/MoneyField.js";
@@ -8,6 +8,8 @@ import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface WriteOffRecoverySheetProps {
   open: boolean;
@@ -37,13 +39,10 @@ export function WriteOffRecoverySheet({
     setOccurredOn(today);
   }, [open, today]);
 
-  const mutation = useMutation({
-    mutationFn: (value: Minor) =>
-      api.post<WriteOffRecoveryResponse>(`/api/write-off/${writeOffId}/recovery`, {
-        amountMinor: toWire(value),
-        occurredOn,
-      }),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "write-off-recovery",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<WriteOffRecoveryResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["write-off"] });
       if (party.type === "customer") {
         void queryClient.invalidateQueries({ queryKey: ["customer", party.id, "payment"] });
@@ -54,9 +53,20 @@ export function WriteOffRecoverySheet({
       void queryClient.invalidateQueries({ queryKey: ["payment"] });
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
       void queryClient.invalidateQueries({ queryKey: ["home"] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(value: Minor) {
+    mutation.mutate({
+      path: `/api/write-off/${writeOffId}/recovery`,
+      body: {
+        amountMinor: toWire(value),
+        occurredOn,
+      },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Record recovery">
@@ -64,9 +74,10 @@ export function WriteOffRecoverySheet({
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (amountMinor !== null) mutation.mutate(amountMinor);
+          if (amountMinor !== null) save(amountMinor);
         }}
       >
+        <LastEntryNote mutation={mutation} />
         <MoneyField label="Amount" valueMinor={amountMinor} onChange={setAmountMinor} />
         <DateField label="Received on" today={today} value={occurredOn} onChange={setOccurredOn} />
 

@@ -1,6 +1,6 @@
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { InsuranceClaimResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { MoneyField } from "../../components/MoneyField.js";
@@ -8,6 +8,8 @@ import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface InsuranceClaimSheetProps {
   open: boolean;
@@ -48,22 +50,31 @@ export function InsuranceClaimSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: (value: Minor) =>
-      api.post<InsuranceClaimResponse>(`/api/incident/${incidentId}/insurance-claim`, {
+  const mutation = useEntryMutation(open, {
+    entry: "insurance-claim",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<InsuranceClaimResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
+      if (onScreen) onSubmitted();
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(value: Minor) {
+    mutation.mutate({
+      path: `/api/incident/${incidentId}/insurance-claim`,
+      body: {
         claimedAmountMinor: toWire(value),
         ...(excessBorneMinor !== null ? { excessBorneMinor: toWire(excessBorneMinor) } : {}),
         claimedOn,
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
-      onSubmitted();
-    },
-  });
+      },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Submit insurance claim">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <MoneyField
           label="Amount claimed"
           valueMinor={claimedAmountMinor}
@@ -83,7 +94,7 @@ export function InsuranceClaimSheet({
           size="cta"
           disabled={claimedAmountMinor === null || mutation.isPending}
           onClick={() => {
-            if (claimedAmountMinor !== null) mutation.mutate(claimedAmountMinor);
+            if (claimedAmountMinor !== null) save(claimedAmountMinor);
           }}
         >
           Submit claim

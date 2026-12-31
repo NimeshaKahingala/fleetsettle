@@ -1,6 +1,6 @@
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { LeaseObligationRow, WriteOffResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { MoneyField } from "../../components/MoneyField.js";
@@ -10,6 +10,8 @@ import { Input } from "../../design/primitives/Input.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface WriteOffObligationSheetProps {
   open: boolean;
@@ -47,9 +49,23 @@ export function WriteOffObligationSheet({
     setWrittenOffOn(today);
   }, [open, outstandingMinor, today]);
 
-  const mutation = useMutation({
-    mutationFn: (value: Minor) =>
-      api.post<WriteOffResponse>("/api/write-off", {
+  const mutation = useEntryMutation(open, {
+    entry: "write-off-due",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<WriteOffResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "obligation"] });
+      void queryClient.invalidateQueries({ queryKey: ["customer", customerId, "obligation"] });
+      void queryClient.invalidateQueries({ queryKey: ["reports"] });
+      void queryClient.invalidateQueries({ queryKey: ["home"] });
+      if (onScreen) onOpenChange(false);
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(value: Minor) {
+    mutation.mutate({
+      path: "/api/write-off",
+      body: {
         obligationId: due.id,
         partyType: "customer",
         partyCustomerId: customerId,
@@ -57,15 +73,9 @@ export function WriteOffObligationSheet({
         amountMinor: toWire(value),
         reason: reason.trim(),
         writtenOffOn,
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "obligation"] });
-      void queryClient.invalidateQueries({ queryKey: ["customer", customerId, "obligation"] });
-      void queryClient.invalidateQueries({ queryKey: ["reports"] });
-      void queryClient.invalidateQueries({ queryKey: ["home"] });
-      onOpenChange(false);
-    },
-  });
+      },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Write off">
@@ -73,9 +83,10 @@ export function WriteOffObligationSheet({
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (amountMinor !== null && reason.trim() !== "") mutation.mutate(amountMinor);
+          if (amountMinor !== null && reason.trim() !== "") save(amountMinor);
         }}
       >
+        <LastEntryNote mutation={mutation} />
         <MoneyField label="Amount" valueMinor={amountMinor} onChange={setAmountMinor} />
         <Field label="Reason" htmlFor="writeOffReason">
           <Input

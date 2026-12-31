@@ -1,6 +1,6 @@
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { VehicleResponse, WriteOffResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
 import { DateField } from "../../components/DateField.js";
@@ -13,6 +13,8 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface WriteOffBalanceSheetProps {
   open: boolean;
@@ -56,19 +58,10 @@ export function WriteOffBalanceSheet({
     setSelectedVehicle(null);
   }, [open, today]);
 
-  const mutation = useMutation({
-    mutationFn: (value: Minor) =>
-      api.post<WriteOffResponse>("/api/write-off", {
-        partyType: party.type,
-        ...(party.type === "customer"
-          ? { partyCustomerId: party.id }
-          : { partyDriverId: party.id }),
-        amountMinor: toWire(value),
-        reason: reason.trim(),
-        writtenOffOn,
-        ...(selectedVehicle !== null ? { vehicleId: selectedVehicle.id } : {}),
-      }),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "write-off-balance",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<WriteOffResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["write-off"] });
       if (party.type === "customer") {
         void queryClient.invalidateQueries({ queryKey: ["customer", party.id, "obligation"] });
@@ -78,9 +71,26 @@ export function WriteOffBalanceSheet({
       }
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
       void queryClient.invalidateQueries({ queryKey: ["home"] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(value: Minor) {
+    mutation.mutate({
+      path: "/api/write-off",
+      body: {
+        partyType: party.type,
+        ...(party.type === "customer"
+          ? { partyCustomerId: party.id }
+          : { partyDriverId: party.id }),
+        amountMinor: toWire(value),
+        reason: reason.trim(),
+        writtenOffOn,
+        ...(selectedVehicle !== null ? { vehicleId: selectedVehicle.id } : {}),
+      },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Write off balance">
@@ -88,9 +98,10 @@ export function WriteOffBalanceSheet({
         className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (amountMinor !== null && reason.trim() !== "") mutation.mutate(amountMinor);
+          if (amountMinor !== null && reason.trim() !== "") save(amountMinor);
         }}
       >
+        <LastEntryNote mutation={mutation} />
         <MoneyField label="Amount" valueMinor={amountMinor} onChange={setAmountMinor} />
         <Field label="Reason" htmlFor="writeOffBalanceReason">
           <Input
