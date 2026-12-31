@@ -64,7 +64,11 @@ function Fields() {
         <option>Refund</option>
       </NativeSelect>
       <Checkbox aria-label="Every day" />
-      <button type="button" aria-pressed={bearer === "us"} onClick={() => setBearer("us")}>
+      <button
+        type="button"
+        aria-pressed={bearer === "us"}
+        onClick={() => setBearer((b) => (b === "us" ? "none" : "us"))}
+      >
         We bear it
       </button>
       <PhotoCapture onCapture={none} />
@@ -188,6 +192,144 @@ test.each(WAYS)("signed out after %s: the sheet stays, with it", async (_how, en
   expect(await screen.findByRole("dialog", { name: "The form" })).toBeVisible();
   expect(screen.queryByText("You've been signed out.")).toBeNull();
   kept();
+});
+
+const UNDONE: [how: string, act: (user: UserEvent) => unknown][] = [
+  [
+    "an amount pad opened and closed",
+    async (user) => {
+      await user.click(screen.getByText("Enter quoted"));
+      await screen.findByRole("dialog", { name: "Quoted" });
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Quoted" })).toBeNull());
+    },
+  ],
+  [
+    "an amount entered on a pad that is then closed",
+    async (user) => {
+      await user.click(screen.getByText("Enter quoted"));
+      const pads = await screen.findAllByRole("button", { name: "5" });
+      await user.click(pads[pads.length - 1] as HTMLElement);
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Quoted" })).toBeNull());
+    },
+  ],
+  [
+    "a picker opened and closed",
+    async (user) => {
+      await tap("Choose driver")(user);
+      await screen.findByRole("button", { name: "Sunil" });
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Sunil" })).toBeNull());
+    },
+  ],
+  [
+    "a list of reasons opened and closed",
+    async (user) => {
+      await tap("Why: none")(user);
+      await screen.findByRole("button", { name: "Festival" });
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Festival" })).toBeNull());
+    },
+  ],
+  [
+    "a note typed and rubbed out",
+    async (user) => {
+      await user.type(screen.getByLabelText("Note"), "rain");
+      await user.clear(screen.getByLabelText("Note"));
+    },
+  ],
+  ["an amount keyed and taken back", tap("7", "Backspace")],
+  [
+    "a box ticked and unticked",
+    async (user) => {
+      await user.click(screen.getByRole("checkbox"));
+      await user.click(screen.getByRole("checkbox"));
+    },
+  ],
+  ["a choice pressed and pressed back", tap("We bear it", "We bear it")],
+  [
+    "a list of the browser's own put back",
+    async (user) => {
+      await user.selectOptions(screen.getByLabelText("Movement"), "Refund");
+      await user.selectOptions(screen.getByLabelText("Movement"), "Taken");
+    },
+  ],
+];
+
+test.each(UNDONE)("signed out after %s: nothing was entered, and it goes", async (_how, act_) => {
+  const user = userEvent.setup();
+  const { queryClient } = renderWithProviders(
+    <AppShell shell="operate">
+      <TheSheet />
+    </AppShell>,
+  );
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  await act_(user);
+  await signedOutNow(queryClient);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+/** A form in steps: a field on the first two, none on the last. */
+function InSteps() {
+  useQuery({ queryKey: ["figure"], queryFn: () => read() });
+  const [step, setStep] = useState(0);
+  const [who, setWho] = useState("");
+  const [rent, setRent] = useState("");
+  return (
+    <>
+      {step === 0 ? (
+        <input id="who" aria-label="Who" value={who} onChange={(e) => setWho(e.target.value)} />
+      ) : step === 1 ? (
+        <input id="rent" aria-label="Rent" value={rent} onChange={(e) => setRent(e.target.value)} />
+      ) : null}
+      <p>Step {step}</p>
+      <button type="button" onClick={() => setStep(step - 1)}>
+        Back
+      </button>
+      <button type="button" onClick={() => setStep(step + 1)}>
+        Next
+      </button>
+    </>
+  );
+}
+
+const type = (label: string, text: string) => (user: UserEvent) =>
+  user.type(screen.getByLabelText(label), text);
+const clear = (label: string) => (user: UserEvent) => user.clear(screen.getByLabelText(label));
+
+test.each<[string, ((user: UserEvent) => unknown)[], boolean]>([
+  ["typed on the first step, then on the last", [type("Who", "a"), tap("Next", "Next")], true],
+  ["typed on the second, then back", [tap("Next"), type("Rent", "5"), tap("Back")], true],
+  [
+    "both steps looked at, the second typed, then back",
+    [type("Who", "a"), clear("Who"), tap("Next"), type("Rent", "5"), tap("Back")],
+    true,
+  ],
+  [
+    "typed on both, then the first rubbed out",
+    [type("Who", "a"), tap("Next"), type("Rent", "5"), tap("Back"), clear("Who")],
+    true,
+  ],
+  ["typed and rubbed out, then on", [type("Who", "a"), clear("Who"), tap("Next", "Next")], false],
+  ["only looked through", [tap("Next", "Next", "Back")], false],
+])("a form in steps, %s: kept is what was entered on any of them", async (_how, acts, stays) => {
+  const user = userEvent.setup();
+  const { queryClient } = renderWithProviders(
+    <AppShell shell="operate">
+      <InSteps />
+    </AppShell>,
+  );
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  for (const one of acts) await one(user);
+  await signedOutNow(queryClient);
+  if (stays) {
+    expect(await screen.findByText(/You've been signed out\. What is shown/)).toBeVisible();
+    expect(screen.getByText(/^Step/).closest(".covered")).toBeNull();
+  } else {
+    expect(await screen.findByText("You've been signed out.")).toBeVisible();
+    expect(screen.getByText(/^Step/).closest(".covered")).not.toBeNull();
+  }
 });
 
 test("signed out with nothing put in, whatever else was tapped: it goes", async () => {

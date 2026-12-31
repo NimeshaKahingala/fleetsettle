@@ -52,31 +52,125 @@ function rememberEntryField(): void {
   if (pageHasEntryField()) entryAddress = window.location.pathname;
 }
 
-/** Where the person has put something in: sheets, and the address of the screen if it was on that. */
-const typedIn = new WeakSet<Element>();
-let typedAddress: string | null = null;
-
 /**
  * Besides what is typed or picked in a field of the browser's own (a date, a
  * list, a photo): a picker or amount opened, a choice pressed or ticked, and
  * `data-entry-choice`, for any other button that puts something in, such as a
- * key of the amount pad.
+ * key of the amount pad. It is `data-entry-choice="kept"` where what it puts in
+ * may not show in a field, and then always counts.
  */
 const CHOICE =
   "[data-entry-field], [data-entry-choice], [aria-pressed], [role=checkbox], [role=radio]";
 
+const CHOICE_OR_FIELD = `${FIELD}, ${CHOICE}`;
+
+/** What says what has been entered. The amount pad shows its amount in a `textbox` that is no input. */
+const SAYS = `${CHOICE_OR_FIELD}, [role=textbox]`;
+
+/** The fields of a sheet, or of the screen itself, and what is in them. */
+interface Contents {
+  fields: string;
+  values: string;
+}
+
+/**
+ * M-28: something has been entered if a sheet, or the screen, does not read as
+ * it did just before the first tap on it. So a picker opened and closed again,
+ * a note typed and rubbed out and a choice pressed back are no entry.
+ */
+interface Entered {
+  opening: Contents;
+  last: Contents;
+  /** The last tap or key was on a field, so what changed after it is an entry. After any other, new fields are the next step. */
+  byEntry: boolean;
+  /** Whatever it reads now: an entry on another step, or one that does not show. */
+  kept: boolean;
+}
+
+const inSheets = new WeakMap<Element, Entered>();
+/** The screen's own, and its address. */
+let onPage: { address: string; entered: Entered } | null = null;
+
+const valueOf = (field: Element): string => {
+  const pressed = field.getAttribute("aria-pressed") ?? field.getAttribute("aria-checked") ?? "";
+  if (field instanceof HTMLInputElement) {
+    return field.type === "checkbox" || field.type === "radio"
+      ? field.checked.toString()
+      : field.value;
+  }
+  return field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement
+    ? field.value
+    : `${pressed}${field.getAttribute("aria-label") ?? ""}${field.textContent}`;
+};
+
+/** Null is the screen, without the sheets over it. */
+function contentsOf(sheet: Element | null): Contents {
+  const fields = [...(sheet ?? document).querySelectorAll(SAYS)].filter(
+    (field) =>
+      field.closest(VIEW_FIELDS) === null && (sheet !== null || field.closest(DIALOG) === null),
+  );
+  return {
+    fields: JSON.stringify(fields.map(({ tagName, id }) => [tagName, id])),
+    values: JSON.stringify(fields.map(valueOf)),
+  };
+}
+
+const differs = (a: Contents, b: Contents): boolean =>
+  a.fields !== b.fields || a.values !== b.values;
+
+function isEntered({ opening, last, byEntry, kept }: Entered, now: Contents): boolean {
+  if (kept) return true;
+  const isNextStep = !byEntry && now.fields !== last.fields;
+  return differs(isNextStep ? last : now, opening);
+}
+
+/** Before the app has answered a tap or a key. */
+function look(
+  before: Entered | undefined,
+  now: Contents,
+  byEntry: boolean,
+  kept: boolean,
+): Entered {
+  if (before === undefined) return { opening: now, last: now, byEntry, kept };
+  const isNextStep = !before.byEntry && now.fields !== before.last.fields;
+  const entered = isEntered(before, now);
+  return {
+    opening: isNextStep && !entered ? now : before.opening,
+    last: now,
+    byEntry,
+    kept: kept || before.kept || (isNextStep && entered),
+  };
+}
+
 function rememberTyping(event: Event): void {
   const { type, target } = event;
   if (!(target instanceof Element) || target.closest(VIEW_FIELDS) !== null) return;
-  // A date half typed is not yet one to the browser, and is told by its keys alone.
-  if (event instanceof KeyboardEvent && !(target.matches(FIELD) && event.key.length === 1)) return;
-  if (type === "click" && target.closest(CHOICE) === null) return;
-  if (target.closest(DIALOG) === null) {
-    if (isEntryPage()) typedAddress = window.location.pathname;
-    return;
+  const isFilled = type === "input" || type === "change";
+  const byEntry =
+    isFilled || target.closest(event instanceof KeyboardEvent ? FIELD : CHOICE_OR_FIELD) !== null;
+  // A date half typed is not yet one to the browser, and a photo is taken out of its field at once.
+  const isHidden =
+    (type === "click" && target.closest("[data-entry-choice=kept]") !== null) ||
+    (target instanceof HTMLInputElement &&
+      ((target.type === "file" && isFilled) ||
+        (target.type === "date" && event instanceof KeyboardEvent && /^\d$/.test(event.key))));
+
+  const next = (before: Entered | undefined, sheet: Element | null): Entered | undefined => {
+    if (before === undefined && !byEntry) return undefined;
+    // What it was before is not known, if this is the first that is heard of it.
+    const kept = isHidden || (isFilled && before === undefined);
+    return look(before, contentsOf(sheet), byEntry || target.closest(DIALOG) !== sheet, kept);
+  };
+
+  // A picker or a pad is a sheet over the one it fills in: both are looked at.
+  for (const sheet of document.querySelectorAll(DIALOG)) {
+    const entered = next(inSheets.get(sheet), sheet);
+    if (entered !== undefined) inSheets.set(sheet, entered);
   }
-  // A picker or a pad is a sheet over the one it fills in: it counts for both.
-  for (const dialog of document.querySelectorAll(DIALOG)) typedIn.add(dialog);
+  const address = window.location.pathname;
+  if (!isEntryPage()) return;
+  const entered = next(onPage?.address === address ? onPage.entered : undefined, null);
+  if (entered !== undefined) onPage = { address, entered };
 }
 
 /** A screen that takes an entry, whichever of its steps it is on. */
@@ -85,14 +179,17 @@ function isEntryPage(): boolean {
 }
 
 const isTypedIn = (): boolean =>
-  typedAddress === window.location.pathname ||
-  [...document.querySelectorAll(DIALOG)].some((dialog) => typedIn.has(dialog));
+  (onPage?.address === window.location.pathname && isEntered(onPage.entered, contentsOf(null))) ||
+  [...document.querySelectorAll(DIALOG)].some((sheet) => {
+    const entered = inSheets.get(sheet);
+    return entered !== undefined && isEntered(entered, contentsOf(sheet));
+  });
 
 /** Called once. No step of a form is left without a tap or a key, and this runs before the app answers it. */
 export function watchEntryFields(): void {
   document.addEventListener("click", rememberEntryField, true);
   document.addEventListener("input", rememberEntryField, true);
-  for (const type of ["click", "input", "change", "keydown"]) {
+  for (const type of ["pointerdown", "click", "keydown", "beforeinput", "input", "change"]) {
     document.addEventListener(type, rememberTyping, true);
   }
 }
@@ -106,7 +203,7 @@ export function leaveScreen(): void {
   visit += 1;
   refusedHere = false;
   doubtHere = false;
-  typedAddress = null;
+  onPage = null;
   tellListeners();
 }
 
@@ -127,7 +224,7 @@ export function noteDoubt(sentOn: number | undefined): void {
   tellListeners();
 }
 
-/** Something would be lost with this screen: what has been typed in it, or that a save on it may have been saved. */
+/** Something would be lost with this screen: what has been entered in it, or that a save on it may have been saved. */
 export const isWorkOnScreen = (): boolean => doubtHere || isTypedIn();
 
 export function entryOnScreen(): EntryOnScreen {

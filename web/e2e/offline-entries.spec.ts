@@ -318,16 +318,8 @@ const FIELD_ENTRIES: FieldEntry[] = [
     open: openWork,
     fill: async (page) => {
       await add(/^Fuel/)(page);
-      // It keeps the vehicle from the last time.
-      const choose = inSheet(page, "Choose vehicle");
-      await expect(choose.or(inSheet(page, /^Vehicle: /))).toBeVisible();
-      if (await choose.isVisible()) {
-        await choose.click();
-        await page
-          .getByRole("button", { name: /CAB-1001/ })
-          .last()
-          .click();
-      }
+      // It fills in the first vehicle itself, once the list is there.
+      await expect(inSheet(page, "Vehicle: WP CAB-1001")).toBeVisible();
       await five(page);
     },
     save: tap(/^(Save|Log|Record)/),

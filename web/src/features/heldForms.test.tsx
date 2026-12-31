@@ -1,7 +1,8 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { MAY_HAVE_BEEN_SAVED, NoAnswerError } from "../lib/api.js";
 import { enterMoney, openLoan } from "../test/loanFixtures.js";
 import { renderWithProviders } from "../test/renderWithProviders.js";
 import { UsersListScreen } from "./admin/UsersListScreen.js";
@@ -601,4 +602,103 @@ test("Write off, saved here, says nothing of the due being gone", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(await screen.findByText(/Written off/)).toBeVisible();
   expect(screen.queryByText(GONE)).toBeNull();
+});
+
+describe("Write off, the person's own save", () => {
+  const written = [{ ...due, writtenOffMinor: "7000000", status: "written_off" }];
+  const DUES = "/api/lease/l1/obligation";
+
+  /** Sent from the real sheet, and not answered yet. */
+  async function sent() {
+    const user = userEvent.setup();
+    const { state, get } = server({ ...RENTAL });
+    const answer = { ok: () => {}, lost: () => {} };
+    const post = vi.fn(
+      () =>
+        new Promise((resolve, reject) => {
+          answer.ok = () => resolve({ id: "w1" });
+          answer.lost = () => reject(new NoAnswerError(MAY_HAVE_BEEN_SAVED));
+        }),
+    );
+    const { queryClient } = renderWithProviders(
+      hub,
+      { get, post: post as never },
+      undefined,
+      owner,
+    );
+    const openIt = tap(/Rs 70,000/, "Write off");
+    await openIt(user);
+    const sheet = screen.getByRole("dialog", { name: "Write off" });
+    await user.type(within(sheet).getByLabelText("Reason"), "Left");
+    await user.click(within(sheet).getByRole("button", { name: "Write off" }));
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    const reread = async (dues: unknown[] = written) => {
+      state.answers[DUES] = dues;
+      await act(() => queryClient.refetchQueries());
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    };
+    return { user, answer, sheet, reread, openIt };
+  }
+
+  test("the due goes from the list before the answer: the sheet stays as it is, closes at the answer, and no line", async () => {
+    const { answer, sheet, reread } = await sent();
+    await reread();
+    expect(sheet).toBeVisible();
+    expect(within(sheet).getByRole("button", { name: "Rs 70,000" })).toBeVisible();
+    expect(sheet).not.toHaveTextContent("Changed since");
+    answer.ok();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  test("no answer came, and the due has gone: it says that it may be their own", async () => {
+    const { answer, reread } = await sent();
+    answer.lost();
+    await reread();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "That due is no longer owed. The write-off you sent may have been saved",
+      ),
+    );
+  });
+
+  test("closed and opened again before the answer: it says that their own was saved", async () => {
+    const { user, answer, reread, openIt } = await sent();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await openIt(user);
+    answer.ok();
+    await reread();
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(/^Your write-off was saved\.$/),
+    );
+  });
+});
+
+test("the line that a due is no longer owed is put in once, and goes at the next tap", async () => {
+  const user = userEvent.setup();
+  const { state, get } = server({ ...RENTAL });
+  const { queryClient } = renderWithProviders(hub, { get }, undefined, owner);
+  await screen.findByRole("button", { name: /Rs 70,000/ });
+  // In the page before it has anything to say, or a screen reader may not be told.
+  const line = screen.getByRole("status");
+  expect(line).toBeEmptyDOMElement();
+  const told: string[] = [];
+  const watcher = new MutationObserver(() => {
+    told.push(`${line.closest("[aria-hidden=true]") !== null ? "hidden " : ""}${line.textContent}`);
+  });
+  watcher.observe(line, { childList: true, subtree: true, characterData: true });
+  await tap(/Rs 70,000/, "Write off")(user);
+  state.answers["/api/lease/l1/obligation"] = [PAID];
+  await act(() => queryClient.refetchQueries());
+  await waitFor(() => expect(line).toHaveTextContent(GONE));
+  state.answers["/api/lease/l1/obligation"] = [{ ...PAID }];
+  await act(() => queryClient.refetchQueries());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(told).toEqual([GONE]);
+  // Anything else on the screen.
+  await user.click(screen.getByRole("heading", { level: 1 }));
+  expect(line).toBeEmptyDOMElement();
+  watcher.disconnect();
 });

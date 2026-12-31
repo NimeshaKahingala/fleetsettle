@@ -1,7 +1,7 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import type { DriverResponse, VehicleDailyLeaseHistoryRow } from "@fleetsettle/shared/schemas";
 import { onlineManager, type Query } from "@tanstack/react-query";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act as inAct, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
@@ -797,4 +797,150 @@ describe("GAP-323: the rest of the sheets", () => {
     ).toBeInTheDocument();
     expect(save("Skip daily lease day")).toBeDisabled();
   });
+});
+
+describe.each(SHEETS)(
+  "M-28, GAP-321: $title, the list read again while it is open",
+  (sheetCase) => {
+    const { action, title, fill, path, body } = sheetCase;
+    const endedYesterday = { ...running, effectiveTo: "2026-12-31" };
+    const endsSoon = { ...running, effectiveTo: "2027-01-04" };
+    const newer = dailyLeaseRow("dl-new", TODAY, null, "Ruwan Alwis", "d4");
+
+    /** The sheet on `first`, filled in, and then the list read again. */
+    async function readAgain(first: VehicleDailyLeaseHistoryRow[]) {
+      const server = { rows: first };
+      const opened = await open(() => Promise.resolve(server.rows), action);
+      const sheet = await theSheet(title);
+      await fill(opened.user);
+      const reread = async (rows: VehicleDailyLeaseHistoryRow[]) => {
+        server.rows = rows;
+        await inAct(() => opened.queryClient.refetchQueries({ queryKey: ["vehicle", "v1"] }));
+        await inAct(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      };
+      return { ...opened, sheet, reread };
+    }
+
+    test("no change: not a word", async () => {
+      const { sheet, reread } = await readAgain([running]);
+      await reread([{ ...running }]);
+      expect(sheet).not.toHaveTextContent(/since you opened this|any more/);
+      expect(save(title)).toBeEnabled();
+    });
+
+    test("ended yesterday, and another driver's from today: its dates as they are now, whose the day is, and no Save", async () => {
+      const { sheet, reread, post } = await readAgain([running]);
+      await reread([newer, endedYesterday]);
+      expect(sheet).toHaveTextContent("Ran from 1 Jun 2026, last day 31 Dec 2026");
+      expect(sheet).toHaveTextContent(
+        "Changed since you opened this: was running since 1 Jun 2026, no last day agreed.",
+      );
+      expect(sheet).toHaveTextContent(
+        "On 1 Jan 2027 the vehicle is on Ruwan Alwis's daily lease. To change that one, close this and open it again.",
+      );
+      expect(sheet).toHaveTextContent(/This daily lease's last day is (already )?31 Dec 2026/);
+      // The choice has not moved.
+      expect(within(sheet).getByText("Sunil Perera")).toBeInTheDocument();
+      expect(dateField()).toHaveValue(TODAY);
+      expect(save(title)).toBeDisabled();
+      const form = sheet.querySelector("form");
+      if (form === null) throw new Error("no form");
+      fireEvent.submit(form);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    test("a last day agreed meanwhile that is still to come: said, and it can be saved", async () => {
+      const { sheet, reread, post, user } = await readAgain([running]);
+      await reread([endsSoon]);
+      expect(sheet).toHaveTextContent("Running since 1 Jun 2026, last day 4 Jan 2027");
+      expect(sheet).toHaveTextContent("was running since 1 Jun 2026, no last day agreed.");
+      await user.click(save(title));
+      await waitFor(() => expect(post).toHaveBeenCalledOnce());
+      expect(post).toHaveBeenCalledWith(`/api/daily-lease/dl-run/${path}`, body(TODAY));
+    });
+
+    test("not on the vehicle any more: said, and no Save", async () => {
+      const { sheet, reread } = await readAgain([running]);
+      await reread([newer]);
+      expect(sheet).toHaveTextContent(
+        "This daily lease is not on the vehicle any more, so nothing can be saved for it.",
+      );
+      expect(sheet).toHaveTextContent("On 1 Jan 2027 the vehicle is on Ruwan Alwis's daily lease.");
+      expect(save(title)).toBeDisabled();
+    });
+
+    test("another amount agreed, or another driver: said", async () => {
+      const { sheet, reread } = await readAgain([running]);
+      await reread([
+        {
+          ...running,
+          driverName: "Nimal Silva",
+          amounts: [
+            { dailyLeaseAmountMinor: "600000", effectiveFrom: "2027-01-01", effectiveTo: null },
+            {
+              dailyLeaseAmountMinor: "500000",
+              effectiveFrom: "2026-06-01",
+              effectiveTo: "2026-12-31",
+            },
+          ],
+        },
+      ]);
+      expect(sheet).toHaveTextContent(
+        "The daily lease amount has changed since you opened this. The newest is Rs 6,000, from 1 Jan 2027.",
+      );
+      expect(sheet).toHaveTextContent("Changed since you opened this: was Sunil Perera.");
+      expect(within(sheet).getByText("Nimal Silva")).toBeInTheDocument();
+    });
+
+    test("the person's own save, on its way: the sheet stays as it was", async () => {
+      const { sheet, reread, post, user } = await readAgain([running]);
+      let answer: () => void = () => undefined;
+      post.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answer = () => resolve({});
+          }),
+      );
+      await user.click(save(title));
+      await waitFor(() => expect(post).toHaveBeenCalledOnce());
+      await reread([newer, endedYesterday]);
+      expect(sheet).toHaveTextContent("Running since 1 Jun 2026, no last day agreed");
+      expect(sheet).not.toHaveTextContent(/Changed since|the vehicle is on/);
+      answer();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+  },
+);
+
+test.each([
+  [running, TODAY],
+  [next, "2027-01-06"],
+])(
+  "M-28: a day skipped elsewhere while the sheet is open is said, and the date does not move",
+  async (row, day) => {
+    const skips: Record<string, object[]> = {};
+    const { queryClient } = await open([row], "Skip daily lease day", skips);
+    await theSheet("Skip daily lease day");
+    skips[`/api/daily-lease/${row.id}/exception`] = [
+      { id: "x1", dailyLeaseId: row.id, exceptionDate: day, reason: null },
+    ];
+    await inAct(() => queryClient.refetchQueries());
+    expect(await screen.findByText("This day is already skipped. Choose another.")).toBeVisible();
+    expect(dateField()).toHaveValue(day);
+    expect(save("Skip daily lease day")).toBeDisabled();
+  },
+);
+
+test("M-28: one not begun that is put off while the sheet is open: said, and the date offered does not move", async () => {
+  const server = { rows: [next] };
+  const { queryClient } = await open(() => Promise.resolve(server.rows), "Skip daily lease day");
+  const sheet = await theSheet("Skip daily lease day");
+  expect(dateField()).toHaveValue("2027-01-06");
+  server.rows = [{ ...next, effectiveFrom: "2027-01-10" }];
+  await inAct(() => queryClient.refetchQueries());
+  expect(await within(sheet).findByText("Starts 10 Jan 2027, no last day agreed")).toBeVisible();
+  expect(sheet).toHaveTextContent("was to start 6 Jan 2027, no last day agreed");
+  expect(dateField()).toHaveValue("2027-01-06");
+  expect(sheet).toHaveTextContent("This daily lease starts on 10 Jan 2027.");
+  expect(save("Skip daily lease day")).toBeDisabled();
 });

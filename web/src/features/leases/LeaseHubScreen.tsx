@@ -28,15 +28,10 @@ import { Screen } from "../../design/primitives/Screen.js";
 import { Section } from "../../design/primitives/Section.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
-import { asItIsNow } from "../../lib/asItIsNow.js";
 import { can } from "../../lib/capabilities.js";
 import { resolveSelectedMembership } from "../../lib/selectedMembership.js";
 import { useQueryState } from "../../lib/useQueryState.js";
-import {
-  OBLIGATION_KIND_LABEL,
-  OBLIGATION_STATUS_LABEL,
-  OPEN_OBLIGATION_STATUSES,
-} from "../../lib/obligationStatusLabel.js";
+import { OBLIGATION_KIND_LABEL, OBLIGATION_STATUS_LABEL } from "../../lib/obligationStatusLabel.js";
 import { AdjustmentsSheet } from "./AdjustmentsSheet.js";
 import { AdjustObligationSheet } from "./AdjustObligationSheet.js";
 import { CancelRentalSection } from "./CancelRentalSection.js";
@@ -44,10 +39,9 @@ import { CollectPaymentSheet } from "./CollectPaymentSheet.js";
 import { PostClosureChargeSheet } from "./PostClosureChargeSheet.js";
 import { ReadOdometerSheet } from "./ReadOdometerSheet.js";
 import { RenewLeaseSheet } from "./RenewLeaseSheet.js";
+import { isOwed, useDueBeingWrittenOff } from "./useDueBeingWrittenOff.js";
 import { useLeaseQuery } from "./useLeaseQuery.js";
 import { WriteOffObligationSheet } from "./WriteOffObligationSheet.js";
-
-const isOwed = ({ status }: LeaseObligationRow): boolean => OPEN_OBLIGATION_STATUSES.has(status);
 
 export interface LeaseHubScreenProps {
   leaseId: string;
@@ -105,8 +99,6 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [adjustmentsOpen, setAdjustmentsOpen] = useState(false);
   const [writeOffOpen, setWriteOffOpen] = useState(false);
-  /** The due being written off turned out to be owed no longer. */
-  const [dueSettled, setDueSettled] = useState(false);
   const [postClosureChargeOpen, setPostClosureChargeOpen] = useState(false);
 
   const leaseQuery = useLeaseQuery(leaseId);
@@ -148,16 +140,15 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
   const canWriteOff =
     selectedRole !== undefined && can(selectedRole, "writeOffOrWaiveAboveThreshold");
 
-  // GAP-321: written off from the due as the list has it now, not as it was tapped.
-  const dueNow = asItIsNow(selectedDue, duesQuery.data, "id");
-  const isGone = dueNow !== null && !(dues.includes(dueNow) && isOwed(dueNow));
-  if (writeOffOpen && duesQuery.data !== undefined && isGone) {
-    setWriteOffOpen(false);
-    setDueSettled(true);
-  }
+  const writtenOff = useDueBeingWrittenOff(
+    writeOffOpen,
+    () => setWriteOffOpen(false),
+    selectedDue,
+    duesQuery.data,
+  );
+  const dueNow = writtenOff.due;
 
   function openDueActions(due: LeaseObligationRow): void {
-    setDueSettled(false);
     setSelectedDue(due);
     setDueActionsOpen(true);
   }
@@ -318,11 +309,12 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
           {duesState.kind === "error" ? (
             <QueryStateFailure error={duesState.error} retry={duesState.retry} of="dues" />
           ) : null}
-          {dueSettled ? (
-            <p role="status" className="text-body-sm text-ink-primary">
-              That due is no longer owed, so there is nothing to write off.
-            </p>
-          ) : null}
+          <p
+            role="status"
+            className={writtenOff.words !== null ? "text-body-sm text-ink-primary" : "sr-only"}
+          >
+            {writtenOff.words}
+          </p>
           {dues.length > 0 ? (
             <Section
               title="Dues"

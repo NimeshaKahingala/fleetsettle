@@ -14,6 +14,7 @@ import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 import { usePrefill } from "../../lib/usePrefill.js";
 import { ChangedSince } from "../../components/ChangedSince.js";
+import { WRITE_OFF_DUE } from "./useDueBeingWrittenOff.js";
 import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface WriteOffObligationSheetProps {
@@ -53,7 +54,7 @@ export function WriteOffObligationSheet({
   }, [open, today]);
 
   const mutation = useEntryMutation(open, {
-    entry: "write-off-due",
+    entry: WRITE_OFF_DUE,
     sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<WriteOffResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {

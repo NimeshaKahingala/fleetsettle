@@ -121,14 +121,8 @@ test("GAP-343: the fuel sheet, saved with no answer, keeps its entry over a retu
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("button", { name: /^Fuel/ }).click();
   const sheet = page.getByRole("dialog", { name: "Log a fuel fill" });
-  const choose = sheet.getByRole("button", { name: "Choose vehicle" });
-  if (await choose.isVisible()) {
-    await choose.click();
-    await page
-      .getByRole("button", { name: /CAB-1001/ })
-      .last()
-      .click();
-  }
+  // It fills in the first vehicle itself, once the list is there.
+  await expect(sheet.getByRole("button", { name: "Vehicle: WP CAB-1001" })).toBeVisible();
   await enterFive(page, /^Enter amount$/);
   api.fault = "dead";
   await sheet.getByRole("button", { name: /^(Save|Log|Record)/ }).click();
@@ -637,13 +631,31 @@ for (const [how, now, fresh] of [
     await expect(save).toBeDisabled();
     state.records[DUES] = [now];
     state.failing = null;
+    // Words put in while the sheet still hides the page are not read out.
+    const told = await page.evaluateHandle(() => {
+      const heard: string[] = [];
+      const setText = (record: MutationRecord) => {
+        const region = (record.target as Element).closest?.("[role=status]");
+        if (region?.textContent.includes("no longer owed") !== true) return;
+        heard.push(region.closest("[aria-hidden=true]") === null ? "read out" : "hidden");
+      };
+      new MutationObserver((records) => records.forEach(setText)).observe(document.body, {
+        childList: true,
+        subtree: true,
+      });
+      return heard;
+    });
     await sheet.getByRole("button", { name: "Try again" }).click();
     if (fresh === null) {
       await expect(sheet).toHaveCount(0);
-      await expect(page.getByText(/^That due is no longer owed/)).toBeVisible();
+      const line = page.getByText(/^That due is no longer owed/);
+      await expect(line).toBeVisible();
+      expect(await told.jsonValue()).toEqual(["read out"]);
       await expectNoHorizontalScrollAt360And320(page);
       await testInfo.attach("gone", { body: await page.screenshot(), contentType: "image/png" });
       expect(writes).toEqual([]);
+      await page.getByRole("heading", { level: 1 }).click();
+      await expect(line).toHaveCount(0);
       return;
     }
     await expect(sheet.getByRole("button", { name: fresh })).toBeVisible();
@@ -739,4 +751,52 @@ test("GAP-321: a date half typed is left alone when the paper is read again with
   await expect(sheet.getByText(/^Changed since you opened this/)).toBeVisible();
   await page.keyboard.press("2");
   await expect(date).toHaveValue("2027-12-31");
+});
+
+test("GAP-321: signed out, a pad opened and closed again is no entry, and one saved is", async ({
+  page,
+}) => {
+  await withDue(page);
+  let isOut = false;
+  await page.route("**/api/**", (route) =>
+    isOut
+      ? route.fulfill({
+          status: 401,
+          json: { code: "INVALID_TOKEN", error: "Invalid token", requestId: "r1" },
+        })
+      : route.fallback(),
+  );
+  const sheet = page.getByRole("dialog", { name: "Write off" });
+  const pad = page.getByRole("dialog", { name: "Amount" });
+  const cover = page.getByText("You've been signed out.", { exact: true });
+  const openPad = async () => {
+    await page.getByRole("button", { name: /Rent.*Rs 70,000/ }).click();
+    await page.getByRole("button", { name: "Write off" }).click();
+    await sheet.getByRole("button", { name: "Rs 70,000" }).click();
+    await expect(pad).toBeVisible();
+  };
+  const signOut = async () => {
+    isOut = true;
+    await comeBack(page);
+    await secondsPass(page, 20);
+  };
+  await openPad();
+  await page.keyboard.press("Escape");
+  await expect(pad).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  await signOut();
+  await expect(cover).toBeVisible();
+  await expect(sheet).toHaveCount(0);
+
+  isOut = false;
+  await page.reload();
+  await openPad();
+  await pad.getByRole("button", { name: "5", exact: true }).click();
+  await pad.getByRole("button", { name: "Save" }).click();
+  await expect(sheet.getByRole("button", { name: "Rs 700,000.05" })).toBeVisible();
+  await signOut();
+  await expect(
+    sheet.getByText(/^You've been signed out\. What is shown was read on/),
+  ).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "Rs 700,000.05" })).toBeVisible();
 });

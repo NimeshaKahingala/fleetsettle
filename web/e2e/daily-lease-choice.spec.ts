@@ -212,6 +212,46 @@ for (const { action, title, fill, path, body, setDate } of SHEETS) {
     expect(JSON.stringify(sent[0]?.body)).toContain("2027-01-01");
   });
 
+  test(`${title}: ended elsewhere while it is open, it says so on the return to the tab and saves nothing`, async ({
+    page,
+  }) => {
+    const OPEN_ENDED = { ...RUNNING, effectiveTo: null };
+    const { sheet, sent } = await openSheet(page, [OPEN_ENDED], action, title);
+    await fill(page);
+    const save = sheet.getByRole("button", { name: title, exact: true });
+    await expect(save).toBeEnabled();
+    const TAKEN_OVER = row("dl9", "2027-01-01", null, "d4", LONG);
+    await mockJson(page, "**/api/vehicle/v1/daily-lease", 200, [
+      TAKEN_OVER,
+      { ...RUNNING, effectiveTo: "2026-12-31" },
+    ]);
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect(sheet.getByText("Ran from 1 Jun 2026, last day 31 Dec 2026")).toBeVisible();
+    await expect(
+      sheet.getByText(
+        "Changed since you opened this: was running since 1 Jun 2026, no last day agreed.",
+      ),
+    ).toBeVisible();
+    await expect(
+      sheet.getByText(`On 1 Jan 2027 the vehicle is on ${LONG}'s daily lease.`),
+    ).toBeVisible();
+    await expect(sheet.getByText("Sunil Perera", { exact: true })).toBeVisible();
+    await expect(save).toBeDisabled();
+    for (const width of [320, 360]) {
+      await page.setViewportSize({ width, height: 640 });
+      expect(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+    await page.screenshot({ path: test.info().outputPath("ended.png") });
+    // Given a last day that is still to come, it can be saved, and says what it is.
+    await mockJson(page, "**/api/vehicle/v1/daily-lease", 200, [
+      { ...RUNNING, effectiveTo: "2027-01-04" },
+    ]);
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect(sheet.getByText("Running since 1 Jun 2026, last day 4 Jan 2027")).toBeVisible();
+    await save.click();
+    await expect.poll(() => sent.map((one) => one.path)).toEqual([path.replace("dl2", "dl1")]);
+  });
+
   test(`${title}: with one daily lease it is named and there is nothing to choose`, async ({
     page,
   }) => {
