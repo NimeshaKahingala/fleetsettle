@@ -22,9 +22,10 @@ export function loanRefusalMessage(error: unknown, action: LoanAction): string {
     // No answer from the server — never wire text such as "Failed to fetch".
     // GAP-238 review 3/C: the client cannot know whether the write landed (a
     // response lost after the server committed looks exactly like a request
-    // that never left), and nothing here makes a loan payment safe to send
-    // twice — so it never says "nothing was saved". The sheet refetches the
-    // loan on this error, so the card behind it shows what actually happened.
+    // that never left) — so it never says "nothing was saved". Trying again
+    // from the same sheet is safe for a loan and for a payment, which carry a
+    // repeat key (GAP-279); settling and voiding carry none. The sheet refetches
+    // the loan on this error, so the card behind it shows what actually happened.
     return NO_ANSWER_MESSAGE;
   }
   // Not a switch: every other code keeps the server's own message, and an

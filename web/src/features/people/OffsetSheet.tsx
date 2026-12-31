@@ -14,6 +14,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface OffsetSheetProps {
   open: boolean;
@@ -45,6 +46,7 @@ export function OffsetSheet({ open, onOpenChange, driverId, today: todayNow }: O
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const { control, handleSubmit, reset } = useForm<OffsetFormValues>({
     resolver: zodResolver(offsetFormSchema),
     defaultValues: { occurredOn: today, note: "" },
@@ -59,6 +61,7 @@ export function OffsetSheet({ open, onOpenChange, driverId, today: todayNow }: O
 
   const mutation = useEntryMutation(open, {
     entry: "offset",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<OffsetResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
@@ -67,7 +70,7 @@ export function OffsetSheet({ open, onOpenChange, driverId, today: todayNow }: O
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save(values: OffsetFormValues) {
     mutation.mutate({
       path: "/api/offset",
@@ -76,6 +79,7 @@ export function OffsetSheet({ open, onOpenChange, driverId, today: todayNow }: O
         amountMinor: toWire(values.amountMinor),
         occurredOn: values.occurredOn,
         ...(values.note !== undefined && values.note !== "" ? { note: values.note } : {}),
+        requestKey: requestKey(),
       } satisfies CreateOffsetWireRequest,
     });
   }

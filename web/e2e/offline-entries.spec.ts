@@ -6,6 +6,7 @@ import { mockPeople } from "./support/people.js";
 /**
  * GAP-280 (M-61): an entry saved with no connection is sent as it stood when
  * Save was tapped, whatever the sheet holds by the time the connection returns.
+ * GAP-279: one whose answer was lost, and is tried again, is one entry.
  */
 
 const WAITING = "Your last entry is waiting for a connection. Keep the app open until it is sent.";
@@ -223,4 +224,99 @@ test("one advance settled, then another opened: the first is what is sent, again
     { path: "/api/advance/a0/settle", body: expect.objectContaining({ amountMinor: "5" }) },
   ]);
   await expect(sheet.getByRole("button", { name: "Rs 0.09" })).toBeVisible();
+});
+
+/** Records what reached the server on `path`. The first is taken and its answer lost on the way back. */
+async function firstAnswerLost(page: Page, path: string) {
+  const entries: Entry[] = [];
+  await page.route(`**${path}`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    entries.push(route.request().postDataJSON() as Entry);
+    if (entries.length === 1) return route.abort();
+    return route.fulfill({ status: 201, json: { id: "e1" } });
+  });
+  return entries;
+}
+
+/** GAP-279 (F-2.2): a save whose answer is lost and is tried again is one entry. */
+async function saveTwiceAndExpectNoDoubt(
+  page: Page,
+  {
+    sheet,
+    save,
+    entries,
+    openIt,
+  }: { sheet: string; save: string; entries: Entry[]; openIt: () => Promise<void> },
+) {
+  const dialog = page.getByRole("dialog", { name: sheet });
+  const button = dialog.getByRole("button", { name: save });
+  await openIt();
+  await enterAmount(page, "5");
+  await button.click();
+  await expect(dialog.getByText(/may have been saved/)).toBeVisible();
+  await expectNoHorizontalScrollAt360And320(page);
+  expect(entries).toHaveLength(1);
+
+  await button.click();
+  await expect(dialog).toBeHidden();
+  expect(entries).toHaveLength(2);
+  expect(entries[0]?.requestKey).toMatch(/^[0-9a-f-]{36}$/);
+  expect(entries[1]).toEqual(entries[0]);
+  await expect(page.getByText(/may have been saved/)).toHaveCount(0);
+
+  await openIt();
+  await expect(dialog.getByRole("button", { name: /^Enter amount/ })).toBeVisible();
+  await expect(dialog.getByText(/earlier entry|last entry|may have been saved/)).toHaveCount(0);
+  // The next one is another entry.
+  await enterAmount(page, "9");
+  await button.click();
+  await expect.poll(() => entries.length).toBe(3);
+  expect(entries[2]?.requestKey).not.toBe(entries[0]?.requestKey);
+}
+
+test("an advance whose answer is lost, tried again: the same key twice, and no doubt left", async ({
+  page,
+}) => {
+  await mockPeople(page);
+  const entries = await firstAnswerLost(page, "/api/advance");
+  await page.goto("/people/drivers/d1");
+  await saveTwiceAndExpectNoDoubt(page, {
+    sheet: "Record an advance",
+    save: "Record advance",
+    entries,
+    openIt: async () => {
+      await page.getByRole("button", { name: "Driver money" }).click();
+      await page.getByRole("button", { name: "Record an advance" }).click();
+    },
+  });
+});
+
+test("a partner payout whose answer is lost, tried again: the same key twice, and no doubt left", async ({
+  page,
+}) => {
+  await mockPeople(page);
+  await mockJson(page, "**/api/partner/u1", 200, {
+    userId: "u1",
+    displayName: "Nimal",
+    period: { id: "p1", periodStart: "2026-12-01", periodEnd: "2026-12-31" },
+    putIn: { contributionsMinor: "0", outOfPocketMinor: "0" },
+    takenOut: { payoutsMinor: "0", settlementsMinor: "0" },
+    earned: { profitShareMinor: "0", managementFeeMinor: "0" },
+    holdingMinor: "0",
+    balanceMinor: "0",
+  });
+  for (const list of ["capital-contribution", "partner-payout", "banking-event"]) {
+    await mockJson(page, `**/api/${list}?userId=u1`, 200, []);
+  }
+  const entries = await firstAnswerLost(page, "/api/partner-payout");
+  await page.goto("/partners/u1");
+  await saveTwiceAndExpectNoDoubt(page, {
+    sheet: "Partner payout",
+    save: "Save payout",
+    entries,
+    openIt: async () => {
+      await page.getByRole("button", { name: "Partner money" }).click();
+      await page.getByRole("button", { name: "Partner payout" }).click();
+    },
+  });
 });

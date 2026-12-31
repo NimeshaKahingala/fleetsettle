@@ -15,6 +15,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface SettleAdvanceSheetProps {
   open: boolean;
@@ -48,12 +49,14 @@ export function SettleAdvanceSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [kind, setKind] = useState<SettlementKind>("spent");
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [occurredOn, setOccurredOn] = useState<BusinessDate>(today);
 
   const mutation = useEntryMutation(open, {
     entry: "settle-advance",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<AdvanceResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
@@ -67,7 +70,7 @@ export function SettleAdvanceSheet({
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save() {
     if (advance === null) return;
     if (amountMinor === null) return;
@@ -77,6 +80,7 @@ export function SettleAdvanceSheet({
         kind,
         amountMinor: toWire(amountMinor),
         occurredOn,
+        requestKey: requestKey(),
       } satisfies SettleAdvanceWireRequest,
     });
   }
