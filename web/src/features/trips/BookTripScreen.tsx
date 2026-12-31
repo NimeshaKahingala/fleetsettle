@@ -190,14 +190,23 @@ export function BookTripScreen({
       day.arrangement === "B" && (day.dayRecordState === null || day.dayRecordState === "open"),
   );
   const pausedDaysCount = pausedDays.length;
-  // Each day at its own daily lease's amount: a driver change can fall inside
-  // these dates. One that is not known leaves the whole sum unsaid (W-56).
-  const amountByDailyLease = new Map(
-    (dailyLeaseHistoryQuery.data ?? []).map((row) => [row.id, BigInt(row.dailyLeaseAmountMinor)]),
+  // Each day at the amount its own daily lease asks for that day: a driver
+  // change, or an amount agreed from later on (GAP-315), can fall inside these
+  // dates. One that is not known leaves the whole sum unsaid (W-56).
+  const amountsByDailyLease = new Map(
+    (dailyLeaseHistoryQuery.data ?? []).map((row) => [row.id, row.amounts]),
   );
   const pausedIncomeMinor = pausedDays.reduce<bigint | undefined>((sum, day) => {
-    const amount = amountByDailyLease.get(day.sourceId);
-    return sum === undefined || amount === undefined ? undefined : sum + amount;
+    const inForce = amountsByDailyLease
+      .get(day.sourceId)
+      ?.find(
+        (agreed) =>
+          agreed.effectiveFrom <= day.businessDate &&
+          (agreed.effectiveTo === null || agreed.effectiveTo >= day.businessDate),
+      );
+    return sum === undefined || inForce === undefined
+      ? undefined
+      : sum + BigInt(inForce.dailyLeaseAmountMinor);
   }, 0n);
 
   const mutation = useMutation({

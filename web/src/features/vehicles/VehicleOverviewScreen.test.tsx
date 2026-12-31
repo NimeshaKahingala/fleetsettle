@@ -9,7 +9,7 @@ import type {
 import { addDays, businessToday } from "@fleetsettle/shared";
 import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
 import {
   chooseAction,
@@ -683,6 +683,7 @@ test("history merges lease and daily-lease periods into one chronological list",
       effectiveFrom: "2026-06-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "450000",
+      amounts: [],
       driverId: "d1",
       driverName: "Sunil Perera",
     },
@@ -730,6 +731,7 @@ test("a lease entry in History is tappable onto its own hub; a daily-lease entry
       effectiveFrom: "2026-06-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "450000",
+      amounts: [],
       driverId: "d1",
       driverName: "Sunil Perera",
     },
@@ -769,6 +771,7 @@ test("F-4.8/GAP-25: End daily lease is offered only when one is actually running
       effectiveFrom: "2026-06-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "450000",
+      amounts: [],
       driverId: "d1",
       driverName: "Sunil Perera",
     },
@@ -815,6 +818,7 @@ test("F-4.3/GAP-2: Change the daily lease amount is offered only when one is act
       effectiveFrom: "2026-06-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "450000",
+      amounts: [],
       driverId: "d1",
       driverName: "Sunil Perera",
     },
@@ -861,6 +865,7 @@ test("F-4.7/GAP-146: Change daily lease driver is offered only when one is actua
       effectiveFrom: "2026-06-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "450000",
+      amounts: [],
       driverId: "d1",
       driverName: "Sunil Perera",
     },
@@ -931,6 +936,7 @@ test("F-1.7/GAP-146: Skip daily lease day is offered only when one is actually r
       effectiveFrom: "2026-06-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "450000",
+      amounts: [],
       driverId: "d1",
       driverName: "Sunil Perera",
     },
@@ -975,6 +981,7 @@ test("GAP-147: a skipped daily lease day can be undone from the vehicle overview
       effectiveFrom: "2026-06-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "450000",
+      amounts: [],
       driverId: "d1",
       driverName: "Sunil Perera",
     },
@@ -1376,6 +1383,7 @@ test("GAP-264: an archived vehicle offers no new work, but still takes a late co
           effectiveFrom: "2026-07-01",
           effectiveTo: null,
           dailyLeaseAmountMinor: "500000",
+          amounts: [],
         },
       ],
     }),
@@ -1409,6 +1417,7 @@ const fixedDailyLease: VehicleDailyLeaseHistoryRow = {
   effectiveFrom: "2026-06-01",
   effectiveTo: "2099-12-31",
   dailyLeaseAmountMinor: "450000",
+  amounts: [],
   driverId: "d1",
   driverName: "Sunil Perera",
 };
@@ -1490,4 +1499,42 @@ test("GAP-293: a daily lease whose last day has passed offers none of them", asy
     ...DAILY_LEASE_CHANGES,
     "End daily lease",
   ]);
+});
+
+describe("GAP-315: history gives the amount in force, and one agreed ahead with its date", () => {
+  const today = businessToday();
+  const ahead = addDays(today, 40);
+  const agreed = (dailyLeaseAmountMinor: string, effectiveFrom: string) => ({
+    dailyLeaseAmountMinor,
+    effectiveFrom,
+    effectiveTo: null,
+  });
+  const shortDate = new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+  test.each([
+    [
+      "one agreed from later on",
+      { amounts: [agreed("450000", "2026-06-01"), agreed("600000", ahead)] },
+      `Daily lease · Rs 4,500/day, then Rs 6,000/day from ${shortDate.format(new Date(`${ahead}T00:00:00Z`))}`,
+    ],
+    [
+      "one that has already begun",
+      { amounts: [agreed("400000", "2026-06-01"), agreed("450000", today)] },
+      "Daily lease · Rs 4,500/day",
+    ],
+    [
+      "a daily lease that has not begun",
+      { effectiveFrom: ahead, amounts: [agreed("450000", ahead)] },
+      "Daily lease · Rs 4,500/day",
+    ],
+  ])("%s", async (_, over, text) => {
+    const row = { ...fixedDailyLease, ...over };
+    renderOverview({ get: baseGet({ "/api/vehicle/v1/daily-lease": [row] }) });
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
 });

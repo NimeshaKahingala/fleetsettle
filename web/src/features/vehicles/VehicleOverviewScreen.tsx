@@ -1,4 +1,4 @@
-import { format, parse } from "@fleetsettle/shared";
+import { format, parse, type BusinessDate } from "@fleetsettle/shared";
 import type {
   ExpenseListRow,
   IncidentResponse,
@@ -97,6 +97,22 @@ function formatShortDate(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
+/** GAP-315/F-4.3: the amount in force, then any agreed from a later day, each with the day it starts. */
+function dailyLeaseAmounts(row: VehicleDailyLeaseHistoryRow, today: BusinessDate): string {
+  const perDay = (amountMinor: string) => `Rs ${format(parse(amountMinor))}/day`;
+  // One not begun is shown at its first day's amount, so that is not "later".
+  const shownFor = row.effectiveFrom > today ? row.effectiveFrom : today;
+  return [
+    perDay(row.dailyLeaseAmountMinor),
+    ...row.amounts
+      .filter((agreed) => agreed.effectiveFrom > shownFor)
+      .map(
+        (agreed) =>
+          `${perDay(agreed.dailyLeaseAmountMinor)} from ${formatShortDate(agreed.effectiveFrom)}`,
+      ),
+  ].join(", then ");
+}
+
 /**
  * Web-P5's history tab: arrangement-A and -B periods merged into one
  * chronological list — `Timeline`'s own shape (who, when, what) already
@@ -108,6 +124,7 @@ function formatShortDate(date: string): string {
 function buildHistoryEntries(
   leases: VehicleLeaseHistoryRow[],
   dailyLeases: VehicleDailyLeaseHistoryRow[],
+  today: BusinessDate,
   onSelectLease: (leaseId: string) => void,
 ): TimelineEntry[] {
   const leaseEntries = leases.map((row) => ({
@@ -122,7 +139,7 @@ function buildHistoryEntries(
     key: `daily-lease-${row.id}`,
     who: row.driverName,
     whenLabel: `${formatShortDate(row.effectiveFrom)} – ${row.effectiveTo !== null ? formatShortDate(row.effectiveTo) : "ongoing"}`,
-    description: `Daily lease · Rs ${format(parse(row.dailyLeaseAmountMinor))}/day`,
+    description: `Daily lease · ${dailyLeaseAmounts(row, today)}`,
     sortDate: row.effectiveFrom,
   }));
 
@@ -249,6 +266,7 @@ export function VehicleOverviewScreen({
   const historyEntries = buildHistoryEntries(
     leaseHistoryQuery.data ?? [],
     dailyLeaseHistoryQuery.data ?? [],
+    today,
     onSelectLease,
   );
   const historyFailure =

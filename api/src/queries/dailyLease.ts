@@ -381,8 +381,13 @@ export async function findDailyLeaseForBusiness(
   return rows[0] as DailyLeaseRow | undefined;
 }
 
-/** The current rate — `effective_to IS NULL` (DM §7's exclusion constraint guarantees at most one). */
-export async function findCurrentDailyLeaseRate(
+/**
+ * The newest amount agreed — `effective_to IS NULL` (DM §7's exclusion
+ * constraint guarantees at most one). It may not have begun, so it is what the
+ * next change is dated after, never what the daily lease costs now (GAP-315):
+ * that is `findDailyLeaseAmountInForce`.
+ */
+export async function findNewestDailyLeaseRate(
   db: ReadDb,
   dailyLeaseId: string,
 ): Promise<{ dailyLeaseAmountMinor: bigint; effectiveFrom: string } | undefined> {
@@ -461,10 +466,35 @@ export async function findDailyLeaseRateForDate(
   return rows[0];
 }
 
-const CURRENT_RATE = and(
-  eq(dailyLeaseRate.dailyLeaseId, dailyLease.id),
-  isNull(dailyLeaseRate.effectiveTo),
-);
+/**
+ * GAP-315/F-4.3: the amount a daily lease is at, for a business date. In force
+ * on that date; on the last day, for one that has ended; ⚑ on the first day,
+ * for one that has not begun. Only ever one of its own days, so an amount that
+ * was agreed and never charged is not shown. `LEAST` passes over a NULL last day.
+ */
+const isAmountInForce = (date: string) => {
+  const day = sql`GREATEST(LEAST(${date}::date, ${dailyLease.effectiveTo}), ${dailyLease.effectiveFrom})`;
+  return and(
+    eq(dailyLeaseRate.dailyLeaseId, dailyLease.id),
+    lte(dailyLeaseRate.effectiveFrom, day),
+    or(isNull(dailyLeaseRate.effectiveTo), gte(dailyLeaseRate.effectiveTo, day)),
+  );
+};
+
+/** What one daily lease is at on a business date (`isAmountInForce`). The caller has already found the lease in its own business. */
+export async function findDailyLeaseAmountInForce(
+  db: ReadDb,
+  dailyLeaseId: string,
+  date: string,
+): Promise<bigint | undefined> {
+  const rows = await db
+    .select({ dailyLeaseAmountMinor: dailyLeaseRate.dailyLeaseAmountMinor })
+    .from(dailyLease)
+    .innerJoin(dailyLeaseRate, isAmountInForce(date))
+    .where(eq(dailyLease.id, dailyLeaseId))
+    .limit(1);
+  return rows[0]?.dailyLeaseAmountMinor;
+}
 
 export interface ActiveDailyLeaseRow extends DailyLeaseRow {
   vehicleRegistration: string;
@@ -515,14 +545,7 @@ export async function listActiveDailyLeasesForBusiness(
     .from(dailyLease)
     .innerJoin(vehicle, eq(vehicle.id, dailyLease.vehicleId))
     .innerJoin(driver, eq(driver.id, dailyLease.driverId))
-    .innerJoin(
-      dailyLeaseRate,
-      and(
-        eq(dailyLeaseRate.dailyLeaseId, dailyLease.id),
-        lte(dailyLeaseRate.effectiveFrom, today),
-        or(isNull(dailyLeaseRate.effectiveTo), gte(dailyLeaseRate.effectiveTo, today)),
-      ),
-    )
+    .innerJoin(dailyLeaseRate, isAmountInForce(today))
     .where(
       and(
         eq(dailyLease.businessId, businessId),
@@ -541,38 +564,68 @@ export interface VehicleDailyLeaseHistoryRow {
   id: string;
   effectiveFrom: string;
   effectiveTo: string | null;
+  /** In force on the date asked about (`isAmountInForce`). */
   dailyLeaseAmountMinor: bigint;
+  /** Every amount that applies on a day of the lease, first to start first. */
+  amounts: DailyLeaseRateRow[];
   driverId: string;
   driverName: string;
 }
 
 /**
  * Vehicle overview's history tab (Web-P5): every arrangement-B period this
- * vehicle has had, ended ones included, driver already joined. Each row's
- * rate is its *current* one (`CURRENT_RATE`, `effective_to IS NULL`) — safe
- * today because no path yet changes a daily lease's rate after creation
- * (F-4.3, not built), so `dailyLeaseRate` never has more than one row per
- * daily lease. The same simplification `ConfirmDayCard`'s own doc comment
- * already records for exactly this reason.
+ * vehicle has had, ended ones included, driver already joined, each at the
+ * amount in force on `today` (GAP-315). `amounts` is for a reader asking about
+ * other days: a trip booked ahead can pause days at an amount agreed from later
+ * on. One agreed from after the lease's last day never applied, so it is left
+ * out. Two reads, whatever the number of leases (IG §2).
  */
 export async function listDailyLeasesForVehicle(
   db: ReadDb,
   businessId: string,
   vehicleId: string,
+  today: string,
 ): Promise<VehicleDailyLeaseHistoryRow[]> {
-  const rows = await db
-    .select({
-      id: dailyLease.id,
-      effectiveFrom: dailyLease.effectiveFrom,
-      effectiveTo: dailyLease.effectiveTo,
-      dailyLeaseAmountMinor: dailyLeaseRate.dailyLeaseAmountMinor,
-      driverId: dailyLease.driverId,
-      driverName: driver.name,
-    })
-    .from(dailyLease)
-    .innerJoin(driver, eq(driver.id, dailyLease.driverId))
-    .innerJoin(dailyLeaseRate, CURRENT_RATE)
-    .where(and(eq(dailyLease.businessId, businessId), eq(dailyLease.vehicleId, vehicleId)))
-    .orderBy(desc(dailyLease.effectiveFrom));
-  return rows;
+  const ofVehicle = and(eq(dailyLease.businessId, businessId), eq(dailyLease.vehicleId, vehicleId));
+  const [leases, agreed] = await Promise.all([
+    db
+      .select({
+        id: dailyLease.id,
+        effectiveFrom: dailyLease.effectiveFrom,
+        effectiveTo: dailyLease.effectiveTo,
+        dailyLeaseAmountMinor: dailyLeaseRate.dailyLeaseAmountMinor,
+        driverId: dailyLease.driverId,
+        driverName: driver.name,
+      })
+      .from(dailyLease)
+      .innerJoin(driver, eq(driver.id, dailyLease.driverId))
+      .innerJoin(dailyLeaseRate, isAmountInForce(today))
+      .where(ofVehicle)
+      .orderBy(desc(dailyLease.effectiveFrom)),
+    db
+      .select({
+        dailyLeaseId: dailyLeaseRate.dailyLeaseId,
+        dailyLeaseAmountMinor: dailyLeaseRate.dailyLeaseAmountMinor,
+        effectiveFrom: dailyLeaseRate.effectiveFrom,
+        effectiveTo: dailyLeaseRate.effectiveTo,
+      })
+      .from(dailyLeaseRate)
+      .innerJoin(dailyLease, eq(dailyLease.id, dailyLeaseRate.dailyLeaseId))
+      .where(
+        and(
+          ofVehicle,
+          or(
+            isNull(dailyLease.effectiveTo),
+            lte(dailyLeaseRate.effectiveFrom, dailyLease.effectiveTo),
+          ),
+        ),
+      )
+      .orderBy(asc(dailyLeaseRate.effectiveFrom)),
+  ]);
+  return leases.map((lease) => ({
+    ...lease,
+    amounts: agreed
+      .filter(({ dailyLeaseId }) => dailyLeaseId === lease.id)
+      .map(({ dailyLeaseId: _, ...amount }) => amount),
+  }));
 }

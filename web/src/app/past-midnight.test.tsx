@@ -115,6 +115,7 @@ test("a vehicle left open no longer offers to end a daily lease whose last day h
     effectiveFrom: "2026-06-01",
     effectiveTo: "2027-01-01",
     dailyLeaseAmountMinor: "1500000",
+    amounts: [],
     driverId: "d1",
     driverName: "Sunil",
   };

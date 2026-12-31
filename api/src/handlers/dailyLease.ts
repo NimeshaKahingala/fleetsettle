@@ -17,7 +17,7 @@ import {
 import { isPatternDay } from "../domain/day-card-plan.js";
 import { NotFoundError, VehicleArrangementMismatchError } from "../errors/app-error.js";
 import {
-  findCurrentDailyLeaseRate,
+  findDailyLeaseAmountInForce,
   findDailyLeaseForBusiness,
   listActiveDailyLeasesForBusiness,
   listLeaseDayExceptionsForLease,
@@ -111,10 +111,11 @@ export const getDailyLeaseHandler: RouteHandler<typeof getDailyLeaseRoute, Env> 
 
   const row = await findDailyLeaseForBusiness(c.get("reader"), businessId, id);
   if (!row) throw new NotFoundError();
-  const rate = await findCurrentDailyLeaseRate(c.get("reader"), id);
-  if (!rate) throw new NotFoundError();
+  const today = businessToday(requireBusinessTimezone(c));
+  const amountMinor = await findDailyLeaseAmountInForce(c.get("reader"), id, today);
+  if (amountMinor === undefined) throw new NotFoundError();
 
-  return c.json(toResponse(row, rate.dailyLeaseAmountMinor), 200);
+  return c.json(toResponse(row, amountMinor), 200);
 };
 
 /** F-4.7/UC-36/GAP-62. `leaseAndTripLifecycle` — the same gate as starting one. */
