@@ -31,6 +31,7 @@ import { useQueryState } from "../../lib/useQueryState.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface PartnerDetailScreenProps {
   userId: string;
@@ -77,11 +78,14 @@ function usePartnerEntry<TData>(
   { open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void },
   entry: string,
   changes: readonly QueryKey[],
+  /** `sameEntry` from a sheet whose request carries a repeat key, and no other. */
+  repeat: { sameEntry?: true } = {},
 ) {
   const api = useApi();
   const queryClient = useQueryClient();
   return useEntryMutation(open, {
     entry,
+    ...repeat,
     mutationFn: ({ path, body }: HeldRequest) => api.post<TData>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       for (const queryKey of changes) void queryClient.invalidateQueries({ queryKey });
@@ -117,6 +121,7 @@ function CapitalContributionSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
+  const requestKey = useRequestKey(open);
   const mutation = usePartnerEntry<CapitalContributionResponse>(
     { open, onOpenChange },
     "capital-contribution",
@@ -124,9 +129,10 @@ function CapitalContributionSheet({
       ["partner", userId],
       ["capital-contribution", userId],
     ],
+    { sameEntry: true },
   );
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save() {
     if (amountMinor === null) return;
     mutation.mutate({
@@ -136,6 +142,7 @@ function CapitalContributionSheet({
         amountMinor: toWire(amountMinor),
         contributedOn,
         ...(note.trim().length > 0 ? { note: note.trim() } : {}),
+        requestKey: requestKey(),
       },
     });
   }
@@ -196,6 +203,7 @@ function PartnerPayoutSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
+  const requestKey = useRequestKey(open);
   const mutation = usePartnerEntry<PartnerPayoutResponse>(
     { open, onOpenChange },
     "partner-payout",
@@ -203,9 +211,10 @@ function PartnerPayoutSheet({
       ["partner", userId],
       ["partner-payout", userId],
     ],
+    { sameEntry: true },
   );
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save() {
     if (amountMinor === null) return;
     mutation.mutate({
@@ -215,6 +224,7 @@ function PartnerPayoutSheet({
         amountMinor: toWire(amountMinor),
         kind,
         occurredOn,
+        requestKey: requestKey(),
       },
     });
   }

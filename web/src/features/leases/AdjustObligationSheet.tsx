@@ -15,6 +15,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface AdjustObligationSheetProps {
   open: boolean;
@@ -50,6 +51,7 @@ export function AdjustObligationSheet({
 }: AdjustObligationSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [adjustmentType, setAdjustmentType] = useState<AdjustmentType>("waiver");
   const [sign, setSign] = useState<1 | -1>(-1);
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
@@ -66,6 +68,7 @@ export function AdjustObligationSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "adjust-due",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<AdjustmentResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "obligation"] });
@@ -73,7 +76,7 @@ export function AdjustObligationSheet({
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save(value: Minor) {
     mutation.mutate({
       path: "/api/adjustment",
@@ -83,6 +86,7 @@ export function AdjustObligationSheet({
         amountMinor: toWire(value),
         sign,
         ...(reason.trim() !== "" ? { reason: reason.trim() } : {}),
+        requestKey: requestKey(),
       },
     });
   }

@@ -13,6 +13,7 @@ import { ApiError } from "../../lib/api.js";
 import { BusinessClock } from "../../lib/useBusinessToday.js";
 import { duesServer, expectOneRequest } from "../../test/duesServer.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { withRequestKey } from "../../test/requestKey.js";
 import { TripDetailScreen } from "./TripDetailScreen.js";
 
 const today = asBusinessDate("2026-07-15");
@@ -296,12 +297,15 @@ test("GAP-100 — recording an advance from Trip detail posts the trip id", asyn
   await user.click(submitButton);
 
   await vi.waitFor(() =>
-    expect(post).toHaveBeenCalledWith("/api/advance", {
-      driverId: "d1",
-      tripId: "t1",
-      amountMinor: "40000",
-      issuedOn: today,
-    }),
+    expect(post).toHaveBeenCalledWith(
+      "/api/advance",
+      withRequestKey({
+        driverId: "d1",
+        tripId: "t1",
+        amountMinor: "40000",
+        issuedOn: today,
+      }),
+    ),
   );
 });
 
@@ -417,16 +421,19 @@ test("GAP-148: a closed trip can record a trip-scoped post-closure charge", asyn
   await user.click(screen.getByRole("button", { name: "Record charge" }));
 
   await vi.waitFor(() =>
-    expect(post).toHaveBeenCalledWith("/api/post-closure-charge", {
-      partyType: "customer",
-      partyCustomerId: "c1",
-      vehicleId: "v1",
-      sourceType: "trip",
-      sourceId: "t1",
-      amountMinor: "50000",
-      dueOn: today,
-      note: "Toll arrived after return",
-    }),
+    expect(post).toHaveBeenCalledWith(
+      "/api/post-closure-charge",
+      withRequestKey({
+        partyType: "customer",
+        partyCustomerId: "c1",
+        vehicleId: "v1",
+        sourceType: "trip",
+        sourceId: "t1",
+        amountMinor: "50000",
+        dueOn: today,
+        note: "Toll arrived after return",
+      }),
+    ),
   );
 });
 

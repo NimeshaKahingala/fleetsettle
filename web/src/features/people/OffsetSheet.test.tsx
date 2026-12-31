@@ -3,6 +3,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { withRequestKey } from "../../test/requestKey.js";
 import { OffsetSheet } from "./OffsetSheet.js";
 
 const today = asBusinessDate("2026-07-15");
@@ -30,11 +31,14 @@ test("records an offset with the amount, today's date pre-filled, and closes on 
   await user.click(screen.getByRole("button", { name: "Record offset" }));
 
   await vi.waitFor(() =>
-    expect(post).toHaveBeenCalledWith("/api/offset", {
-      driverId: "d1",
-      amountMinor: "5000",
-      occurredOn: today,
-    }),
+    expect(post).toHaveBeenCalledWith(
+      "/api/offset",
+      withRequestKey({
+        driverId: "d1",
+        amountMinor: "5000",
+        occurredOn: today,
+      }),
+    ),
   );
   await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
 });

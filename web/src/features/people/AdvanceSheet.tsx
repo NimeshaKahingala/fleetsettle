@@ -13,6 +13,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface AdvanceSheetProps {
   open: boolean;
@@ -51,6 +52,7 @@ export function AdvanceSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const { control, handleSubmit, reset } = useForm<AdvanceFormValues>({
     resolver: zodResolver(advanceFormSchema),
     defaultValues: { issuedOn: today },
@@ -65,6 +67,7 @@ export function AdvanceSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "advance",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<AdvanceResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
@@ -76,7 +79,7 @@ export function AdvanceSheet({
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save(values: AdvanceFormValues) {
     mutation.mutate({
       path: "/api/advance",
@@ -85,6 +88,7 @@ export function AdvanceSheet({
         ...(tripId !== undefined ? { tripId } : {}),
         amountMinor: toWire(values.amountMinor),
         issuedOn: values.issuedOn,
+        requestKey: requestKey(),
       } satisfies IssueAdvanceWireRequest,
     });
   }
