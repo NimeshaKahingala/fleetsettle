@@ -106,7 +106,8 @@ export function RenewVehicleDocumentSheet({
       open={open}
       onOpenChange={onOpenChange}
       title="Renew paperwork"
-      heldBy={[["vehicle", vehicleId, "document"]]}
+      // Opened from the menu it is filled in from no read.
+      {...(initialDocument !== undefined ? { heldBy: [["vehicle", vehicleId, "document"]] } : {})}
     >
       <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
         <LastEntryNote mutation={mutation} />

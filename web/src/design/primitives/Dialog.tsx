@@ -3,8 +3,10 @@ import { X } from "lucide-react";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
+import { useSavesHeld } from "../../lib/savesHeld.js";
 import { useIsCovered } from "../../lib/signedOutCover.js";
 import { Button } from "./Button.js";
+import { NotRefreshed } from "./NotRefreshed.js";
 
 export interface DialogProps {
   open: boolean;
@@ -96,8 +98,15 @@ export function DialogConfirmFooter({
   /** False if confirming saves nothing (`Button`). */
   saves?: boolean;
 }) {
+  const { heldBy } = useSavesHeld();
   return (
     <>
+      {/* The row of the form behind says it too, but cannot be read or tapped from here. */}
+      {saves && heldBy.length > 0 ? (
+        <div className="-mx-4">
+          <NotRefreshed place="sheet" reads={heldBy} />
+        </div>
+      ) : null}
       <Button
         size="cta"
         variant={variant}

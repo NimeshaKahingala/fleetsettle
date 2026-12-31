@@ -363,6 +363,7 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
                       of the label truncating first. */}
                   <Button
                     type="button"
+                    data-entry-choice
                     variant="ghost"
                     size="icon"
                     className="shrink-0"

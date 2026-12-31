@@ -47,13 +47,13 @@ const SHEETS: Record<string, string> = {
   "features/vehicles/ChangeVehicleArrangementSheet.tsx: Change arrangement":
     'held by [["vehicle", vehicleId]]',
   "features/vehicles/RenewVehicleDocumentSheet.tsx: Renew paperwork":
-    'held by [["vehicle", vehicleId, "document"]]',
+    'held by [["vehicle", vehicleId, "document"]], if initialDocument !== undefined',
   "features/vehicles/SetServiceIntervalSheet.tsx: Service interval":
     'held by [["vehicle", vehicleId]]',
   'features/vehicles/SettleVehicleLoanSheet.tsx: fullyPaid ? "Close the loan" : "Settle and close"':
     "held by [vehicleLoansKey(vehicleId)]",
   'features/costs/RecordExpenseSheet.tsx: editing !== undefined ? "Edit expense" : "Record expense"':
-    "held by [editingFrom], when it is an edit",
+    "held by [editingFrom], if editing !== undefined && editingFrom !== undefined",
   "features/daily/SomethingElseSheet.tsx: Something else": "free",
   "features/home/ReleaseDepositSheet.tsx: Release this deposit": "free",
   "features/leases/CancelRentalSection.tsx: Cancel this rental": "free",
@@ -187,9 +187,10 @@ function ruleOf(tag: string): string {
   if (named !== null) {
     return `${named[1] === "heldBy" ? "held by" : "list from"} ${(named[2] ?? "").trim()}`;
   }
-  return tag.includes("{ heldBy: [editingFrom] }")
-    ? "held by [editingFrom], when it is an edit"
-    : "free";
+  const sometimes = /\{\.\.\.\((.*?) \? \{ heldBy: (.*?) \} : \{\}/.exec(tag);
+  return sometimes === null
+    ? "free"
+    : `held by ${sometimes[2] ?? ""}, if ${(sometimes[1] ?? "").trim()}`;
 }
 
 interface Found {

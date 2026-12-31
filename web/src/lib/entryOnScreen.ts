@@ -56,18 +56,27 @@ function rememberEntryField(): void {
 const typedIn = new WeakSet<Element>();
 let typedAddress: string | null = null;
 
-/** Besides a key pressed in a field: a picker or amount opened, a choice pressed. */
-const CHOICE = "[data-entry-field], [aria-pressed], [role=checkbox], [role=radio]";
+/**
+ * Besides what is typed or picked in a field of the browser's own (a date, a
+ * list, a photo): a picker or amount opened, a choice pressed or ticked, and
+ * `data-entry-choice`, for any other button that puts something in, such as a
+ * key of the amount pad.
+ */
+const CHOICE =
+  "[data-entry-field], [data-entry-choice], [aria-pressed], [role=checkbox], [role=radio]";
 
-function rememberTyping({ type, target }: Event): void {
+function rememberTyping(event: Event): void {
+  const { type, target } = event;
   if (!(target instanceof Element) || target.closest(VIEW_FIELDS) !== null) return;
+  // A date half typed is not yet one to the browser, and is told by its keys alone.
+  if (event instanceof KeyboardEvent && !(target.matches(FIELD) && event.key.length === 1)) return;
   if (type === "click" && target.closest(CHOICE) === null) return;
-  const dialog = target.closest(DIALOG);
-  if (dialog === null) {
+  if (target.closest(DIALOG) === null) {
     if (isEntryPage()) typedAddress = window.location.pathname;
-  } else if ([...dialog.querySelectorAll(FIELD)].some((f) => f.closest(VIEW_FIELDS) === null)) {
-    typedIn.add(dialog);
+    return;
   }
+  // A picker or a pad is a sheet over the one it fills in: it counts for both.
+  for (const dialog of document.querySelectorAll(DIALOG)) typedIn.add(dialog);
 }
 
 /** A screen that takes an entry, whichever of its steps it is on. */
@@ -83,7 +92,7 @@ const isTypedIn = (): boolean =>
 export function watchEntryFields(): void {
   document.addEventListener("click", rememberEntryField, true);
   document.addEventListener("input", rememberEntryField, true);
-  for (const type of ["click", "input", "change"]) {
+  for (const type of ["click", "input", "change", "keydown"]) {
     document.addEventListener(type, rememberTyping, true);
   }
 }

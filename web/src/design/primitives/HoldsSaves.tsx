@@ -24,7 +24,7 @@ export function HoldsSaves({
     return () => setButtons((n) => n - 1);
   }, []);
   const saves = buttons > 0;
-  const value = useMemo(() => ({ old, saves, join }), [old, saves, join]);
+  const value = useMemo(() => ({ old, heldBy, saves, join }), [old, heldBy, saves, join]);
   return <SavesHeldContext.Provider value={value}>{children}</SavesHeldContext.Provider>;
 }
 

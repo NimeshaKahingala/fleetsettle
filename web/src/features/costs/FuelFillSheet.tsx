@@ -244,6 +244,7 @@ export function FuelFillSheet({
               </p>
               <button
                 type="button"
+                data-entry-choice
                 onClick={() => setBorneByUs((b) => !b)}
                 className="min-h-tap w-fit rounded-sm border border-transparent bg-surface-sunken px-3 text-body text-brand-ink"
               >

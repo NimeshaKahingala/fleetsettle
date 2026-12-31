@@ -88,6 +88,7 @@ export function EntityPicker({
                 <li key={option.id}>
                   <button
                     type="button"
+                    data-entry-choice
                     onClick={() => {
                       onChange(option);
                       setOpen(false);

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { goOffline, goOnline } from "./support/connection.js";
 import { earlierDay, lease, openHomeWith } from "./support/homeWorkload.js";
 import {
   expectNoHorizontalScrollAt360And320,
@@ -436,14 +437,14 @@ for (const form of OVERWRITERS) {
     await expect(sheet).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
-    await page.context().setOffline(true);
+    await goOffline(page);
     await comeBack(page);
     await form.open(page);
     await expect(sheet.getByText(/^No connection\./)).toBeVisible();
     await expectHeld();
     state.records[form.record] = form.now;
     state.hanging = ALL_BUT_SESSION;
-    await page.context().setOffline(false);
+    await goOnline(page);
     await page.clock.runFor(2_000);
     await expectHeld();
     state.hanging = null;
@@ -591,4 +592,114 @@ test("GAP-343: after a save with no answer, one read that never comes is called 
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText(READ)).toHaveCount(0);
   await expectForm(page);
+});
+
+const rentDue = (over: Record<string, unknown>) => ({
+  id: "44444444-4444-4444-8444-444444444444",
+  kind: "rent",
+  dueOn: "2026-12-12",
+  effectiveDueOn: "2026-12-12",
+  amountMinor: "7000000",
+  settledMinor: "0",
+  waivedMinor: "0",
+  writtenOffMinor: "0",
+  status: "pending",
+  ...over,
+});
+const withDue = (page: Page) =>
+  changedElsewhere(page, "/leases/l1", {
+    "/api/lease/l1": rental("7000000"),
+    "/api/lease/l1/obligation": [rentDue({})],
+    "/api/customer/c1/obligation": [rentDue({})],
+    "/api/customer/c1": { id: "c1", name: "Kamal", customerType: "person" },
+  });
+const DUES = "/api/lease/l1/obligation";
+
+for (const [how, now, fresh] of [
+  ["fell", rentDue({ status: "part_paid", settledMinor: "3000000" }), "Rs 40,000"],
+  ["rose", rentDue({ amountMinor: "9000000" }), "Rs 90,000"],
+  ["is gone", rentDue({ status: "paid", settledMinor: "7000000" }), null],
+] as const) {
+  test(`GAP-321: Write off a due that ${how} meanwhile never sends the old amount`, async ({
+    page,
+  }, testInfo) => {
+    const { state, writes } = await withDue(page);
+    await expect(page.getByText("Rs 70,000").first()).toBeVisible();
+    state.failing = /obligation$/;
+    await comeBack(page);
+    await secondsPass(page, 20);
+    await page.getByRole("button", { name: /Rent.*Rs 70,000/ }).click();
+    await page.getByRole("button", { name: "Write off" }).click();
+    const sheet = page.getByRole("dialog", { name: "Write off" });
+    const save = sheet.getByRole("button", { name: "Write off", exact: true });
+    await sheet.getByLabel("Reason").fill("Left the country");
+    await expect(sheet.getByText(WAITS)).toBeVisible();
+    await expect(save).toBeDisabled();
+    state.records[DUES] = [now];
+    state.failing = null;
+    await sheet.getByRole("button", { name: "Try again" }).click();
+    if (fresh === null) {
+      await expect(sheet).toHaveCount(0);
+      await expect(page.getByText(/^That due is no longer owed/)).toBeVisible();
+      await expectNoHorizontalScrollAt360And320(page);
+      await testInfo.attach("gone", { body: await page.screenshot(), contentType: "image/png" });
+      expect(writes).toEqual([]);
+      return;
+    }
+    await expect(sheet.getByRole("button", { name: fresh })).toBeVisible();
+    await expect(sheet.getByText("Changed since you opened this: was Rs 70,000.")).toBeVisible();
+    await expect(sheet.getByLabel("Reason")).toHaveValue("Left the country");
+    await save.click();
+    await expect.poll(() => writes.length).toBe(1);
+    expect(writes[0]?.body).toMatchObject({
+      amountMinor: `${fresh.replace(/\D/g, "")}00`,
+    });
+  });
+}
+
+test("GAP-321: signed out on Collect payment's last step keeps the amount and its split", async ({
+  page,
+}) => {
+  await withDue(page);
+  await page.getByRole("button", { name: "Collect payment" }).click();
+  const sheet = page.getByRole("dialog", { name: "Collect payment" });
+  for (const key of ["7", "0", "0", "0", "0"]) {
+    await sheet.getByRole("button", { name: key, exact: true }).click();
+  }
+  await sheet.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(sheet.getByRole("button", { name: /^Confirm/ })).toBeVisible();
+  await page.route("**/api/**", (route) =>
+    route.fulfill({
+      status: 401,
+      json: { code: "INVALID_TOKEN", error: "Invalid token", requestId: "r1" },
+    }),
+  );
+  await comeBack(page);
+  await secondsPass(page, 20);
+  await expect(sheet.getByText("Rs 700").first()).toBeVisible();
+});
+
+test("GAP-321: the confirm to close the month, already open, says why it waits", async ({
+  page,
+}, testInfo) => {
+  const { state } = await changedElsewhere(page, "/period/close", {
+    "/api/accounting-period/checklist": {
+      period: { id: "p1", periodStart: "2026-12-01", periodEnd: "2026-12-31" },
+      checklist: {},
+    },
+  });
+  await page.getByRole("button", { name: "Close this month" }).click();
+  const dialog = page.getByRole("dialog");
+  const confirm = dialog.getByRole("button", { name: "Close December permanently" });
+  await expect(confirm).toBeEnabled();
+  state.failing = ALL_BUT_SESSION;
+  await comeBack(page);
+  await secondsPass(page, 20);
+  await expect(confirm).toBeDisabled();
+  await expect(dialog.getByText(WAITS)).toBeVisible();
+  await expectNoHorizontalScrollAt360And320(page);
+  await testInfo.attach("dialog", { body: await page.screenshot(), contentType: "image/png" });
+  state.failing = null;
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(confirm).toBeEnabled();
 });

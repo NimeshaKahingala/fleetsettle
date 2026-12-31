@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { goOffline, goOnline } from "./support/connection.js";
 import { earlierDay, lease, openHomeWith } from "./support/homeWorkload.js";
 import { expectNoHorizontalScrollAt360And320, mockJson } from "./support/mocks.js";
 import { mockPeople } from "./support/people.js";
@@ -76,7 +77,7 @@ async function closeSheet(page: Page) {
 async function saveFiveOfFuelOffline(page: Page) {
   await openExpense(page);
   await enterExpense(page, "5", "Fuel");
-  await page.context().setOffline(true);
+  await goOffline(page);
   await record(page).click();
   await closeSheet(page);
 }
@@ -93,7 +94,7 @@ test("the sheet left closed: the 5 of fuel is sent once, and Home has not moved"
   expect(before.equals(await page.screenshot({ animations: "disabled" }))).toBe(true);
   expect(got.entries).toEqual([]);
 
-  await page.context().setOffline(false);
+  await goOnline(page);
   await expect.poll(() => got.entries.length).toBe(1);
   await settle(page);
   expect(got.entries).toEqual([expect.objectContaining({ amountMinor: "5", category: "fuel" })]);
@@ -106,7 +107,7 @@ test("the sheet opened again: it is empty, says one is waiting, and the 5 is sen
   await saveFiveOfFuelOffline(page);
   await openExpense(page);
 
-  await page.context().setOffline(false);
+  await goOnline(page);
   await expect.poll(() => got.entries.length).toBe(1);
   await settle(page);
   expect(got.entries).toEqual([expect.objectContaining({ amountMinor: "5", category: "fuel" })]);
@@ -122,7 +123,7 @@ test("opened again and 9 of repairs typed: the 5 is sent, and the 9 is still the
   await openExpense(page);
   await enterExpense(page, "9", "Repairs");
 
-  await page.context().setOffline(false);
+  await goOnline(page);
   await expect.poll(() => got.entries.length).toBe(1);
   await settle(page);
   expect(got.entries).toEqual([expect.objectContaining({ amountMinor: "5", category: "fuel" })]);
@@ -147,7 +148,7 @@ test("two saved with no connection: both are sent, in order, each with its own d
   await expectNoHorizontalScrollAt360And320(page);
   await closeSheet(page);
 
-  await page.context().setOffline(false);
+  await goOnline(page);
   await expect.poll(() => got.entries.length).toBe(2);
   await settle(page);
   expect(got.entries).toEqual([
@@ -176,7 +177,7 @@ test("two advances to a driver, from a sheet of another kind: both are sent, in 
   };
   await open();
   await enterAmount(page, "5");
-  await page.context().setOffline(true);
+  await goOffline(page);
   await save.click();
   await closeSheet(page);
   await open();
@@ -186,7 +187,7 @@ test("two advances to a driver, from a sheet of another kind: both are sent, in 
   await expect(sheet.getByText(BOTH_WAITING)).toBeVisible();
   await expectNoHorizontalScrollAt360And320(page);
 
-  await page.context().setOffline(false);
+  await goOnline(page);
   await expect.poll(() => got.entries.length).toBe(2);
   await settle(page);
   expect(got.entries).toEqual([
@@ -211,13 +212,13 @@ test("one advance settled, then another opened: the first is what is sent, again
   const settleAdvance = page.getByRole("button", { name: /^Settle advance from/ });
   await settleAdvance.nth(0).click();
   await enterAmount(page, "5");
-  await page.context().setOffline(true);
+  await goOffline(page);
   await sheet.getByRole("button", { name: "Save settlement" }).click();
   await closeSheet(page);
   await settleAdvance.nth(1).click();
   await enterAmount(page, "9");
 
-  await page.context().setOffline(false);
+  await goOnline(page);
   await expect.poll(() => sent.length).toBe(1);
   await settle(page);
   expect(sent).toEqual([
@@ -506,7 +507,7 @@ for (const entry of FIELD_ENTRIES) {
           await page.waitForTimeout(400);
         }
       }
-      await page.context().setOffline(true);
+      await goOffline(page);
       if (returned) {
         await page.evaluate(() =>
           document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
@@ -517,7 +518,7 @@ for (const entry of FIELD_ENTRIES) {
       await entry.save(page);
       await settle(page);
       expect(sent).toEqual([]);
-      await page.context().setOffline(false);
+      await goOnline(page);
       await expect.poll(() => sent.length).toBe(1);
       expect(sent[0]).toMatchObject({ path: entry.path, body: entry.sends });
     });

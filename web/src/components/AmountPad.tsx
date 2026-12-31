@@ -86,6 +86,7 @@ export function AmountPad({
             <button
               key={key}
               type="button"
+              data-entry-choice
               disabled={isInert}
               aria-label={isBackspace ? "Backspace" : key === "." ? undefined : key}
               onClick={isBackspace ? pressBackspace : isInert ? undefined : () => pressDigit(key)}

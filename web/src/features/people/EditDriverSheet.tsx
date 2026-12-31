@@ -96,7 +96,13 @@ function RemovableFee({
     <div className="flex flex-col gap-2">
       <MoneyField label={label} valueMinor={value} onChange={onChange} />
       {value !== null ? (
-        <Button type="button" variant="ghost" className="self-start" onClick={() => onChange(null)}>
+        <Button
+          type="button"
+          data-entry-choice
+          variant="ghost"
+          className="self-start"
+          onClick={() => onChange(null)}
+        >
           Remove {label.toLowerCase()}
         </Button>
       ) : null}
@@ -213,6 +219,7 @@ export function EditDriverSheet({
                 />
                 <Button
                   type="button"
+                  data-entry-choice
                   variant="ghost"
                   className="self-start"
                   onClick={() => field.onChange(null)}
