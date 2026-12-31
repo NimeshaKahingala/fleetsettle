@@ -32,7 +32,7 @@ export const issueAdvanceRoute = createRoute({
     400: { description: "replacesId names an advance against a different driver" },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot issue an advance" },
-    404: { description: "No such driver or replacesId advance in this business" },
+    404: { description: "No such driver, trip or replacesId advance in this business" },
     409: {
       description:
         "That accounting period is closed, replacesId names an advance that isn't voided yet, or it has already been replaced (GAP-60)",
