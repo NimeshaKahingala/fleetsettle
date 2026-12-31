@@ -25,6 +25,13 @@ export function DailyLeaseField({
       />
     );
   }
+  if (reading.kind === "offline") {
+    return (
+      <p className="text-body-sm text-ink-secondary">
+        There is no connection. This vehicle's daily leases will load when it is back.
+      </p>
+    );
+  }
   if (reading.kind !== "ready") return <p className="text-body text-ink-muted">Loading…</p>;
   if (options.length === 0) {
     return (
@@ -94,7 +101,7 @@ export function DailyLeaseField({
  */
 export function DailyLeaseDateField({
   label,
-  entry: { reading, dailyLease, date, setDate, problem, today },
+  entry: { reading, dailyLease, date, dateUnset, setDate, problem, today },
   says,
   note,
 }: {
@@ -114,7 +121,7 @@ export function DailyLeaseDateField({
   if (problem === "none") return <p className="text-body-sm text-critical-ink">{why}</p>;
   return (
     <>
-      <DateField label={label} today={today} value={date} onChange={setDate} />
+      <DateField label={label} today={today} value={dateUnset ? null : date} onChange={setDate} />
       {why !== undefined ? (
         <p className="text-body-sm text-critical-ink">{why}</p>
       ) : note !== undefined ? (

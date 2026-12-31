@@ -16,7 +16,8 @@ function formatWeekday(date: BusinessDate): string {
 
 export interface DateFieldProps {
   label: string;
-  value: BusinessDate;
+  /** Null when it is for the person to set: then it says so, and any day chosen is a change, which it is not for one already shown. */
+  value: BusinessDate | null;
   onChange: (value: BusinessDate) => void;
   /** Injected — never read from the device clock here (CLAUDE.md → Time); the caller computes it via the business timezone. */
   today: BusinessDate;
@@ -39,6 +40,7 @@ export interface DateFieldProps {
 export function DateField({ label, value, onChange, today }: DateFieldProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
+  const shown = value !== null ? formatWeekday(value) : "Choose a day";
   void today;
 
   return (
@@ -49,14 +51,14 @@ export function DateField({ label, value, onChange, today }: DateFieldProps) {
           aria-hidden="true"
           className="pointer-events-none flex min-h-tap items-center justify-between rounded-sm border border-transparent bg-surface-sunken px-3 text-body text-ink-primary"
         >
-          {formatWeekday(value)}
+          {value !== null ? shown : <span className="text-ink-muted">{shown}</span>}
         </div>
         <input
           ref={inputRef}
           id={inputId}
           type="date"
-          value={value}
-          aria-label={`${label}: ${formatWeekday(value)}, opens a date picker`}
+          value={value ?? ""}
+          aria-label={`${label}: ${shown}, opens a date picker`}
           onChange={(e) => {
             if (e.target.value !== "") onChange(asBusinessDate(e.target.value));
           }}

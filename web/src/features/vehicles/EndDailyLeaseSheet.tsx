@@ -66,7 +66,11 @@ export function EndDailyLeaseSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
-  const entry = useDailyLeaseEntry(open, today, { dailyLeases }, reading, daysOf, canBeEnded);
+  const entry = useDailyLeaseEntry(open, today, { dailyLeases }, reading, daysOf, {
+    offers: canBeEnded,
+    // ⚑ Ending is not undone, and one agreed ahead may not be the one meant.
+    askForDate: true,
+  });
   const { dailyLease } = entry;
 
   const mutation = useEntryMutation(open, {
@@ -109,8 +113,8 @@ export function EndDailyLeaseSheet({
           entry={entry}
           says={says}
           note={
-            entry.notBegun
-              ? "It has not begun. Its first day is the earliest it can end, and that day still counts."
+            entry.notBegun && dailyLease !== undefined
+              ? `It has not begun. Its first day, ${formatShortDate(dailyLease.effectiveFrom)}, is the earliest it can end, and the daily lease amount is still expected for that day.`
               : undefined
           }
         />

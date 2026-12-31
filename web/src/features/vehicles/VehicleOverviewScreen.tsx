@@ -66,7 +66,13 @@ import { EntityHistorySheet } from "../history/EntityHistorySheet.js";
 import { EditVehicleSheet } from "./EditVehicleSheet.js";
 import { EndDailyLeaseSheet } from "./EndDailyLeaseSheet.js";
 import { agreedAmountOn, agreedAmounts } from "./dailyLeaseAmounts.js";
-import { canBeEnded, readingOf, unendedDailyLeases } from "./dailyLeaseChoice.js";
+import {
+  canBeEnded,
+  dailyLeasesKey,
+  readingOf,
+  skipsKey,
+  unendedDailyLeases,
+} from "./dailyLeaseChoice.js";
 import { MarkVehicleUnavailableSheet } from "./MarkVehicleUnavailableSheet.js";
 import { RecordVehicleLoanSheet } from "./RecordVehicleLoanSheet.js";
 import { RenewVehicleDocumentSheet } from "./RenewVehicleDocumentSheet.js";
@@ -227,7 +233,7 @@ export function VehicleOverviewScreen({
     queryFn: () => api.get<VehicleLeaseHistoryRow[]>(`/api/vehicle/${vehicleId}/lease`),
   });
   const dailyLeaseHistoryQuery = useQuery({
-    queryKey: ["vehicle", vehicleId, "daily-lease"],
+    queryKey: dailyLeasesKey(vehicleId),
     queryFn: () => api.get<VehicleDailyLeaseHistoryRow[]>(`/api/vehicle/${vehicleId}/daily-lease`),
   });
   // GAP-293: running until its last day has passed, whether or not one is
@@ -241,22 +247,23 @@ export function VehicleOverviewScreen({
   // A day can be skipped on one that has not begun, so all of them are read:
   // a skip that was not listed could not be undone (GAP-323).
   const leaseDayExceptionReads = currentDailyLeases.map(({ id }) => ({
-    queryKey: ["daily-lease", id, "exception"],
+    queryKey: skipsKey(id),
     queryFn: () => api.get<LeaseDayExceptionResponse[]>(`/api/daily-lease/${id}/exception`),
   }));
   const leaseDayExceptionQueries = useQueries({ queries: leaseDayExceptionReads });
   const allLeaseDayExceptions = leaseDayExceptionQueries.flatMap(({ data }) => data ?? []);
   const dailyLeaseRead = {
-    queryKey: ["vehicle", vehicleId, "daily-lease"],
+    queryKey: dailyLeasesKey(vehicleId),
     query: dailyLeaseHistoryQuery,
   };
   const dailyLeasesReading = readingOf(queryClient, [dailyLeaseRead]);
-  // One that failed is left out: the server refuses a day skipped twice.
+  // These only choose the day Skip offers, and the server refuses a day skipped
+  // twice: waited for while they are first asked for, not past a failure.
   const skipsReading = readingOf(queryClient, [
     dailyLeaseRead,
     ...leaseDayExceptionQueries.flatMap((query, i) => {
       const read = leaseDayExceptionReads[i];
-      return read === undefined || (query.isError && !query.isFetching)
+      return read === undefined || query.isError || query.isPaused || query.failureCount > 0
         ? []
         : [{ queryKey: read.queryKey, query }];
     }),

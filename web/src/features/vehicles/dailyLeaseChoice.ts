@@ -32,38 +32,86 @@ export function dailyLeaseDates(row: VehicleDailyLeaseHistoryRow, today: Busines
   return `${start} ${formatShortDate(row.effectiveFrom)}, ${lastDay}`;
 }
 
-/** Whether what a sheet is opened with can be trusted yet. */
+/** Whether what a sheet is opened with can be used. */
 export type Reading =
   | { kind: "ready" }
   | { kind: "pending" }
-  /** A save has ended since it was read, and nothing is reading it again. */
+  /** To be read, once there is a connection. */
+  | { kind: "offline" }
+  /** Out of date, and nothing is reading it again. */
   | { kind: "stale"; read: () => void }
   | { kind: "error"; error: unknown; retry: () => void };
 
 export const READY: Reading = { kind: "ready" };
 
+const outOfDate = new WeakMap<QueryClient, WeakSet<object>>();
+
 /**
- * Not only "has it loaded": a list being read again, or older than a save, may
- * name a daily lease that has just been replaced. A read waiting for a
- * connection is that only when a save has ended since the last one.
+ * The reads a save has made out of date, by `invalidateQueries`, and that have
+ * not been answered since. TanStack Query's own `isInvalidated` does not tell:
+ * it is also set when a read only fails, and what was read before is then as
+ * good as it was. Nor would a save after such a failure be heard of, so the
+ * flag is taken off again. One per query client, and never dropped: a save may
+ * be made on another screen.
+ */
+function madeOutOfDate(queryClient: QueryClient): WeakSet<object> {
+  const known = outOfDate.get(queryClient);
+  if (known !== undefined) return known;
+  const queries = new WeakSet();
+  const cache = queryClient.getQueryCache();
+  // From before anybody was listening, and so not known to be only a failure.
+  for (const query of cache.getAll()) if (query.state.isInvalidated) queries.add(query);
+  cache.subscribe((event) => {
+    if (event.type !== "updated") return;
+    const { query, action } = event;
+    if (action.type === "invalidate") queries.add(query);
+    else if (action.type === "success") queries.delete(query);
+    else if (
+      action.type === "error" &&
+      !queries.has(query) &&
+      isDailyLeaseRead(query.queryKey as QueryKey)
+    ) {
+      query.setState({ isInvalidated: false });
+    }
+  });
+  outOfDate.set(queryClient, queries);
+  return queries;
+}
+
+export const dailyLeasesKey = (vehicleId: string) => ["vehicle", vehicleId, "daily-lease"];
+export const skipsKey = (dailyLeaseId: string) => ["daily-lease", dailyLeaseId, "exception"];
+const isDailyLeaseRead = (key: QueryKey) => key[2] === "daily-lease" || key[2] === "exception";
+
+/**
+ * A sheet waits only when there is nothing to use: no list at all, or one older
+ * than a save, which may name a daily lease that has just been replaced. A list
+ * only being read again, or that could not be, is used as it is: with a weak
+ * signal and then none, an entry must still be held (M-61).
  */
 export function readingOf(
   queryClient: QueryClient,
   reads: { queryKey: QueryKey; query: UseQueryResult }[],
 ): Reading {
-  if (reads.some(({ query }) => query.isFetching)) return { kind: "pending" };
-  const failed = reads.find(({ query }) => query.isError);
-  const readAll = () => {
-    for (const { query } of reads) void query.refetch();
+  const stale = madeOutOfDate(queryClient);
+  const cache = queryClient.getQueryCache();
+  // Every field is read whatever the others say: a component is drawn again only for those it has read.
+  const needed = reads
+    .map(({ queryKey, query: { data, isFetching, isPaused, isError, error, refetch } }) => {
+      const cached = cache.find({ queryKey });
+      const old = cached !== undefined && stale.has(cached);
+      return { missing: data === undefined || old, isFetching, isPaused, isError, error, refetch };
+    })
+    .filter(({ missing }) => missing);
+  if (needed.length === 0) return READY;
+  if (needed.some(({ isFetching }) => isFetching)) return { kind: "pending" };
+  if (needed.some(({ isPaused }) => isPaused)) return { kind: "offline" };
+  const read = () => {
+    for (const { refetch } of needed) void refetch();
   };
-  if (failed !== undefined) return { kind: "error", error: failed.query.error, retry: readAll };
-  const stale = reads.filter(
-    ({ queryKey }) => queryClient.getQueryState(queryKey)?.isInvalidated === true,
-  );
-  if (stale.length === 0) return READY;
-  return stale.some(({ query }) => query.isPaused)
-    ? { kind: "pending" }
-    : { kind: "stale", read: readAll };
+  const failed = needed.find(({ isError }) => isError);
+  return failed !== undefined
+    ? { kind: "error", error: failed.error, retry: read }
+    : { kind: "stale", read };
 }
 
 /**
@@ -114,6 +162,8 @@ export interface DailyLeaseEntry {
   notBegun: boolean;
   choose: (id: string) => void;
   date: BusinessDate;
+  /** The person has yet to set the date: nothing is filled in, and nothing can be saved. */
+  dateUnset: boolean;
   setDate: (date: BusinessDate) => void;
   problem: DateProblem | null;
   /** There is a daily lease, and the date can be saved for it. */
@@ -136,7 +186,14 @@ export function useDailyLeaseEntry<TList extends { dailyLeases: VehicleDailyLeas
   list: TList,
   reading: Reading,
   daysOf: (row: VehicleDailyLeaseHistoryRow, list: TList) => SavableDays,
-  offers: (row: VehicleDailyLeaseHistoryRow, today: BusinessDate) => boolean = () => true,
+  {
+    offers = () => true,
+    askForDate = false,
+  }: {
+    offers?: (row: VehicleDailyLeaseHistoryRow, today: BusinessDate) => boolean;
+    /** No date is filled in except for the one running. */
+    askForDate?: boolean;
+  } = {},
 ): DailyLeaseEntry {
   const held = useOnceFresh(open, list, reading.kind === "ready");
   const [chosenId, setChosenId] = useState<string | null>(null);
@@ -170,6 +227,7 @@ export function useDailyLeaseEntry<TList extends { dailyLeases: VehicleDailyLeas
   const notBegun = dailyLease !== undefined && dailyLease.effectiveFrom > today;
   const offered = notBegun ? (days?.offered ?? days?.first ?? today) : today;
   const date = pickedDate ?? offered;
+  const dateUnset = askForDate && pickedDate === null && (dailyLease === undefined || notBegun);
   const problem = days === undefined ? null : problemWith(days, date);
 
   return {
@@ -188,9 +246,10 @@ export function useDailyLeaseEntry<TList extends { dailyLeases: VehicleDailyLeas
       setChosenId(id);
     },
     date,
+    dateUnset,
     setDate: setPickedDate,
     problem,
-    ready: dailyLease !== undefined && problem === null,
+    ready: dailyLease !== undefined && problem === null && !dateUnset,
     today,
   };
 }

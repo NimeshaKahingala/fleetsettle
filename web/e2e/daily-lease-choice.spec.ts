@@ -59,7 +59,15 @@ async function expectTapSize(target: Locator) {
     .toBe(true);
 }
 
-const SHEETS = [
+interface SheetCase {
+  action: string;
+  title: string;
+  fill: (page: Page) => Promise<void>;
+  path: string;
+  body: object;
+  setDate?: (sheet: Locator) => Promise<void>;
+}
+const SHEETS: SheetCase[] = [
   {
     action: "Change daily lease driver",
     title: "Change driver",
@@ -94,10 +102,17 @@ const SHEETS = [
     fill: () => Promise.resolve(),
     path: "/api/daily-lease/dl2/end",
     body: { effectiveTo: "2027-01-06" },
+    /** Nothing is filled in on one that has not begun. */
+    setDate: async (sheet: Locator) => {
+      const save = sheet.getByRole("button", { name: "End daily lease", exact: true });
+      await expect(sheet.getByText("Choose a day")).toBeVisible();
+      await expect(save).toBeDisabled();
+      await sheet.getByLabel(/^Last day/).fill("2027-01-06");
+    },
   },
 ];
 
-for (const { action, title, fill, path, body } of SHEETS) {
+for (const { action, title, fill, path, body, setDate } of SHEETS) {
   test(`${title}: with two ahead and none running the person says which, and it goes to that one`, async ({
     page,
   }) => {
@@ -122,6 +137,7 @@ for (const { action, title, fill, path, body } of SHEETS) {
     await page.screenshot({ path: test.info().outputPath("chosen.png") });
 
     expect(sent).toEqual([]);
+    await setDate?.(sheet);
     await expectTapSize(save);
     await save.click();
     await expect.poll(() => sent).toEqual([{ path, body }]);
@@ -147,8 +163,50 @@ for (const { action, title, fill, path, body } of SHEETS) {
     await expect(sheet.getByRole("button", { name: /^Change\. Daily lease: War/ })).toBeFocused();
     await page.screenshot({ path: test.info().outputPath("changed.png") });
     expect(sent).toEqual([]);
+    await setDate?.(sheet);
     await sheet.getByRole("button", { name: title, exact: true }).click();
     await expect.poll(() => sent).toEqual([{ path, body }]);
+  });
+
+  test(`${title}: a failed read and then no connection does not stop an entry being held and sent`, async ({
+    page,
+  }) => {
+    const { sheet, sent } = await openSheet(page, [NEXT, RUNNING], action, title);
+    if (title === "Change driver") {
+      // The drivers have to have been read once.
+      await sheet.getByRole("button", { name: "Choose driver" }).click();
+      await expect(page.getByRole("button", { name: "Kamal Dias" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog", { name: "Driver", exact: true })).toBeHidden();
+    }
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    // Coming back to the app on a bad signal: the list is read again, and fails.
+    let failed = 0;
+    await page.route("**/api/vehicle/v1/daily-lease", async (route) => {
+      failed += 1;
+      await route.abort();
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect.poll(() => failed).toBeGreaterThan(0);
+    for (const tries of [2, 3, 4]) {
+      await page.clock.fastForward(10_000);
+      await expect.poll(() => failed).toBeGreaterThanOrEqual(tries);
+    }
+    await expect(page.getByText(/^Couldn't reach the server/).first()).toBeVisible();
+
+    await page.context().setOffline(true);
+    await page.getByRole("button", { name: "Vehicle actions" }).click();
+    await page.getByRole("button", { name: action }).click();
+    await expect(sheet.getByText("Running since 1 Jun 2026, last day 5 Jan 2027")).toBeVisible();
+    await fill(page);
+    await sheet.getByRole("button", { name: title, exact: true }).click();
+    await expect(sheet.getByText(/^Your last entry is waiting for a connection/)).toBeVisible();
+    expect(sent).toEqual([]);
+    await page.context().setOffline(false);
+    await expect.poll(() => sent.map((one) => one.path)).toEqual([path.replace("dl2", "dl1")]);
+    expect(JSON.stringify(sent[0]?.body)).toContain("2027-01-01");
   });
 
   test(`${title}: with one daily lease it is named and there is nothing to choose`, async ({
@@ -163,6 +221,7 @@ for (const { action, title, fill, path, body } of SHEETS) {
       expect(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
     await fill(page);
+    await setDate?.(sheet);
     await page.screenshot({ path: test.info().outputPath("one.png") });
     await sheet.getByRole("button", { name: title, exact: true }).click();
     await expect.poll(() => sent).toEqual([{ path, body }]);

@@ -1,5 +1,6 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import type { DriverResponse, VehicleDailyLeaseHistoryRow } from "@fleetsettle/shared/schemas";
+import { onlineManager, type Query } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -60,6 +61,8 @@ interface SheetCase {
   /** The date offered on one that starts on 6 Jan 2027, and on 21 Jan 2027. */
   onNext: string;
   onLater: string;
+  /** Not offered on one that has not begun: the person sets it. */
+  asksForDate?: true;
 }
 const SHEETS: SheetCase[] = [
   {
@@ -104,6 +107,7 @@ const SHEETS: SheetCase[] = [
     body: (effectiveTo) => ({ effectiveTo }),
     onNext: "2027-01-06",
     onLater: "2027-01-21",
+    asksForDate: true,
   },
 ];
 
@@ -159,7 +163,21 @@ const chooseDailyLease = async (user: User, name: RegExp) => {
   await user.click(await screen.findByRole("button", { name }));
 };
 
-describe.each(SHEETS)("GAP-323: $title", ({ action, title, fill, path, body, onNext, onLater }) => {
+const dateField = () => screen.getByLabelText(/opens a date picker$/);
+
+describe.each(SHEETS)("GAP-323: $title", (sheetCase) => {
+  const { action, title, fill, path, body, onNext, onLater, asksForDate } = sheetCase;
+  /** The date as it is offered, or set by the person where it is asked for. */
+  const settleDate = (date: string) => {
+    if (asksForDate === undefined || date === TODAY) {
+      expect(dateField()).toHaveValue(date);
+      return;
+    }
+    expect(dateField()).toHaveValue("");
+    expect(save(title)).toBeDisabled();
+    fireEvent.change(dateField(), { target: { value: date } });
+  };
+
   test.each([
     [
       "one running",
@@ -209,6 +227,7 @@ describe.each(SHEETS)("GAP-323: $title", ({ action, title, fill, path, body, onN
     expect(sheet.queryByRole("button", { name: "Choose daily lease" })).toBeNull();
 
     await fill(user);
+    settleDate(date);
     await user.click(save(title));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     expect(post).toHaveBeenCalledWith(`/api/daily-lease/${id}/${path}`, body(date));
@@ -257,6 +276,7 @@ describe.each(SHEETS)("GAP-323: $title", ({ action, title, fill, path, body, onN
       await user.click(screen.getByRole("button", { name }));
 
       expect(await within(sheet).findByText(dates)).toBeInTheDocument();
+      settleDate(date);
       await user.click(save(title));
       await waitFor(() => expect(post).toHaveBeenCalledOnce());
       expect(post).toHaveBeenCalledWith(`/api/daily-lease/${id}/${path}`, body(date));
@@ -278,6 +298,7 @@ describe.each(SHEETS)("GAP-323: $title", ({ action, title, fill, path, body, onN
     expect(await sheet.findByText("Starts 6 Jan 2027, no last day agreed")).toBeInTheDocument();
     expect(sheet.queryByText("Sunil Perera")).toBeNull();
     expect(post).not.toHaveBeenCalled();
+    settleDate(onNext);
     await user.click(save(title));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     expect(post).toHaveBeenCalledWith(`/api/daily-lease/dl-next/${path}`, body(onNext));
@@ -286,16 +307,16 @@ describe.each(SHEETS)("GAP-323: $title", ({ action, title, fill, path, body, onN
   test("a date the person set is kept for another daily lease only where it can be saved", async () => {
     const { user, post } = await open([later, nextToTheTwentieth], action);
     await theSheet(title);
-    const date = () => screen.getByLabelText(/opens a date picker$/);
+    const date = dateField;
     fireEvent.change(date(), { target: { value: "2027-01-25" } });
     await chooseDailyLease(user, /^Kamal Dias ?Starts/);
     expect(date()).toHaveValue("2027-01-25");
     await chooseDailyLease(user, /^Nimal Silva ?Starts/);
-    expect(date()).toHaveValue(onNext);
+    expect(date()).toHaveValue(asksForDate === undefined ? onNext : "");
     fireEvent.change(date(), { target: { value: "2027-01-09" } });
     await chooseDailyLease(user, /^Kamal Dias ?Starts/);
-    expect(date()).toHaveValue(onLater);
     await fill(user);
+    settleDate(onLater);
     await user.click(save(title));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     expect(post).toHaveBeenCalledWith(`/api/daily-lease/dl-later/${path}`, body(onLater));
@@ -357,7 +378,122 @@ describe.each(SHEETS)("GAP-323: $title", ({ action, title, fill, path, body, onN
     expect(save(title)).toBeDisabled();
     slow.resolve();
     expect(await sheet.findByText("Nimal Silva")).toBeInTheDocument();
+    settleDate(onNext);
     expect(save(title)).toBeEnabled();
+  });
+});
+
+describe("GAP-323: a list read again with no save since is used as it is", () => {
+  const key = ["vehicle", "v1", "daily-lease"];
+  afterEach(() => {
+    onlineManager.setOnline(true);
+  });
+
+  test.each(SHEETS)(
+    "$title: a failed read, then no connection: it opens, holds the entry and sends it",
+    async ({ action, title, fill, path, body }) => {
+      let reads = 0;
+      const { user, post, queryClient } = await open(() => {
+        reads += 1;
+        return reads === 1
+          ? Promise.resolve([next, runningToTheFifth])
+          : Promise.reject(new TypeError("Failed to fetch"));
+      }, "");
+      await queryClient.refetchQueries({ queryKey: key });
+      expect(reads).toBe(2);
+      queryClient.setQueryData(["drivers"], DRIVERS);
+      onlineManager.setOnline(false);
+      await chooseAction(user, "Vehicle actions", action);
+      expect(within(await theSheet(title)).getByText("Sunil Perera")).toBeInTheDocument();
+      await fill(user);
+      await user.click(save(title));
+      expect(await screen.findByText(/^Your last entry is waiting/)).toBeInTheDocument();
+      expect(post).not.toHaveBeenCalled();
+      onlineManager.setOnline(true);
+      await waitFor(() => expect(post).toHaveBeenCalledOnce());
+      expect(post).toHaveBeenCalledWith(`/api/daily-lease/dl-run/${path}`, body(TODAY));
+    },
+  );
+
+  test.each(SHEETS)(
+    "$title: while it is being read, it opens at once",
+    async ({ action, title }) => {
+      let reads = 0;
+      const { user, queryClient } = await open(() => {
+        reads += 1;
+        return reads === 1 ? Promise.resolve([running]) : new Promise(() => {});
+      }, "");
+      void queryClient.refetchQueries({ queryKey: key });
+      await waitFor(() => expect(reads).toBe(2));
+      await chooseAction(user, "Vehicle actions", action);
+      expect(within(await theSheet(title)).getByText("Sunil Perera")).toBeInTheDocument();
+    },
+  );
+
+  test("a save after a failed read still makes it wait", async () => {
+    let reads = 0;
+    const { user, queryClient } = await open(() => {
+      reads += 1;
+      if (reads === 2) return Promise.reject(new TypeError("Failed to fetch"));
+      return reads === 1 ? Promise.resolve([running]) : new Promise(() => {});
+    }, "");
+    await queryClient.refetchQueries({ queryKey: key });
+    void queryClient.invalidateQueries({ queryKey: key });
+    await chooseAction(user, "Vehicle actions", "End daily lease");
+    expect(within(await theSheet("End daily lease")).getByText("Loading…")).toBeInTheDocument();
+  });
+
+  test("with no connection after a save, it waits, says so, and asks once", async () => {
+    let reads = 0;
+    const { user, queryClient } = await open(() => {
+      reads += 1;
+      return Promise.resolve(reads === 1 ? [running] : [next]);
+    }, "");
+    onlineManager.setOnline(false);
+    const refetch = vi.spyOn(queryClient.getQueryCache().find({ queryKey: key }) as Query, "fetch");
+    void queryClient.invalidateQueries({ queryKey: key });
+    expect(refetch).toHaveBeenCalledOnce();
+    await chooseAction(user, "Vehicle actions", "End daily lease");
+    const sheet = within(await theSheet("End daily lease"));
+    expect(
+      sheet.getByText(
+        "There is no connection. This vehicle's daily leases will load when it is back.",
+      ),
+    ).toBeInTheDocument();
+    expect(sheet.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(save("End daily lease")).toBeDisabled();
+    expect(refetch).toHaveBeenCalledOnce();
+    onlineManager.setOnline(true);
+    expect(await sheet.findByText("Nimal Silva")).toBeInTheDocument();
+    expect(reads).toBe(2);
+  });
+
+  test("Try again with no connection says when it will load", async () => {
+    let reads = 0;
+    const { user, queryClient } = await open(() => {
+      reads += 1;
+      if (reads === 2) return Promise.reject(new TypeError("Failed to fetch"));
+      return Promise.resolve(reads === 1 ? [running] : [next]);
+    }, "");
+    await queryClient.invalidateQueries({ queryKey: key });
+    onlineManager.setOnline(false);
+    await chooseAction(user, "Vehicle actions", "End daily lease");
+    const sheet = within(await theSheet("End daily lease"));
+    await user.click(await sheet.findByRole("button", { name: "Try again" }));
+    expect(await sheet.findByText(/will load when it is back\.$/)).toBeInTheDocument();
+    onlineManager.setOnline(true);
+    expect(await sheet.findByText("Nimal Silva")).toBeInTheDocument();
+  });
+
+  test("Skip does not wait for skipped days that cannot be read", async () => {
+    const { user } = await open([running], "", {
+      "/api/daily-lease/dl-run/exception": new TypeError("Failed to fetch"),
+    });
+    await screen.findByText(/^Couldn't reach the server/);
+    await chooseAction(user, "Vehicle actions", "Skip daily lease day");
+    expect(
+      within(await theSheet("Skip daily lease day")).getByText("Sunil Perera"),
+    ).toBeInTheDocument();
   });
 });
 
@@ -421,9 +557,15 @@ describe("GAP-323: the rest of the sheets", () => {
     expect(sheet.queryByRole("button", { name: /Daily lease: / })).toBeNull();
     expect(
       sheet.getByText(
-        "It has not begun. Its first day is the earliest it can end, and that day still counts.",
+        "It has not begun. Its first day, 6 Jan 2027, is the earliest it can end, and the daily lease amount is still expected for that day.",
       ),
     ).toBeInTheDocument();
+    // Pressed as if for today's driver, it cuts nothing short.
+    expect(sheet.getByText("Choose a day")).toBeInTheDocument();
+    expect(save("End daily lease")).toBeDisabled();
+    await user.click(save("End daily lease"));
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.change(dateField(), { target: { value: "2027-01-06" } });
     await user.click(save("End daily lease"));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     expect(post).toHaveBeenCalledWith("/api/daily-lease/dl-next/end", {
