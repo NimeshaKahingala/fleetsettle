@@ -12,7 +12,7 @@ import { lockObligations, updateObligationSettled } from "../queries/obligation.
 import {
   findPaymentAllocationsForPayment,
   findPaymentForBusiness,
-  setPaymentAllocationAmount,
+  reducePaymentAllocation,
   updatePaymentAfterCorrection,
   voidPaymentAllocation,
 } from "../queries/payment.js";
@@ -206,7 +206,7 @@ async function unwindAllocations(
         voidedBy: userId,
       });
     } else {
-      await setPaymentAllocationAmount(tx, alloc.id, alloc.amountMinor - take);
+      await reducePaymentAllocation(tx, alloc.id, alloc.amountMinor - take);
     }
     remaining -= take;
   }

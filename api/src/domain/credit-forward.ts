@@ -1,12 +1,13 @@
 import { newId, type BusinessDate } from "@fleetsettle/shared";
-import { and, asc, eq, ne } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, notExists } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { payment } from "../db/schema.js";
+import { payment, writeOffRecovery } from "../db/schema.js";
 import {
   findPaymentAllocationsForObligation,
   insertPaymentAllocation,
-  setPaymentAllocationAmount,
   sumCreditOnPayments,
+  voidPaymentAllocation,
+  type PaymentAllocationWithPaymentRow,
 } from "../queries/payment.js";
 import {
   findOutstandingObligationsForParty,
@@ -97,7 +98,14 @@ export async function applyCreditForward(
   return { settledMinor, status };
 }
 
-/** Every payment this party's credit can be on, locked, oldest first. The one answer to whose money may pay a due. */
+/**
+ * Every payment this party's credit can be on, locked, oldest first. The one
+ * answer to whose money may pay a due.
+ *
+ * INV-15: money back on a written-off debt is not on it. That payment settles no
+ * due, so it looks like a surplus, but it pays for a loss already taken: spent
+ * here as well, it would clear a second debt nobody paid.
+ */
 export async function lockCredit(
   tx: Tx,
   businessId: string,
@@ -126,6 +134,14 @@ export async function lockCredit(
         // already holds the true remaining figure (DM §10.2/§14). Only
         // 'reversed' means none of this payment counts any more.
         ne(payment.status, "reversed"),
+        notExists(
+          tx
+            .select({ id: writeOffRecovery.id })
+            .from(writeOffRecovery)
+            .where(
+              and(eq(writeOffRecovery.paymentId, payment.id), isNull(writeOffRecovery.voidedAt)),
+            ),
+        ),
       ),
     )
     .orderBy(asc(payment.occurredOn), asc(payment.id))
@@ -135,9 +151,10 @@ export async function lockCredit(
 
 /**
  * Pays as much of one due as these payments have credit for, and answers how
- * much that was. `settledBy` is what already pays the due: a payment has one
- * live allocation per due (`payment_allocation_live_pair`), so more from the
- * same payment makes that one larger.
+ * much that was. A payment has one live allocation per due
+ * (`payment_allocation_live_pair`), so when one of them already pays part of this
+ * due, that row is voided and a new one says the total (W-50). `already` is those
+ * rows, and what their voiding is put down to.
  */
 async function drawCredit(
   tx: Tx,
@@ -145,7 +162,7 @@ async function drawCredit(
   obligationId: string,
   outstandingMinor: bigint,
   allocatedOn: BusinessDate,
-  settledBy: { id: string; paymentId: string; amountMinor: bigint }[] = [],
+  already?: { rows: PaymentAllocationWithPaymentRow[]; reason: string; userId: string },
 ): Promise<bigint> {
   let remaining = outstandingMinor;
   for (const paymentId of candidates) {
@@ -155,18 +172,22 @@ async function drawCredit(
     if (creditMinor <= 0n) continue;
 
     const take = remaining < creditMinor ? remaining : creditMinor;
-    const already = settledBy.find((a) => a.paymentId === paymentId);
-    if (already !== undefined) {
-      await setPaymentAllocationAmount(tx, already.id, already.amountMinor + take);
-    } else {
-      await insertPaymentAllocation(tx, {
-        id: newId(),
-        paymentId,
-        obligationId,
-        amountMinor: take,
-        allocatedOn,
+    let amountMinor = take;
+    const before = already?.rows.find((row) => row.paymentId === paymentId);
+    if (already !== undefined && before !== undefined) {
+      await voidPaymentAllocation(tx, before.id, {
+        voidedReason: already.reason,
+        voidedBy: already.userId,
       });
+      amountMinor += before.amountMinor;
     }
+    await insertPaymentAllocation(tx, {
+      id: newId(),
+      paymentId,
+      obligationId,
+      amountMinor,
+      allocatedOn,
+    });
     remaining -= take;
   }
   return outstandingMinor - remaining;
@@ -181,7 +202,14 @@ async function drawCredit(
  */
 export async function applyCreditToUnpaid(
   tx: Tx,
-  input: { businessId: string; customerId: string; allocatedOn: BusinessDate },
+  input: {
+    businessId: string;
+    customerId: string;
+    allocatedOn: BusinessDate;
+    /** Kept on an earlier part payment that this one adds to. */
+    reason: string;
+    userId: string;
+  },
 ): Promise<{ usedMinor: bigint; leftMinor: bigint }> {
   const { businessId, customerId } = input;
   const payments = await lockCredit(tx, businessId, "customer", customerId, "owed_to_us");
@@ -195,14 +223,11 @@ export async function applyCreditToUnpaid(
   );
   let usedMinor = 0n;
   for (const due of unpaid) {
-    const drawn = await drawCredit(
-      tx,
-      payments,
-      due.id,
-      stillOwed(due),
-      input.allocatedOn,
-      await findPaymentAllocationsForObligation(tx, due.id),
-    );
+    const drawn = await drawCredit(tx, payments, due.id, stillOwed(due), input.allocatedOn, {
+      rows: await findPaymentAllocationsForObligation(tx, due.id),
+      reason: input.reason,
+      userId: input.userId,
+    });
     if (drawn === 0n) continue;
     const settledMinor = due.settledMinor + drawn;
     await updateObligationSettled(tx, businessId, due.id, {

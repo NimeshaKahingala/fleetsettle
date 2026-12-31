@@ -27,11 +27,12 @@ import {
   findOutstandingObligationsForParty,
   type OutstandingObligation,
 } from "../queries/obligation.js";
+import { findPaymentAllocationsForObligation } from "../queries/payment.js";
 import { applyAdjustmentTx } from "./adjustment.js";
 import { takeAddedLeaseDays } from "./lease-days.js";
 import { applyCreditToUnpaid } from "./credit-forward.js";
 import { endedBefore } from "./cancelled-rental.js";
-import { assessMileageTx } from "./mileage.js";
+import { assessMileageTx, readingAlreadyThere } from "./mileage.js";
 import { stillOwed } from "./obligation-status.js";
 import { recordDepositMovement, recordDepositMovementTx } from "./deposit.js";
 import { rentDueIdsOf, takeRentDueToNothing, type RentTakenOff } from "./rent-not-owed.js";
@@ -90,7 +91,7 @@ export interface ClosedLease {
   laterRent: RentTakenOff;
   /** What was given back and is still the customer's credit, once whatever they owed was paid from it. */
   creditMinor: Minor;
-  /** What of their credit went to dues they still owed. */
+  /** What of their credit went to dues they still owed, the closing reading's charge among them. */
   creditUsedMinor: Minor;
   /** What had been taken from a deposit for those later periods, and is held again. */
   depositPutBackMinor: Minor;
@@ -168,8 +169,10 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
 
       // Before any rent is given back, so that what is given back goes to the
       // oldest due and not to this one for being the newest.
+      /** Credit they already had, which pays the closing reading's charge as it is raised. */
+      let usedOnReadingMinor = 0n;
       if (input.closingOdometerKm !== undefined) {
-        await assessMileageTx(tx, {
+        const read = await assessMileageTx(tx, {
           businessId: input.businessId,
           leaseId: input.leaseId,
           readingKm: input.closingOdometerKm,
@@ -177,6 +180,10 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
           source: input.odometerSource ?? "at_return",
           userId: input.userId,
         });
+        if (read.created && read.obligationId !== null) {
+          const paidBy = await findPaymentAllocationsForObligation(tx, read.obligationId);
+          usedOnReadingMinor = paidBy.reduce((sum, a) => sum + a.amountMinor, 0n);
+        }
       }
 
       let creditMinor = 0n;
@@ -289,8 +296,12 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
               businessId: input.businessId,
               customerId: l.customerId,
               allocatedOn: input.today,
+              reason: `More of this payment was put here when the rental was closed on ${input.closingDate}`,
+              userId: input.userId,
             })
           : { usedMinor: 0n, leftMinor: 0n };
+      // A close that gives nothing back has nothing to say about their credit.
+      const usedMinor = givenBack > 0n ? usedOnReadingMinor + credit.usedMinor : 0n;
 
       return {
         finalPeriod: {
@@ -304,7 +315,7 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
         laterRent,
         // They may have had credit before. Only what this close gave back is its to report.
         creditMinor: (credit.leftMinor < givenBack ? credit.leftMinor : givenBack) as Minor,
-        creditUsedMinor: credit.usedMinor as Minor,
+        creditUsedMinor: usedMinor as Minor,
         depositPutBackMinor: notHad.reduce((sum, m) => sum + m.depositMinor, 0n) as Minor,
         laterRentWrittenOffMinor: notHad.reduce(
           (sum, m) => sum + m.due.writtenOffMinor,
@@ -316,7 +327,7 @@ export async function closeLease(writer: Writer, input: CloseLeaseInput): Promis
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
     if (isUniqueViolation(err, "odometer_reading_lease_id_read_on_key")) {
-      throw new ValidationError("A reading already exists for this lease on this date");
+      throw readingAlreadyThere();
     }
     throw err;
   }

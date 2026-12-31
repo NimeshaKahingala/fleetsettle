@@ -478,43 +478,46 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
             ) : null}
             <NoteField label="Note (optional)" value={note} onChange={setNote} />
 
-            <div className="flex flex-col gap-2">
-              <label className="flex min-h-tap items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={hasClosingReading}
-                  onChange={(e) => setHasClosingReading(e.target.checked)}
-                />
-                <span className="text-body text-ink-primary">Read the closing odometer now</span>
-              </label>
-              {hasClosingReading ? (
-                <>
-                  <Field label="Closing odometer (km)" htmlFor="closing-odometer">
-                    <Input
-                      id="closing-odometer"
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      value={closingOdometerKm}
-                      onChange={(e) => setClosingOdometerKm(e.target.value)}
-                    />
-                  </Field>
-                  <div className="flex flex-wrap gap-2">
-                    {(Object.keys(ODOMETER_SOURCE_LABEL) as OdometerSource[]).map((source) => (
-                      <button
-                        key={source}
-                        type="button"
-                        aria-pressed={odometerSource === source}
-                        onClick={() => setOdometerSource(source)}
-                        className={chipClass(odometerSource === source)}
-                      >
-                        {ODOMETER_SOURCE_LABEL[source]}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              ) : null}
-            </div>
+            {/* A reading on a rental with no mileage limit is refused, and the close with it (GAP-310). */}
+            {leaseQuery.data?.mileageDailyLimitKm != null ? (
+              <div className="flex flex-col gap-2">
+                <label className="flex min-h-tap items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={hasClosingReading}
+                    onChange={(e) => setHasClosingReading(e.target.checked)}
+                  />
+                  <span className="text-body text-ink-primary">Read the closing odometer now</span>
+                </label>
+                {hasClosingReading ? (
+                  <>
+                    <Field label="Closing odometer (km)" htmlFor="closing-odometer">
+                      <Input
+                        id="closing-odometer"
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        value={closingOdometerKm}
+                        onChange={(e) => setClosingOdometerKm(e.target.value)}
+                      />
+                    </Field>
+                    <div className="flex flex-wrap gap-2">
+                      {(Object.keys(ODOMETER_SOURCE_LABEL) as OdometerSource[]).map((source) => (
+                        <button
+                          key={source}
+                          type="button"
+                          aria-pressed={odometerSource === source}
+                          onClick={() => setOdometerSource(source)}
+                          className={chipClass(odometerSource === source)}
+                        >
+                          {ODOMETER_SOURCE_LABEL[source]}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
             {closeMutation.isError ? <StepError message={closeMutation.error.message} /> : null}
           </div>
         ) : null}

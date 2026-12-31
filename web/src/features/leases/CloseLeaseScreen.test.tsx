@@ -394,6 +394,24 @@ test("reading the closing odometer now requires both a reading and a source befo
   );
 });
 
+test("a rental with no mileage limit is not asked for a closing reading", async () => {
+  const user = userEvent.setup();
+  const free = { ...lease, mileageDailyLimitKm: null, mileageExcessRateMinor: null };
+  const get = baseGet({ "/api/lease/l1": free });
+  const post = vi.fn().mockResolvedValue({ finalPeriod });
+  renderCloseLease(get, post);
+
+  const stop = await screen.findByRole("button", { name: "Stop the clock" });
+  expect(screen.queryByText("Read the closing odometer now")).not.toBeInTheDocument();
+  await user.click(stop);
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith("/api/lease/l1/close", {
+      closingDate: today,
+      finalPeriodMode: "days_used",
+    }),
+  );
+});
+
 test("surfaces the server's error message on a failed close, and stays on step 0", async () => {
   const user = userEvent.setup();
   const get = baseGet();

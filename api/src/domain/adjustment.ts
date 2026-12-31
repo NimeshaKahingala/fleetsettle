@@ -18,7 +18,7 @@ import {
 } from "../queries/adjustment.js";
 import {
   findPaymentAllocationsForObligation,
-  setPaymentAllocationAmount,
+  reducePaymentAllocation,
   voidPaymentAllocation,
 } from "../queries/payment.js";
 import {
@@ -312,7 +312,7 @@ export async function unwindAllocations(
         voidedBy: userId,
       });
     } else {
-      await setPaymentAllocationAmount(tx, alloc.id, alloc.amountMinor - take);
+      await reducePaymentAllocation(tx, alloc.id, alloc.amountMinor - take);
     }
     remaining -= take;
   }

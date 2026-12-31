@@ -84,13 +84,24 @@ export async function assessMileage(
   }
 }
 
+/** The handover reading, or one saved at the same moment, is already on this date. */
+export function readingAlreadyThere(): ValidationError {
+  return new ValidationError(
+    "A reading already exists for this lease on this date, and there is one a day. To close the " +
+      "rental, close it without a reading",
+  );
+}
+
 /** The transactional core, for a close that takes the closing reading in its own save. The caller maps a closed month and a second reading for the date. */
 export async function assessMileageTx(tx: Tx, input: AssessMileageInput): Promise<AssessedMileage> {
   const lease = await findLeaseForBusiness(tx, input.businessId, input.leaseId);
   if (!lease) throw new NotFoundError("No such lease in this business");
   assertRentalNotCancelled(lease);
   if (lease.mileageDailyLimitKm === null || lease.mileageExcessRateMinor === null) {
-    throw new ValidationError("This lease has no mileage limit — nothing to assess");
+    throw new ValidationError(
+      "This lease has no mileage limit, so no reading is needed. To close the rental, close it " +
+        "without a reading",
+    );
   }
 
   // Idempotent on (lease_id, read_on) — a second submission for the same
@@ -110,7 +121,7 @@ export async function assessMileageTx(tx: Tx, input: AssessMileageInput): Promis
     // the same (lease_id, read_on), a deterministic unique-constraint
     // collision, not a race — so it must be refused with a clear reason
     // rather than left to surface as an unhandled Postgres error.
-    throw new ValidationError("A reading already exists for this lease on this date");
+    throw readingAlreadyThere();
   }
 
   const previous = await findLatestOdometerReadingForLease(tx, input.leaseId);

@@ -15,6 +15,7 @@ import {
   sumCreditOnPayments,
   type PaymentAllocationWithPaymentRow,
 } from "../queries/payment.js";
+import { findRecoveryPayments } from "../queries/write-off.js";
 import { unwindAllocations } from "./adjustment.js";
 import { lockCredit } from "./credit-forward.js";
 import { voidDepositMovementTx } from "./deposit.js";
@@ -66,17 +67,26 @@ export async function lockDuesAndTheirMoney(
   return locked.filter((due) => dueIds.includes(due.id));
 }
 
-/** Takes payments off a due, and answers how much more its customer is in credit for it. */
+/**
+ * Takes payments off a due, and answers how much of that is free again, and how
+ * much of it the customer's credit. They differ by any money back on a written-off
+ * debt, which billing used to spend on rent (INV-15): it is free, and not theirs.
+ */
 async function takeOff(
   tx: Tx,
   { reason, userId }: Release,
   allocations: PaymentAllocationWithPaymentRow[],
   amountMinor: bigint,
-): Promise<{ unwoundMinor: bigint; creditMinor: bigint }> {
+): Promise<{ unwoundMinor: bigint; freedMinor: bigint; creditMinor: bigint }> {
   const payments = [...new Set(allocations.map((a) => a.paymentId))];
-  const before = await sumCreditOnPayments(tx, payments);
+  const recoveries = await findRecoveryPayments(tx, payments);
+  const theirs = payments.filter((id) => !recoveries.includes(id));
+  const recoveredBefore = await sumCreditOnPayments(tx, recoveries);
+  const theirsBefore = await sumCreditOnPayments(tx, theirs);
   const unwoundMinor = await unwindAllocations(tx, allocations, amountMinor, reason, userId);
-  return { unwoundMinor, creditMinor: (await sumCreditOnPayments(tx, payments)) - before };
+  const creditMinor = (await sumCreditOnPayments(tx, theirs)) - theirsBefore;
+  const recoveredMinor = (await sumCreditOnPayments(tx, recoveries)) - recoveredBefore;
+  return { unwoundMinor, freedMinor: creditMinor + recoveredMinor, creditMinor };
 }
 
 async function settleAt(
@@ -114,9 +124,9 @@ export async function giveBackAll(tx: Tx, input: Release): Promise<GivenBack> {
   const allocations = await findPaymentAllocationsForObligation(tx, input.due.id);
   const settledByPayments = allocations.reduce((sum, a) => sum + a.amountMinor, 0n);
   const live = allocations.filter((a) => a.paymentStatus !== "reversed");
-  const { creditMinor } = await takeOff(tx, input, live, settledByPayments);
+  const { freedMinor, creditMinor } = await takeOff(tx, input, live, settledByPayments);
   const due =
-    creditMinor > 0n ? await settleAt(tx, input, input.due.settledMinor - creditMinor) : input.due;
+    freedMinor > 0n ? await settleAt(tx, input, input.due.settledMinor - freedMinor) : input.due;
 
   const depositMinor = await putBackInDeposit(tx, input);
   const settledMinor = due.settledMinor - depositMinor;
@@ -124,7 +134,7 @@ export async function giveBackAll(tx: Tx, input: Release): Promise<GivenBack> {
     due: { ...due, settledMinor },
     creditMinor,
     depositMinor,
-    lostMinor: settledByPayments - creditMinor,
+    lostMinor: settledByPayments - freedMinor,
   };
 }
 
