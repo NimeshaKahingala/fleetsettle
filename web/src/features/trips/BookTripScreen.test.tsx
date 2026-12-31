@@ -311,14 +311,16 @@ describe("GAP-315: an amount agreed from a later date", () => {
     ["its first day", ["2026-07-16"], amounts, "Rs 6,000"],
     ["days either side of it", ["2026-07-15", "2026-07-16"], amounts, "Rs 11,000"],
     ["a day no amount covers: the sum is left unsaid", ["2026-07-16"], amounts.slice(0, 1), null],
+    // A release puts the web out before the Worker: every day at the one amount given.
+    ["an answer from before the list was sent", ["2026-07-15"], undefined, "Rs 5,000"],
   ])("%s", async (_, days, agreed, worth) => {
     const user = userEvent.setup();
-    const row: VehicleDailyLeaseHistoryRow = {
+    const row = {
       id: "dl1",
       effectiveFrom: "2026-01-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "500000",
-      amounts: agreed,
+      ...(agreed !== undefined ? { amounts: agreed } : {}),
       driverId: "d1",
       driverName: "Sunil Perera",
     };

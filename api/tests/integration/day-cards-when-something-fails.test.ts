@@ -15,7 +15,7 @@ import {
   generateDayCards,
   materializeDailyLeaseHorizon,
 } from "../../src/domain/day-card-generation.js";
-import { changeDailyLeaseDriver } from "../../src/domain/dailyLease.js";
+import { changeDailyLeaseDriver, changeDailyLeaseRate } from "../../src/domain/dailyLease.js";
 import { newId, type Minor } from "@fleetsettle/shared";
 import type * as DailyLeaseQueries from "../../src/queries/dailyLease.js";
 import type * as DayRecordQueries from "../../src/queries/day-record.js";
@@ -56,6 +56,8 @@ const hooks = vi.hoisted(() => ({
   leasesLocked: undefined as ((tx: Tx) => Promise<unknown>) | undefined,
   /** In place of writing a lease's cards. */
   writingCards: undefined as ((dailyLeaseId: string) => void) | undefined,
+  /** While a confirm waits for its daily lease: what whoever held it did, and finished. */
+  leaseAwaited: undefined as ((tx: Tx) => Promise<unknown>) | undefined,
   /** The next read of a day's card finds nothing. */
   cardNotSeenYet: false,
   /** Before a confirm writes to the card it read. */
@@ -71,6 +73,12 @@ vi.mock("../../src/queries/scheduled.js", async (importActual) => {
       const listed = await real.listActiveDailyLeasesForCalendar(...args);
       await hooks.leasesListed?.();
       return listed;
+    },
+    lockDailyLeaseEnd: async (...args: Parameters<typeof real.lockDailyLeaseEnd>) => {
+      const meanwhile = hooks.leaseAwaited;
+      hooks.leaseAwaited = undefined;
+      await meanwhile?.(args[0]);
+      return real.lockDailyLeaseEnd(...args);
     },
     lockDayHolders: async (...args: Parameters<typeof real.lockDayHolders>) => {
       await hooks.daysPlanned?.(args[0]);
@@ -122,6 +130,7 @@ afterEach(() => {
   hooks.daysPlanned = undefined;
   hooks.leasesLocked = undefined;
   hooks.writingCards = undefined;
+  hooks.leaseAwaited = undefined;
   hooks.cardNotSeenYet = false;
   hooks.recordingCard = undefined;
   vi.restoreAllMocks();
@@ -427,7 +436,6 @@ describe("something changes under a tap", SLOW, () => {
       driverId: f.driverId,
       businessDate: day(-1),
       today: day(0),
-      expectedMinor: 5_000_00n as Minor,
       userId: f.userId,
       action: { kind: "paid_in_full" },
     });
@@ -436,6 +444,41 @@ describe("something changes under a tap", SLOW, () => {
     expect(await moneyOf(db, f.businessId)).toEqual(nothing);
     await ctx.cleanup();
   });
+
+  it.each([
+    ["with no card yet", false],
+    ["with its card made", true],
+  ])(
+    "the amount changed while the tap waited, %s: the day is recorded at the new one",
+    async (_, hasCard) => {
+      const ctx = new TestContext(db);
+      const { f, dailyLeaseId } = await openDay(ctx);
+      if (hasCard) {
+        const args = [f.businessId, f.periodId, dailyLeaseId, f.vehicleId, f.driverId] as const;
+        await ctx.createDayRecord(...args, day(-1));
+      }
+      hooks.leaseAwaited = (tx) =>
+        // Its own transaction inside this one, so one connection is enough.
+        changeDailyLeaseRate(tx as unknown as Writer, {
+          businessId: f.businessId,
+          dailyLeaseId,
+          effectiveFrom: day(-2),
+          dailyLeaseAmountMinor: 6_000_00n as Minor,
+          today: day(0),
+        });
+      const res = await confirmPaid(f, dailyLeaseId, day(-1));
+      expect(res.status).toBe(201);
+      const recorded: { id: string } = await res.json();
+      ctx.trackCreatedDayRecord(recorded.id);
+      expect(recorded).toMatchObject({
+        expectedMinor: "600000",
+        earnedMinor: "600000",
+        receivedMinor: "600000",
+      });
+      expect(await moneyOf(db, f.businessId)).toEqual({ owed: [6_000_00n], paid: [6_000_00n] });
+      await ctx.cleanup();
+    },
+  );
 
   it("the job made the card since the tap looked for one: the tap is recorded on it", async () => {
     const ctx = new TestContext(db);

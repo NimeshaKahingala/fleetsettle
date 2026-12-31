@@ -38,6 +38,7 @@ import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CreateCustomerForm } from "../people/CreateCustomerForm.js";
 import { CreateDriverForm } from "../people/CreateDriverForm.js";
+import { agreedAmountOn } from "../vehicles/dailyLeaseAmounts.js";
 
 const SOURCE_TYPE_LABEL: Record<VehicleDoubleBookedDetails["conflict"]["sourceType"], string> = {
   lease: "a monthly lease",
@@ -193,17 +194,10 @@ export function BookTripScreen({
   // Each day at the amount its own daily lease asks for that day: a driver
   // change, or an amount agreed from later on (GAP-315), can fall inside these
   // dates. One that is not known leaves the whole sum unsaid (W-56).
-  const amountsByDailyLease = new Map(
-    (dailyLeaseHistoryQuery.data ?? []).map((row) => [row.id, row.amounts]),
-  );
+  const dailyLeasesById = new Map((dailyLeaseHistoryQuery.data ?? []).map((row) => [row.id, row]));
   const pausedIncomeMinor = pausedDays.reduce<bigint | undefined>((sum, day) => {
-    const inForce = amountsByDailyLease
-      .get(day.sourceId)
-      ?.find(
-        (agreed) =>
-          agreed.effectiveFrom <= day.businessDate &&
-          (agreed.effectiveTo === null || agreed.effectiveTo >= day.businessDate),
-      );
+    const dailyLease = dailyLeasesById.get(day.sourceId);
+    const inForce = dailyLease && agreedAmountOn(dailyLease, day.businessDate);
     return sum === undefined || inForce === undefined
       ? undefined
       : sum + BigInt(inForce.dailyLeaseAmountMinor);

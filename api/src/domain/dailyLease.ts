@@ -44,6 +44,7 @@ import {
   type DailyLeaseRow,
   type LeaseDayExceptionRow,
 } from "../queries/dailyLease.js";
+import { findDriverForBusiness } from "../queries/driver.js";
 import { releaseExpiredHolds } from "../queries/trip.js";
 import { findCurrentVehicleArrangementRow, lockVehicleArrangements } from "../queries/vehicle.js";
 import { freeLeaseDaysAfter } from "./lease-closeout.js";
@@ -102,6 +103,9 @@ export async function startDailyLease(
           `This vehicle is configured for arrangement ${current.arrangement}, not a daily lease`,
         );
       }
+      // Asked second: when both are wrong it is the vehicle that is named.
+      const driver = await findDriverForBusiness(tx, input.businessId, input.driverId);
+      if (!driver) throw new NotFoundError("No such driver in this business");
 
       // GAP-7: this vehicle's own expired holds release before the horizon
       // below claims their dates — the same synchronous-ahead-of-conflict

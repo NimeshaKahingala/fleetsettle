@@ -228,7 +228,9 @@ test("GAP-146: an active daily lease's driver can be changed from the vehicle's 
       effectiveFrom: "2026-06-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "450000",
-      amounts: [],
+      amounts: [
+        { dailyLeaseAmountMinor: "450000", effectiveFrom: "2026-06-01", effectiveTo: null },
+      ],
       driverId: "d1",
       driverName: "Sunil Perera",
     },
@@ -305,7 +307,9 @@ test("GAP-146: an active daily lease day can be skipped from the vehicle's own a
       effectiveFrom: "2026-06-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "450000",
-      amounts: [],
+      amounts: [
+        { dailyLeaseAmountMinor: "450000", effectiveFrom: "2026-06-01", effectiveTo: null },
+      ],
       driverId: "d1",
       driverName: "Sunil Perera",
     },
@@ -366,7 +370,9 @@ test("GAP-147: a skipped daily lease day can be undone from the vehicle overview
       effectiveFrom: "2026-06-01",
       effectiveTo: null,
       dailyLeaseAmountMinor: "450000",
-      amounts: [],
+      amounts: [
+        { dailyLeaseAmountMinor: "450000", effectiveFrom: "2026-06-01", effectiveTo: null },
+      ],
       driverId: "d1",
       driverName: "Sunil Perera",
     },

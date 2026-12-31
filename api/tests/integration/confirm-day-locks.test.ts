@@ -60,7 +60,6 @@ const confirm = (w: Writer, f: Fleet, dailyLeaseId: string, businessDate: Busine
     driverId: f.driverId,
     businessDate,
     today: day(0),
-    expectedMinor: 5_000_00n as Minor,
     userId: f.userId,
     action: { kind: "paid_in_full" },
   });

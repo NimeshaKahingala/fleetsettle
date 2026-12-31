@@ -6,6 +6,7 @@ import {
   DayHeldByBookingError,
   DayNotYetEligibleError,
   DayRecordVoidedError,
+  NotFoundError,
   PeriodClosedError,
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
@@ -17,7 +18,10 @@ import {
   readDayConflicts,
   type DayRecordRow,
 } from "../queries/day-record.js";
-import { listLiveExceptionDatesForLease } from "../queries/dailyLease.js";
+import {
+  findDailyLeaseRateForDate,
+  listLiveExceptionDatesForLease,
+} from "../queries/dailyLease.js";
 import { findDriverSettlementConfig, type DriverSettlementConfig } from "../queries/driver.js";
 import { findDayRecordObligation, insertObligation } from "../queries/obligation.js";
 import { insertPayment, insertPaymentAllocation } from "../queries/payment.js";
@@ -437,10 +441,17 @@ async function confirmDayInTx(
   };
 }
 
-/** `today` is the business timezone's. A day still to come has nothing to record (GAP-277); today itself does. */
+/**
+ * `today` is the business timezone's. A day still to come has nothing to record
+ * (GAP-277); today itself does.
+ *
+ * What the day is expected to earn is read here and never taken from the
+ * caller, whose own read would be from before the lock: a confirm that waited
+ * for a change of the daily lease amount would record the old one (GAP-316).
+ */
 export async function confirmDay(
   writer: Writer,
-  input: ConfirmDayInput & { today: BusinessDate },
+  input: Omit<ConfirmDayInput, "expectedMinor"> & { today: BusinessDate },
 ): Promise<ConfirmDayResult> {
   if (input.businessDate > input.today) {
     throw new DayNotYetEligibleError(
@@ -452,7 +463,10 @@ export async function confirmDay(
   const attempt = () =>
     writer.transaction(async (tx) => {
       const settlement = await beginConfirming(tx, input);
-      return await confirmDayInTx(tx, input, settlement);
+      const rate = await findDailyLeaseRateForDate(tx, input.dailyLeaseId, input.businessDate);
+      if (!rate) throw new NotFoundError("No rate is in force for this daily lease on this date");
+      const expectedMinor = rate.dailyLeaseAmountMinor as Minor;
+      return await confirmDayInTx(tx, { ...input, expectedMinor }, settlement);
     });
   try {
     try {

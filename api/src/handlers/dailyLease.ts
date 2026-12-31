@@ -62,8 +62,6 @@ export const startDailyLeaseHandler: RouteHandler<typeof startDailyLeaseRoute, E
 
   const vehicle = await findVehicleForBusiness(reader, businessId, body.vehicleId);
   if (!vehicle) throw new NotFoundError("No such vehicle in this business");
-  const driver = await findDriverForBusiness(reader, businessId, body.driverId);
-  if (!driver) throw new NotFoundError("No such driver in this business");
 
   const { dailyLeaseId } = await startDailyLease(c.get("writer"), {
     businessId,

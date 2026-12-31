@@ -65,6 +65,7 @@ import { ChangeDailyLeaseRateSheet } from "./ChangeDailyLeaseRateSheet.js";
 import { EntityHistorySheet } from "../history/EntityHistorySheet.js";
 import { EditVehicleSheet } from "./EditVehicleSheet.js";
 import { EndDailyLeaseSheet } from "./EndDailyLeaseSheet.js";
+import { agreedAmountOn, agreedAmounts } from "./dailyLeaseAmounts.js";
 import { MarkVehicleUnavailableSheet } from "./MarkVehicleUnavailableSheet.js";
 import { RecordVehicleLoanSheet } from "./RecordVehicleLoanSheet.js";
 import { RenewVehicleDocumentSheet } from "./RenewVehicleDocumentSheet.js";
@@ -97,14 +98,22 @@ function formatShortDate(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
-/** GAP-315/F-4.3: the amount in force, then any agreed from a later day, each with the day it starts. */
+/**
+ * GAP-315/F-4.3: the amount in force, then any agreed from a later day, each
+ * with the day it starts. Both are measured against one date, the device's own
+ * business today: on a screen left open past midnight an amount that begins on
+ * the new day moves from the second part to the first. The row's own figure is
+ * the amount on the day it was read, so it is only the fallback.
+ */
 function dailyLeaseAmounts(row: VehicleDailyLeaseHistoryRow, today: BusinessDate): string {
   const perDay = (amountMinor: string) => `Rs ${format(parse(amountMinor))}/day`;
-  // One not begun is shown at its first day's amount, so that is not "later".
-  const shownFor = row.effectiveFrom > today ? row.effectiveFrom : today;
+  // Only ever one of its own days: the last of one that has ended, the first of one not begun.
+  const lastOrToday = row.effectiveTo !== null && row.effectiveTo < today ? row.effectiveTo : today;
+  const shownFor = row.effectiveFrom > lastOrToday ? row.effectiveFrom : lastOrToday;
+  const inForce = agreedAmountOn(row, shownFor) ?? row;
   return [
-    perDay(row.dailyLeaseAmountMinor),
-    ...row.amounts
+    perDay(inForce.dailyLeaseAmountMinor),
+    ...agreedAmounts(row)
       .filter((agreed) => agreed.effectiveFrom > shownFor)
       .map(
         (agreed) =>
