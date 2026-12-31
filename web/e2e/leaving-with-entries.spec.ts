@@ -340,6 +340,7 @@ test("unanswered, held, then refused and opened again: one line about one entry"
   await expect(fuel(page).getByRole("status")).toHaveText(
     `About an earlier entry: ${DOUBT} Check what is recorded before saving it again.`,
   );
+  await page.setViewportSize({ width: 360, height: 640 });
   await page.screenshot({ path: test.info().outputPath("in-doubt-reopened.png") });
   await closeSheet(page);
   // Said and read: it is not said again.
