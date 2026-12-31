@@ -30,6 +30,7 @@ import {
   findVehicleUnavailabilityForBusiness,
   insertVehicle,
   insertVehicleArrangement,
+  lockVehicleArrangements,
   insertVehicleUnavailability,
   lockVehicleForUpdate,
   lockVehicleRegistrations,
@@ -181,9 +182,9 @@ export interface ChangedVehicleArrangement {
  * under any daily lease: that day's money stands, and the next arrangement
  * would bill it again.
  *
- * **Locks, in this order:** the vehicle's `daily_lease` rows, first to start
- * first; its reservations; its cards; the `vehicle_arrangement` row. Never the
- * vehicle row itself beyond the key share its foreign keys take: a rental being
+ * **Locks, in this order:** the vehicle's `vehicle_arrangement` rows, which a
+ * daily lease being started waits for (GAP-316); its `daily_lease` rows, first
+ * to start first; its reservations; its cards. Never the vehicle row itself beyond the key share its foreign keys take: a rental being
  * written locks that row, and taking it here after the leases could deadlock.
  *
  * Ordering matters in both closes: the old row's `UPDATE` must land before
@@ -196,6 +197,7 @@ export async function changeVehicleArrangement(
   input: ChangeVehicleArrangementInput,
 ): Promise<ChangedVehicleArrangement> {
   return await writer.transaction(async (tx) => {
+    await lockVehicleArrangements(tx, input.vehicleId, "no key update");
     const current = await findCurrentVehicleArrangementRow(tx, input.businessId, input.vehicleId);
     if (!current) throw new NotFoundError("This vehicle has no current arrangement");
     if (current.arrangement === input.arrangement) {

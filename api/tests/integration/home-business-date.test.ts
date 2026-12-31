@@ -1,6 +1,7 @@
 import type { BusinessDate } from "@fleetsettle/shared";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { writer } from "../../src/db/client.js";
+import { get, post } from "../support/client.js";
 import {
   bookTrip,
   fleet,
@@ -63,6 +64,27 @@ it(
       ids: [skippedYesterday.id, tripYesterday.id, runsToday.id],
       expected: 15_000_00n,
     });
+    await ctx.cleanup();
+  },
+);
+
+it(
+  "GAP-315: at 18:31Z a daily lease is at the amount that begins on the business's new day",
+  SLOW,
+  async () => {
+    const ctx = new TestContext(db);
+    const f = await fleet(db, ctx, { periodStart: "2026-07-01", periodEnd: "2026-07-31" });
+    ctx.trackCreatedVehicle(f.vehicleId);
+    const id = await startLease(db, ctx, f, START, BUSINESS_DAY);
+    const agreed = await post(`/api/daily-lease/${id}/rate`, f.token, {
+      dailyLeaseAmountMinor: "600000",
+      effectiveFrom: BUSINESS_DAY,
+    });
+    expect(agreed.status).toBe(201);
+    const one = await get(`/api/daily-lease/${id}`, f.token);
+    expect(await one.json()).toMatchObject({ dailyLeaseAmountMinor: "600000" });
+    const history = await get(`/api/vehicle/${f.vehicleId}/daily-lease`, f.token);
+    expect(await history.json()).toMatchObject([{ id, dailyLeaseAmountMinor: "600000" }]);
     await ctx.cleanup();
   },
 );

@@ -499,13 +499,19 @@ export const listVehicleDailyLeaseHistoryHandler: RouteHandler<
   const vehicleRow = await findVehicleForBusiness(c.get("reader"), businessId, id);
   if (!vehicleRow) throw new NotFoundError();
 
-  const rows = await listDailyLeasesForVehicle(c.get("reader"), businessId, id);
+  const today = businessToday(requireBusinessTimezone(c));
+  const rows = await listDailyLeasesForVehicle(c.get("reader"), businessId, id, today);
   return c.json(
     rows.map((row) => ({
       id: row.id,
       effectiveFrom: row.effectiveFrom,
       effectiveTo: row.effectiveTo,
       dailyLeaseAmountMinor: toWire(row.dailyLeaseAmountMinor as Minor),
+      amounts: row.amounts.map((amount) => ({
+        dailyLeaseAmountMinor: toWire(amount.dailyLeaseAmountMinor as Minor),
+        effectiveFrom: amount.effectiveFrom,
+        effectiveTo: amount.effectiveTo,
+      })),
       driverId: row.driverId,
       driverName: row.driverName,
     })),
