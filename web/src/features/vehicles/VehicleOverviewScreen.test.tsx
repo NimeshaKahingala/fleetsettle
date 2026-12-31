@@ -1558,6 +1558,15 @@ describe("GAP-315: history gives the amount in force, and one agreed ahead with 
       "Daily lease · Rs 4,500/day",
     ],
     [
+      "one that has ended, at an amount whose own last day also went by",
+      {
+        effectiveTo: "2026-06-20",
+        dailyLeaseAmountMinor: "999900",
+        amounts: [agreed("450000", "2026-06-01", "2026-06-25")],
+      },
+      "Daily lease · Rs 4,500/day",
+    ],
+    [
       "no amount given for today: the row's own",
       { amounts: [agreed("400000", "2026-06-01", "2026-06-09")] },
       "Daily lease · Rs 4,500/day",
