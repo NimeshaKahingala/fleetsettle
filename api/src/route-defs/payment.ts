@@ -70,6 +70,9 @@ export const correctPaymentRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot reverse a receipt" },
     404: { description: "No such payment in this business" },
-    409: { description: "This payment has already been fully reversed, or PERIOD_CLOSED" },
+    409: {
+      description:
+        "This payment has already been fully reversed, PERIOD_CLOSED, or requestKey already recorded a different correction (GAP-279)",
+    },
   },
 });

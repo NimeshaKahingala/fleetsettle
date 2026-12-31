@@ -3,6 +3,7 @@ import {
   businessDateSchema,
   moneyWireSchema,
   positiveMoneyWireSchema,
+  requestKeySchema,
   uuidSchema,
 } from "./common.js";
 
@@ -42,6 +43,8 @@ export const createVehicleLoanRequestSchema = z
     liabilityOwnerUserId: uuidSchema.optional(),
     purchaseCostMinor: positiveMoneyWireSchema.optional(),
     startedOn: businessDateSchema,
+    // GAP-279 (migration 0049): see requestKeySchema.
+    requestKey: requestKeySchema.optional(),
   })
   .refine((v) => v.totalRepayableMinor >= v.principalMinor, {
     message: "totalRepayableMinor must be at least principalMinor",
@@ -99,6 +102,8 @@ export const recordLoanPaymentRequestSchema = z.object({
   paidOn: businessDateSchema,
   note: z.string().trim().max(500).optional(),
   replacesId: uuidSchema.optional(),
+  // GAP-279 (migration 0049): see requestKeySchema.
+  requestKey: requestKeySchema.optional(),
 });
 export type RecordLoanPaymentRequest = z.infer<typeof recordLoanPaymentRequestSchema>;
 

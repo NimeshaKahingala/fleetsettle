@@ -5,6 +5,11 @@ import { expense, odometerReading } from "../db/schema.js";
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
 
+/** GAP-279: whether a cost was sent without saying who bears it. The row holds the answer worked out then, and the vehicle's arrangement can be changed since. */
+export interface ExpenseRequestDetails {
+  borneByAssumed: boolean;
+}
+
 export interface NewExpense {
   id: string;
   businessId: string;
@@ -27,6 +32,7 @@ export interface NewExpense {
   replacesId?: string;
   /** GAP-274/GAP-271: the client's idempotency key, migration 0043. NULL for a void-and-replace and for a loan payment's own finance charge — only `createExpense` carries one. */
   requestKey?: string;
+  requestDetails?: ExpenseRequestDetails;
 }
 
 /** DM §9. `spent_on` is a real date, not the write's timestamp — an expense entered days late is still dated when it happened. */
@@ -42,7 +48,7 @@ export interface ExpenseByRequestKeyRow {
   category: string;
   amountMinor: bigint;
   spentOn: string;
-  borneBy: string;
+  borneBy: "us" | "driver" | "customer";
   borneByDriverId: string | null;
   borneByCustomerId: string | null;
   paidByUserId: string | null;
@@ -52,6 +58,7 @@ export interface ExpenseByRequestKeyRow {
   odometerReadingId: string | null;
   odometerReadingKm: number | null;
   odometerSource: string | null;
+  requestDetails: ExpenseRequestDetails | null;
   voidedAt: string | null;
 }
 
@@ -80,13 +87,14 @@ export async function findExpenseByRequestKey(
       odometerReadingId: expense.odometerReadingId,
       odometerReadingKm: odometerReading.readingKm,
       odometerSource: odometerReading.source,
+      requestDetails: expense.requestDetails,
       voidedAt: expense.voidedAt,
     })
     .from(expense)
     .leftJoin(odometerReading, eq(odometerReading.id, expense.odometerReadingId))
     .where(and(eq(expense.businessId, businessId), eq(expense.requestKey, requestKey)))
     .limit(1);
-  return rows[0];
+  return rows[0] as ExpenseByRequestKeyRow | undefined;
 }
 
 export interface ExpenseRow {

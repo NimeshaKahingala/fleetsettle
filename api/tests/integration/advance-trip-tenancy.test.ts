@@ -105,12 +105,13 @@ describe("an advance and a trip of another business (GAP-353)", () => {
     await db.$client.end();
   });
 
-  const issue = async (token: string, driverId: string, tripId: string) => {
+  const issue = async (token: string, driverId: string, tripId: string, requestKey?: string) => {
     const reply = await post("/api/advance", token, {
       driverId,
       tripId,
       amountMinor: "77777",
       issuedOn: "2026-07-10",
+      ...(requestKey !== undefined ? { requestKey } : {}),
     });
     if (reply.status === 201) ctx.trackCreatedAdvance(reply.body.id);
     return reply;
@@ -158,6 +159,52 @@ describe("an advance and a trip of another business (GAP-353)", () => {
     const rows = await advancesOf(b.businessId);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ tripId: tripOfB, amountMinor: 77777n, status: "open" });
+  });
+
+  // GAP-279: the key is looked up before the trip is, so the two rules meet here.
+  describe("sent twice with one key", () => {
+    it("404 both times on another business's trip, and the key is still free", async () => {
+      const key = newId();
+      const first = await issue(a.token, a.driverId, tripOfB, key);
+      const again = await issue(a.token, a.driverId, tripOfB, key);
+
+      expect(visible(first)).toEqual({
+        status: 404,
+        body: { error: "No such trip in this business", code: "NOT_FOUND" },
+      });
+      expect(visible(again)).toEqual(visible(first));
+      expect(await advancesOf(a.businessId)).toHaveLength(0);
+
+      const tripOfA = await bookTrip(ctx, a);
+      const saved = await issue(a.token, a.driverId, tripOfA, key);
+      expect(saved).toMatchObject({ status: 201, body: { tripId: tripOfA } });
+      const rows = await advancesOf(a.businessId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ tripId: tripOfA, requestKey: key });
+    });
+
+    it("201 both times on its own trip, with the first answer and one row", async () => {
+      const key = newId();
+      const first = await issue(b.token, b.driverId, tripOfB, key);
+      const again = await issue(b.token, b.driverId, tripOfB, key);
+
+      expect(first).toMatchObject({ status: 201, body: { tripId: tripOfB } });
+      expect(again).toEqual(first);
+      expect(await advancesOf(b.businessId)).toHaveLength(1);
+    });
+
+    it("409 — a saved advance sent again naming another business's trip, exactly as for one that does not exist", async () => {
+      const key = newId();
+      const tripOfA = await bookTrip(ctx, a);
+      const first = await issue(a.token, a.driverId, tripOfA, key);
+      const foreign = await issue(a.token, a.driverId, tripOfB, key);
+      const unknown = await issue(a.token, a.driverId, UNKNOWN_ID, key);
+
+      expect(first.status).toBe(201);
+      expect(foreign).toMatchObject({ status: 409, body: { code: "REQUEST_KEY_REUSED" } });
+      expect(visible(unknown)).toEqual(visible(foreign));
+      expect(await advancesOf(a.businessId)).toHaveLength(1);
+    });
   });
 
   // `driver` is the only role without `dailyOperations` (auth/policy.ts).

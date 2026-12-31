@@ -40,7 +40,7 @@ export const createAdjustmentRoute = createRoute({
     404: { description: "No such obligation or replacesId adjustment in this business" },
     409: {
       description:
-        "That accounting period is closed, replacesId names an adjustment that isn't voided yet, or it has already been replaced (GAP-60)",
+        "That accounting period is closed, replacesId names an adjustment that isn't voided yet, it has already been replaced (GAP-60), or requestKey already recorded something different or since voided (GAP-279)",
     },
   },
 });

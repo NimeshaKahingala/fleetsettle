@@ -29,6 +29,7 @@ export const createOffsetHandler: RouteHandler<typeof createOffsetRoute, Env> = 
     ...(body.note !== undefined ? { note: body.note } : {}),
     userId,
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

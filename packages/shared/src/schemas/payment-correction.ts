@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { businessDateSchema, moneyWireSchema, uuidSchema } from "./common.js";
+import { businessDateSchema, moneyWireSchema, requestKeySchema, uuidSchema } from "./common.js";
 
 const positiveMoneyWireSchema = moneyWireSchema.refine((v) => v > 0n, {
   message: "differenceMinor must be greater than zero",
@@ -17,6 +17,8 @@ export const correctPaymentRequestSchema = z.object({
   bearer: z.enum(["back_to_arrears", "absorbed_loss"]),
   reason: z.string().trim().min(1).max(500),
   correctedOn: businessDateSchema,
+  // GAP-279 (migration 0049): see requestKeySchema.
+  requestKey: requestKeySchema.optional(),
 });
 export type CorrectPaymentRequest = z.infer<typeof correctPaymentRequestSchema>;
 
