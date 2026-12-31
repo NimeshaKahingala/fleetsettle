@@ -3,7 +3,7 @@ import type {
   ListAttachmentsResponse,
   VoidedAttachmentResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "../../design/primitives/Button.js";
@@ -14,6 +14,8 @@ import { useLocalAttachmentUploads } from "../../lib/attachmentUploader.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { AttachmentLightbox, AttachmentThumbnail } from "../../components/AttachmentThumbnail.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 /**
  * A7/GAP-16, commit 7. GAP-16 does not honestly close for expenses until a
@@ -164,22 +166,31 @@ function RemoveReceiptSheet({
     if (open) setReason("");
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      api.post<VoidedAttachmentResponse>(`/api/attachment/${attachmentId}/void`, {
-        reason: reason.trim(),
-      }),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "remove-receipt",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedAttachmentResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["attachments", subjectType, subjectId] });
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    mutation.mutate({
+      path: `/api/attachment/${attachmentId}/void`,
+      body: {
+        reason: reason.trim(),
+      },
+    });
+  }
 
   const canSave = reason.trim().length > 0;
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Remove receipt">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">
           This voids the receipt — it stops counting and stops showing here, but the fact that it
           was attached, and your reason, are kept.
@@ -192,7 +203,7 @@ function RemoveReceiptSheet({
           size="cta"
           variant="destructive"
           disabled={!canSave || mutation.isPending}
-          onClick={() => mutation.mutate()}
+          onClick={save}
         >
           Remove receipt
         </Button>

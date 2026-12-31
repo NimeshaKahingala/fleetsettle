@@ -11,7 +11,6 @@ import type {
   PaymentResponse,
   recordPaymentRequestSchema,
 } from "@fleetsettle/shared/schemas";
-import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { AllocationPreview, type AllocationLine } from "../../components/AllocationPreview.js";
@@ -24,6 +23,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { OBLIGATION_KIND_LABEL } from "../../lib/obligationStatusLabel.js";
 import { useRequestKey } from "../../lib/useRequestKey.js";
 import { useCustomerDues } from "./useCustomerDues.js";
+import { useEntryMutation } from "../../lib/useEntryMutation.js";
 
 type CollectPaymentWireRequest = z.input<typeof recordPaymentRequestSchema>;
 
@@ -62,11 +62,6 @@ function previewLines(amountMinor: Minor, dues: LeaseObligationRow[]): Allocatio
   }));
 }
 
-/** What became of an entry from an earlier opening, once its answer came. */
-interface EarlierAnswer {
-  saved: boolean;
-}
-
 interface PaymentEntryProps {
   customerName: string;
   today: BusinessDate;
@@ -78,7 +73,8 @@ interface PaymentEntryProps {
   dueToFill: string | undefined;
   /** The last payment was saved and no list read since it has come back. */
   lastPaymentUnread: boolean;
-  earlierAnswer: EarlierAnswer | null;
+  /** What became of the entries from earlier openings, once every answer came. */
+  earlierAnswer: "saved" | "lost" | null;
   saving: boolean;
   onCollect: (amountMinor: Minor, occurredOn: BusinessDate) => void;
 }
@@ -126,8 +122,9 @@ function PaymentEntry({
   // waiting for it, would go live under the thumb pointing at another due.
   useEffect(() => {
     if (earlierAnswer === null) return;
-    if (earlierAnswer.saved) setSettling(true);
-    if (step === "preview") backToAmount(earlierAnswer.saved);
+    const saved = earlierAnswer === "saved";
+    if (saved) setSettling(true);
+    if (step === "preview") backToAmount(saved);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- acts once, on the answer
   }, [earlierAnswer]);
 
@@ -225,21 +222,29 @@ export function CollectPaymentSheet({
   const { dues, failure, opening, tick, readAt } = useCustomerDues(customerId, open);
   /** When a payment from this sheet was last saved, on `useCustomerDues`'s clock. */
   const [savedAt, setSavedAt] = useState(0);
-  const [earlier, setEarlier] = useState<{ opening: number; answer: EarlierAnswer } | null>(null);
 
-  const mutation = useMutation({
+  // One customer's: the dues this sheet shows are changed by any payment of
+  // theirs still on its way, wherever it was entered from here.
+  const mutation = useEntryMutation(open, {
+    entry: ["collect-payment", customerId],
+    sameEntry: true,
     mutationFn: (request: CollectPaymentWireRequest) =>
       api.post<PaymentResponse>("/api/payment", request),
-    onSuccess: (_payment, { requestKey: savedKey }) => {
+    onSuccess: (_payment, _request, onScreen) => {
       setSavedAt(tick());
       onCollected();
-      if (savedKey === requestKey()) onOpenChange(false);
-      else setEarlier({ opening, answer: { saved: true } });
-    },
-    onError: (_err, { requestKey: failedKey }) => {
-      if (failedKey !== requestKey()) setEarlier({ opening, answer: { saved: false } });
+      if (onScreen) onOpenChange(false);
     },
   });
+  const { earlier } = mutation;
+  /** M-57: this payment's preview would name dues an earlier one is about to settle, so Confirm waits for it. */
+  const earlierPending = earlier.some(({ status }) => status === "pending");
+  const earlierAnswer =
+    earlier.length === 0 || earlierPending
+      ? null
+      : earlier.some(({ status }) => status === "success")
+        ? "saved"
+        : "lost";
   // Only this sheet's own payment counts, and only until a list read after it
   // is back: a write-off since then is not "your last entry".
   const lastPaymentUnread = readAt < savedAt;
@@ -258,7 +263,7 @@ export function CollectPaymentSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Collect payment">
       <div className="flex flex-col gap-4">
-        <LastEntryNote open={open} mutation={mutation} settling={lastPaymentUnread} />
+        <LastEntryNote mutation={mutation} settling={{ open, now: lastPaymentUnread }} />
         {failure !== null ? (
           <QueryStateFailure
             error={failure.error}
@@ -276,8 +281,8 @@ export function CollectPaymentSheet({
           sayChecking={open && failure === null}
           dueToFill={initialDueId}
           lastPaymentUnread={lastPaymentUnread}
-          earlierAnswer={earlier?.opening === opening ? earlier.answer : null}
-          saving={mutation.isPending}
+          earlierAnswer={earlierAnswer}
+          saving={mutation.isPending || earlierPending}
           onCollect={collect}
         />
         {mutation.isError ? (

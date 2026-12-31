@@ -13,6 +13,7 @@ import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { ReopenableSheet } from "../../test/ReopenableSheet.js";
 import {
   expectHeldEntryKeptApart,
+  expectNoDoubtLeft,
   expectNothingLeftToSave,
   expectOneKeyPerEntry,
   HELD_ENDINGS,
@@ -355,7 +356,7 @@ async function filledQuickPayment() {
   };
   await choose(/^Payment received/, "Customer - Nimal");
   await enterAmount(user, "5");
-  return { user, unanswered, closeAndChoose };
+  return { user, unanswered, choose, closeAndChoose };
 }
 
 test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
@@ -391,6 +392,15 @@ test.each(HELD_ENDINGS)(
     });
   },
 );
+
+test("GAP-280: tried again after no answer and saved, it leaves no doubt behind", async () => {
+  const { user, unanswered, choose } = await filledQuickPayment();
+  await expectNoDoubtLeft(user, "Record payment", unanswered, async () => {
+    fireEvent.click(screen.getByText("toggle"));
+    await choose(/^Payment received/, "Customer - Nimal");
+    expect(screen.getByText("Enter amount")).toBeInTheDocument();
+  });
+});
 
 test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
   const { user, unanswered, closeAndChoose } = await filledQuickPayment();

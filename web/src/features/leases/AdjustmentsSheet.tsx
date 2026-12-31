@@ -4,7 +4,7 @@ import type {
   ListAdjustmentsResponse,
   VoidedResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Money } from "../../components/Money.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
@@ -14,6 +14,8 @@ import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface AdjustmentsSheetProps {
   open: boolean;
@@ -79,27 +81,37 @@ export function AdjustmentsSheet({
   const adjustmentsState = useQueryState(adjustmentsQuery);
   const adjustments = adjustmentsQuery.data ?? [];
 
-  const voidMutation = useMutation({
-    mutationFn: () => {
-      if (voidTarget === null) throw new Error("Choose an adjustment");
-      return api.post<VoidedResponse>(`/api/adjustment/${voidTarget.id}/void`, {
-        reason: reason.trim(),
-      });
-    },
-    onSuccess: () => {
+  const voidMutation = useEntryMutation(open && (voidTarget?.id ?? "list"), {
+    entry: "void-adjustment",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["adjustment", obligationId] });
       void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "obligation"] });
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
       void queryClient.invalidateQueries({ queryKey: ["home"] });
-      setVoidTarget(null);
-      setReason("");
+      if (onScreen) {
+        setVoidTarget(null);
+        setReason("");
+      }
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    if (voidTarget === null) return;
+    voidMutation.mutate({
+      path: `/api/adjustment/${voidTarget.id}/void`,
+      body: {
+        reason: reason.trim(),
+      },
+    });
+  }
 
   if (voidTarget !== null) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange} title="Void adjustment">
         <div className="flex flex-col gap-4">
+          <LastEntryNote mutation={voidMutation} />
           <p className="text-body-sm text-ink-secondary">
             This reverses exactly what the adjustment did. The row stays visible with your reason.
           </p>
@@ -111,7 +123,7 @@ export function AdjustmentsSheet({
             size="cta"
             variant="destructive"
             disabled={reason.trim() === "" || voidMutation.isPending}
-            onClick={() => voidMutation.mutate()}
+            onClick={save}
           >
             Void adjustment
           </Button>
@@ -137,6 +149,7 @@ export function AdjustmentsSheet({
         <p className="text-body-sm text-ink-secondary">No adjustments recorded yet.</p>
       ) : (
         <div className="flex flex-col gap-3 pb-2">
+          <LastEntryNote mutation={voidMutation} />
           {adjustments.map((adjustment) => (
             <Card
               key={adjustment.id}

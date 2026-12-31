@@ -8,7 +8,7 @@ import type {
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
 import type { z } from "zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Money } from "../../components/Money.js";
@@ -27,6 +27,8 @@ import {
   type OpeningBalanceEntryKind,
 } from "./AddOpeningBalanceEntrySheet.js";
 import { TriangleAlert } from "lucide-react";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation } from "../../lib/useEntryMutation.js";
 
 const KIND_LABEL: Record<OpeningBalanceEntryKind, string> = {
   customer_due: "A customer owes us",
@@ -115,6 +117,35 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
   // silently overwrite in-progress edits.
   const [seeded, setSeeded] = useState(false);
 
+  /** Kept at once, so that a list waiting to be read starts from what was just saved. */
+  function keepSaved(saved: OpeningBalanceBatchResponse): void {
+    queryClient.setQueryData(["opening-balance"], saved);
+    void queryClient.invalidateQueries({ queryKey: ["opening-balance"] });
+  }
+  const saveMutation = useEntryMutation(true, {
+    entry: "opening-balance",
+    sameEntry: true,
+    mutationFn: (batch: ReturnType<typeof wireBatch>) =>
+      api.put<OpeningBalanceBatchResponse>("/api/opening-balance", batch),
+    onSuccess: keepSaved,
+  });
+  const commitMutation = useEntryMutation(true, {
+    entry: "opening-balance",
+    sameEntry: true,
+    mutationFn: async (batch: ReturnType<typeof wireBatch>) => {
+      await api.put<OpeningBalanceBatchResponse>("/api/opening-balance", batch);
+      return api.post<OpeningBalanceBatchResponse>("/api/opening-balance/commit", {});
+    },
+    onSuccess: (saved, _batch, onScreen) => {
+      keepSaved(saved);
+      if (onScreen) setConfirmOpen(false);
+    },
+  });
+  // M-61: a save replaces the whole list. While one from an earlier visit is
+  // unanswered, the list here is the one before it, and saving that would undo
+  // it: nothing is filled in or saved until the answer comes.
+  const earlierPending = saveMutation.earlier.some(({ status }) => status === "pending");
+
   const lookupsReady =
     driversQuery.data !== undefined &&
     customersQuery.data !== undefined &&
@@ -144,7 +175,7 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
     batchState.kind === "error" || (savedBatchHasEntries && !seeded && lookupsErrored);
 
   useEffect(() => {
-    if (seeded || batchQuery.data === undefined || !lookupsReady) return;
+    if (seeded || batchQuery.data === undefined || !lookupsReady || earlierPending) return;
     setSeeded(true);
     if (batchQuery.data === null) return;
     const driverName = new Map((driversQuery.data ?? []).map((d) => [d.id, d.name]));
@@ -199,6 +230,7 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
     seeded,
     batchQuery.data,
     lookupsReady,
+    earlierPending,
     driversQuery.data,
     customersQuery.data,
     membersQuery.data,
@@ -239,30 +271,8 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
     return entries.map(toWireEntry);
   }
 
-  const saveMutation = useMutation({
-    mutationFn: () =>
-      api.put<OpeningBalanceBatchResponse>("/api/opening-balance", {
-        goLiveDate,
-        entries: toWireEntries(),
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["opening-balance"] });
-    },
-  });
-
-  const commitMutation = useMutation({
-    mutationFn: async () => {
-      await api.put<OpeningBalanceBatchResponse>("/api/opening-balance", {
-        goLiveDate,
-        entries: toWireEntries(),
-      });
-      return api.post<OpeningBalanceBatchResponse>("/api/opening-balance/commit", {});
-    },
-    onSuccess: () => {
-      setConfirmOpen(false);
-      void queryClient.invalidateQueries({ queryKey: ["opening-balance"] });
-    },
-  });
+  // M-61: the whole list as it stands at the tap.
+  const wireBatch = () => ({ goLiveDate, entries: toWireEntries() });
 
   const isLocked = (err: unknown) =>
     err instanceof ApiError && err.code === "OPENING_BALANCE_LOCKED";
@@ -287,10 +297,17 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
       primaryAction={{
         label: "Confirm and go live",
         onClick: () => setConfirmOpen(true),
-        disabled: commitMutation.isPending || writeBlocked,
+        disabled: commitMutation.isPending || writeBlocked || earlierPending,
       }}
     >
       <div className="flex flex-col gap-4">
+        <LastEntryNote
+          mutation={{
+            earlier: saveMutation.earlier,
+            isIdle: saveMutation.isIdle && commitMutation.isIdle,
+            isPending: saveMutation.isPending || commitMutation.isPending,
+          }}
+        />
         <p className="text-body-sm text-ink-secondary">
           Enter what was already true the day this business went live on FleetSettle — arrears,
           dues, deposits, advances and cash on hand. None of this counts as income or a cost; it is
@@ -314,7 +331,15 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
           </p>
         ) : null}
 
-        <DateField label="Go-live date" value={goLiveDate} today={today} onChange={setGoLiveDate} />
+        {/* While an earlier save waits, what was entered is in it, as the line at the top says. */}
+        {earlierPending ? null : (
+          <DateField
+            label="Go-live date"
+            value={goLiveDate}
+            today={today}
+            onChange={setGoLiveDate}
+          />
+        )}
 
         <div className="flex flex-col gap-2">
           {entries.length > 0 ? (
@@ -348,12 +373,17 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
                 </div>
               </Card>
             ))
-          ) : (
+          ) : earlierPending ? null : (
             <p className="text-body-sm text-ink-muted">Nothing entered yet.</p>
           )}
         </div>
 
-        <Button type="button" variant="outline" onClick={() => setAddOpen(true)}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={earlierPending}
+          onClick={() => setAddOpen(true)}
+        >
           Add a starting figure
         </Button>
 
@@ -371,8 +401,8 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
         <Button
           type="button"
           variant="outline"
-          onClick={() => saveMutation.mutate()}
-          disabled={saveMutation.isPending || writeBlocked}
+          onClick={() => saveMutation.mutate(wireBatch())}
+          disabled={saveMutation.isPending || writeBlocked || earlierPending}
         >
           Save as draft
         </Button>
@@ -392,7 +422,7 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
             </p>
             <DialogConfirmFooter
               confirmLabel="Confirm and go live"
-              onConfirm={() => commitMutation.mutate()}
+              onConfirm={() => commitMutation.mutate(wireBatch())}
               onCancel={() => setConfirmOpen(false)}
             />
           </div>

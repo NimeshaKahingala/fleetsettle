@@ -4,7 +4,7 @@ import type {
   ClosedTripResponse,
   OdometerSource,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
@@ -18,6 +18,8 @@ import { ApiError } from "../../lib/api.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface CloseTripSheetProps {
   open: boolean;
@@ -84,22 +86,29 @@ export function CloseTripSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      const km = Number.parseInt(readingKm, 10);
-      return api.post<ClosedTripResponse>(`/api/trip/${tripId}/close`, {
+  const mutation = useEntryMutation(open, {
+    entry: "close-trip",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<ClosedTripResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["trip", tripId] });
+      void queryClient.invalidateQueries({ queryKey: ["trip", "in-progress"] });
+      if (onScreen) onClosed();
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    const km = Number.parseInt(readingKm, 10);
+    mutation.mutate({
+      path: `/api/trip/${tripId}/close`,
+      body: {
         closingDate,
         ...(hasReading && !Number.isNaN(km) && source !== null
           ? { closingOdometerKm: km, closingOdometerSource: source }
           : {}),
-      } satisfies CloseTripWireRequest);
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["trip", tripId] });
-      void queryClient.invalidateQueries({ queryKey: ["trip", "in-progress"] });
-      onClosed();
-    },
-  });
+      } satisfies CloseTripWireRequest,
+    });
+  }
 
   const isAdvanceBlock =
     mutation.isError &&
@@ -110,6 +119,7 @@ export function CloseTripSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Close trip">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <DateField
           label="Closing date"
           value={closingDate}
@@ -157,11 +167,7 @@ export function CloseTripSheet({
         {mutation.isError && !isAdvanceBlock ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
         ) : null}
-        <Button
-          size="cta"
-          disabled={!canSave || mutation.isPending}
-          onClick={() => mutation.mutate()}
-        >
+        <Button size="cta" disabled={!canSave || mutation.isPending} onClick={save}>
           Close trip
         </Button>
       </div>

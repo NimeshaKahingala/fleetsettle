@@ -5,7 +5,7 @@ import type {
   DriverResponse,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { z } from "zod";
 import { AlertStrip } from "../../components/AlertStrip.js";
@@ -24,6 +24,8 @@ import { cn } from "../../lib/cn.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CreateDriverForm } from "../people/CreateDriverForm.js";
 import { TriangleAlert } from "lucide-react";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 /** Post-transform, `startDailyLeaseRequestSchema`'s output carries `Minor`/`BusinessDate`; `z.input` is the wire shape actually sent — the same fix `StartLeaseScreen` and `OffsetSheet` both record. */
 type StartDailyLeaseWireRequest = z.input<typeof startDailyLeaseRequestSchema>;
@@ -140,12 +142,22 @@ export function StartDailyLeaseScreen({
     dailyLeaseAmountMinor !== null &&
     (patternType !== "weekdays" || patternWeekdays.length > 0);
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      if (driver === null || dailyLeaseAmountMinor === null) {
-        throw new Error("driver and daily lease amount are required");
-      }
-      return api.post<DailyLeaseResponse>("/api/daily-lease", {
+  const mutation = useEntryMutation(true, {
+    entry: "start-daily-lease",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<DailyLeaseResponse>(path, body),
+    onSuccess: (dailyLease, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId] });
+      void queryClient.invalidateQueries({ queryKey: ["daily-lease", "active"] });
+      if (onScreen) onCreated(dailyLease.id);
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    if (driver === null || dailyLeaseAmountMinor === null) return;
+    mutation.mutate({
+      path: "/api/daily-lease",
+      body: {
         vehicleId,
         driverId: driver.id,
         patternType,
@@ -155,14 +167,9 @@ export function StartDailyLeaseScreen({
         effectiveFrom,
         ...(hasEndDate ? { effectiveTo } : {}),
         dailyLeaseAmountMinor: toWire(dailyLeaseAmountMinor),
-      } satisfies StartDailyLeaseWireRequest);
-    },
-    onSuccess: (dailyLease) => {
-      void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId] });
-      void queryClient.invalidateQueries({ queryKey: ["daily-lease", "active"] });
-      onCreated(dailyLease.id);
-    },
-  });
+      } satisfies StartDailyLeaseWireRequest,
+    });
+  }
 
   // A vehicle already mid-daily-lease over these dates refuses a second one:
   // DM §7's exclusion constraint is the authority and the 409 is an ordinary
@@ -217,12 +224,13 @@ export function StartDailyLeaseScreen({
       primaryAction={{
         label: "Start daily lease",
         onClick: () => {
-          mutation.mutate();
+          save();
         },
         disabled: !canSave || mutation.isPending,
       }}
     >
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         {driversState.kind === "error" ? (
           <QueryStateFailure
             error={driversState.error}

@@ -4,7 +4,7 @@ import type {
   releaseDepositRequestSchema,
   ReleaseDepositResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -18,6 +18,8 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface ReleaseDepositSheetProps {
   open: boolean;
@@ -117,38 +119,43 @@ export function ReleaseDepositSheet({
     if (open) reset({ action: "refund", occurredOn: today, reason: "" });
   }, [open, reset, today]);
 
-  const mutation = useMutation({
-    mutationFn: (values: ReleaseDepositFormValues) => {
-      const reason = values.reason?.trim();
-      const path =
-        settleThroughLeaseId !== undefined
-          ? `/api/lease/${settleThroughLeaseId}/settle-deposit`
-          : `/api/deposit/${depositId}/release`;
-      return api.post<ReleaseDepositResponse>(path, {
+  const mutation = useEntryMutation(open, {
+    entry: "release-deposit",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<ReleaseDepositResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["home", "deposit-releases"] });
+      // GAP-231: the customer screen lists the same deposit, and the cash
+      // position counts it.
+      void queryClient.invalidateQueries({ queryKey: ["customer"] });
+      void queryClient.invalidateQueries({ queryKey: ["reports"] });
+      if (onScreen) onOpenChange(false);
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(values: ReleaseDepositFormValues) {
+    const reason = values.reason?.trim();
+    const path =
+      settleThroughLeaseId !== undefined
+        ? `/api/lease/${settleThroughLeaseId}/settle-deposit`
+        : `/api/deposit/${depositId}/release`;
+    mutation.mutate({
+      path: path,
+      body: {
         action: values.action,
         ...(values.action === "retain" && values.amountMinor !== undefined
           ? { amountMinor: toWire(values.amountMinor) }
           : {}),
         occurredOn: values.occurredOn,
         ...(reason !== undefined && reason !== "" ? { reason } : {}),
-      } satisfies ReleaseDepositWireRequest);
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["home", "deposit-releases"] });
-      // GAP-231: the customer screen lists the same deposit, and the cash
-      // position counts it.
-      void queryClient.invalidateQueries({ queryKey: ["customer"] });
-      void queryClient.invalidateQueries({ queryKey: ["reports"] });
-      onOpenChange(false);
-    },
-  });
+      } satisfies ReleaseDepositWireRequest,
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Release this deposit">
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => void handleSubmit((values) => mutation.mutate(values))(e)}
-      >
+      <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
+        <LastEntryNote mutation={mutation} />
         <Card className="flex items-center justify-between gap-4">
           <p className="text-body text-ink-primary">Currently held</p>
           <Money value={heldMinor} />

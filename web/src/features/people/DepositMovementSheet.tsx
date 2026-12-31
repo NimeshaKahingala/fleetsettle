@@ -11,7 +11,7 @@ import type {
   DepositResponse,
   LeaseObligationRow,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -24,6 +24,8 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { OBLIGATION_KIND_LABEL } from "../../lib/obligationStatusLabel.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface DepositMovementSheetProps {
   open: boolean;
@@ -109,21 +111,10 @@ export function DepositMovementSheet({
     if (open) reset({ movementType: "topped_up", occurredOn: today, reason: "" });
   }, [open, reset, today]);
 
-  const mutation = useMutation({
-    mutationFn: (values: DepositMovementFormValues) => {
-      if (depositId === null) throw new Error("No held deposit is available");
-      const reason = values.reason?.trim();
-      return api.post<DepositResponse>(`/api/deposit/${depositId}/movement`, {
-        movementType: values.movementType,
-        amountMinor: toWire(values.amountMinor),
-        occurredOn: values.occurredOn,
-        ...(values.movementType === "applied" && values.obligationId !== undefined
-          ? { obligationId: values.obligationId }
-          : {}),
-        ...(reason !== undefined && reason !== "" ? { reason } : {}),
-      } satisfies DepositMovementWireRequest);
-    },
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "deposit-movement",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<DepositResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       if (party.type === "driver") {
         void queryClient.invalidateQueries({ queryKey: ["driver", party.id, "balances"] });
         void queryClient.invalidateQueries({ queryKey: ["driver", party.id, "view"] });
@@ -132,16 +123,32 @@ export function DepositMovementSheet({
         void queryClient.invalidateQueries({ queryKey: ["home", "deposit-releases"] });
         void queryClient.invalidateQueries({ queryKey: ["reports"] });
       }
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
 
+  // M-61: the whole request is fixed here, at the tap.
+  function save(values: DepositMovementFormValues) {
+    if (depositId === null) return;
+    const reason = values.reason?.trim();
+    mutation.mutate({
+      path: `/api/deposit/${depositId}/movement`,
+      body: {
+        movementType: values.movementType,
+        amountMinor: toWire(values.amountMinor),
+        occurredOn: values.occurredOn,
+        ...(values.movementType === "applied" && values.obligationId !== undefined
+          ? { obligationId: values.obligationId }
+          : {}),
+        ...(reason !== undefined && reason !== "" ? { reason } : {}),
+      } satisfies DepositMovementWireRequest,
+    });
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Record deposit movement">
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => void handleSubmit((values) => mutation.mutate(values))(e)}
-      >
+      <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
+        <LastEntryNote mutation={mutation} />
         <Field
           label="Movement"
           htmlFor="deposit-movement-type"

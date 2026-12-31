@@ -13,7 +13,7 @@ import type {
   StartLeaseResponse,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
@@ -38,9 +38,19 @@ import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CreateCustomerForm } from "../people/CreateCustomerForm.js";
 import { TriangleAlert } from "lucide-react";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation } from "../../lib/useEntryMutation.js";
 
 /** `StartLeaseRequest` (the schema's output type) is post-transform — `Minor`/`BusinessDate`. `z.input` is the wire shape this call actually sends, the same fix `OffsetSheet`'s own doc comment records. */
 type StartLeaseWireRequest = z.input<typeof startLeaseRequestSchema>;
+
+/** One rental as it stood when Start was tapped. */
+interface HeldRental {
+  body: StartLeaseWireRequest;
+  /** What a refusal is an answer to. */
+  asked: string;
+  flushPhotos: (leaseId: string) => void;
+}
 
 export interface StartLeaseScreenProps {
   vehicleId: string;
@@ -189,14 +199,40 @@ export function StartLeaseScreen({
     photosTaken,
   ]);
 
-  const mutation = useMutation({
-    mutationFn: (_asked: string) => {
-      if (customer === null || rentAmountMinor === null) {
-        throw new Error("customer and monthly amount are required");
+  const mutation = useEntryMutation(true, {
+    entry: "start-lease",
+    mutationFn: ({ body }: HeldRental) => api.post<StartLeaseResponse>("/api/lease", body),
+    onSuccess: (lease, { flushPhotos }, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId] });
+      // The lease now exists — hand every captured handover photo to the
+      // background uploader keyed to its id (F-2.1 step 6, W-30).
+      if (!onScreen) {
+        flushPhotos(lease.id);
+        return;
       }
-      const reminderDays = Number.parseInt(reminderDaysBefore, 10);
-      const odometerKm = Number.parseInt(odometerReadingKm, 10);
-      return api.post<StartLeaseResponse>("/api/lease", {
+      handoverPhotos.flush(lease.id);
+      onCreated(lease.id);
+    },
+    // GAP-278: a refusal for the dates says something was recorded that this
+    // app has not read, perhaps by an earlier press whose answer was lost. Not
+    // the session: if that read failed, FirstRunGate would replace this screen.
+    onError: (error) => {
+      if (!(error instanceof ApiError) || !DATES_TAKEN.has(error.code)) return;
+      void queryClient.invalidateQueries({
+        predicate: (query) => query.queryKey[0] !== "session",
+      });
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    if (customer === null || rentAmountMinor === null) return;
+    const reminderDays = Number.parseInt(reminderDaysBefore, 10);
+    const odometerKm = Number.parseInt(odometerReadingKm, 10);
+    mutation.mutate({
+      asked,
+      flushPhotos: handoverPhotos.flush,
+      body: {
         vehicleId,
         customerId: customer.id,
         startDate,
@@ -213,29 +249,13 @@ export function StartLeaseScreen({
         ...(hasMileageLimit && odometerSource !== null ? { odometerSource } : {}),
         ...(!Number.isNaN(reminderDays) ? { reminderDaysBefore: reminderDays } : {}),
         ...(depositAmountMinor !== null ? { depositAmountMinor: toWire(depositAmountMinor) } : {}),
-      } satisfies StartLeaseWireRequest);
-    },
-    onSuccess: (lease) => {
-      void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId] });
-      // The lease now exists — hand every captured handover photo to the
-      // background uploader keyed to its id (F-2.1 step 6, W-30).
-      handoverPhotos.flush(lease.id);
-      onCreated(lease.id);
-    },
-    // GAP-278: a refusal for the dates says something was recorded that this
-    // app has not read, perhaps by an earlier press whose answer was lost. Not
-    // the session: if that read failed, FirstRunGate would replace this screen.
-    onError: (error) => {
-      if (!(error instanceof ApiError) || !DATES_TAKEN.has(error.code)) return;
-      void queryClient.invalidateQueries({
-        predicate: (query) => query.queryKey[0] !== "session",
-      });
-    },
-  });
+      },
+    });
+  }
   // Once any of that has changed, the refusal is about something else, and so
   // is the rental it offers to open: one customer's photos must not go to
   // another's.
-  const refusal = mutation.variables === asked ? mutation.error : null;
+  const refusal = mutation.request?.asked === asked ? mutation.error : null;
   // Absent when the server could not read which rental it is.
   const rentalOnThoseDates =
     refusal instanceof ApiError && refusal.code === "LEASE_OVERLAPS"
@@ -309,7 +329,7 @@ export function StartLeaseScreen({
       : step === 6
         ? {
             label: "Start rental",
-            onClick: () => mutation.mutate(asked),
+            onClick: save,
             disabled: !canConfirm || mutation.isPending,
           }
         : {
@@ -326,6 +346,7 @@ export function StartLeaseScreen({
       primaryAction={primaryAction}
     >
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <div className="flex flex-col gap-1">
           <p className="text-caption text-ink-muted">
             Step {step + 1} of {STEP_LABELS.length} · {STEP_LABELS[step]}

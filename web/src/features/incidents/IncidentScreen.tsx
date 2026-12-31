@@ -154,9 +154,9 @@ export function IncidentScreen({ incidentId, today, onBack }: IncidentScreenProp
     claim !== null && (claim.status === "submitted" || claim.status === "in_progress");
 
   const closeMutation = useMutation({
-    mutationFn: () => api.post<IncidentDetailResponse>(`/api/incident/${incidentId}/close`, {}),
-    onSuccess: (closed) => {
-      void queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
+    mutationFn: (id: string) => api.post<IncidentDetailResponse>(`/api/incident/${id}/close`, {}),
+    onSuccess: (closed, id) => {
+      void queryClient.invalidateQueries({ queryKey: ["incident", id] });
       void queryClient.invalidateQueries({ queryKey: ["vehicle", closed.vehicleId, "incident"] });
     },
   });
@@ -220,7 +220,7 @@ export function IncidentScreen({ incidentId, today, onBack }: IncidentScreenProp
             primaryAction: {
               label: "Close incident",
               disabled: closeMutation.isPending,
-              onClick: () => closeMutation.mutate(),
+              onClick: () => closeMutation.mutate(incidentId),
             },
           }
         : {})}
