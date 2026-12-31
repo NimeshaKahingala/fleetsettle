@@ -3,6 +3,7 @@ import type { LeaseDayExceptionResponse } from "@fleetsettle/shared/schemas";
 import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import { dailyLeaseRow } from "../../test/dailyLeases.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { SkipDailyLeaseDaySheet } from "./SkipDailyLeaseDaySheet.js";
 
@@ -24,7 +25,7 @@ test("submits the skipped date and optional reason", async () => {
       open
       onOpenChange={() => {}}
       vehicleId="v1"
-      dailyLeaseId="dl1"
+      dailyLeases={[dailyLeaseRow("dl1", "2026-06-01", null)]}
       today={today}
     />,
     { post },
@@ -52,7 +53,7 @@ test("omits a blank reason", async () => {
       open
       onOpenChange={() => {}}
       vehicleId="v1"
-      dailyLeaseId="dl1"
+      dailyLeases={[dailyLeaseRow("dl1", "2026-06-01", null)]}
       today={today}
     />,
     { post },

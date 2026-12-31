@@ -1,5 +1,5 @@
 import { asBusinessDate, type BusinessDate } from "@fleetsettle/shared";
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { Label } from "../design/primitives/Label.js";
 
 const weekdayFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -14,9 +14,19 @@ function formatWeekday(date: BusinessDate): string {
   return weekdayFormatter.format(new Date(`${date}T00:00:00Z`));
 }
 
+/** Null until the date is complete: typed digit by digit, the year 2027 is first 0002, 0020 and 0202. */
+function readDate(typed: string): BusinessDate | null {
+  try {
+    return asBusinessDate(typed);
+  } catch {
+    return null;
+  }
+}
+
 export interface DateFieldProps {
   label: string;
-  value: BusinessDate;
+  /** Null when it is for the person to set: then it says so, and any day chosen is a change, which it is not for one already shown. */
+  value: BusinessDate | null;
   onChange: (value: BusinessDate) => void;
   /** Injected — never read from the device clock here (CLAUDE.md → Time); the caller computes it via the business timezone. */
   today: BusinessDate;
@@ -39,6 +49,11 @@ export interface DateFieldProps {
 export function DateField({ label, value, onChange, today }: DateFieldProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
+  // A date still being typed ("" while a part is missing), handed back to the
+  // field as it is. Given any other value it loses the digits so far: "01"
+  // typed over a filled month came out as October.
+  const [typing, setTyping] = useState<string | null>(null);
+  const shown = value !== null ? formatWeekday(value) : "Choose a day";
   void today;
 
   return (
@@ -49,17 +64,21 @@ export function DateField({ label, value, onChange, today }: DateFieldProps) {
           aria-hidden="true"
           className="pointer-events-none flex min-h-tap items-center justify-between rounded-sm border border-transparent bg-surface-sunken px-3 text-body text-ink-primary"
         >
-          {formatWeekday(value)}
+          {value !== null ? shown : <span className="text-ink-muted">{shown}</span>}
         </div>
         <input
           ref={inputRef}
           id={inputId}
           type="date"
-          value={value}
-          aria-label={`${label}: ${formatWeekday(value)}, opens a date picker`}
+          value={typing ?? value ?? ""}
+          aria-label={`${label}: ${shown}, opens a date picker`}
           onChange={(e) => {
-            if (e.target.value !== "") onChange(asBusinessDate(e.target.value));
+            const typed = e.target.value;
+            const date = readDate(typed);
+            setTyping(date === null ? typed : null);
+            if (date !== null) onChange(date);
           }}
+          onBlur={() => setTyping(null)}
           onClick={() => {
             if (typeof inputRef.current?.showPicker === "function") {
               inputRef.current.showPicker();
