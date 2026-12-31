@@ -10,6 +10,7 @@ import { FirstRunGate } from "../features/setup/FirstRunGate.js";
 import { renderWithProviders } from "../test/renderWithProviders.js";
 import { ApiError, createApiClient, NoAnswerError } from "./api.js";
 import { watchLostEntries } from "./heldEntries.js";
+import { usePhotoUpload } from "./attachmentUploader.js";
 import { businessIdToSend, sameBusiness } from "./savedUnder.js";
 import { setSelectedBusinessId } from "./storage.js";
 import { useEntryMutation } from "./useEntryMutation.js";
@@ -420,4 +421,306 @@ test("a held entry is refused, unsent, if the session has become somebody else's
   act(() => onlineManager.setOnline(true));
   await settle();
   expect(send).not.toHaveBeenCalled();
+});
+
+/** Saves without an answer, then taps Save again with no connection, as the review did. */
+async function lostThenHeld(send: ReturnType<typeof vi.fn<Send>>, kind = "fuel") {
+  send.mockRejectedValueOnce(new NoAnswerError(new Error("network")));
+  await press(`save ${kind}`);
+  await settle();
+  onlineManager.setOnline(false);
+  await press(`save ${kind}`);
+}
+const MAY_BE =
+  "Sent, but the server didn't answer, so this may have been saved. Check what is recorded before entering it again:";
+
+test("one entry, unanswered and then held: told once, as one that may have been saved", async () => {
+  const send = vi.fn<Send>().mockResolvedValue(1);
+  const { queryClient, unmount } = renderWithProviders(
+    <Entry kind="fuel" send={send} sameEntry />,
+    {},
+    undefined,
+    ME,
+  );
+  await lostThenHeld(send);
+  watching(queryClient, goAway);
+  unmount();
+  await signInAs("u1");
+  const notice = await screen.findByRole("dialog", { name: "1 entry may not have been saved" });
+  expect(notice).toHaveTextContent(`${MAY_BE}Fuel fill`);
+  expect(notice).not.toHaveTextContent(/Not recorded|\(2\)/);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+test("one entry, unanswered, held, and refused with the sheet closed: the same", async () => {
+  const send = vi.fn<Send>().mockRejectedValue(signedOut);
+  const { queryClient, unmount } = renderWithProviders(
+    <Entry kind="fuel" send={send} sameEntry />,
+    {},
+    undefined,
+    ME,
+  );
+  await lostThenHeld(send);
+  await press("toggle fuel");
+  act(() => onlineManager.setOnline(true));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await settle();
+  watching(queryClient, goAway);
+  unmount();
+  await signInAs("u1");
+  const notice = await screen.findByRole("dialog", { name: "1 entry may not have been saved" });
+  expect(notice).not.toHaveTextContent(/Not recorded|\(2\)/);
+});
+
+test("a try that was saved settles the ones before it, though the last answer was lost before", async () => {
+  const send = vi.fn<Send>().mockResolvedValue(1);
+  const { queryClient } = renderWithProviders(
+    <Entry kind="fuel" send={send} sameEntry />,
+    {},
+    undefined,
+    ME,
+  );
+  await lostThenHeld(send);
+  act(() => onlineManager.setOnline(true));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await settle();
+  watching(queryClient, goAway);
+  expect(localStorage).toHaveLength(0);
+});
+
+test("refused on the sheet and then held: one entry, not recorded", async () => {
+  const refusal = new ApiError(409, "PERIOD_CLOSED", "July is closed", "req-2");
+  const send = vi.fn<Send>().mockRejectedValue(refusal);
+  const { queryClient, unmount } = renderWithProviders(
+    <Entry kind="fuel" send={send} sameEntry />,
+    {},
+    undefined,
+    ME,
+  );
+  await press("save fuel");
+  await settle();
+  onlineManager.setOnline(false);
+  await press("save fuel");
+  watching(queryClient, goAway);
+  unmount();
+  await signInAs("u1");
+  const notice = await screen.findByRole("dialog", { name: "1 entry was not saved" });
+  expect(notice).not.toHaveTextContent("may have been saved");
+});
+
+test("signing out with a second try waiting says the first may be saved, and discards no entry by name", async () => {
+  const send = vi.fn<Send>().mockResolvedValue(1);
+  const { unmount } = renderWithProviders(
+    <>
+      <Entry kind="fuel" send={send} sameEntry />
+      <SignOutRow />
+    </>,
+    {},
+    undefined,
+    ME,
+  );
+  await lostThenHeld(send);
+  const sheet = await openSignOut();
+  expect(sheet).toHaveTextContent(
+    "1 entry was sent, but the server didn't answer:Fuel fillIt is waiting to be tried again. Signing out discards that try, and leaves it unknown whether it was saved.",
+  );
+  expect(sheet).not.toHaveTextContent(/will not be recorded|discard 1/);
+  await user.click(screen.getAllByRole("button", { name: "Sign out" }).at(-1) as HTMLElement);
+  unmount();
+  await signInAs("u1");
+  expect(
+    await screen.findByRole("dialog", { name: "1 entry may not have been saved" }),
+  ).toBeInTheDocument();
+});
+
+const GOOD = { id: "n1", userId: "u1", businessName: "Fleet", notSaved: ["fuel"], inDoubt: [] };
+test.each([
+  ["a business that is not a name", [{ ...GOOD, businessName: { x: 1 } }]],
+  ["no person", [{ id: "n1", businessName: null, notSaved: ["fuel"], inDoubt: [] }]],
+  ["empty lists", [{ ...GOOD, notSaved: [] }]],
+  ["a kind that is not a word", [{ ...GOOD, notSaved: [{}] }]],
+  ["things that are not notes", [null, 1, {}]],
+  ["a number", 7],
+  ["null", null],
+])("a stored note with %s is dropped and taken out", async (_what, stored) => {
+  localStorage.setItem("fleetsettle.lostEntries", JSON.stringify(stored));
+  await signInAs("u1");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(localStorage.getItem("fleetsettle.lostEntries")).toBeNull();
+});
+
+test("a stored note that is broken text is taken out, and a good one beside a bad one is kept", async () => {
+  localStorage.setItem("fleetsettle.lostEntries", '[{"id":');
+  const first = await signInAs("u1");
+  expect(localStorage.getItem("fleetsettle.lostEntries")).toBeNull();
+  first.unmount();
+  localStorage.setItem("fleetsettle.lostEntries", JSON.stringify([{ ...GOOD, id: 3 }, GOOD]));
+  await signInAs("u1");
+  expect(await screen.findByRole("dialog", { name: "1 entry was not saved" })).toBeInTheDocument();
+  expect(JSON.parse(localStorage.getItem("fleetsettle.lostEntries") ?? "")).toEqual([GOOD]);
+});
+
+test.each(["__proto__", "constructor", "something-older"])(
+  "a stored kind this version has no name for (%s) goes by the general one",
+  async (kind) => {
+    localStorage.setItem(
+      "fleetsettle.lostEntries",
+      JSON.stringify([{ ...GOOD, notSaved: [kind] }]),
+    );
+    await signInAs("u1");
+    expect(await screen.findByRole("dialog", { name: "1 entry was not saved" })).toHaveTextContent(
+      "Other change",
+    );
+  },
+);
+
+function Day({ send }: { send: () => Promise<unknown> }) {
+  const day = useKeptMutation({
+    mutationKey: ["confirm-day", "dl1", "2026-08-15"],
+    mutationFn: (_body: object) => send(),
+    onMutate: () => undefined,
+    onSuccess: () => Promise.resolve(),
+    onError: () => undefined,
+  });
+  return (
+    <button type="button" onClick={() => day.mutate({})}>
+      confirm day
+    </button>
+  );
+}
+
+test("a held day is noted under the business it was confirmed in", async () => {
+  setSelectedBusinessId("b1");
+  const { queryClient } = renderEntries(() => Promise.resolve(1), <Day send={vi.fn()} />);
+  queryClient.setQueryData<SessionResponse>(
+    ["session"],
+    (now) =>
+      now && {
+        ...now,
+        businesses: ["b1", "b2"].map((businessId) => ({
+          businessId,
+          name: `Fleet ${businessId}`,
+          role: "manager",
+        })),
+      },
+  );
+  onlineManager.setOnline(false);
+  await press("confirm day");
+  await press("save fuel");
+  // Another tab changes business.
+  setSelectedBusinessId("b2");
+  watching(queryClient, goAway);
+  expect(JSON.parse(localStorage.getItem("fleetsettle.lostEntries") ?? "")).toEqual([
+    expect.objectContaining({ businessName: "Fleet b1", notSaved: ["confirm-day", "fuel"] }),
+  ]);
+});
+
+test("a day whose answer was lost may have been saved, once however often it was tried, until Home has read it", async () => {
+  const send = vi.fn().mockRejectedValue(new NoAnswerError(new Error("network")));
+  const { queryClient } = renderEntries(() => Promise.resolve(1), <Day send={send} />);
+  await press("confirm day");
+  await settle();
+  const noted = () => {
+    watching(queryClient, goAway);
+    const stored = localStorage.getItem("fleetsettle.lostEntries");
+    localStorage.removeItem("fleetsettle.lostEntries");
+    return stored === null ? null : (JSON.parse(stored) as unknown);
+  };
+  const inDoubt = [expect.objectContaining({ notSaved: [], inDoubt: ["confirm-day"] })];
+  expect(noted()).toEqual(inDoubt);
+  onlineManager.setOnline(false);
+  await press("confirm day");
+  expect(noted()).toEqual(inDoubt);
+
+  const day = ["day-record", "dl1", "2026-08-15"];
+  queryClient.setQueryData(day, { state: "open" });
+  expect(noted()).toEqual(inDoubt);
+  queryClient.setQueryData(day, { state: "ran" });
+  expect(noted()).toBeNull();
+});
+
+test("a session not read when the connection returns: the entry waits for it, counted as waiting", async () => {
+  const send = vi.fn<Send>().mockResolvedValue(1);
+  const { queryClient } = renderEntries(send);
+  const session = queryClient.getQueryData<SessionResponse>(["session"]);
+  onlineManager.setOnline(false);
+  await press("save fuel");
+  queryClient.removeQueries({ queryKey: ["session"] });
+  act(() => onlineManager.setOnline(true));
+  await settle();
+  expect(send).not.toHaveBeenCalled();
+  expect(await openSignOut()).toHaveTextContent("1 entry is waiting to be sent:Fuel fill");
+  act(() => {
+    queryClient.setQueryData(["session"], session);
+  });
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+});
+
+test.each(["u1", "u2"])(
+  "waiting for the session, then discarded, or read as another's (%s): never sent",
+  async (userId) => {
+    const send = vi.fn<Send>().mockResolvedValue(1);
+    const { queryClient } = renderEntries(send);
+    const session = queryClient.getQueryData<SessionResponse>(["session"]);
+    onlineManager.setOnline(false);
+    await press("save fuel");
+    queryClient.removeQueries({ queryKey: ["session"] });
+    act(() => onlineManager.setOnline(true));
+    await settle();
+    if (userId === "u1") queryClient.clear();
+    act(() => {
+      queryClient.setQueryData(["session"], { ...session, userId });
+    });
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+  },
+);
+
+test("a photo goes to its entry's business, tried again too", async () => {
+  try {
+    const { api, sentTo } = realClient();
+    function WithPhoto() {
+      const photos = usePhotoUpload("expense_receipt", "expense");
+      const entry = useEntryMutation(true, {
+        entry: "expense",
+        mutationFn: () => api.post("/api/expense", {}),
+        onSuccess: () => photos.flush("e1"),
+      });
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              photos.onCapture("p", { blob: new Blob(["x"]), url: "blob:x", flagged: false })
+            }
+          >
+            take
+          </button>
+          <button type="button" onClick={() => entry.mutate("x")}>
+            save with photo
+          </button>
+          <button type="button" onClick={() => photos.onRetryUpload("p")}>
+            retry photo
+          </button>
+        </>
+      );
+    }
+    setSelectedBusinessId("b1");
+    renderWithProviders(<WithPhoto />, api, undefined, ME);
+    await press("take");
+    onlineManager.setOnline(false);
+    await press("save with photo");
+    setSelectedBusinessId("b2");
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(sentTo).toHaveLength(2));
+    await press("retry photo");
+    await waitFor(() => expect(sentTo).toHaveLength(3));
+    expect(sentTo.map(([path, business]) => [path.split("?")[0], business])).toEqual([
+      ["/api/expense", "b1"],
+      ["/api/attachment", "b1"],
+      ["/api/attachment", "b1"],
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

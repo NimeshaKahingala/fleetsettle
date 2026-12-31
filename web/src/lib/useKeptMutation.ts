@@ -7,10 +7,7 @@ import {
   type UseMutationResult,
 } from "@tanstack/react-query";
 import { useState } from "react";
-import { savedUnder, sendUnder, type SavedUnder } from "./savedUnder.js";
-
-/** GAP-347: who tapped, and for which business, by what was sent. */
-const tappedBy = new WeakMap<object, SavedUnder>();
+import { fixSavedUnder, sendSaved } from "./savedUnder.js";
 
 type Shown = "variables" | "context" | "error" | "isPending" | "isSuccess" | "isError";
 
@@ -52,11 +49,9 @@ export function useKeptMutation<TData, TVariables extends object, TContext>(opti
   const own = useMutation<TData, Error, TVariables, TContext>({
     ...options,
     mutationFn: (variables) =>
-      sendUnder(tappedBy.get(variables) ?? savedUnder(queryClient), queryClient, () =>
-        options.mutationFn(variables),
-      ),
+      sendSaved(variables, queryClient, () => options.mutationFn(variables)),
     onMutate: (variables) => {
-      tappedBy.set(variables, savedUnder(queryClient));
+      fixSavedUnder(variables, queryClient);
       const context = options.onMutate(variables);
       setSent(context);
       return context;

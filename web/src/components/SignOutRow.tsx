@@ -5,7 +5,7 @@ import { DialogConfirmFooter } from "../design/primitives/Dialog.js";
 import { Sheet } from "../design/primitives/Sheet.js";
 import { useAuthActions } from "../lib/AuthActionsContext.js";
 import { cn } from "../lib/cn.js";
-import { useHeldEntries } from "../lib/heldEntries.js";
+import { anyHeld, useHeldEntries } from "../lib/heldEntries.js";
 import { rowButtonFocus } from "../lib/rowButtonFocus.js";
 import { LeaveEntriesConfirm } from "./LeaveEntriesConfirm.js";
 
@@ -40,7 +40,7 @@ export function SignOutRow() {
       <button
         type="button"
         onClick={() => {
-          setEntriesHeld(held.waiting.length + held.sending.length > 0);
+          setEntriesHeld(anyHeld(held));
           setConfirmOpen(true);
         }}
         className={cn("w-full rounded-sm text-left", rowButtonFocus)}

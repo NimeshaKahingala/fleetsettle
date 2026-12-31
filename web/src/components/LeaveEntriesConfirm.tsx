@@ -1,6 +1,6 @@
 import { Button } from "../design/primitives/Button.js";
 import { entriesAre } from "../lib/entryNames.js";
-import type { HeldEntries } from "../lib/heldEntries.js";
+import { anyHeld, type HeldEntries } from "../lib/heldEntries.js";
 import { useOffline } from "../lib/useOffline.js";
 import { EntryList } from "./EntryList.js";
 
@@ -22,13 +22,14 @@ interface LeaveEntriesConfirmProps {
  * keep their places when the last entry is sent while this is being read.
  */
 export function LeaveEntriesConfirm({
-  held: { waiting, sending },
+  held,
   leaving,
   stayLabel,
   leaveLabel,
   onStay,
   onLeave,
 }: LeaveEntriesConfirmProps) {
+  const { waiting, sending, retrying } = held;
   const count = waiting.length;
   const forWhat = useOffline() ? "for a connection" : "to be sent";
   return (
@@ -55,7 +56,20 @@ export function LeaveEntriesConfirm({
             </p>
           </>
         ) : null}
-        {count === 0 && sending.length === 0 ? <p>Nothing is waiting any more.</p> : null}
+        {retrying.length > 0 ? (
+          <>
+            <p>
+              {entriesAre(retrying.length, "was", "were")} sent, but the server didn&apos;t answer:
+            </p>
+            <EntryList kinds={retrying} />
+            <p>
+              {retrying.length === 1
+                ? `It is waiting to be tried again. ${leaving} discards that try, and leaves it unknown whether it was saved.`
+                : `They are waiting to be tried again. ${leaving} discards those tries, and leaves it unknown whether they were saved.`}
+            </p>
+          </>
+        ) : null}
+        {anyHeld(held) ? null : <p>Nothing is waiting any more.</p>}
       </div>
       <Button size="cta" onClick={onStay}>
         {stayLabel}

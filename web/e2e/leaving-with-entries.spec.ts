@@ -73,6 +73,22 @@ async function saveTwoOffline(page: Page) {
   }
 }
 
+/**
+ * Chromium drops the pretended lost connection for a moment as a page goes.
+ * The entry would sometimes be sent then, and be in doubt, not unsent.
+ */
+async function holdBackOnlineWhileGoing(page: Page) {
+  await page.addInitScript(() => {
+    let going = false;
+    window.addEventListener("beforeunload", () => {
+      going = true;
+    });
+    window.addEventListener("online", (event) => {
+      if (going) event.stopImmediatePropagation();
+    });
+  });
+}
+
 async function openSignOut(page: Page) {
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -166,17 +182,7 @@ test("change business with two waiting: asked first; staying keeps them, leaving
 test("the page lost with one waiting: said at the next start, once, over a Home that has not moved", async ({
   page,
 }) => {
-  // Chromium drops the pretended lost connection for a moment as a page goes.
-  // The entry would sometimes be sent then, and be in doubt, not unsent.
-  await page.addInitScript(() => {
-    let going = false;
-    window.addEventListener("beforeunload", () => {
-      going = true;
-    });
-    window.addEventListener("online", (event) => {
-      if (going) event.stopImmediatePropagation();
-    });
-  });
+  await holdBackOnlineWhileGoing(page);
   const sentTo = await openHome(page);
   await openFuel(page);
   await enterFive(page);
@@ -228,4 +234,130 @@ test("the fuel sheet has its vehicle at every opening, and keeps one chosen ther
   await closeSheet(page);
   await openFuel(page);
   await expect(first).toBeVisible();
+});
+
+/** Every POST of a cost is lost on the way back, as when the connection drops before the answer. */
+async function loseAnswers(page: Page) {
+  const sent: unknown[] = [];
+  await page.route("**/api/expense", (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.abort("connectionreset");
+  });
+  return sent;
+}
+
+test("unanswered, then held in the same opening: one entry that may be saved, in every place", async ({
+  page,
+}) => {
+  await holdBackOnlineWhileGoing(page);
+  await openHome(page);
+  const sent = await loseAnswers(page);
+  await openFuel(page);
+  await enterFive(page);
+  const save = fuel(page).getByRole("button", { name: "Log fuel fill" });
+  await save.click();
+  await expect(fuel(page).getByText(/this may have been saved/)).toBeVisible();
+  await page.context().setOffline(true);
+  await save.click();
+  await expect(save).toBeDisabled();
+  await closeSheet(page);
+
+  const signOut = await openSignOut(page);
+  await expect(signOut).toContainText("1 entry was sent, but the server didn't answer:");
+  await expect(signOut).toContainText("leaves it unknown whether it was saved.");
+  await expect(signOut).not.toContainText("will not be recorded");
+  const stay = signOut.getByRole("button", { name: "Stay signed in" });
+  await expectApart(page, stay, signOut.getByRole("button", { name: "Sign out", exact: true }));
+  await page.screenshot({ path: test.info().outputPath("in-doubt-sign-out.png") });
+  await stay.click();
+  await expect(signOut).toBeHidden();
+
+  await page.reload();
+  const notice = page.getByRole("dialog", { name: "1 entry may not have been saved" });
+  await expect(notice.getByRole("listitem")).toHaveText(["Fuel fill"]);
+  await expect(notice).not.toContainText("Not recorded");
+  expect(sent).toHaveLength(1);
+});
+
+test("unanswered, held, then refused with the sheet closed: the same", async ({ page }) => {
+  await openHome(page);
+  await loseAnswers(page);
+  await openFuel(page);
+  await enterFive(page);
+  const save = fuel(page).getByRole("button", { name: "Log fuel fill" });
+  await save.click();
+  await expect(fuel(page).getByText(/this may have been saved/)).toBeVisible();
+  await page.context().setOffline(true);
+  await save.click();
+  await closeSheet(page);
+  await mockJson(page, "**/api/expense", 401, {
+    code: "INVALID_TOKEN",
+    error: "Invalid token",
+    requestId: "r1",
+  });
+  const refused = page.waitForResponse("**/api/expense");
+  await page.context().setOffline(false);
+  await refused;
+  await settle(page);
+  await page.reload();
+  const notice = page.getByRole("dialog", { name: "1 entry may not have been saved" });
+  await expect(notice.getByRole("listitem")).toHaveText(["Fuel fill"]);
+  await expect(notice).not.toContainText("Not recorded");
+});
+
+test("a note that cannot be read does not stop the app", async ({ page }) => {
+  await openHome(page);
+  const note = { id: "n", userId: "u1", businessName: { x: 1 }, notSaved: ["fuel"], inDoubt: [] };
+  for (const stored of [[note], [{ ...note, businessName: null, notSaved: ["__proto__"] }]]) {
+    await page.evaluate(
+      (value) => localStorage.setItem("fleetsettle.lostEntries", value),
+      JSON.stringify(stored),
+    );
+    await page.reload();
+    await expect(page.getByText("NB-1001", { exact: false }).first()).toBeVisible();
+    await expect(page.getByText("Something went wrong")).toHaveCount(0);
+  }
+  await expect(page.getByRole("dialog", { name: "1 entry was not saved" })).toContainText(
+    "Other change",
+  );
+});
+
+test("one business, a second created while an entry is unanswered: staying stays in it", async ({
+  page,
+}) => {
+  const businesses = [...SESSION_OPERATE.businesses];
+  await openHomeWith(page, { today: [lease(1, "Nimal Silva")] });
+  await mockJson(page, "**/api/vehicle", 200, [VEHICLE]);
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { ...SESSION_OPERATE, businesses } }),
+  );
+  await page.route("**/api/expense", () => new Promise<void>(() => undefined));
+  await page.route("**/api/business", (route) => {
+    businesses.push({ businessId: "b2", name: "Second Fleet", role: "owner_manager" });
+    return route.fulfill({
+      status: 201,
+      json: { kind: "created", id: "b2", name: "Second Fleet" },
+    });
+  });
+  await openFuel(page);
+  await enterFive(page);
+  await fuel(page).getByRole("button", { name: "Log fuel fill" }).click();
+  await closeSheet(page);
+  await page.getByRole("button", { name: /Test Fleet/ }).click();
+  await page.getByRole("button", { name: "Create a business" }).click();
+  await page.getByLabel("Business name").fill("Second Fleet");
+  await page.getByRole("button", { name: "Create business" }).click();
+  const reread = page.waitForResponse("**/api/session");
+  await page.getByRole("button", { name: "Stay in this business" }).click();
+  await reread;
+  await settle(page);
+  await expect(page.getByText("Choose a business")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // The new one is in the list, and the one already open just closes it.
+  await page.getByRole("button", { name: /Test Fleet/ }).click();
+  const list = page.getByRole("dialog", { name: "Businesses" });
+  await expect(list.getByRole("button", { name: /Second Fleet/ })).toBeVisible();
+  await list.getByRole("button", { name: /Test Fleet/ }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });

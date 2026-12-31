@@ -12,7 +12,7 @@ import { Card } from "../../design/primitives/Card.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { BUSINESS_MEMBER_ROLE_LABEL } from "../../lib/businessMemberRoleLabel.js";
 import { cn } from "../../lib/cn.js";
-import { noteLostEntries, useHeldEntries } from "../../lib/heldEntries.js";
+import { anyHeld, noteLostEntries, useHeldEntries } from "../../lib/heldEntries.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { setSelectedBusinessId } from "../../lib/storage.js";
 import { CreateBusinessForm } from "./CreateBusinessForm.js";
@@ -90,7 +90,7 @@ export function BusinessSwitcherSheet({
   const [creating, setCreating] = useState(false);
   const [joining, setJoining] = useState(false);
   const held = useHeldEntries();
-  const entriesHeld = held.waiting.length + held.sending.length > 0;
+  const entriesHeld = anyHeld(held);
   /** The change waiting for an answer about those entries. */
   const [asking, setAsking] = useState<{ businessId: string; added: boolean } | null>(null);
 
@@ -124,15 +124,30 @@ export function BusinessSwitcherSheet({
   }
 
   function askOrChangeTo(businessId: string, added: boolean) {
-    if (entriesHeld) setAsking({ businessId, added });
-    else changeTo(businessId, false);
+    if (!entriesHeld) changeTo(businessId, false);
+    else if (businessId === currentBusinessId) keepCurrent();
+    else setAsking({ businessId, added });
+  }
+
+  /**
+   * Closes on the business already open, with what it holds. It is stored first:
+   * somebody with one business has none stored, and once there are two the app
+   * would ask which to open.
+   */
+  function keepCurrent() {
+    if (currentBusinessId != null) setSelectedBusinessId(currentBusinessId);
+    onOpenChange(false);
+  }
+
+  /** As `keepCurrent`, and reads the list of businesses again, which has one more. */
+  function keepCurrentAndReread() {
+    keepCurrent();
+    void queryClient.invalidateQueries({ queryKey: ["session"] });
   }
 
   function stay() {
     setAsking(null);
-    if (asking?.added !== true) return;
-    void queryClient.invalidateQueries({ queryKey: ["session"] });
-    onOpenChange(false);
+    if (asking?.added === true) keepCurrentAndReread();
   }
 
   /**
@@ -147,11 +162,9 @@ export function BusinessSwitcherSheet({
    */
   function handleBusinessJoined(result: RedeemInviteResponse) {
     if (result.kind === "business_member") askOrChangeTo(result.businessId, true);
-    else if (entriesHeld) {
-      // The business stays the same, so nothing that waits has to be given up.
-      void queryClient.invalidateQueries({ queryKey: ["session"] });
-      onOpenChange(false);
-    } else changeTo(null, false);
+    // The business stays the same, so nothing that waits has to be given up.
+    else if (entriesHeld) keepCurrentAndReread();
+    else changeTo(null, false);
   }
 
   return (

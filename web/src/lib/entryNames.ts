@@ -86,7 +86,7 @@ const OTHER = "Other change";
 export function entryLines(kinds: readonly string[]): string[] {
   const counts = new Map<string, number>();
   for (const kind of kinds) {
-    const name = ENTRY_NAMES[kind] ?? OTHER;
+    const name = (Object.hasOwn(ENTRY_NAMES, kind) ? ENTRY_NAMES[kind] : undefined) ?? OTHER;
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
   return [...counts].map(([name, count]) => (count === 1 ? name : `${name} (${count.toString()})`));

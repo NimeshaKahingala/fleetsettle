@@ -1,7 +1,7 @@
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { isFromApi } from "./api.js";
-import { savedUnder, sendUnder, type SavedUnder } from "./savedUnder.js";
+import { fixSavedUnder, sendSaved, whileAnswered } from "./savedUnder.js";
 
 /** One opening of a sheet. Compared by identity. */
 interface Opening {
@@ -14,8 +14,6 @@ interface Held<TRequest> {
   request: TRequest;
   opening: Opening;
   sameEntry: boolean;
-  /** GAP-347: who saved it, and for which business. It is sent for no other. */
-  by: SavedUnder;
 }
 
 /**
@@ -115,12 +113,13 @@ export function useEntryMutation<TData, TRequest>(
     scope: ENTRIES,
     // A failure nobody was looking at has to be there when the sheet is opened.
     gcTime: Infinity,
-    mutationFn: ({ request, by }) => sendUnder(by, queryClient, () => options.mutationFn(request)),
+    // GAP-347: for the person and the business it was saved under, and no other.
+    mutationFn: (held) => sendSaved(held, queryClient, () => options.mutationFn(held.request)),
     onSuccess: (data, held) => {
       const onScreen = isOnScreen(held);
       // The sheet closing, or the next screen, says so.
       if (onScreen) markTold(held);
-      options.onSuccess(data, held.request, onScreen);
+      whileAnswered(held, () => options.onSuccess(data, held.request, onScreen));
     },
     onError: (error, held) => options.onError?.(error, held.request, isOnScreen(held)),
   });
@@ -168,12 +167,9 @@ export function useEntryMutation<TData, TRequest>(
     ...own,
     mutate: (request: TRequest) => {
       if (current.current === null) return;
-      mutate({
-        request,
-        opening: current.current,
-        sameEntry: options.sameEntry === true,
-        by: savedUnder(queryClient),
-      });
+      const held = { request, opening: current.current, sameEntry: options.sameEntry === true };
+      fixSavedUnder(held, queryClient);
+      mutate(held);
     },
     /** What this opening's own save sent. */
     request: own.variables?.request,

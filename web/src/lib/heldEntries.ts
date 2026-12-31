@@ -1,11 +1,15 @@
+import type { DayRecordResponse } from "@fleetsettle/shared/schemas";
 import {
-  useMutationState,
+  hashKey,
+  notifyManager,
+  useQueryClient,
   type Mutation,
   type MutationKey,
   type QueryClient,
 } from "@tanstack/react-query";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { NoAnswerError } from "./api.js";
-import { savedUnder, type SavedUnder } from "./savedUnder.js";
+import { isHeldBack, savedUnder, savedUnderOf, type SavedUnder } from "./savedUnder.js";
 import { isTold } from "./useEntryMutation.js";
 
 /**
@@ -13,17 +17,28 @@ import { isTold } from "./useEntryMutation.js";
  * lose, by kind (`ENTRY_NAMES`).
  */
 export interface HeldEntries {
-  /** Not sent: waiting for a connection, or for the entry in front. */
+  /** Never sent: waiting for a connection, or for the entry in front. */
   waiting: string[];
   /** Sent, and not answered yet. */
   sending: string[];
+  /** Sent without an answer before, so it may be recorded, and waiting to be tried again. */
+  retrying: string[];
 }
+
+export const anyHeld = ({ waiting, sending, retrying }: HeldEntries): boolean =>
+  waiting.length + sending.length + retrying.length > 0;
 
 /** The part of a save these rules read. */
 interface Sent {
   opening?: object;
   sameEntry?: boolean;
-  by?: SavedUnder;
+}
+
+interface Entry {
+  kind: string;
+  /** `refused` and `lost`: over, and nobody has been told. */
+  now: keyof HeldEntries | "refused" | "lost";
+  by: SavedUnder | undefined;
 }
 
 const kindOf = (key: MutationKey | undefined): string | null => {
@@ -33,23 +48,82 @@ const kindOf = (key: MutationKey | undefined): string | null => {
 };
 
 /**
- * A save with no kind of its own (a new customer, a setting) counts only while
- * it is held: creating a business is one, and it is what asks this question
- * from inside its own answer.
+ * What the tries of one entry have in common. Where a later try cannot be
+ * recorded beside the first (`sameEntry`), an opening of a sheet is one entry,
+ * and so is a day on Home, however many times it was sent.
  */
-function standing({ options, state }: Mutation): { kind: string; paused: boolean } | null {
-  if (state.status !== "pending") return null;
-  const kind = kindOf(options.mutationKey);
-  if (kind === null && !state.isPaused) return null;
-  return { kind: kind ?? "other", paused: state.isPaused };
+function entryOf({ options: { mutationKey }, state, mutationId }: Mutation): unknown {
+  const sent = state.variables as Sent | undefined;
+  if (mutationKey?.[0] === "entry") return sent?.sameEntry === true ? sent.opening : mutationId;
+  return kindOf(mutationKey) === null ? mutationId : hashKey(mutationKey as MutationKey);
+}
+
+/** Home has read since that the day is recorded, whatever became of the answer. */
+function dayIsRecorded(queryClient: QueryClient, key: MutationKey | undefined): boolean {
+  if (key?.[0] !== "confirm-day") return false;
+  const day = queryClient.getQueryData<DayRecordResponse | null>(["day-record", ...key.slice(1)]);
+  return day != null && day.state !== "open";
+}
+
+/** What has become of one entry, from its tries. `null`: it is saved, or the person knows. */
+function standing(queryClient: QueryClient, all: Mutation[]): Entry | null {
+  // One that was saved settles every try before it, and none after it: the
+  // opening balance stays open for the next.
+  const tries = all.slice(all.findLastIndex(({ state }) => state.status === "success") + 1);
+  const last = tries.at(-1);
+  if (last === undefined) return null;
+  const key = last.options.mutationKey;
+  const kind = kindOf(key);
+  const as = (now: Entry["now"]): Entry => ({
+    kind: kind ?? "other",
+    now,
+    by: savedUnderOf(last.state.variables),
+  });
+  const lost = tries.some(({ state }) => state.error instanceof NoAnswerError);
+  const pending = tries.filter(({ state }) => state.status === "pending");
+  const isHeld = ({ state }: Mutation) => state.isPaused || isHeldBack(state.variables);
+
+  // A save with no kind of its own (a new customer, a setting) counts only
+  // while it is held: creating a business is one, and it is what asks this
+  // question from inside its own answer.
+  if (kind === null) return pending.some(isHeld) ? as("waiting") : null;
+  if (pending.some((one) => !isHeld(one))) return as("sending");
+  if (lost && dayIsRecorded(queryClient, key)) return null;
+  if (pending.length > 0) return as(lost ? "retrying" : "waiting");
+  // A refused day is on Home as it was, still to be confirmed.
+  if (key?.[0] !== "entry") return lost ? as("lost") : null;
+  if (tries.every(({ state }) => isTold(state.variables as object))) return null;
+  return as(lost ? "lost" : "refused");
+}
+
+function entriesOf(queryClient: QueryClient): Entry[] {
+  const tries = new Map<unknown, Mutation[]>();
+  for (const mutation of queryClient.getMutationCache().getAll()) {
+    const entry = entryOf(mutation);
+    tries.set(entry, [...(tries.get(entry) ?? []), mutation]);
+  }
+  return [...tries.values()]
+    .map((all) => standing(queryClient, all))
+    .filter((entry) => entry !== null);
+}
+
+function heldEntries(queryClient: QueryClient): HeldEntries {
+  const entries = entriesOf(queryClient);
+  const kinds = (now: Entry["now"]) =>
+    entries.filter((entry) => entry.now === now).map(({ kind }) => kind);
+  return { waiting: kinds("waiting"), sending: kinds("sending"), retrying: kinds("retrying") };
 }
 
 export function useHeldEntries(): HeldEntries {
-  const held = useMutationState({ select: standing }).filter((one) => one !== null);
-  return {
-    waiting: held.filter(({ paused }) => paused).map(({ kind }) => kind),
-    sending: held.filter(({ paused }) => !paused).map(({ kind }) => kind),
-  };
+  const queryClient = useQueryClient();
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      queryClient.getMutationCache().subscribe(() => notifyManager.schedule(listener)),
+    [queryClient],
+  );
+  // As text, so that it is the same value until something has changed.
+  const held = useSyncExternalStore(subscribe, () => JSON.stringify(heldEntries(queryClient)));
+  return useMemo(() => JSON.parse(held) as HeldEntries, [held]);
 }
 
 const KEY = "fleetsettle.lostEntries";
@@ -67,15 +141,38 @@ export interface LostEntries {
 
 const isKinds = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((one) => typeof one === "string");
-const isLost = (value: unknown): value is LostEntries => {
-  const lost = value as Partial<LostEntries> | null;
-  return typeof lost?.id === "string" && isKinds(lost.notSaved) && isKinds(lost.inDoubt);
-};
+const isTextOrNull = (value: unknown): value is string | null =>
+  value === null || typeof value === "string";
 
+/** Every field is checked: a note that cannot be drawn would stop the app at each start. */
+function isLost(value: unknown): value is LostEntries {
+  if (typeof value !== "object" || value === null) return false;
+  const lost = value as Partial<Record<keyof LostEntries, unknown>>;
+  return (
+    typeof lost.id === "string" &&
+    isTextOrNull(lost.userId) &&
+    isTextOrNull(lost.businessName) &&
+    isKinds(lost.notSaved) &&
+    isKinds(lost.inDoubt) &&
+    lost.notSaved.length + lost.inDoubt.length > 0
+  );
+}
+
+/** What is not a note is taken out of storage as it is found. */
 function read(): LostEntries[] {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    return Array.isArray(stored) ? stored.filter(isLost) : [];
+    const text = localStorage.getItem(KEY);
+    if (text === null) return [];
+    let stored: unknown;
+    try {
+      stored = JSON.parse(text);
+    } catch {
+      stored = null;
+    }
+    const all: unknown[] = Array.isArray(stored) ? stored : [];
+    const lost = all.filter(isLost);
+    if (lost.length === 0 || lost.length < all.length) write(lost);
+    return lost;
   } catch {
     return [];
   }
@@ -90,22 +187,6 @@ function write(lost: LostEntries[]): void {
   }
 }
 
-/** An entry that failed with nobody looking, unless a later try of it was saved (as `useEntryMutation` has it). */
-function untoldFailure(all: Mutation[], one: Mutation): boolean {
-  const sent = one.state.variables as Sent | undefined;
-  if (one.state.status !== "error" || one.options.mutationKey?.[0] !== "entry") return false;
-  if (sent === undefined || isTold(sent)) return false;
-  return !(
-    sent.sameEntry === true &&
-    all.some(
-      ({ mutationId, state }) =>
-        mutationId > one.mutationId &&
-        state.status === "success" &&
-        (state.variables as Sent | undefined)?.opening === sent.opening,
-    )
-  );
-}
-
 /**
  * Called before the entries this page holds are cleared or the page goes, so
  * that the next sign-in can say what became of them (`LostEntriesNotice`).
@@ -115,11 +196,9 @@ function untoldFailure(all: Mutation[], one: Mutation): boolean {
  * Returns the ids of what it noted.
  */
 export function noteLostEntries(queryClient: QueryClient, agreed: boolean): string[] {
-  const all = queryClient.getMutationCache().getAll();
-  const now = savedUnder(queryClient);
   const noted = new Map<string, LostEntries>();
-  const note = (mutation: Mutation, fate: "notSaved" | "inDoubt", kind: string) => {
-    const by = (mutation.state.variables as Sent | undefined)?.by ?? now;
+  for (const { kind, now, by = savedUnder(queryClient) } of entriesOf(queryClient)) {
+    if (agreed && now === "waiting") continue;
     const owner = JSON.stringify([by.userId, by.businessId]);
     const lost = noted.get(owner) ?? {
       id: crypto.randomUUID(),
@@ -128,23 +207,8 @@ export function noteLostEntries(queryClient: QueryClient, agreed: boolean): stri
       notSaved: [],
       inDoubt: [],
     };
-    lost[fate].push(kind);
+    lost[now === "waiting" || now === "refused" ? "notSaved" : "inDoubt"].push(kind);
     noted.set(owner, lost);
-  };
-
-  for (const mutation of all) {
-    const held = standing(mutation);
-    if (held !== null) {
-      if (!held.paused) note(mutation, "inDoubt", held.kind);
-      else if (!agreed) note(mutation, "notSaved", held.kind);
-    } else if (untoldFailure(all, mutation)) {
-      const lostAnswer = mutation.state.error instanceof NoAnswerError;
-      note(
-        mutation,
-        lostAnswer ? "inDoubt" : "notSaved",
-        kindOf(mutation.options.mutationKey) ?? "other",
-      );
-    }
   }
   if (noted.size > 0) write([...read(), ...noted.values()]);
   return [...noted.values()].map(({ id }) => id);
