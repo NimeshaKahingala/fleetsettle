@@ -13,6 +13,7 @@ import {
   releaseDaysNoLongerTheirLeases,
   type BookingOnDates,
 } from "../queries/lease.js";
+import { insertAllocationDaysIdempotent } from "../queries/scheduled.js";
 import { findTripForBusiness, insertAllocationDays } from "../queries/trip.js";
 import { HORIZON_DAYS, openMonthStart } from "./day-card-generation.js";
 import { rentalDays } from "./lease-days-plan.js";
@@ -74,16 +75,115 @@ export async function reserveLeaseDays(
     endDate,
     horizonEndFrom(today),
   );
-  if (booking !== undefined) throw await bookedError(tx, businessId, booking);
+  if (booking !== undefined) throw await bookedError(tx, businessId, booking, notStarted);
+}
+
+export interface AddedLeaseDays {
+  businessId: string;
+  leaseId: string;
+  vehicleId: string;
+  /** The last day it had. An open-ended rental has every day already, so it adds none. */
+  previousEndDate: BusinessDate | null;
+  endDate: BusinessDate;
+  change: "closed" | "extended";
+  today: BusinessDate;
+  userId: string;
+}
+
+/**
+ * GAP-346/GAP-320: a rental whose last day moves later takes the days it adds,
+ * or is refused when somebody else has one. The other half of what
+ * `reserveLeaseDays` does at the start; without it the same days are charged as
+ * rent and as a trip's fare.
+ *
+ * After the rental's own row is updated: adding days makes migration 0047 lock
+ * the vehicle, so a trip being entered waits (one case apart, below), and a rental in the way has
+ * already been refused. A rental that adds nothing is never asked, so one that
+ * overlaps a trip already can still be closed.
+ *
+ * The last day is not looked at for a close, because it is the handover day and
+ * goes to whatever comes next (W-46). ⚑ For an extension it is: the rental is
+ * still running, and until it is closed that day is its own against a trip
+ * (GAP-334, `findLeaseOverlappingRange`).
+ */
+export async function takeAddedLeaseDays(tx: Tx, added: AddedLeaseDays): Promise<void> {
+  const { businessId, leaseId, vehicleId, previousEndDate, endDate, change, today } = added;
+  if (previousEndDate === null || endDate <= previousEndDate) return;
+  const from = addDays(previousEndDate, 1);
+  const booking = await findBookingOnDates(
+    tx,
+    vehicleId,
+    from,
+    change === "closed" ? addDays(endDate, -1) : endDate,
+    horizonEndFrom(today),
+  );
+  if (booking !== undefined) {
+    throw await bookedError(
+      tx,
+      businessId,
+      booking,
+      change === "closed" ? notClosedOn(endDate, booking.businessDate) : notExtendedTo(endDate),
+    );
+  }
+
+  await releaseDaysNoLongerTheirLeases(
+    tx,
+    vehicleId,
+    from,
+    endDate,
+    added.userId,
+    "Another rental took the day",
+  );
+  const openPeriod = (await findOpenPeriodRow(tx, businessId)) ?? null;
+  const lastDayIsTheNextOnes = await isLastDayTakenByNextLease(tx, vehicleId, leaseId, endDate);
+  // A close skips a day already taken, because a trip may have the handover day.
+  // An extension does not: a one-day rental given one more adds nothing 0047
+  // compares, so it locks no vehicle and the calendar is what refuses a trip
+  // booked at that moment.
+  const reserve = change === "closed" ? insertAllocationDaysIdempotent : insertAllocationDays;
+  await reserve(
+    tx,
+    rentalDays(
+      {
+        id: leaseId,
+        businessId,
+        vehicleId,
+        startDate: from,
+        endDate: lastDayIsTheNextOnes ? addDays(endDate, -1) : endDate,
+      },
+      openMonthStart(openPeriod, today),
+      horizonEndFrom(today),
+    ),
+  );
 }
 
 const until = (endDate: string | null) => (endDate === null ? "with no end date" : `to ${endDate}`);
+
+/** The end of a refusal: what did not happen, and what to do. `wayOut` is what would free the days, if anything still can. */
+type WhatNow = (wayOut: string | null) => string;
+
+const notStarted: WhatNow = (wayOut) =>
+  `the rental was not started. Choose other dates${wayOut !== null ? `, or ${wayOut} first` : ""}`;
+
+/** `latest` is the first day somebody else has: the handover may be on it (W-46), and no day before it is anybody's. */
+const notClosedOn =
+  (closingDate: string, latest: string): WhatNow =>
+  (wayOut) =>
+    `the rental was not closed on ${closingDate}. Choose ${latest} or earlier as the closing date` +
+    (wayOut !== null ? `, or ${wayOut} first` : "");
+
+const notExtendedTo =
+  (endDate: string): WhatNow =>
+  (wayOut) =>
+    `the rental was not extended to ${endDate} and nothing was recorded. Credit the days instead` +
+    (wayOut !== null ? `, or ${wayOut} first` : "");
 
 /** Names what has the day, in words the person can act on. */
 async function bookedError(
   db: Tx | Writer,
   businessId: string,
   booking: BookingOnDates,
+  whatNow: WhatNow,
 ): Promise<VehicleDoubleBookedError> {
   let conflict: VehicleDoubleBookedConflict;
   let message: string;
@@ -103,10 +203,8 @@ async function bookedError(
     };
     message =
       `This vehicle has a trip from ${trip.startDate} ${until(trip.endDate)}` +
-      `${customer !== undefined ? ` for ${customer.name}` : ""}, so the rental was not started. ` +
-      (trip.status === "closed"
-        ? "Choose other dates"
-        : "Choose other dates, or cancel the trip first");
+      `${customer !== undefined ? ` for ${customer.name}` : ""}, so ` +
+      whatNow(trip.status === "closed" ? null : "cancel the trip");
   } else {
     const dailyLease = await findDailyLeaseForBusiness(db, businessId, booking.sourceId);
     if (dailyLease === undefined) return new VehicleDoubleBookedError();
@@ -121,8 +219,8 @@ async function bookedError(
     };
     message =
       `This vehicle is on a daily lease with ${holderLabel} from ${dailyLease.effectiveFrom} ` +
-      `${until(dailyLease.effectiveTo)}, so the rental was not started. ` +
-      "Choose other dates, or end the daily lease first";
+      `${until(dailyLease.effectiveTo)}, so ` +
+      whatNow("end the daily lease");
   }
   return new VehicleDoubleBookedError(message, { conflict, nextFreeFrom: null });
 }
@@ -187,7 +285,9 @@ export async function explainRefusedStart(
         dates.endDate,
         horizonEndFrom(dates.today),
       );
-      if (booking !== undefined) return await bookedError(writer, dates.businessId, booking);
+      if (booking !== undefined) {
+        return await bookedError(writer, dates.businessId, booking, notStarted);
+      }
     } catch {
       // Falls through to the plain refusal.
     }
