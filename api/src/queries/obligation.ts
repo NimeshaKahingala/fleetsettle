@@ -51,6 +51,9 @@ export interface NewObligation {
   postedPeriodId: string;
   belongsToPeriodId?: string;
   replacesId?: string;
+  /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
+  requestKey?: string;
+  requestDetails?: ChargeRequestDetails;
 }
 
 /** DM §10.1: everything anyone owes anyone. `settledMinor`/`status` are supplied already-correct by the caller — this endpoint's writes never need a follow-up UPDATE (CLAUDE.md → Writes: one transaction). */
@@ -321,6 +324,56 @@ export async function findObligationPartyForReplacesCheck(
     .where(and(eq(obligation.id, obligationId), eq(obligation.businessId, businessId)))
     .limit(1);
   return rows[0] as ObligationForReplacesCheck | undefined;
+}
+
+/** GAP-279: what a late charge was sent with that its row does not keep: later adjustments move `amount_minor`, and credit can leave nothing to deduct. */
+export interface ChargeRequestDetails {
+  amountMinor: string;
+  deductFromFee: boolean;
+}
+
+export interface ObligationByRequestKeyRow {
+  id: string;
+  partyType: "customer" | "driver" | "partner";
+  partyCustomerId: string | null;
+  partyDriverId: string | null;
+  vehicleId: string | null;
+  sourceType: string;
+  sourceId: string | null;
+  amountMinor: bigint;
+  dueOn: string;
+  status: "pending" | "part_paid" | "paid" | "waived" | "written_off";
+  voidedAt: string | null;
+  replacesId: string | null;
+  requestDetails: ChargeRequestDetails | null;
+}
+
+/** GAP-279: the charge a repeated request already recorded. */
+export async function findObligationByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<ObligationByRequestKeyRow | undefined> {
+  const rows = await db
+    .select({
+      id: obligation.id,
+      partyType: obligation.partyType,
+      partyCustomerId: obligation.partyCustomerId,
+      partyDriverId: obligation.partyDriverId,
+      vehicleId: obligation.vehicleId,
+      sourceType: obligation.sourceType,
+      sourceId: obligation.sourceId,
+      amountMinor: obligation.amountMinor,
+      dueOn: obligation.dueOn,
+      status: obligation.status,
+      voidedAt: obligation.voidedAt,
+      replacesId: obligation.replacesId,
+      requestDetails: obligation.requestDetails,
+    })
+    .from(obligation)
+    .where(and(eq(obligation.businessId, businessId), eq(obligation.requestKey, requestKey)))
+    .limit(1);
+  return rows[0] as ObligationByRequestKeyRow | undefined;
 }
 
 /**

@@ -4,10 +4,13 @@ import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
 import {
   bankingEvent,
+  businessMember,
+  customer,
   expense,
   obligation,
   odometerReading,
   payment,
+  vehicle,
 } from "../../src/db/schema.js";
 import { mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
@@ -244,6 +247,22 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
       expect(rows).toHaveLength(1);
     });
 
+    // GAP-288: with no later month open yet, nothing at all can be saved, so
+    // the repeat never reaches the unique index.
+    it("a repeat after the month has closed, with no later one open, is answered with the first record", async () => {
+      const { ctx, s, sent } = await start();
+
+      const { statuses, firstBody, secondBody } = await postTwice(path, s.token, sent, () =>
+        ctx.closePeriod(s.periodId),
+      );
+      const rows = await ids(s.businessId);
+      await finish(ctx, s.businessId);
+
+      expect(statuses).toEqual([201, 201]);
+      expect(secondBody).toEqual(firstBody);
+      expect(rows).toHaveLength(1);
+    });
+
     it("one business's key neither answers nor blocks another's write", async () => {
       const ctx = new TestContext(db);
       const a = await setup(ctx);
@@ -272,6 +291,79 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
       expect(rows).toHaveLength(0);
     });
   });
+
+  // GAP-288: the archive triggers run before the unique index is looked at, so
+  // the index alone let them refuse a repeat of something already saved.
+  // Money banked names nobody but whoever sends it, so it has no case here.
+  it.each([
+    {
+      name: "payment from a customer",
+      path: "/api/payment",
+      body: (s: Setup) => ({
+        partyType: "customer",
+        partyId: s.customerId,
+        amountMinor: "70000",
+        occurredOn: "2026-07-15",
+      }),
+    },
+    {
+      name: "payment to a partner",
+      path: "/api/payment",
+      body: (_s: Setup, partnerId: string) => ({
+        partyType: "partner",
+        partyId: partnerId,
+        amountMinor: "70000",
+        occurredOn: "2026-07-15",
+        direction: "paid",
+      }),
+    },
+    {
+      name: "cost borne by a customer, on a vehicle",
+      path: "/api/expense",
+      body: (s: Setup, partnerId: string, vehicleId: string) => ({
+        vehicleId,
+        category: "other",
+        amountMinor: "50000",
+        spentOn: "2026-07-15",
+        borneBy: "customer",
+        borneByCustomerId: s.customerId,
+        paidByUserId: partnerId,
+      }),
+    },
+  ])(
+    "a repeat after everyone and everything named was archived is answered with the first record: $name (GAP-288)",
+    async ({ path, body }) => {
+      const ctx = new TestContext(db);
+      const s = await setup(ctx);
+      const partner = await mintUser(db, ctx, s.businessId, "owner");
+      const vehicleId = await ctx.createVehicle(s.businessId);
+      const sent = { ...body(s, partner.userId, vehicleId), requestKey: newId() };
+
+      const { statuses, firstBody, secondBody } = await postTwice(path, s.token, sent, async () => {
+        const now = "2026-07-20T06:00:00Z";
+        await db
+          .update(customer)
+          .set({ voidedAt: now, voidedReason: "Gone", voidedBy: partner.userId })
+          .where(eq(customer.id, s.customerId));
+        await db
+          .update(vehicle)
+          .set({ lifecycle: "archived", archivedOn: "2026-07-01" })
+          .where(eq(vehicle.id, vehicleId));
+        await db
+          .update(businessMember)
+          .set({ revokedAt: now })
+          .where(eq(businessMember.userId, partner.userId));
+      });
+      const unkeyed = await post(path, s.token, { ...sent, requestKey: undefined });
+      ctx.trackAllMoneyOf(s.businessId);
+      await ctx.cleanup();
+
+      expect(statuses).toEqual([201, 201]);
+      expect(secondBody).toEqual(firstBody);
+      // The same request as a new one is refused, so it was the key that answered.
+      expect(unkeyed.status).toBeGreaterThanOrEqual(400);
+    },
+  );
 
   it("a repeated payment settles its dues once, and lists them oldest first as it did the first time", async () => {
     const ctx = new TestContext(db);

@@ -12,6 +12,7 @@ import {
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import {
   findLiveOffsetAllocations,
+  findOffsetByRequestKey,
   findOffsetRecordForBusiness,
   insertOffsetAllocation,
   insertOffsetRecord,
@@ -25,6 +26,7 @@ import {
   updateObligationSettled,
 } from "../queries/obligation.js";
 import { computeObligationStatus, splitAcrossDues } from "./obligation-status.js";
+import { assertSameEntry, saveOnce } from "./request-key.js";
 
 export interface CreateOffsetInput {
   businessId: string;
@@ -34,6 +36,8 @@ export interface CreateOffsetInput {
   note?: string;
   userId: string;
   replacesId?: string;
+  /** GAP-279: a repeat with the same key returns the first offset (migration 0049). */
+  requestKey?: string;
 }
 
 export interface CreatedOffset {
@@ -52,6 +56,32 @@ export async function createOffset(
   writer: Writer,
   input: CreateOffsetInput,
 ): Promise<CreatedOffset> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findCreatedOffset(writer, input, requestKey),
+    () => insertNewOffset(writer, input),
+  );
+}
+
+/** GAP-279: what the first request recorded, for a repeat of it. */
+async function findCreatedOffset(
+  writer: Writer,
+  input: CreateOffsetInput,
+  requestKey: string,
+): Promise<CreatedOffset | undefined> {
+  const saved = await findOffsetByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(saved, {
+    driverId: input.driverId,
+    amountMinor: input.amountMinor,
+    occurredOn: input.occurredOn,
+    note: input.note,
+    replacesId: input.replacesId,
+  });
+  return { offsetId: saved.id };
+}
+
+async function insertNewOffset(writer: Writer, input: CreateOffsetInput): Promise<CreatedOffset> {
   return writer.transaction(async (tx) => {
     const outstanding = await sumOutstandingByDirectionForDriver(
       tx,
@@ -94,6 +124,7 @@ export async function createOffset(
           : {}),
         createdBy: input.userId,
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
 
       for (const direction of ["owed_to_us", "owed_by_us"] as const) {
@@ -139,6 +170,8 @@ export interface DeductFromDriverFeeInput {
   occurredOn: BusinessDate;
   note?: string;
   userId: string;
+  /** GAP-279: the charge's own key, so a repeat of the charge finds the deduction made with it. */
+  requestKey?: string;
 }
 
 export interface DeductedFromDriverFee {
@@ -189,6 +222,7 @@ export async function deductFromDriverFeeTx(
     postedPeriodId: linkage.postedPeriodId,
     ...(linkage.belongsToPeriodId !== null ? { belongsToPeriodId: linkage.belongsToPeriodId } : {}),
     createdBy: input.userId,
+    ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
   });
 
   const obligationSettledMinor = input.obligationSettledMinor + input.amountMinor;

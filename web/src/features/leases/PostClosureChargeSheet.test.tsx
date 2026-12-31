@@ -4,6 +4,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { withRequestKey } from "../../test/requestKey.js";
 import { PostClosureChargeSheet } from "./PostClosureChargeSheet.js";
 
 const today = asBusinessDate("2026-08-20");
@@ -47,16 +48,19 @@ test("F-8.4/GAP-148: records a lease-scoped post-closure charge", async () => {
   await user.click(screen.getByRole("button", { name: "Record charge" }));
 
   await vi.waitFor(() =>
-    expect(post).toHaveBeenCalledWith("/api/post-closure-charge", {
-      partyType: "customer",
-      partyCustomerId: "c1",
-      vehicleId: "v1",
-      sourceType: "lease",
-      sourceId: "l1",
-      amountMinor: "125000",
-      dueOn: today,
-      note: "Parking ticket after return",
-    }),
+    expect(post).toHaveBeenCalledWith(
+      "/api/post-closure-charge",
+      withRequestKey({
+        partyType: "customer",
+        partyCustomerId: "c1",
+        vehicleId: "v1",
+        sourceType: "lease",
+        sourceId: "l1",
+        amountMinor: "125000",
+        dueOn: today,
+        note: "Parking ticket after return",
+      }),
+    ),
   );
   expect(queryClient.getQueryState(["lease", "l1", "obligation"])?.isInvalidated).toBe(true);
   expect(queryClient.getQueryState(["reports", "receivables"])?.isInvalidated).toBe(true);
@@ -130,16 +134,19 @@ test("GAP-148: records a trip-scoped post-closure charge", async () => {
   await user.click(screen.getByRole("button", { name: "Record charge" }));
 
   await vi.waitFor(() =>
-    expect(post).toHaveBeenCalledWith("/api/post-closure-charge", {
-      partyType: "customer",
-      partyCustomerId: "c1",
-      vehicleId: "v1",
-      sourceType: "trip",
-      sourceId: "t1",
-      amountMinor: "50000",
-      dueOn: today,
-      note: "Toll arrived after the hire",
-    }),
+    expect(post).toHaveBeenCalledWith(
+      "/api/post-closure-charge",
+      withRequestKey({
+        partyType: "customer",
+        partyCustomerId: "c1",
+        vehicleId: "v1",
+        sourceType: "trip",
+        sourceId: "t1",
+        amountMinor: "50000",
+        dueOn: today,
+        note: "Toll arrived after the hire",
+      }),
+    ),
   );
   expect(queryClient.getQueryState(["trip", "t1"])?.isInvalidated).toBe(true);
   expect(queryClient.getQueryState(["customer", "c1", "obligation"])?.isInvalidated).toBe(true);

@@ -304,7 +304,16 @@ export const vehicleDailyLeaseHistoryRowSchema = z.object({
   id: z.string().uuid(),
   effectiveFrom: z.string(),
   effectiveTo: z.string().nullable(),
+  /** In force today; on the last day, for one that has ended; on the first, for one not begun (GAP-315). */
   dailyLeaseAmountMinor: z.string(),
+  /** Every amount that applies on one of its days, first to start first: what a day other than today is worth. */
+  amounts: z.array(
+    z.object({
+      dailyLeaseAmountMinor: z.string(),
+      effectiveFrom: z.string(),
+      effectiveTo: z.string().nullable(),
+    }),
+  ),
   driverId: z.string().uuid(),
   driverName: z.string(),
 });

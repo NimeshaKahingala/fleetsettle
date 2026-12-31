@@ -1,4 +1,4 @@
-import { format, parse } from "@fleetsettle/shared";
+import { format, parse, type BusinessDate } from "@fleetsettle/shared";
 import type {
   ExpenseListRow,
   IncidentResponse,
@@ -66,6 +66,7 @@ import { ChangeDailyLeaseRateSheet } from "./ChangeDailyLeaseRateSheet.js";
 import { EntityHistorySheet } from "../history/EntityHistorySheet.js";
 import { EditVehicleSheet } from "./EditVehicleSheet.js";
 import { EndDailyLeaseSheet } from "./EndDailyLeaseSheet.js";
+import { agreedAmountOn, agreedAmounts } from "./dailyLeaseAmounts.js";
 import { MarkVehicleUnavailableSheet } from "./MarkVehicleUnavailableSheet.js";
 import { RecordVehicleLoanSheet } from "./RecordVehicleLoanSheet.js";
 import { RenewVehicleDocumentSheet } from "./RenewVehicleDocumentSheet.js";
@@ -99,6 +100,30 @@ function formatShortDate(date: string): string {
 }
 
 /**
+ * GAP-315/F-4.3: the amount in force, then any agreed from a later day, each
+ * with the day it starts. Both are measured against one date, the device's own
+ * business today: on a screen left open past midnight an amount that begins on
+ * the new day moves from the second part to the first. The row's own figure is
+ * the amount on the day it was read, so it is only the fallback.
+ */
+function dailyLeaseAmounts(row: VehicleDailyLeaseHistoryRow, today: BusinessDate): string {
+  const perDay = (amountMinor: string) => `Rs ${format(parse(amountMinor))}/day`;
+  // Only ever one of its own days: the last of one that has ended, the first of one not begun.
+  const lastOrToday = row.effectiveTo !== null && row.effectiveTo < today ? row.effectiveTo : today;
+  const shownFor = row.effectiveFrom > lastOrToday ? row.effectiveFrom : lastOrToday;
+  const inForce = agreedAmountOn(row, shownFor) ?? row;
+  return [
+    perDay(inForce.dailyLeaseAmountMinor),
+    ...agreedAmounts(row)
+      .filter((agreed) => agreed.effectiveFrom > shownFor)
+      .map(
+        (agreed) =>
+          `${perDay(agreed.dailyLeaseAmountMinor)} from ${formatShortDate(agreed.effectiveFrom)}`,
+      ),
+  ].join(", then ");
+}
+
+/**
  * Web-P5's history tab: arrangement-A and -B periods merged into one
  * chronological list — `Timeline`'s own shape (who, when, what) already
  * fits an arrangement period without a new component. Web-P6b makes a
@@ -109,6 +134,7 @@ function formatShortDate(date: string): string {
 function buildHistoryEntries(
   leases: VehicleLeaseHistoryRow[],
   dailyLeases: VehicleDailyLeaseHistoryRow[],
+  today: BusinessDate,
   onSelectLease: (leaseId: string) => void,
 ): TimelineEntry[] {
   const leaseEntries = leases.map((row) => ({
@@ -123,7 +149,7 @@ function buildHistoryEntries(
     key: `daily-lease-${row.id}`,
     who: row.driverName,
     whenLabel: `${formatShortDate(row.effectiveFrom)} – ${row.effectiveTo !== null ? formatShortDate(row.effectiveTo) : "ongoing"}`,
-    description: `Daily lease · Rs ${format(parse(row.dailyLeaseAmountMinor))}/day`,
+    description: `Daily lease · ${dailyLeaseAmounts(row, today)}`,
     sortDate: row.effectiveFrom,
   }));
 
@@ -251,6 +277,7 @@ export function VehicleOverviewScreen({
   const historyEntries = buildHistoryEntries(
     leaseHistoryQuery.data ?? [],
     dailyLeaseHistoryQuery.data ?? [],
+    today,
     onSelectLease,
   );
   const historyFailure =

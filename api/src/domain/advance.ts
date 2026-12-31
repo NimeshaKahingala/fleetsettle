@@ -14,7 +14,9 @@ import {
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import {
+  findAdvanceByRequestKey,
   findAdvanceForBusiness,
+  findAdvanceSettlementByRequestKey,
   findAdvanceSettlementForBusiness,
   findLiveSettlementsForAdvance,
   insertAdvance,
@@ -26,6 +28,7 @@ import {
   type AdvanceRow,
 } from "../queries/driver-money.js";
 import { findTripForBusiness } from "../queries/trip.js";
+import { assertSameEntry, saveOnce } from "./request-key.js";
 
 export interface IssueAdvanceInput {
   businessId: string;
@@ -35,10 +38,13 @@ export interface IssueAdvanceInput {
   issuedOn: BusinessDate;
   issuedByUserId: string;
   replacesId?: string;
+  /** GAP-279: a repeat with the same key returns the first advance (migration 0049). */
+  requestKey?: string;
 }
 
 export interface IssuedAdvance {
-  advanceId: string;
+  advance: AdvanceRow;
+  settledMinor: Minor;
 }
 
 /**
@@ -51,6 +57,35 @@ export async function issueAdvance(
   writer: Writer,
   input: IssueAdvanceInput,
 ): Promise<IssuedAdvance> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findIssuedAdvance(writer, input, requestKey),
+    () => insertNewAdvance(writer, input),
+  );
+}
+
+/** GAP-279: what the first request recorded, for a repeat of it — with anything settled against it since. */
+async function findIssuedAdvance(
+  writer: Writer,
+  input: IssueAdvanceInput,
+  requestKey: string,
+): Promise<IssuedAdvance | undefined> {
+  const saved = await findAdvanceByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(saved, {
+    driverId: input.driverId,
+    tripId: input.tripId,
+    amountMinor: input.amountMinor,
+    issuedOn: input.issuedOn,
+    replacesId: input.replacesId,
+  });
+  return {
+    advance: saved,
+    settledMinor: (await sumSettledForAdvance(writer, saved.id)) as Minor,
+  };
+}
+
+async function insertNewAdvance(writer: Writer, input: IssueAdvanceInput): Promise<IssuedAdvance> {
   const advanceId = newId();
   try {
     // GAP-178/B5: the period linkage and the replacesId checks read inside
@@ -97,6 +132,7 @@ export async function issueAdvance(
           ? { belongsToPeriodId: linkage.belongsToPeriodId }
           : {}),
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
     });
   } catch (err) {
@@ -107,7 +143,20 @@ export async function issueAdvance(
     throw err;
   }
 
-  return { advanceId };
+  return {
+    advance: {
+      id: advanceId,
+      businessId: input.businessId,
+      driverId: input.driverId,
+      tripId: input.tripId ?? null,
+      amountMinor: input.amountMinor,
+      issuedOn: input.issuedOn,
+      status: "open",
+      voidedAt: null,
+      replacesId: input.replacesId ?? null,
+    },
+    settledMinor: 0n as Minor,
+  };
 }
 
 export interface SettleAdvanceInput {
@@ -117,6 +166,8 @@ export interface SettleAdvanceInput {
   amountMinor: Minor;
   occurredOn: BusinessDate;
   replacesId?: string;
+  /** GAP-279: a repeat with the same key returns the first settlement (migration 0049). */
+  requestKey?: string;
 }
 
 export interface SettledAdvance {
@@ -134,6 +185,41 @@ export interface SettledAdvance {
  * GAP-60/D-16: `replacesId` — see `createExpense`'s own comment for the shape.
  */
 export async function settleAdvance(
+  writer: Writer,
+  input: SettleAdvanceInput,
+): Promise<SettledAdvance> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedSettlement(writer, input, requestKey),
+    () => insertNewSettlement(writer, input),
+  );
+}
+
+/** GAP-279: what the first request recorded, for a repeat of it — the advance as it stands now, which that settlement may have closed. */
+async function findRecordedSettlement(
+  writer: Writer,
+  input: SettleAdvanceInput,
+  requestKey: string,
+): Promise<SettledAdvance | undefined> {
+  const saved = await findAdvanceSettlementByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(saved, {
+    advanceId: input.advanceId,
+    kind: input.kind,
+    amountMinor: input.amountMinor,
+    occurredOn: input.occurredOn,
+    replacesId: input.replacesId,
+  });
+  const adv = await findAdvanceForBusiness(writer, input.businessId, saved.advanceId);
+  if (!adv) throw new NotFoundError("No such advance in this business");
+  return {
+    settlementId: saved.id,
+    advance: adv,
+    settledMinor: (await sumSettledForAdvance(writer, saved.advanceId)) as Minor,
+  };
+}
+
+async function insertNewSettlement(
   writer: Writer,
   input: SettleAdvanceInput,
 ): Promise<SettledAdvance> {
@@ -177,6 +263,7 @@ export async function settleAdvance(
           ? { belongsToPeriodId: linkage.belongsToPeriodId }
           : {}),
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
 
       const status = newSettled >= adv.amountMinor ? "settled" : "part_settled";

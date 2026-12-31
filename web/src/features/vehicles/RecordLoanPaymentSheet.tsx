@@ -11,6 +11,7 @@ import { useLastNonNull } from "../../lib/useLastNonNull.js";
 import { exceedsRemainingFigure, loanRefusalMessage } from "./loanErrors.js";
 import { LoanClosedNotice } from "./LoanClosedNotice.js";
 import { useDateAtOpening, useTodayNow } from "../../lib/useBusinessToday.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useLoanEntry } from "./useLoanEntry.js";
 import { MayBeOld } from "../../components/MayBeOld.js";
@@ -52,12 +53,14 @@ export function RecordLoanPaymentSheet({
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [paidOn, setPaidOn] = useState<BusinessDate>(today);
 
+  const requestKey = useRequestKey(open);
   const mutation = useLoanEntry<LoanPaymentResponse>(
     { open, onOpenChange, vehicleId },
     "loan-payment",
+    { sameEntry: true },
   );
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save(amount: Minor) {
     if (loan === null) return;
     mutation.mutate({
@@ -65,6 +68,7 @@ export function RecordLoanPaymentSheet({
       body: {
         amountMinor: toWire(amount),
         paidOn,
+        requestKey: requestKey(),
       },
     });
   }

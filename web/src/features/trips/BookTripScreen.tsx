@@ -38,6 +38,7 @@ import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CreateCustomerForm } from "../people/CreateCustomerForm.js";
 import { CreateDriverForm } from "../people/CreateDriverForm.js";
+import { agreedAmountOn } from "../vehicles/dailyLeaseAmounts.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 import { ChangedSince } from "../../components/ChangedSince.js";
@@ -213,14 +214,16 @@ export function BookTripScreen({
       day.arrangement === "B" && (day.dayRecordState === null || day.dayRecordState === "open"),
   );
   const pausedDaysCount = pausedDays.length;
-  // Each day at its own daily lease's amount: a driver change can fall inside
-  // these dates. One that is not known leaves the whole sum unsaid (W-56).
-  const amountByDailyLease = new Map(
-    (dailyLeaseHistoryQuery.data ?? []).map((row) => [row.id, BigInt(row.dailyLeaseAmountMinor)]),
-  );
+  // Each day at the amount its own daily lease asks for that day: a driver
+  // change, or an amount agreed from later on (GAP-315), can fall inside these
+  // dates. One that is not known leaves the whole sum unsaid (W-56).
+  const dailyLeasesById = new Map((dailyLeaseHistoryQuery.data ?? []).map((row) => [row.id, row]));
   const pausedIncomeMinor = pausedDays.reduce<bigint | undefined>((sum, day) => {
-    const amount = amountByDailyLease.get(day.sourceId);
-    return sum === undefined || amount === undefined ? undefined : sum + amount;
+    const dailyLease = dailyLeasesById.get(day.sourceId);
+    const inForce = dailyLease && agreedAmountOn(dailyLease, day.businessDate);
+    return sum === undefined || inForce === undefined
+      ? undefined
+      : sum + BigInt(inForce.dailyLeaseAmountMinor);
   }, 0n);
 
   const mutation = useEntryMutation(true, {

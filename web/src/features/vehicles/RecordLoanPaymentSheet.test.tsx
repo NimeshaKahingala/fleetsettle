@@ -13,6 +13,7 @@ import {
 } from "../../test/loanFixtures.js";
 import { BusinessClock } from "../../lib/useBusinessToday.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { withRequestKey } from "../../test/requestKey.js";
 import { RecordLoanPaymentSheet } from "./RecordLoanPaymentSheet.js";
 
 const today = asBusinessDate("2026-08-15");
@@ -59,7 +60,7 @@ test("posts the amount and today's business date, and nothing else", async () =>
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post.mock.calls[0]).toEqual([
     `/api/vehicle-loan/${openLoan.id}/payment`,
-    { amountMinor: "500", paidOn: today },
+    withRequestKey({ amountMinor: "500", paidOn: today }),
   ]);
 });
 
@@ -71,7 +72,9 @@ test("a date other than today is the date sent", async () => {
   await pay(user);
 
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-  expect(post.mock.calls[0]?.[1]).toEqual({ amountMinor: "500", paidOn: "2026-08-02" });
+  expect(post.mock.calls[0]?.[1]).toEqual(
+    withRequestKey({ amountMinor: "500", paidOn: "2026-08-02" }),
+  );
 });
 
 test("a date after the business's today is caught before saving, in words", async () => {

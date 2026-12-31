@@ -27,6 +27,7 @@ import { OBLIGATION_KIND_LABEL } from "../../lib/obligationStatusLabel.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 import { MayBeOld } from "../../components/MayBeOld.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface DepositMovementSheetProps {
   open: boolean;
@@ -95,6 +96,7 @@ export function DepositMovementSheet({
   );
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const {
     control,
     formState: { errors },
@@ -117,6 +119,7 @@ export function DepositMovementSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "deposit-movement",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<DepositResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       if (party.type === "driver") {
@@ -131,7 +134,7 @@ export function DepositMovementSheet({
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save(values: DepositMovementFormValues) {
     if (depositId === null) return;
     const reason = values.reason?.trim();
@@ -145,6 +148,7 @@ export function DepositMovementSheet({
           ? { obligationId: values.obligationId }
           : {}),
         ...(reason !== undefined && reason !== "" ? { reason } : {}),
+        requestKey: requestKey(),
       } satisfies DepositMovementWireRequest,
     });
   }

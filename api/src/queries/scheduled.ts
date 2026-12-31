@@ -270,7 +270,8 @@ export async function readLeaseDayFacts(
 /**
  * GAP-276: the lease's last day as it stands now, held until this transaction
  * ends. The job lists every lease first and reaches each one later; one ended
- * in between must not have its freed days reserved again.
+ * in between must not have its freed days reserved again. A confirm takes it
+ * too, before it reads anything about the day (GAP-316).
  */
 export async function lockDailyLeaseEnd(
   tx: Tx,

@@ -57,6 +57,7 @@ import {
   findTripForBusiness,
   insertAllocationDays,
   insertTrip,
+  listExpiredHolds,
   releaseDailyLeaseAllocationsForRange,
   releaseExpiredHolds,
   type TripRow,
@@ -252,9 +253,17 @@ async function buildDoubleBookedError(
   vehicleId: string,
   startDate: BusinessDate,
   endDate: BusinessDate,
+  today: BusinessDate,
 ): Promise<VehicleDoubleBookedError> {
   try {
-    return await buildDoubleBookedErrorDetails(writer, businessId, vehicleId, startDate, endDate);
+    return await buildDoubleBookedErrorDetails(
+      writer,
+      businessId,
+      vehicleId,
+      startDate,
+      endDate,
+      today,
+    );
   } catch {
     return new VehicleDoubleBookedError();
   }
@@ -266,18 +275,29 @@ async function buildDoubleBookedErrorDetails(
   vehicleId: string,
   startDate: BusinessDate,
   endDate: BusinessDate,
+  today: BusinessDate,
 ): Promise<VehicleDoubleBookedError> {
   const requestedDays = dateRange(startDate, endDate);
   const lookaheadTo = addDays(endDate, DOUBLE_BOOKED_LOOKAHEAD_DAYS);
   const handoverDays = await listHandoverDaysFreeForTrip(writer, vehicleId, startDate, lookaheadTo);
+  // ST-5: a hold that has run out keeps no day. Its rows are still here, because
+  // the booking that released them was undone; the next one releases them again.
+  const expiredHolds = new Set(
+    (await listExpiredHolds(writer, today, vehicleId)).map((hold) => hold.id),
+  );
   const occupied = (
     await listOccupiedDaysForVehicle(writer, businessId, vehicleId, startDate, lookaheadTo)
-  ).filter((row) => row.sourceType !== "lease" || !handoverDays.has(row.businessDate));
-  const occupiedByDate = new Map(occupied.map((row) => [row.businessDate, row]));
+  ).filter(
+    (row) =>
+      !expiredHolds.has(row.sourceId) &&
+      (row.sourceType !== "lease" || !handoverDays.has(row.businessDate)),
+  );
 
-  const firstConflictDate = requestedDays.find((d) => occupiedByDate.has(d));
-  const conflictRow =
-    firstConflictDate !== undefined ? occupiedByDate.get(firstConflictDate) : undefined;
+  // GAP-342: what refused the trip, which a hold never does (ST-5) and a daily
+  // lease does only when its day was reserved while the trip was being booked,
+  // because a trip takes those days (D-12).
+  const inTheWay = occupied.filter((row) => !row.isHold && row.businessDate <= endDate);
+  const conflictRow = inTheWay.find((row) => row.sourceType !== "daily_lease") ?? inTheWay[0];
 
   let conflict: VehicleDoubleBookedDetails["conflict"] | undefined;
   if (conflictRow?.sourceType === "trip") {
@@ -289,7 +309,7 @@ async function buildDoubleBookedErrorDetails(
         : "no customer on file";
     conflict = {
       sourceType: "trip",
-      from: holding?.startDate ?? firstConflictDate ?? startDate,
+      from: holding?.startDate ?? conflictRow.businessDate,
       to: holding?.endDate ?? null,
       holderLabel,
       destination: holding?.destination ?? null,
@@ -303,7 +323,7 @@ async function buildDoubleBookedErrorDetails(
         : "the current holder";
     conflict = {
       sourceType: "daily_lease",
-      from: holding?.effectiveFrom ?? firstConflictDate ?? startDate,
+      from: holding?.effectiveFrom ?? conflictRow.businessDate,
       to: holding?.effectiveTo ?? null,
       holderLabel,
       destination: null,
@@ -317,13 +337,16 @@ async function buildDoubleBookedErrorDetails(
         : "the current holder";
     conflict = {
       sourceType: "lease",
-      from: holding?.startDate ?? firstConflictDate ?? startDate,
+      from: holding?.startDate ?? conflictRow.businessDate,
       to: holding?.endDate ?? null,
       holderLabel,
       destination: null,
     };
   }
 
+  // ⚑ A live hold is passed over here, so nobody is sent to days another customer
+  // is waiting for. Whether it should also refuse a booking is GAP-324's question.
+  const taken = new Set(occupied.map((row) => row.businessDate));
   // The last candidate whose own window still ends at or before
   // `lookaheadTo` — every date this loop checks was actually queried above,
   // so it never reports a date "free" only because it fell outside what was
@@ -333,7 +356,7 @@ async function buildDoubleBookedErrorDetails(
   let nextFreeFrom: string | null = null;
   for (const candidate of dateRange(startDate, scanUntil)) {
     const last = addDays(candidate, requestedLength - 1);
-    if (dateRange(candidate, last).every((d) => !occupiedByDate.has(d))) {
+    if (dateRange(candidate, last).every((d) => !taken.has(d))) {
       // GAP-334: a rental can have days the calendar does not hold, and booking
       // them is refused. Past the first of those the scan cannot know, so it
       // offers nothing.
@@ -596,6 +619,7 @@ export async function bookTrip(writer: Writer, input: BookTripInput): Promise<Bo
         input.vehicleId,
         input.startDate,
         input.endDate,
+        input.bookingDate,
       );
     }
     throw err;

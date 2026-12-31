@@ -26,6 +26,7 @@ import { invalidateAfterLoanWrite } from "./loanQueries.js";
 import { useDateAtOpening, useTodayNow } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface RecordVehicleLoanSheetProps {
   open: boolean;
@@ -70,6 +71,7 @@ export function RecordVehicleLoanSheet({
   const latest = useTodayNow(todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [lender, setLender] = useState("");
   const [principalMinor, setPrincipalMinor] = useState<Minor | null>(null);
   const [totalRepayableMinor, setTotalRepayableMinor] = useState<Minor | null>(null);
@@ -122,6 +124,7 @@ export function RecordVehicleLoanSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "vehicle-loan",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<VehicleLoanResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       invalidateAfterLoanWrite(queryClient, vehicleId);
@@ -134,7 +137,7 @@ export function RecordVehicleLoanSheet({
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save() {
     if (principalMinor === null || totalRepayableMinor === null || termMonths === null) return;
     // The wire shape of `CreateVehicleLoanRequest` — money as strings,
@@ -165,6 +168,7 @@ export function RecordVehicleLoanSheet({
         ? { purchaseCostMinor: toWire(purchaseCostMinor) }
         : {}),
       ...(liabilityOwnerUserId !== "" ? { liabilityOwnerUserId } : {}),
+      requestKey: requestKey(),
     };
     mutation.mutate({ path: "/api/vehicle-loan", body });
   }

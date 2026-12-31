@@ -1,5 +1,5 @@
 import { addDays, newId, type BusinessDate, type Minor } from "@fleetsettle/shared";
-import type { Writer } from "../db/client.js";
+import type { Tx, Writer } from "../db/client.js";
 import {
   isExclusionViolation,
   isPeriodClosedViolation,
@@ -16,6 +16,7 @@ import {
   NotFoundError,
   PeriodClosedError,
   ValidationError,
+  VehicleArrangementMismatchError,
 } from "../errors/app-error.js";
 import {
   cardThatRan,
@@ -29,8 +30,9 @@ import {
   endDailyLeaseRateRow,
   endDailyLeaseRow,
   findCopyOfLeaseDayException,
-  findCurrentDailyLeaseRate,
+  findDailyLeaseAmountInForce,
   findDailyLeaseForBusiness,
+  findNewestDailyLeaseRate,
   findLeaseDayExceptionForBusiness,
   insertDailyLease,
   insertDailyLeaseRate,
@@ -42,7 +44,9 @@ import {
   type DailyLeaseRow,
   type LeaseDayExceptionRow,
 } from "../queries/dailyLease.js";
+import { findDriverForBusiness } from "../queries/driver.js";
 import { releaseExpiredHolds } from "../queries/trip.js";
+import { findCurrentVehicleArrangementRow, lockVehicleArrangements } from "../queries/vehicle.js";
 import { freeLeaseDaysAfter } from "./lease-closeout.js";
 import {
   logUnrestorableDailyLeaseDates,
@@ -87,6 +91,22 @@ export async function startDailyLease(
   let restoreResult: RestoreDailyLeaseOccupancyResult | undefined;
   try {
     const started = await writer.transaction(async (tx) => {
+      // GAP-84/F1: a daily lease is arrangement B, or a vehicle with no current
+      // arrangement yet (VehicleOverviewScreen's own `canStartDailyLease` reads
+      // exactly this pair) — never A or C. Asked here, under the lock a move
+      // takes first (GAP-316): asked any earlier, a move finishing in between
+      // would leave a rental vehicle with a daily lease.
+      await lockVehicleArrangements(tx, input.vehicleId, "share");
+      const current = await findCurrentVehicleArrangementRow(tx, input.businessId, input.vehicleId);
+      if (current !== undefined && current.arrangement !== "B") {
+        throw new VehicleArrangementMismatchError(
+          `This vehicle is configured for arrangement ${current.arrangement}, not a daily lease`,
+        );
+      }
+      // Asked second: when both are wrong it is the vehicle that is named.
+      const driver = await findDriverForBusiness(tx, input.businessId, input.driverId);
+      if (!driver) throw new NotFoundError("No such driver in this business");
+
       // GAP-7: this vehicle's own expired holds release before the horizon
       // below claims their dates — the same synchronous-ahead-of-conflict
       // relationship `bookTrip` gives its own booking.
@@ -172,6 +192,13 @@ function refuseAfterLastDay(lease: DailyLeaseRow, date: BusinessDate): void {
   }
 }
 
+/** GAP-315: the amount a change answers with, read once the change is made, because it can move the last day. */
+async function amountInForce(tx: Tx, dailyLeaseId: string, today: BusinessDate): Promise<bigint> {
+  const amount = await findDailyLeaseAmountInForce(tx, dailyLeaseId, today);
+  if (amount === undefined) throw new NotFoundError("No amount is in force for this daily lease");
+  return amount;
+}
+
 export interface ChangeDailyLeaseDriverInput {
   businessId: string;
   dailyLeaseId: string;
@@ -225,9 +252,6 @@ export async function changeDailyLeaseDriver(
         throw new ValidationError("effectiveFrom must be after this assignment's own start date");
       }
       refuseAfterLastDay(current, input.effectiveFrom);
-
-      const rate = await findCurrentDailyLeaseRate(tx, input.dailyLeaseId);
-      if (!rate) throw new NotFoundError("No current rate for this daily lease");
 
       const closesOn = addDays(input.effectiveFrom, -1);
       await endDailyLeaseRow(tx, input.dailyLeaseId, closesOn);
@@ -324,6 +348,7 @@ export async function changeDailyLeaseDriver(
         input.today,
       );
 
+      const dailyLeaseAmountMinor = await amountInForce(tx, newDailyLeaseId, input.today);
       return {
         id: newDailyLeaseId,
         vehicleId: current.vehicleId,
@@ -332,7 +357,7 @@ export async function changeDailyLeaseDriver(
         patternWeekdays: current.patternWeekdays,
         effectiveFrom: input.effectiveFrom,
         effectiveTo: current.effectiveTo,
-        dailyLeaseAmountMinor: rate.dailyLeaseAmountMinor,
+        dailyLeaseAmountMinor,
       };
     });
   } catch (err) {
@@ -390,9 +415,6 @@ export async function endDailyLease(
       throw new ValidationError("effectiveTo must not be before this assignment's own start date");
     }
 
-    const rate = await findCurrentDailyLeaseRate(tx, input.dailyLeaseId);
-    if (!rate) throw new NotFoundError("No current rate for this daily lease");
-
     await endDailyLeaseRow(tx, input.dailyLeaseId, input.effectiveTo);
 
     // GAP-118: the same freeing `changeDailyLeaseDriver` makes on its own
@@ -423,7 +445,7 @@ export async function endDailyLease(
       patternWeekdays: current.patternWeekdays,
       effectiveFrom: current.effectiveFrom,
       effectiveTo: input.effectiveTo,
-      dailyLeaseAmountMinor: rate.dailyLeaseAmountMinor,
+      dailyLeaseAmountMinor: await amountInForce(tx, current.id, input.today),
     };
   });
 }
@@ -468,10 +490,12 @@ export async function changeDailyLeaseRate(
     refuseIfEnded(lease, input.today);
     refuseAfterLastDay(lease, input.effectiveFrom);
 
-    const currentRate = await findCurrentDailyLeaseRate(tx, input.dailyLeaseId);
-    if (!currentRate) throw new NotFoundError("No current rate for this daily lease");
-    if (input.effectiveFrom <= currentRate.effectiveFrom) {
-      throw new ValidationError("effectiveFrom must be after the current rate's own start date");
+    const newest = await findNewestDailyLeaseRate(tx, input.dailyLeaseId);
+    if (!newest) throw new NotFoundError("No amount is agreed for this daily lease");
+    if (input.effectiveFrom <= newest.effectiveFrom) {
+      throw new ValidationError(
+        `A daily lease amount is already agreed from ${newest.effectiveFrom} — choose a later date`,
+      );
     }
 
     const closesOn = addDays(input.effectiveFrom, -1);

@@ -19,6 +19,7 @@ import {
   replaceExpense,
   resolveBorneByDefault,
   voidExpense,
+  type CreatedExpense,
   type ResolvedBorneBy,
 } from "../domain/expense.js";
 import { NotFoundError } from "../errors/app-error.js";
@@ -121,7 +122,7 @@ async function resolveExpenseBorneBy(
     category: ExpenseCategory;
   },
   spentOn: BusinessDate,
-): Promise<ResolvedBorneBy> {
+): Promise<ResolvedBorneBy & { borneByAssumed?: true }> {
   if (body.borneBy !== undefined) {
     return {
       borneBy: body.borneBy,
@@ -132,9 +133,16 @@ async function resolveExpenseBorneBy(
     };
   }
   if (body.vehicleId !== undefined) {
-    return resolveBorneByDefault(reader, businessId, body.vehicleId, body.category, spentOn);
+    const byDefault = await resolveBorneByDefault(
+      reader,
+      businessId,
+      body.vehicleId,
+      body.category,
+      spentOn,
+    );
+    return { ...byDefault, borneByAssumed: true };
   }
-  return { borneBy: "us" };
+  return { borneBy: "us", borneByAssumed: true };
 }
 
 /**
@@ -159,7 +167,8 @@ function buildExpenseResponseBody(
     odometerSource?: OdometerSource | undefined;
     note?: string | undefined;
   },
-  resolved: ResolvedBorneBy,
+  resolved: Pick<CreatedExpense, "borneBy"> &
+    Partial<Pick<CreatedExpense, "borneByDriverId" | "borneByCustomerId">>,
   odometerReadingId: string | null,
   userId: string,
   replacesId: string | null,
@@ -234,25 +243,28 @@ export const createExpenseHandler: RouteHandler<typeof createExpenseRoute, Env> 
   const spentOn = asBusinessDate(body.spentOn);
   assertNotFutureBusinessDate(c, spentOn, "spentOn");
 
-  await assertExpensePartiesExist(reader, businessId, body);
   const resolved = await resolveExpenseBorneBy(reader, businessId, body, spentOn);
 
-  const { expenseId, odometerReadingId } = await createExpense(c.get("writer"), {
-    ...(body.vehicleId !== undefined ? { vehicleId: body.vehicleId } : {}),
-    ...(body.tripId !== undefined ? { tripId: body.tripId } : {}),
-    ...(body.incidentId !== undefined ? { incidentId: body.incidentId } : {}),
-    businessId,
-    ...buildExpenseWriteFields(body, resolved, spentOn, userId),
-    ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
-    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
-  });
+  const created = await createExpense(
+    c.get("writer"),
+    {
+      ...(body.vehicleId !== undefined ? { vehicleId: body.vehicleId } : {}),
+      ...(body.tripId !== undefined ? { tripId: body.tripId } : {}),
+      ...(body.incidentId !== undefined ? { incidentId: body.incidentId } : {}),
+      businessId,
+      ...buildExpenseWriteFields(body, resolved, spentOn, userId),
+      ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+      ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
+    },
+    () => assertExpensePartiesExist(reader, businessId, body),
+  );
 
   return c.json(
     buildExpenseResponseBody(
-      expenseId,
+      created.expenseId,
       body,
-      resolved,
-      odometerReadingId,
+      created,
+      created.odometerReadingId,
       userId,
       body.replacesId ?? null,
     ),

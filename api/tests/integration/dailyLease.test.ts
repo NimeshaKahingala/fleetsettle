@@ -253,6 +253,40 @@ describe("set up the daily lease (P2, F-1.7/UC-05)", () => {
     await ctx.cleanup();
   });
 
+  it.each([
+    [
+      "a rental vehicle and an unknown driver: the vehicle is named",
+      "A",
+      409,
+      "VEHICLE_ARRANGEMENT_MISMATCH",
+    ],
+    ["an unknown driver only", "B", 404, "NOT_FOUND"],
+  ] as const)("%s, and nothing is started", async (_, arrangement, status, code) => {
+    const ctx = new TestContext(db);
+    const businessId = await ctx.createBusiness();
+    const vehicleId = await ctx.createVehicle(businessId);
+    await ctx.setVehicleArrangement(vehicleId, arrangement);
+    // Somebody else's driver, which must read as no driver at all.
+    const driverId = await ctx.createDriver(await ctx.createBusiness());
+    const owner = await mintUser(db, ctx, businessId, "owner");
+    const token = await signAccessToken(owner.asgardeoSub);
+
+    const res = await postDailyLease(token, {
+      vehicleId,
+      driverId,
+      patternType: "every_day",
+      effectiveFrom: "2026-01-01",
+      dailyLeaseAmountMinor: "500000",
+    });
+    expect(res.status).toBe(status);
+    const responseBody: { code: string } = await res.json();
+    expect(responseBody).toMatchObject({ code });
+    const leases = await db.select().from(dailyLease).where(eq(dailyLease.vehicleId, vehicleId));
+    expect(leases).toEqual([]);
+
+    await ctx.cleanup();
+  });
+
   it("409 — the vehicle is configured for arrangement A, not a daily lease (GAP-84)", async () => {
     const ctx = new TestContext(db);
     const businessId = await ctx.createBusiness();

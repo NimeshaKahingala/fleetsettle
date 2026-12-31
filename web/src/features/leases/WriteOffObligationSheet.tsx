@@ -14,6 +14,7 @@ import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 import { usePrefill } from "../../lib/usePrefill.js";
 import { ChangedSince } from "../../components/ChangedSince.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface WriteOffObligationSheetProps {
   open: boolean;
@@ -41,6 +42,7 @@ export function WriteOffObligationSheet({
   const api = useApi();
   const queryClient = useQueryClient();
   const [amountMinor, setAmountMinor, was] = usePrefill<Minor | null>(open, outstandingMinor);
+  const requestKey = useRequestKey(open);
   const [reason, setReason] = useState("");
   const [writtenOffOn, setWrittenOffOn] = useState<BusinessDate>(today);
 
@@ -52,6 +54,7 @@ export function WriteOffObligationSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "write-off-due",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<WriteOffResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "obligation"] });
@@ -62,7 +65,7 @@ export function WriteOffObligationSheet({
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save(value: Minor) {
     mutation.mutate({
       path: "/api/write-off",
@@ -74,6 +77,7 @@ export function WriteOffObligationSheet({
         amountMinor: toWire(value),
         reason: reason.trim(),
         writtenOffOn,
+        requestKey: requestKey(),
       },
     });
   }

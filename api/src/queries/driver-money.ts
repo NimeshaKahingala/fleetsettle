@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import {
   accountingPeriod,
@@ -26,6 +26,8 @@ export interface NewAdvance {
   postedPeriodId: string;
   belongsToPeriodId?: string;
   replacesId?: string;
+  /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
+  requestKey?: string;
 }
 
 /** UC-53. Not a cost — reconciled to zero, and INV-17 blocks trip closure until it is. */
@@ -51,6 +53,18 @@ export interface AdvanceRow {
   replacesId: string | null;
 }
 
+const ADVANCE_COLUMNS = {
+  id: advance.id,
+  businessId: advance.businessId,
+  driverId: advance.driverId,
+  tripId: advance.tripId,
+  amountMinor: advance.amountMinor,
+  issuedOn: advance.issuedOn,
+  status: advance.status,
+  voidedAt: advance.voidedAt,
+  replacesId: advance.replacesId,
+};
+
 /** Scoped by `businessId` — the same shape every P2+ read gets (CLAUDE.md → Tenancy). */
 /**
  * GAP-178/B12: `forUpdate` locks the advance row for the caller's own
@@ -73,21 +87,25 @@ export async function findAdvanceForBusiness(
   forUpdate = false,
 ): Promise<AdvanceRow | undefined> {
   const query = db
-    .select({
-      id: advance.id,
-      businessId: advance.businessId,
-      driverId: advance.driverId,
-      tripId: advance.tripId,
-      amountMinor: advance.amountMinor,
-      issuedOn: advance.issuedOn,
-      status: advance.status,
-      voidedAt: advance.voidedAt,
-      replacesId: advance.replacesId,
-    })
+    .select(ADVANCE_COLUMNS)
     .from(advance)
     .where(and(eq(advance.id, advanceId), eq(advance.businessId, businessId)))
     .limit(1);
   const rows = await (forUpdate ? query.for("update") : query);
+  return rows[0] as AdvanceRow | undefined;
+}
+
+/** GAP-279: the advance a repeated request already recorded. */
+export async function findAdvanceByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<AdvanceRow | undefined> {
+  const rows = await db
+    .select(ADVANCE_COLUMNS)
+    .from(advance)
+    .where(and(eq(advance.businessId, businessId), eq(advance.requestKey, requestKey)))
+    .limit(1);
   return rows[0] as AdvanceRow | undefined;
 }
 
@@ -98,17 +116,7 @@ export async function findUnsettledAdvancesForTrip(
   tripId: string,
 ): Promise<AdvanceRow[]> {
   const rows = await db
-    .select({
-      id: advance.id,
-      businessId: advance.businessId,
-      driverId: advance.driverId,
-      tripId: advance.tripId,
-      amountMinor: advance.amountMinor,
-      issuedOn: advance.issuedOn,
-      status: advance.status,
-      voidedAt: advance.voidedAt,
-      replacesId: advance.replacesId,
-    })
+    .select(ADVANCE_COLUMNS)
     .from(advance)
     .where(
       and(
@@ -130,17 +138,7 @@ export async function listAdvancesForDriver(
   to: string,
 ): Promise<AdvanceRow[]> {
   const rows = await db
-    .select({
-      id: advance.id,
-      businessId: advance.businessId,
-      driverId: advance.driverId,
-      tripId: advance.tripId,
-      amountMinor: advance.amountMinor,
-      issuedOn: advance.issuedOn,
-      status: advance.status,
-      voidedAt: advance.voidedAt,
-      replacesId: advance.replacesId,
-    })
+    .select(ADVANCE_COLUMNS)
     .from(advance)
     .where(
       and(
@@ -164,6 +162,8 @@ export interface NewAdvanceSettlement {
   postedPeriodId: string;
   belongsToPeriodId?: string;
   replacesId?: string;
+  /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
+  requestKey?: string;
 }
 
 export async function insertAdvanceSettlement(
@@ -184,6 +184,17 @@ export interface AdvanceSettlementRow {
   replacesId: string | null;
 }
 
+const ADVANCE_SETTLEMENT_COLUMNS = {
+  id: advanceSettlement.id,
+  advanceId: advanceSettlement.advanceId,
+  kind: advanceSettlement.kind,
+  amountMinor: advanceSettlement.amountMinor,
+  occurredOn: advanceSettlement.occurredOn,
+  voidedAt: advanceSettlement.voidedAt,
+  voidedReason: advanceSettlement.voidedReason,
+  replacesId: advanceSettlement.replacesId,
+};
+
 /** GAP-12/W-61/INV-36 §3.5. Scoped by `businessId` — the same tenancy shape every P2+ read gets. */
 export async function findAdvanceSettlementForBusiness(
   db: ReadDb,
@@ -191,19 +202,29 @@ export async function findAdvanceSettlementForBusiness(
   settlementId: string,
 ): Promise<AdvanceSettlementRow | undefined> {
   const rows = await db
-    .select({
-      id: advanceSettlement.id,
-      advanceId: advanceSettlement.advanceId,
-      kind: advanceSettlement.kind,
-      amountMinor: advanceSettlement.amountMinor,
-      occurredOn: advanceSettlement.occurredOn,
-      voidedAt: advanceSettlement.voidedAt,
-      voidedReason: advanceSettlement.voidedReason,
-      replacesId: advanceSettlement.replacesId,
-    })
+    .select(ADVANCE_SETTLEMENT_COLUMNS)
     .from(advanceSettlement)
     .where(
       and(eq(advanceSettlement.id, settlementId), eq(advanceSettlement.businessId, businessId)),
+    )
+    .limit(1);
+  return rows[0] as AdvanceSettlementRow | undefined;
+}
+
+/** GAP-279: the settlement a repeated request already recorded. */
+export async function findAdvanceSettlementByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<AdvanceSettlementRow | undefined> {
+  const rows = await db
+    .select(ADVANCE_SETTLEMENT_COLUMNS)
+    .from(advanceSettlement)
+    .where(
+      and(
+        eq(advanceSettlement.businessId, businessId),
+        eq(advanceSettlement.requestKey, requestKey),
+      ),
     )
     .limit(1);
   return rows[0] as AdvanceSettlementRow | undefined;
@@ -216,16 +237,7 @@ export async function listAdvanceSettlementsForAdvance(
   advanceId: string,
 ): Promise<AdvanceSettlementRow[]> {
   const rows = await db
-    .select({
-      id: advanceSettlement.id,
-      advanceId: advanceSettlement.advanceId,
-      kind: advanceSettlement.kind,
-      amountMinor: advanceSettlement.amountMinor,
-      occurredOn: advanceSettlement.occurredOn,
-      voidedAt: advanceSettlement.voidedAt,
-      voidedReason: advanceSettlement.voidedReason,
-      replacesId: advanceSettlement.replacesId,
-    })
+    .select(ADVANCE_SETTLEMENT_COLUMNS)
     .from(advanceSettlement)
     .where(
       and(eq(advanceSettlement.businessId, businessId), eq(advanceSettlement.advanceId, advanceId)),
@@ -549,6 +561,11 @@ export async function findDepositForLease(
   return rows[0] as DepositRow | undefined;
 }
 
+/** GAP-279: which request made a movement. They share the table, and one's key must not answer another's. */
+export interface DepositRequestDetails {
+  via: "movement" | "release" | "settle-deposit";
+}
+
 export interface NewDepositMovement {
   id: string;
   businessId: string;
@@ -562,6 +579,11 @@ export interface NewDepositMovement {
   belongsToPeriodId?: string;
   createdBy?: string;
   replacesId?: string;
+  /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
+  requestKey?: string;
+  requestDetails?: DepositRequestDetails;
+  /** GAP-279: the first movement of the apply this one belongs to; absent on the first itself. */
+  appliedWithId?: string;
 }
 
 export async function insertDepositMovement(
@@ -650,6 +672,50 @@ export async function findDepositMovementForBusiness(
     .where(and(eq(depositMovement.id, movementId), eq(depositMovement.businessId, businessId)))
     .limit(1);
   return rows[0] as DepositMovementRow | undefined;
+}
+
+export interface DepositMovementByRequestKeyRow extends DepositMovementRow {
+  occurredOn: string;
+  reason: string | null;
+  replacesId: string | null;
+  requestDetails: DepositRequestDetails | null;
+}
+
+/** GAP-279: the movement a repeated request already recorded, with what is needed to tell a repeat from a different one. */
+export async function findDepositMovementByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<DepositMovementByRequestKeyRow | undefined> {
+  const rows = await db
+    .select({
+      id: depositMovement.id,
+      depositId: depositMovement.depositId,
+      movementType: depositMovement.movementType,
+      amountMinor: depositMovement.amountMinor,
+      obligationId: depositMovement.obligationId,
+      occurredOn: depositMovement.occurredOn,
+      reason: depositMovement.reason,
+      voidedAt: depositMovement.voidedAt,
+      replacesId: depositMovement.replacesId,
+      requestDetails: depositMovement.requestDetails,
+    })
+    .from(depositMovement)
+    .where(
+      and(eq(depositMovement.businessId, businessId), eq(depositMovement.requestKey, requestKey)),
+    )
+    .limit(1);
+  return rows[0] as DepositMovementByRequestKeyRow | undefined;
+}
+
+/** GAP-279: whether any later movement of the apply that `movementId` began has been undone. */
+export async function hasUndoneAppliedWith(db: ReadDb, movementId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: depositMovement.id })
+    .from(depositMovement)
+    .where(and(eq(depositMovement.appliedWithId, movementId), isNotNull(depositMovement.voidedAt)))
+    .limit(1);
+  return rows.length > 0;
 }
 
 /** GAP-12/W-61/INV-36 §3.3: void, never delete — the `voidExpense` shape, `WHERE … voided_at IS NULL` so a losing race is a no-op rather than a clobber. */
@@ -806,6 +872,8 @@ export interface NewOffsetRecord {
   belongsToPeriodId?: string;
   createdBy: string;
   replacesId?: string;
+  /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
+  requestKey?: string;
 }
 
 /** W-2/UC-56: the ONLY thing that moves both driver balances (INV-3). */
@@ -886,6 +954,34 @@ export async function findOffsetRecordForBusiness(
     })
     .from(offsetRecord)
     .where(and(eq(offsetRecord.id, offsetId), eq(offsetRecord.businessId, businessId)))
+    .limit(1);
+  return rows[0];
+}
+
+export interface OffsetByRequestKeyRow extends OffsetRecordForVoid {
+  occurredOn: string;
+  note: string | null;
+  replacesId: string | null;
+}
+
+/** GAP-279: the offset a repeated request already recorded — an offset entered in its own right, or the one a late charge deducted from his fee. */
+export async function findOffsetByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<OffsetByRequestKeyRow | undefined> {
+  const rows = await db
+    .select({
+      id: offsetRecord.id,
+      driverId: offsetRecord.driverId,
+      amountMinor: offsetRecord.amountMinor,
+      occurredOn: offsetRecord.occurredOn,
+      note: offsetRecord.note,
+      voidedAt: offsetRecord.voidedAt,
+      replacesId: offsetRecord.replacesId,
+    })
+    .from(offsetRecord)
+    .where(and(eq(offsetRecord.businessId, businessId), eq(offsetRecord.requestKey, requestKey)))
     .limit(1);
   return rows[0];
 }

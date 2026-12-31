@@ -64,8 +64,10 @@ export const createAdjustmentHandler: RouteHandler<typeof createAdjustmentRoute,
     sign: body.sign,
     ...(body.reason !== undefined ? { reason: body.reason } : {}),
     occurredOn: body.occurredOn ?? today,
+    ...(body.occurredOn === undefined ? { dateAssumed: true } : {}),
     userId,
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

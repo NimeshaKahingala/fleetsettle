@@ -176,25 +176,32 @@ export const recordCapitalContributionHandler: RouteHandler<
   const body = c.req.valid("json");
   const reader = c.get("reader");
 
-  if (body.vehicleId !== undefined) {
-    const vehicle = await findVehicleForBusiness(reader, businessId, body.vehicleId);
-    if (!vehicle) throw new NotFoundError("No such vehicle in this business");
-  }
-  const member = await findBusinessMemberUserId(reader, businessId, body.userId);
-  if (!member) throw new NotFoundError("No such partner in this business");
-  assertIsPartner(member);
+  const checks = async () => {
+    if (body.vehicleId !== undefined) {
+      const vehicle = await findVehicleForBusiness(reader, businessId, body.vehicleId);
+      if (!vehicle) throw new NotFoundError("No such vehicle in this business");
+    }
+    const member = await findBusinessMemberUserId(reader, businessId, body.userId);
+    if (!member) throw new NotFoundError("No such partner in this business");
+    assertIsPartner(member);
 
-  assertNotFutureBusinessDate(c, body.contributedOn, "contributedOn");
+    assertNotFutureBusinessDate(c, body.contributedOn, "contributedOn");
+  };
 
-  const { contributionId } = await recordCapitalContribution(c.get("writer"), {
-    businessId,
-    ...(body.vehicleId !== undefined ? { vehicleId: body.vehicleId } : {}),
-    userId: body.userId,
-    amountMinor: body.amountMinor,
-    contributedOn: body.contributedOn,
-    ...(body.note !== undefined ? { note: body.note } : {}),
-    ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
-  });
+  const { contributionId } = await recordCapitalContribution(
+    c.get("writer"),
+    {
+      businessId,
+      ...(body.vehicleId !== undefined ? { vehicleId: body.vehicleId } : {}),
+      userId: body.userId,
+      amountMinor: body.amountMinor,
+      contributedOn: body.contributedOn,
+      ...(body.note !== undefined ? { note: body.note } : {}),
+      ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+      ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
+    },
+    checks,
+  );
 
   return c.json(
     contributionToResponse({
@@ -495,20 +502,27 @@ export const recordPartnerPayoutHandler: RouteHandler<
   const body = c.req.valid("json");
   const reader = c.get("reader");
 
-  const member = await findBusinessMemberUserId(reader, businessId, body.userId);
-  if (!member) throw new NotFoundError("No such partner in this business");
-  assertIsPartner(member);
+  const checks = async () => {
+    const member = await findBusinessMemberUserId(reader, businessId, body.userId);
+    if (!member) throw new NotFoundError("No such partner in this business");
+    assertIsPartner(member);
 
-  assertNotFutureBusinessDate(c, body.occurredOn, "occurredOn");
+    assertNotFutureBusinessDate(c, body.occurredOn, "occurredOn");
+  };
 
-  const { payoutId } = await recordPartnerPayout(c.get("writer"), {
-    businessId,
-    userId: body.userId,
-    amountMinor: body.amountMinor,
-    kind: body.kind,
-    occurredOn: body.occurredOn,
-    ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
-  });
+  const { payoutId } = await recordPartnerPayout(
+    c.get("writer"),
+    {
+      businessId,
+      userId: body.userId,
+      amountMinor: body.amountMinor,
+      kind: body.kind,
+      occurredOn: body.occurredOn,
+      ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+      ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
+    },
+    checks,
+  );
 
   return c.json(
     payoutToResponse({
