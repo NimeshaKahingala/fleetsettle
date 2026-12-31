@@ -13,6 +13,7 @@ import { ChangeVehicleArrangementSheet } from "../features/vehicles/ChangeVehicl
 import { MarkVehicleUnavailableSheet } from "../features/vehicles/MarkVehicleUnavailableSheet.js";
 import { SkipDailyLeaseDaySheet } from "../features/vehicles/SkipDailyLeaseDaySheet.js";
 import { BusinessClock } from "../lib/useBusinessToday.js";
+import { dailyLeaseRow } from "../test/dailyLeases.js";
 import { renderWithProviders } from "../test/renderWithProviders.js";
 
 const OLD = asBusinessDate("2026-12-31");
@@ -65,14 +66,22 @@ const SHEETS: Record<
   WriteOffBalanceSheet: (p) => <WriteOffBalanceSheet {...p} party={party} />,
   WriteOffRecoverySheet: (p) => <WriteOffRecoverySheet {...p} writeOffId="w1" party={party} />,
   ChangeDailyLeaseDriverSheet: (p) => (
-    <ChangeDailyLeaseDriverSheet {...p} vehicleId="v1" dailyLeaseId="dl1" currentDriverId="d1" />
+    <ChangeDailyLeaseDriverSheet
+      {...p}
+      vehicleId="v1"
+      dailyLeases={[dailyLeaseRow("dl1", "2026-06-01", null)]}
+    />
   ),
   ChangeVehicleArrangementSheet: (p) => (
     <ChangeVehicleArrangementSheet {...p} vehicleId="v1" currentArrangement="B" />
   ),
   MarkVehicleUnavailableSheet: (p) => <MarkVehicleUnavailableSheet {...p} vehicleId="v1" />,
   SkipDailyLeaseDaySheet: (p) => (
-    <SkipDailyLeaseDaySheet {...p} vehicleId="v1" dailyLeaseId="dl1" />
+    <SkipDailyLeaseDaySheet
+      {...p}
+      vehicleId="v1"
+      dailyLeases={[dailyLeaseRow("dl1", "2026-06-01", null)]}
+    />
   ),
 };
 

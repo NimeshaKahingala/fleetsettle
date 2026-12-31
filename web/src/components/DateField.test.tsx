@@ -1,5 +1,6 @@
-import { asBusinessDate } from "@fleetsettle/shared";
+import { asBusinessDate, type BusinessDate } from "@fleetsettle/shared";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { expect, test, vi } from "vitest";
 import { DateField } from "./DateField.js";
 
@@ -56,4 +57,51 @@ test("GAP-105: a browser without showPicker() still lets the real input take a n
   // isn't available, exercised here with no call to it at all.
   fireEvent.change(dateInput, { target: { value: "2026-08-01" } });
   expect(onChange).toHaveBeenCalledWith("2026-08-01");
+});
+
+test.each([null, today])(
+  "a date typed in digits over %s is taken when it is complete, and not lost before",
+  (start) => {
+    const onChange = vi.fn();
+    function Form() {
+      const [value, setValue] = useState<BusinessDate | null>(start);
+      return (
+        <DateField
+          label="Last day"
+          value={value}
+          onChange={(date) => {
+            onChange(date);
+            setValue(date);
+          }}
+          today={today}
+        />
+      );
+    }
+    render(<Form />);
+    const field = screen.getByLabelText(/^Last day/);
+    // What Chrome gives for 01 06 2027, a digit of the year at a time.
+    for (const partial of ["0002-01-06", "0020-01-06", "0202-01-06"]) {
+      fireEvent.change(field, { target: { value: partial } });
+      expect(field).toHaveValue(partial);
+    }
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "2027-01-06" } });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("2027-01-06");
+    expect(field).toHaveValue("2027-01-06");
+  },
+);
+
+test("a date left half typed goes back to the one shown", () => {
+  const onChange = vi.fn();
+  render(<DateField label="Date" value={today} onChange={onChange} today={today} />);
+  const field = screen.getByLabelText(/^Date/);
+  fireEvent.change(field, { target: { value: "0002-01-06" } });
+  fireEvent.blur(field);
+  expect(field).toHaveValue(today);
+  // A part missing: the field gives "", and must not be filled in again under the next digit.
+  fireEvent.change(field, { target: { value: "" } });
+  expect(field).toHaveValue("");
+  fireEvent.blur(field);
+  expect(field).toHaveValue(today);
+  expect(onChange).not.toHaveBeenCalled();
 });
