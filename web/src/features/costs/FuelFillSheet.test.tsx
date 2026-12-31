@@ -1,6 +1,6 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import type { ExpenseResponse, VehicleResponse } from "@fleetsettle/shared/schemas";
-import { screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import type { ApiClient } from "../../lib/api.js";
@@ -306,7 +306,7 @@ test.each(HELD_ENDINGS)(
       ending,
       fillSecond: async () => {
         await reopenSheet();
-        await user.click(await screen.findByRole("button", { name: "Choose vehicle" }));
+        await user.click(await screen.findByRole("button", { name: "Vehicle: NC-1234" }));
         await user.click(await screen.findByRole("button", { name: "CAR-5678" }));
         await enter("9", "7");
       },
@@ -333,4 +333,35 @@ test("GAP-274: a sheet opened again during a save does not offer the same entry 
       expect(screen.getByText("Enter amount")).toBeInTheDocument();
     },
   });
+});
+
+test("GAP-347: every opening starts with the vehicle filled in, and one chosen there stays", async () => {
+  const { user } = await filledFuelFill();
+  await reopenSheet();
+  await user.click(await screen.findByRole("button", { name: "Vehicle: NC-1234" }));
+  await user.click(await screen.findByRole("button", { name: "CAR-5678" }));
+  await user.click(screen.getByRole("button", { name: "Enter amount" }));
+  await user.click(screen.getByRole("button", { name: "9" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(screen.getByRole("button", { name: "Vehicle: CAR-5678" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Log fuel fill" })).toBeEnabled();
+
+  // Another choice was made last time; the next opening starts afresh.
+  await reopenSheet();
+  expect(await screen.findByRole("button", { name: "Vehicle: NC-1234" })).toBeInTheDocument();
+});
+
+test("GAP-347: a vehicle list read again while the sheet is open leaves the choice alone", async () => {
+  const user = userEvent.setup();
+  const other = { ...(vehicles[0] as VehicleResponse), id: "v2", registration: "CAR-5678" };
+  const added = { ...other, id: "v3", registration: "AAA-0001" };
+  const get = vi.fn().mockResolvedValue([...vehicles, other]);
+  const { queryClient } = renderSheet(vi.fn(), { get });
+  await user.click(await screen.findByRole("button", { name: "Vehicle: NC-1234" }));
+  await user.click(await screen.findByRole("button", { name: "CAR-5678" }));
+
+  get.mockResolvedValue([added, ...vehicles, other]);
+  await act(() => queryClient.invalidateQueries({ queryKey: ["vehicles"] }));
+  await waitFor(() => expect(queryClient.getQueryData(["vehicles"])).toHaveLength(3));
+  expect(screen.getByRole("button", { name: "Vehicle: CAR-5678" })).toBeInTheDocument();
 });
