@@ -245,8 +245,8 @@ export async function findPaymentAllocationsForPayment(
   return rows;
 }
 
-/** Partially unwinding an allocation — `amount_minor > 0` is a CHECK constraint, so this is only ever called with `newAmountMinor > 0n`; a full unwind uses `voidPaymentAllocation` instead. */
-export async function reducePaymentAllocation(
+/** Partially unwinding an allocation, or adding to one (GAP-310) — `amount_minor > 0` is a CHECK constraint, so this is only ever called with `newAmountMinor > 0n`; a full unwind uses `voidPaymentAllocation` instead. */
+export async function setPaymentAllocationAmount(
   db: WriteDb,
   allocationId: string,
   newAmountMinor: bigint,

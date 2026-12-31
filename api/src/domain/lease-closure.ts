@@ -1,7 +1,8 @@
 import { addDays, inclusiveDays, split, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { OdometerSource } from "@fleetsettle/shared/schemas";
 import type { Reader, Writer } from "../db/client.js";
-import { NotFoundError, ValidationError } from "../errors/app-error.js";
+import { isPeriodClosedViolation, isUniqueViolation } from "../db/pg-error.js";
+import { NotFoundError, PeriodClosedError, ValidationError } from "../errors/app-error.js";
 import {
   findBillingPeriodCoveringDate,
   findBillingPeriodsForLease,
@@ -28,7 +29,9 @@ import {
 } from "../queries/obligation.js";
 import { applyAdjustmentTx } from "./adjustment.js";
 import { takeAddedLeaseDays } from "./lease-days.js";
-import { assessMileage } from "./mileage.js";
+import { applyCreditToUnpaid } from "./credit-forward.js";
+import { endedBefore } from "./cancelled-rental.js";
+import { assessMileageTx } from "./mileage.js";
 import { stillOwed } from "./obligation-status.js";
 import { recordDepositMovement, recordDepositMovementTx } from "./deposit.js";
 import { rentDueIdsOf, takeRentDueToNothing, type RentTakenOff } from "./rent-not-owed.js";
@@ -85,8 +88,10 @@ export interface ClosedLease {
   finalPeriod: ClosedLeaseFinalPeriod;
   /** Rent already raised for periods after the closing date, now owed by nobody. Nothing, most of the time. */
   laterRent: RentTakenOff;
-  /** What the customer had paid beyond what the rental now costs, and is in credit for. */
+  /** What was given back and is still the customer's credit, once whatever they owed was paid from it. */
   creditMinor: Minor;
+  /** What of their credit went to dues they still owed. */
+  creditUsedMinor: Minor;
   /** What had been taken from a deposit for those later periods, and is held again. */
   depositPutBackMinor: Minor;
   /** Losses already recorded on those later periods, which stand. */
@@ -119,182 +124,202 @@ export interface ClosedLease {
  * so `takeAddedLeaseDays` refuses it over a booked trip. The rental is read
  * under a lock because that answer depends on the last day it had.
  *
- * "Final mileage" is a *second*, separately-transactional call into the
- * existing `assessMileage` (F-2.3's own engine, unchanged) rather than
- * composed into the transaction above — `assessMileage` is already
- * idempotent and fully atomic on its own, so a failure between the two
- * writes leaves the lease correctly in `closing` with its final-period
- * charge already decided, recoverable by re-submitting the closing reading
- * alone. Composing it into one transaction would mean duplicating
- * `assessMileage`'s own tx-core for no correctness gain.
+ * "Final mileage" is F-2.3's own engine, in the same transaction: what is given
+ * back can only be put against everything the customer owes, and the figure left
+ * can only be reported, once this charge exists. So a reading that is refused
+ * refuses the close.
  */
 export async function closeLease(writer: Writer, input: CloseLeaseInput): Promise<ClosedLease> {
-  const closed = await writer.transaction(async (tx) => {
-    const l = await findLeaseForBusiness(tx, input.businessId, input.leaseId, true);
-    if (!l) throw new NotFoundError("No such lease in this business");
-    if (l.status !== "active") {
-      throw new ValidationError("Only an active lease can be closed");
-    }
+  try {
+    return await writer.transaction(async (tx) => {
+      const l = await findLeaseForBusiness(tx, input.businessId, input.leaseId, true);
+      if (!l) throw new NotFoundError("No such lease in this business");
+      if (l.status !== "active") {
+        throw new ValidationError("Only an active lease can be closed");
+      }
 
-    const period = await findBillingPeriodCoveringDate(tx, input.leaseId, input.closingDate);
-    if (!period) {
-      throw new ValidationError(
-        "No billing period covers this closing date yet — generate it first",
+      const period = await findBillingPeriodCoveringDate(tx, input.leaseId, input.closingDate);
+      if (!period) {
+        throw new ValidationError(
+          "No billing period covers this closing date yet — generate it first",
+        );
+      }
+
+      const originalDaysCount = period.daysCount;
+      const daysUsed = inclusiveDays(period.periodStart as BusinessDate, input.closingDate);
+      const isEarlyClosure = input.closingDate < period.periodEnd;
+      const newDaysCount = isEarlyClosure ? daysUsed : originalDaysCount;
+      const newAllowanceKm =
+        l.mileageDailyLimitKm !== null ? l.mileageDailyLimitKm * newDaysCount : undefined;
+
+      if (isEarlyClosure) {
+        await truncateBillingPeriodForClosure(tx, period.id, input.closingDate, newAllowanceKm);
+      }
+
+      const later = (await findBillingPeriodsForLease(tx, l.id)).filter(
+        (p) => p.periodStart > input.closingDate,
       );
-    }
+      const rent = await findBillingPeriodRentObligation(tx, period.id);
+      const dues = await lockDuesAndTheirMoney(tx, input.businessId, l.customerId, [
+        ...(rent !== undefined ? [rent.id] : []),
+        ...(await rentDueIdsOf(tx, later)),
+      ]);
+      const obligationRow = dues.find((due) => due.id === rent?.id);
 
-    const originalDaysCount = period.daysCount;
-    const daysUsed = inclusiveDays(period.periodStart as BusinessDate, input.closingDate);
-    const isEarlyClosure = input.closingDate < period.periodEnd;
-    const newDaysCount = isEarlyClosure ? daysUsed : originalDaysCount;
-    const newAllowanceKm =
-      l.mileageDailyLimitKm !== null ? l.mileageDailyLimitKm * newDaysCount : undefined;
+      // Before any rent is given back, so that what is given back goes to the
+      // oldest due and not to this one for being the newest.
+      if (input.closingOdometerKm !== undefined) {
+        await assessMileageTx(tx, {
+          businessId: input.businessId,
+          leaseId: input.leaseId,
+          readingKm: input.closingOdometerKm,
+          readOn: input.closingDate,
+          source: input.odometerSource ?? "at_return",
+          userId: input.userId,
+        });
+      }
 
-    if (isEarlyClosure) {
-      await truncateBillingPeriodForClosure(tx, period.id, input.closingDate, newAllowanceKm);
-    }
+      let creditMinor = 0n;
+      /** Makes room for a lower charge than has already been paid for this month. */
+      const giveBackDownTo = async (due: (typeof dues)[number], chargeMinor: bigint) => {
+        const back = await giveBackOver(tx, {
+          businessId: input.businessId,
+          due,
+          chargeMinor,
+          reason: `The rental ended on ${input.closingDate} and this month was charged less than was paid`,
+          userId: input.userId,
+        });
+        creditMinor += back.creditMinor;
+      };
+      let finalAmountMinor = period.rentAmountMinor as Minor;
 
-    const later = (await findBillingPeriodsForLease(tx, l.id)).filter(
-      (p) => p.periodStart > input.closingDate,
-    );
-    const rent = await findBillingPeriodRentObligation(tx, period.id);
-    const dues = await lockDuesAndTheirMoney(tx, input.businessId, [
-      ...(rent !== undefined ? [rent.id] : []),
-      ...(await rentDueIdsOf(tx, later)),
-    ]);
-    const obligationRow = dues.find((due) => due.id === rent?.id);
-    let creditMinor = 0n;
-    /** Makes room for a lower charge than has already been paid for this month. */
-    const giveBackDownTo = async (due: (typeof dues)[number], chargeMinor: bigint) => {
-      const back = await giveBackOver(tx, {
+      if (obligationRow) {
+        finalAmountMinor = obligationRow.amountMinor as Minor;
+
+        if (input.finalPeriodMode === "days_used" && daysUsed < originalDaysCount) {
+          // M-3, 31 Aug 2026: `agreed_discount`, not `goodwill` — charging for
+          // the days actually used is a contractual entitlement, not a gift.
+          // `sumGoodwillGiven` (queries/reports.ts) sums
+          // waiver/auto_waiver/goodwill for UC-77's annual total, so every
+          // pro-rated closure was inflating the one number that report exists
+          // to produce, by exactly the days-not-used discount every closure
+          // like this legitimately owes. Computed against `obligationRow`'s
+          // own current `amountMinor`, not `period.rentAmountMinor` — the
+          // obligation may already carry an earlier adjustment, and proration
+          // against the period's own static figure would silently ignore it.
+          const [proratedRentMinor] = split(obligationRow.amountMinor as Minor, [
+            BigInt(daysUsed),
+            BigInt(originalDaysCount - daysUsed),
+          ]);
+          const reduceBy = obligationRow.amountMinor - (proratedRentMinor as bigint);
+          if (reduceBy > 0n) {
+            await giveBackDownTo(obligationRow, proratedRentMinor as bigint);
+            const applied = await applyAdjustmentTx(tx, {
+              businessId: input.businessId,
+              obligationId: obligationRow.id,
+              adjustmentType: "agreed_discount",
+              amountMinor: reduceBy as Minor,
+              sign: -1,
+              reason: input.note ?? "Charged for the days actually used (F-2.6 closure)",
+              occurredOn: input.closingDate,
+              userId: input.userId,
+            });
+            finalAmountMinor = applied.obligation.amountMinor as Minor;
+          }
+        } else if (input.finalPeriodMode === "agreed") {
+          if (input.agreedAmountMinor === undefined) {
+            throw new ValidationError("agreedAmountMinor is required for the 'agreed' mode");
+          }
+          const diff = input.agreedAmountMinor - obligationRow.amountMinor;
+          if (diff !== 0n) {
+            await giveBackDownTo(obligationRow, input.agreedAmountMinor);
+            const applied = await applyAdjustmentTx(tx, {
+              businessId: input.businessId,
+              obligationId: obligationRow.id,
+              adjustmentType: diff < 0n ? "agreed_discount" : "extra_charge",
+              amountMinor: (diff < 0n ? -diff : diff) as Minor,
+              sign: diff < 0n ? -1 : 1,
+              reason: input.note ?? "An agreed final-period figure (F-2.6 closure)",
+              occurredOn: input.closingDate,
+              userId: input.userId,
+            });
+            finalAmountMinor = applied.obligation.amountMinor as Minor;
+          }
+        }
+        // "full" mode: the obligation stays exactly as originally raised.
+      }
+
+      const ended = endedBefore(input.closingDate);
+      const notHad = [];
+      for (const due of dues) {
+        if (due.id === obligationRow?.id) continue;
+        const { businessId, userId } = input;
+        notHad.push(await giveBackAll(tx, { businessId, due, reason: ended, userId }));
+      }
+      const laterRent = await takeRentDueToNothing(tx, {
         businessId: input.businessId,
-        due,
-        chargeMinor,
-        reason: `The rental ended on ${input.closingDate} and this month was charged less than was paid`,
+        dues: notHad.map((month) => month.due),
+        reason: ended,
+        today: input.today,
         userId: input.userId,
       });
-      creditMinor += back.creditMinor;
-    };
-    let finalAmountMinor = period.rentAmountMinor as Minor;
 
-    if (obligationRow) {
-      finalAmountMinor = obligationRow.amountMinor as Minor;
+      await updateLeaseStatus(
+        tx,
+        input.leaseId,
+        "closing",
+        input.closingDate,
+        FINAL_PERIOD_TREATMENT[input.finalPeriodMode],
+      );
+      await takeAddedLeaseDays(tx, {
+        businessId: input.businessId,
+        leaseId: l.id,
+        vehicleId: l.vehicleId,
+        previousEndDate: l.endDate as BusinessDate | null,
+        endDate: input.closingDate,
+        change: "closed",
+        today: input.today,
+        userId: input.userId,
+      });
 
-      if (input.finalPeriodMode === "days_used" && daysUsed < originalDaysCount) {
-        // M-3, 31 Aug 2026: `agreed_discount`, not `goodwill` — charging for
-        // the days actually used is a contractual entitlement, not a gift.
-        // `sumGoodwillGiven` (queries/reports.ts) sums
-        // waiver/auto_waiver/goodwill for UC-77's annual total, so every
-        // pro-rated closure was inflating the one number that report exists
-        // to produce, by exactly the days-not-used discount every closure
-        // like this legitimately owes. Computed against `obligationRow`'s
-        // own current `amountMinor`, not `period.rentAmountMinor` — the
-        // obligation may already carry an earlier adjustment, and proration
-        // against the period's own static figure would silently ignore it.
-        const [proratedRentMinor] = split(obligationRow.amountMinor as Minor, [
-          BigInt(daysUsed),
-          BigInt(originalDaysCount - daysUsed),
-        ]);
-        const reduceBy = obligationRow.amountMinor - (proratedRentMinor as bigint);
-        if (reduceBy > 0n) {
-          await giveBackDownTo(obligationRow, proratedRentMinor as bigint);
-          const applied = await applyAdjustmentTx(tx, {
-            businessId: input.businessId,
-            obligationId: obligationRow.id,
-            adjustmentType: "agreed_discount",
-            amountMinor: reduceBy as Minor,
-            sign: -1,
-            reason: input.note ?? "Charged for the days actually used (F-2.6 closure)",
-            occurredOn: input.closingDate,
-            userId: input.userId,
-          });
-          finalAmountMinor = applied.obligation.amountMinor as Minor;
-        }
-      } else if (input.finalPeriodMode === "agreed") {
-        if (input.agreedAmountMinor === undefined) {
-          throw new ValidationError("agreedAmountMinor is required for the 'agreed' mode");
-        }
-        const diff = input.agreedAmountMinor - obligationRow.amountMinor;
-        if (diff !== 0n) {
-          await giveBackDownTo(obligationRow, input.agreedAmountMinor);
-          const applied = await applyAdjustmentTx(tx, {
-            businessId: input.businessId,
-            obligationId: obligationRow.id,
-            adjustmentType: diff < 0n ? "agreed_discount" : "extra_charge",
-            amountMinor: (diff < 0n ? -diff : diff) as Minor,
-            sign: diff < 0n ? -1 : 1,
-            reason: input.note ?? "An agreed final-period figure (F-2.6 closure)",
-            occurredOn: input.closingDate,
-            userId: input.userId,
-          });
-          finalAmountMinor = applied.obligation.amountMinor as Minor;
-        }
-      }
-      // "full" mode: the obligation stays exactly as originally raised.
+      const givenBack = notHad.reduce((sum, m) => sum + m.creditMinor, creditMinor);
+      const credit =
+        givenBack > 0n
+          ? await applyCreditToUnpaid(tx, {
+              businessId: input.businessId,
+              customerId: l.customerId,
+              allocatedOn: input.today,
+            })
+          : { usedMinor: 0n, leftMinor: 0n };
+
+      return {
+        finalPeriod: {
+          billingPeriodId: period.id,
+          obligationId: obligationRow?.id ?? null,
+          periodEnd: isEarlyClosure ? input.closingDate : period.periodEnd,
+          daysCount: newDaysCount,
+          allowanceKm: newAllowanceKm ?? null,
+          amountMinor: finalAmountMinor,
+        },
+        laterRent,
+        // They may have had credit before. Only what this close gave back is its to report.
+        creditMinor: (credit.leftMinor < givenBack ? credit.leftMinor : givenBack) as Minor,
+        creditUsedMinor: credit.usedMinor as Minor,
+        depositPutBackMinor: notHad.reduce((sum, m) => sum + m.depositMinor, 0n) as Minor,
+        laterRentWrittenOffMinor: notHad.reduce(
+          (sum, m) => sum + m.due.writtenOffMinor,
+          0n,
+        ) as Minor,
+        laterRentLostMinor: notHad.reduce((sum, m) => sum + m.lostMinor, 0n) as Minor,
+      };
+    });
+  } catch (err) {
+    if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
+    if (isUniqueViolation(err, "odometer_reading_lease_id_read_on_key")) {
+      throw new ValidationError("A reading already exists for this lease on this date");
     }
-
-    const ended = `The rental ended on ${input.closingDate}, before this month of it began`;
-    const notHad = [];
-    for (const due of dues) {
-      if (due.id === obligationRow?.id) continue;
-      const { businessId, userId } = input;
-      notHad.push(await giveBackAll(tx, { businessId, due, reason: ended, userId }));
-    }
-    const laterRent = await takeRentDueToNothing(tx, {
-      businessId: input.businessId,
-      dues: notHad.map((month) => month.due),
-      reason: ended,
-      today: input.today,
-      userId: input.userId,
-    });
-
-    await updateLeaseStatus(
-      tx,
-      input.leaseId,
-      "closing",
-      input.closingDate,
-      FINAL_PERIOD_TREATMENT[input.finalPeriodMode],
-    );
-    await takeAddedLeaseDays(tx, {
-      businessId: input.businessId,
-      leaseId: l.id,
-      vehicleId: l.vehicleId,
-      previousEndDate: l.endDate as BusinessDate | null,
-      endDate: input.closingDate,
-      change: "closed",
-      today: input.today,
-      userId: input.userId,
-    });
-
-    return {
-      finalPeriod: {
-        billingPeriodId: period.id,
-        obligationId: obligationRow?.id ?? null,
-        periodEnd: isEarlyClosure ? input.closingDate : period.periodEnd,
-        daysCount: newDaysCount,
-        allowanceKm: newAllowanceKm ?? null,
-        amountMinor: finalAmountMinor,
-      },
-      laterRent,
-      creditMinor: notHad.reduce((sum, m) => sum + m.creditMinor, creditMinor) as Minor,
-      depositPutBackMinor: notHad.reduce((sum, m) => sum + m.depositMinor, 0n) as Minor,
-      laterRentWrittenOffMinor: notHad.reduce((sum, m) => sum + m.due.writtenOffMinor, 0n) as Minor,
-      laterRentLostMinor: notHad.reduce((sum, m) => sum + m.lostMinor, 0n) as Minor,
-    };
-  });
-
-  if (input.closingOdometerKm !== undefined) {
-    await assessMileage(writer, {
-      businessId: input.businessId,
-      leaseId: input.leaseId,
-      readingKm: input.closingOdometerKm,
-      readOn: input.closingDate,
-      source: input.odometerSource ?? "at_return",
-      userId: input.userId,
-    });
+    throw err;
   }
-
-  return closed;
 }
 
 export interface LeaseClosureSummary {

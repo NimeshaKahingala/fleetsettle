@@ -457,7 +457,7 @@ The case you described — 10 kilometres over, an amount too small to bother wit
 **UC-16 Close the lease** *(W-26)*
 Manager — the car comes back, at term or early. Since an open-ended lease keeps generating dues until told otherwise, closure is a deliberate act with a running order:
 
-**1. Stop the clock.** Set the closing date. No further dues are generated from that moment — the single most important step on an open-ended lease. Rent already raised for a month that begins after that date is no longer owed, whichever choice is made in step 2 *(GAP-310)*: the customer never had the vehicle in it. ⚑ Whatever they had already paid for it is kept as their credit, and so is anything paid for the last month beyond what step 2 charges.
+**1. Stop the clock.** Set the closing date. No further dues are generated from that moment — the single most important step on an open-ended lease. Rent already raised for a month that begins after that date is no longer owed, whichever choice is made in step 2 *(GAP-310)*: the customer never had the vehicle in it. ⚑ Whatever they had already paid for it is kept as their credit, and so is anything paid for the last month beyond what step 2 charges. What they still owe is paid from it first.
 
 **2. Decide the final period.** It is nearly always a part-period, so choose:
 

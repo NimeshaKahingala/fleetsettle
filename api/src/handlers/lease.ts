@@ -292,6 +292,7 @@ export const closeLeaseHandler: RouteHandler<typeof closeLeaseRoute, Env> = asyn
           }
         : {}),
       ...(closed.creditMinor > 0n ? { keptAsCreditMinor: toWire(closed.creditMinor) } : {}),
+      ...(closed.creditUsedMinor > 0n ? { creditUsedMinor: toWire(closed.creditUsedMinor) } : {}),
       ...(closed.depositPutBackMinor > 0n
         ? { depositPutBackMinor: toWire(closed.depositPutBackMinor) }
         : {}),

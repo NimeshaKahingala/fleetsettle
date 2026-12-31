@@ -88,6 +88,7 @@ async function billNextMonth(f: Setup, id: string) {
 interface Closed {
   finalPeriod: { amountMinor: string; allowanceKm: number | null; daysCount: number };
   laterRentNotOwed?: { periodCount: number; amountMinor: string };
+  creditUsedMinor?: string;
   keptAsCreditMinor?: string;
   depositPutBackMinor?: string;
   laterRentWrittenOffMinor?: string;
@@ -167,8 +168,8 @@ async function credit(f: Setup) {
   return total;
 }
 
-async function secondVehicle(f: Setup) {
-  const vehicleId = await ctx.createVehicle(f.businessId, { registration: "TEST-SECOND" });
+async function anotherVehicle(f: Setup, registration = "TEST-SECOND") {
+  const vehicleId = await ctx.createVehicle(f.businessId, { registration });
   await ctx.setVehicleArrangement(vehicleId, "A", { effectiveFrom: "2025-01-01" });
   return vehicleId;
 }
@@ -209,12 +210,17 @@ async function takeTheLoss(f: Setup, paymentId: string, differenceMinor: string)
   const { correctionId }: { correctionId: string } = await res.json();
   ctx.trackCreatedPaymentCorrection(correctionId);
 }
-async function writeOff(f: Setup, obligationId: string, amountMinor: string) {
+async function writeOff(
+  f: Setup,
+  obligationId: string,
+  amountMinor: string,
+  vehicleId: string | null = f.vehicleId,
+) {
   const res = await post("/api/write-off", f.token, {
     obligationId,
     partyType: "customer",
     partyCustomerId: f.nimal,
-    vehicleId: f.vehicleId,
+    ...(vehicleId !== null ? { vehicleId } : {}),
     amountMinor,
     reason: "Not worth chasing",
     writtenOffOn: "2026-02-12",
@@ -421,7 +427,13 @@ describe("closing a rental billed for months after its last day", SLOW, () => {
       .update(lease)
       .set({ status: "closing", endDate: LAST_OF_FIRST_MONTH })
       .where(eq(lease.id, id));
-    await adjust(f, await dueAt(id, 2), "agreed_discount", "7000000", -1);
+    await adjust(f, await dueAt(id, 2), "agreed_discount", "3000000", -1);
+    expect(await amounts(id)).toEqual([RENT, 4_000_000n]);
+    // Still owed on, and the guard holds all the same: only downwards.
+    const [entry] = await entriesOf(f);
+    const undone = await post(`/api/adjustment/${entry?.id ?? ""}/void`, f.token, { reason: "No" });
+    expect(undone.status).toBe(400);
+    await adjust(f, await dueAt(id, 2), "agreed_discount", "4000000", -1);
     expect(await amounts(id)).toEqual([RENT, 0n]);
   });
 
@@ -496,7 +508,7 @@ describe("money and other entries on a month after the last day", SLOW, () => {
     const f = await setup();
     const id = await rental(f, { months: 2 });
     const other = await rental(
-      { ...f, vehicleId: await secondVehicle(f) },
+      { ...f, vehicleId: await anotherVehicle(f) },
       {
         from: on("2026-02-20"),
       },
@@ -535,6 +547,16 @@ describe("money and other entries on a month after the last day", SLOW, () => {
     expect(await unpaid(f, id)).toBe("0");
   });
 
+  it("the month closed in, paid by a payment since lost whole: charged less, and nobody's credit", async () => {
+    const f = await setup();
+    const id = await rental(f);
+    await takeTheLoss(f, await pay(f, "7000000"), "7000000");
+    const answer = await close(f, id, on("2026-01-21"), { finalPeriodMode: "days_used" });
+    expect(Object.keys(answer)).toEqual(["finalPeriod"]);
+    expect([await amounts(id), await settled(id)]).toEqual([[2_258_065n], [2_258_065n]]);
+    expect([await credit(f), await unpaid(f, id)]).toEqual([0n, "0"]);
+  });
+
   it("a month closed in and part paid, by less than the new charge, keeps its payment", async () => {
     const f = await setup();
     const id = await rental(f);
@@ -565,12 +587,12 @@ describe("money and other entries on a month after the last day", SLOW, () => {
     const f = await setup();
     const id = await rental(f, { months: 2 });
     await pay(f, "14000000");
-    // 1,300 driven in 10 days at 100: 300 km at 50.
+    // 1,300 driven in 10 days at 100: 300 km at 50. The figure is what is left after it.
     const answer = await close(f, id, on("2026-01-21"), {
       closingOdometerKm: 2300,
       odometerSource: "at_return",
     });
-    expect(answer.keptAsCreditMinor).toBe("7000000");
+    expect(answer).toMatchObject({ creditUsedMinor: "1500000", keptAsCreditMinor: "5500000" });
     expect(await credit(f)).toBe(RENT - 1_500_000n);
     expect(await unpaid(f, id)).toBe("0");
   });
@@ -644,11 +666,61 @@ describe("money and other entries on a month after the last day", SLOW, () => {
     const answer = await close(f, id, LAST_OF_FIRST_MONTH);
     expect(answer).not.toHaveProperty("laterRentNotOwed");
     expect(answer.laterRentWrittenOffMinor).toBe("7000000");
-    // The way to be rid of the loss: undo it, then take the month off by hand.
+    // The way to be rid of the loss is to undo it. The rent does not come back with it.
     const undone = await post(`/api/write-off/${writeOffId}/void`, f.token, { reason: "Mistake" });
     expect(undone.status, await undone.clone().text()).toBe(200);
-    await adjust(f, await dueAt(id, 2), "agreed_discount", "7000000", -1);
     expect(await amounts(id)).toEqual([RENT, 0n]);
+    expect(await unpaid(f, id)).toBe("7000000");
+  });
+
+  it("undoing a write-off on it brings no rent back, and nothing else on it can be undone", async () => {
+    const f = await setup();
+    const id = await rental(f, { months: 2 });
+    await adjust(f, await dueAt(id, 2), "waiver", "1000000", -1);
+    const writeOffId = await writeOff(f, await dueAt(id, 2), "3000000");
+    await close(f, id, LAST_OF_FIRST_MONTH);
+    expect(await amounts(id)).toEqual([RENT, 4_000_000n]);
+    const before = await entriesOf(f);
+    const undone = await post(`/api/write-off/${writeOffId}/void`, f.token, { reason: "Mistake" });
+    expect(undone.status, await undone.clone().text()).toBe(200);
+
+    const after = await stateOf(f, id);
+    expect(after.dues[1]).toMatchObject({ amount: 1_000_000n, waived: 1_000_000n });
+    expect(await unpaid(f, id)).toBe("7000000");
+    const known = new Set(before.map((e) => e.id));
+    expect(after.entries.filter((e) => !known.has(e.id))).toEqual([
+      expect.objectContaining({
+        adjustmentType: "agreed_discount",
+        amountMinor: 3_000_000n,
+        sign: -1,
+        occurredOn: businessToday(),
+        reason: "The rental ended on 2026-02-11, before this month of it began",
+      }),
+    ]);
+    for (const entry of after.entries) {
+      const res = await post(`/api/adjustment/${entry.id}/void`, f.token, { reason: "Mistake" });
+      expect(res.status).toBe(400);
+    }
+    expect(await stateOf(f, id)).toEqual(after);
+    expect(await month(f, f.periodId)).toMatchObject({ earnedMinor: "7000000", costsMinor: "0" });
+  });
+
+  it("undoing a write-off on a month the customer had makes it owed again, as before", async () => {
+    const f = await setup();
+    const id = await rental(f, { months: 2 });
+    const writeOffId = await writeOff(f, await dueAt(id, 1), "3000000");
+    await close(f, id, LAST_OF_FIRST_MONTH);
+    expect(await unpaid(f, id)).toBe("4000000");
+    await post(`/api/write-off/${writeOffId}/void`, f.token, { reason: "Mistake" });
+    expect(await unpaid(f, id)).toBe("7000000");
+  });
+
+  it("a write-off that names no vehicle is a cost in no vehicle's month", async () => {
+    const f = await setup();
+    const id = await rental(f, { months: 2 });
+    await writeOff(f, await dueAt(id, 2), "3000000", null);
+    await close(f, id, LAST_OF_FIRST_MONTH);
+    expect(await month(f, f.periodId)).toMatchObject({ earnedMinor: "10000000", costsMinor: "0" });
   });
 
   it("a payment for it corrected in full as a loss stays as it is, and is nobody's credit", async () => {
@@ -768,9 +840,166 @@ describe("money and other entries on a month after the last day", SLOW, () => {
   });
 });
 
+const read = (f: Setup, leaseId: string, readingKm: number, readOn: string) =>
+  post("/api/mileage-assessment", f.token, { leaseId, readingKm, readOn, source: "in_person" });
+
+describe("money given back pays what the customer still owes", SLOW, () => {
+  /** Paid two months, the second billed since. */
+  async function paidAhead() {
+    const f = await setup();
+    const id = await rental(f);
+    await pay(f, "14000000");
+    await billNextMonth(f, id);
+    return { f, id };
+  }
+  /** The deposit step has nothing to take, and nobody is shown as owing. */
+  async function expectNothingOwed(f: Setup, id: string) {
+    expect(await unpaid(f, id)).toBe("0");
+    expect(await getJson<unknown[]>(f, "/api/reports/receivables")).toEqual([]);
+    const applied = await post(`/api/lease/${id}/settle-deposit`, f.token, {
+      action: "apply",
+      occurredOn: "2026-02-12",
+    });
+    expect(applied.status).toBe(400);
+    expect(await depositOf(f, id)).toMatchObject({ heldMinor: "2000000", status: "held" });
+  }
+
+  it("a mileage charge ends the same whether read before the close or with it", async () => {
+    const ends = [];
+    for (const readFirst of [true, false]) {
+      const { f, id } = await paidAhead();
+      // 3,400 driven in 31 days at 100: 300 km at 50.
+      if (readFirst) {
+        expect((await read(f, id, 4400, "2026-02-12")).status).toBe(201);
+        expect(await unpaid(f, id)).toBe("1500000");
+      }
+      const answer = await close(
+        f,
+        id,
+        LAST_OF_FIRST_MONTH,
+        readFirst ? {} : { closingOdometerKm: 4400, odometerSource: "at_return" },
+      );
+      await expectNothingOwed(f, id);
+      ends.push({
+        used: answer.creditUsedMinor,
+        kept: answer.keptAsCreditMinor,
+        credit: await credit(f),
+        amounts: await amounts(id),
+        settled: await settled(id),
+      });
+    }
+    const end = {
+      used: "1500000",
+      kept: "5500000",
+      credit: 5_500_000n,
+      amounts: [RENT, 0n],
+      settled: [RENT, 0n],
+    };
+    expect(ends).toEqual([end, end]);
+  });
+
+  it("a late fee on the first month is paid by the payment that paid the rest of it", async () => {
+    const { f, id } = await paidAhead();
+    await adjust(f, await dueAt(id, 1), "late_fee", "500000", 1);
+    const answer = await close(f, id, LAST_OF_FIRST_MONTH);
+    expect(answer).toMatchObject({ creditUsedMinor: "500000", keptAsCreditMinor: "6500000" });
+    expect(await settled(id)).toEqual([7_500_000n, 0n]);
+    expect(await credit(f)).toBe(6_500_000n);
+    const { uses } = await stateOf(f, id);
+    const live = uses.filter(({ row }) => row.voidedAt === null);
+    expect(live.map(({ row }) => row.amountMinor)).toEqual([7_500_000n]);
+    await expectNothingOwed(f, id);
+  });
+
+  it("a due partly written off is paid only what is still owed on it", async () => {
+    const { f, id } = await paidAhead();
+    await adjust(f, await dueAt(id, 1), "late_fee", "500000", 1);
+    await writeOff(f, await dueAt(id, 1), "200000");
+    const answer = await close(f, id, LAST_OF_FIRST_MONTH);
+    expect(answer).toMatchObject({ creditUsedMinor: "300000", keptAsCreditMinor: "6700000" });
+    expect(await settled(id)).toEqual([7_300_000n, 0n]);
+    await expectNothingOwed(f, id);
+  });
+
+  it("a final month agreed above the rent is paid too", async () => {
+    const { f, id } = await paidAhead();
+    const how = { finalPeriodMode: "agreed", agreedAmountMinor: "8000000" };
+    const answer = await close(f, id, LAST_OF_FIRST_MONTH, how);
+    expect(answer).toMatchObject({
+      finalPeriod: { amountMinor: "8000000" },
+      creditUsedMinor: "1000000",
+      keptAsCreditMinor: "6000000",
+    });
+    expect([await settled(id), await credit(f)]).toEqual([[8_000_000n, 0n], 6_000_000n]);
+    await expectNothingOwed(f, id);
+  });
+
+  it("reaches the same customer's other rental, oldest due first, and nobody else's", async () => {
+    const { f, id } = await paidAhead();
+    const other = await rental(
+      { ...f, vehicleId: await anotherVehicle(f) },
+      { from: on("2026-02-20"), months: 1 },
+    );
+    const hers = await rental(
+      { ...f, vehicleId: await anotherVehicle(f, "TEST-THIRD"), nimal: f.kamala },
+      { from: on("2026-01-15") },
+    );
+    // 2,000 of it is owed on this rental, and older.
+    await adjust(f, await dueAt(id, 1), "late_fee", "200000", 1);
+    const answer = await close(f, id, LAST_OF_FIRST_MONTH);
+    expect(answer.creditUsedMinor).toBe("7000000");
+    expect(answer).not.toHaveProperty("keptAsCreditMinor");
+    expect([await settled(id), await settled(other), await settled(hers)]).toEqual([
+      [7_200_000n, 0n],
+      [6_800_000n],
+      [0n],
+    ]);
+    expect(await credit(f)).toBe(0n);
+    expect(await unpaid(f, id)).toBe("200000");
+  });
+
+  it("credit they had before is used with it, and only what the close gave back is reported", async () => {
+    const { f, id } = await paidAhead();
+    await pay(f, "1000000"); // nothing owed, so it waits
+    await adjust(f, await dueAt(id, 1), "late_fee", "7500000", 1);
+    const answer = await close(f, id, LAST_OF_FIRST_MONTH);
+    expect(answer).toMatchObject({ creditUsedMinor: "7500000", keptAsCreditMinor: "500000" });
+    expect(await credit(f)).toBe(500_000n);
+    expect(await unpaid(f, id)).toBe("0");
+  });
+
+  it("credit they had before is not counted in what the close gave back", async () => {
+    const { f, id } = await paidAhead();
+    await pay(f, "1000000");
+    const answer = await close(f, id, LAST_OF_FIRST_MONTH);
+    expect(answer.keptAsCreditMinor).toBe("7000000");
+    expect(answer).not.toHaveProperty("creditUsedMinor");
+    expect(await credit(f)).toBe(8_000_000n);
+  });
+
+  it("a close that gives nothing back moves no credit", async () => {
+    const f = await setup();
+    const id = await rental(f);
+    await pay(f, "8000000");
+    await adjust(f, await dueAt(id, 1), "late_fee", "500000", 1);
+    const answer = await close(f, id, LAST_OF_FIRST_MONTH);
+    expect(Object.keys(answer)).toEqual(["finalPeriod"]);
+    expect([await credit(f), await unpaid(f, id)]).toEqual([1_000_000n, "500000"]);
+  });
+
+  it("a closing reading that is refused refuses the close, and nothing is changed", async () => {
+    const { f, id } = await paidAhead();
+    const before = await stateOf(f, id);
+    const low = { closingOdometerKm: 500, odometerSource: "at_return" };
+    const res = await tryClose(f, id, LAST_OF_FIRST_MONTH, low);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("lower than the last one recorded");
+    expect(await stateOf(f, id)).toEqual(before);
+    await close(f, id, LAST_OF_FIRST_MONTH);
+  });
+});
+
 describe("mileage", SLOW, () => {
-  const read = (f: Setup, leaseId: string, readingKm: number, readOn: string) =>
-    post("/api/mileage-assessment", f.token, { leaseId, readingKm, readOn, source: "in_person" });
   interface Assessed {
     combinedAllowanceKm: number;
     excessKm: number;

@@ -4,6 +4,7 @@ import { isPeriodClosedViolation } from "../db/pg-error.js";
 import { PeriodClosedError, ValidationError } from "../errors/app-error.js";
 import { findDepositUsesOnObligations, lockDeposits } from "../queries/driver-money.js";
 import {
+  findOutstandingObligationsForParty,
   lockObligations,
   updateObligationSettled,
   type ObligationForAdjustment,
@@ -15,6 +16,7 @@ import {
   type PaymentAllocationWithPaymentRow,
 } from "../queries/payment.js";
 import { unwindAllocations } from "./adjustment.js";
+import { lockCredit } from "./credit-forward.js";
 import { voidDepositMovementTx } from "./deposit.js";
 import { computeObligationStatus } from "./obligation-status.js";
 
@@ -36,18 +38,32 @@ interface Release {
  * These dues, locked after what they were settled from: payment, deposit, due,
  * the order `correctPayment` and every deposit write take. The payments are
  * looked for again once the dues are locked, for one that arrived in between.
+ *
+ * The rest of what the customer owes is locked with them, since credit may pay
+ * it (`applyCreditToUnpaid`), so that all of it is taken once, oldest first.
  */
 export async function lockDuesAndTheirMoney(
   tx: Tx,
   businessId: string,
+  customerId: string,
   dueIds: string[],
 ): Promise<ObligationForAdjustment[]> {
+  await lockCredit(tx, businessId, "customer", customerId, "owed_to_us");
   await lockPaymentsOnObligations(tx, businessId, dueIds);
   const uses = await findDepositUsesOnObligations(tx, businessId, dueIds);
   await lockDeposits(tx, businessId, [...new Set(uses.map((use) => use.depositId))]);
-  const dues = await lockObligations(tx, businessId, dueIds);
+  const unpaid = await findOutstandingObligationsForParty(
+    tx,
+    businessId,
+    "customer",
+    customerId,
+    "owed_to_us",
+  );
+  const locked = await lockObligations(tx, businessId, [
+    ...new Set([...dueIds, ...unpaid.map((due) => due.id)]),
+  ]);
   await lockPaymentsOnObligations(tx, businessId, dueIds);
-  return dues;
+  return locked.filter((due) => dueIds.includes(due.id));
 }
 
 /** Takes payments off a due, and answers how much more its customer is in credit for it. */

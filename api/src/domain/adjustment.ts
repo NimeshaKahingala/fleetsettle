@@ -18,7 +18,7 @@ import {
 } from "../queries/adjustment.js";
 import {
   findPaymentAllocationsForObligation,
-  reducePaymentAllocation,
+  setPaymentAllocationAmount,
   voidPaymentAllocation,
 } from "../queries/payment.js";
 import {
@@ -72,7 +72,13 @@ export async function applyAdjustmentTx(
 ): Promise<AppliedAdjustment> {
   const ob = await findObligationForBusiness(tx, input.businessId, input.obligationId, true);
   if (!ob || ob.voidedAt !== null) throw new NotFoundError("No such obligation in this business");
-  await assertRentCanStillChange(tx, input.businessId, ob);
+  const isWaiver = WAIVER_TYPES.includes(input.adjustmentType);
+  await assertRentCanStillChange(
+    tx,
+    input.businessId,
+    ob.id,
+    isWaiver || input.sign < 0 ? "lowers what is owed" : "anything else",
+  );
 
   if (input.replacesId !== undefined) {
     const target = await findAdjustmentForBusiness(tx, input.businessId, input.replacesId);
@@ -86,7 +92,6 @@ export async function applyAdjustmentTx(
     }
   }
 
-  const isWaiver = WAIVER_TYPES.includes(input.adjustmentType);
   const newAmountMinor = isWaiver
     ? ob.amountMinor
     : ob.amountMinor + BigInt(input.sign) * input.amountMinor;
@@ -209,7 +214,7 @@ export async function voidAdjustment(
       if (!ob) throw new NotFoundError("No such obligation in this business");
       // Any entry, not only the one that took the rent off: taking back an
       // earlier waiver would leave the customer owing for days he never had.
-      await assertRentCanStillChange(tx, input.businessId, ob);
+      await assertRentCanStillChange(tx, input.businessId, ob.id, "anything else");
 
       const isWaiver = WAIVER_TYPES.includes(adj.adjustmentType as AdjustmentType);
       const newAmountMinor = isWaiver
@@ -307,7 +312,7 @@ export async function unwindAllocations(
         voidedBy: userId,
       });
     } else {
-      await reducePaymentAllocation(tx, alloc.id, alloc.amountMinor - take);
+      await setPaymentAllocationAmount(tx, alloc.id, alloc.amountMinor - take);
     }
     remaining -= take;
   }

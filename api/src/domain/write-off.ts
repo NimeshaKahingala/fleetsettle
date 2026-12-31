@@ -15,6 +15,8 @@ import {
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import { applyWriteOffToObligation, findObligationForDepositApply } from "../queries/obligation.js";
 import { insertPayment, markPaymentReversed } from "../queries/payment.js";
+import { applyAdjustmentTx } from "./adjustment.js";
+import { whyMonthWasNeverHad } from "./cancelled-rental.js";
 import { computeObligationStatus } from "./obligation-status.js";
 import {
   findLiveRecoveriesForWriteOff,
@@ -290,6 +292,7 @@ export interface VoidWriteOffInput {
   writeOffId: string;
   reason: string;
   userId: string;
+  today: BusinessDate;
 }
 
 export interface VoidedWriteOff {
@@ -306,6 +309,10 @@ export interface VoidedWriteOff {
  * back out and re-deriving status from the remaining figures (GAP-203/H-1/D2)
  * restores exactly what was true before this write-off, no stored history
  * needed — the same reasoning that held before write-offs could be partial.
+ *
+ * GAP-310: on rent for a month that began after its rental's last day, undoing
+ * the write-off removes the loss and must not make the rent owed. What it brings
+ * back is taken off in the same save, by the entry a close uses.
  */
 export async function voidWriteOff(
   writer: Writer,
@@ -357,6 +364,19 @@ export async function voidWriteOff(
             writtenOffMinor: newWrittenOffMinor,
             status,
           });
+          const neverHad = await whyMonthWasNeverHad(tx, input.businessId, ob.id);
+          if (neverHad !== undefined) {
+            await applyAdjustmentTx(tx, {
+              businessId: input.businessId,
+              obligationId: ob.id,
+              adjustmentType: "agreed_discount",
+              amountMinor: wo.amountMinor as Minor,
+              sign: -1,
+              reason: neverHad,
+              occurredOn: input.today,
+              userId: input.userId,
+            });
+          }
         }
       }
 

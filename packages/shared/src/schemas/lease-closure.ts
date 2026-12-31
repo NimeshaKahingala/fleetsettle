@@ -52,7 +52,9 @@ export const closeLeaseResponseSchema = z.object({
   finalPeriod: closedLeaseFinalPeriodSchema,
   /** Each of these is left out when there was none, which is the ordinary close. */
   laterRentNotOwed: laterRentNotOwedSchema.optional(),
-  /** Paid beyond what the rental now costs. The customer's credit (F-2.2). */
+  /** Credit of theirs that went to dues they still owed, on this rental or another. */
+  creditUsedMinor: z.string().optional(),
+  /** Paid beyond everything they owe now, of what this close gave back. Their credit (F-2.2). */
   keptAsCreditMinor: z.string().optional(),
   /** Taken from a deposit for those later periods, and held again. */
   depositPutBackMinor: z.string().optional(),

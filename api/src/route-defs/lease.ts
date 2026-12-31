@@ -161,7 +161,8 @@ export const closeLeaseRoute = createRoute({
     },
     400: {
       description:
-        "This lease is not active, no billing period covers the closing date, or the final " +
+        "This lease is not active, no billing period covers the closing date, the closing " +
+        "reading is refused, or the final " +
         "period would be charged less than has been waived, written off or paid from the deposit on it",
     },
     401: { description: "Missing or invalid access token" },
