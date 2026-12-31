@@ -8,7 +8,7 @@ import type {
   SessionResponse,
   WriteOffListRow,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, FileX2, History, MoreVertical, Pencil } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Money } from "../../components/Money.js";
@@ -43,6 +43,8 @@ import { WriteOffBalanceSheet } from "./WriteOffBalanceSheet.js";
 import { WriteOffRecoveriesSheet } from "./WriteOffRecoveriesSheet.js";
 import { WriteOffRecoverySheet } from "./WriteOffRecoverySheet.js";
 import { useBusinessToday, useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface CustomerDetailScreenProps {
   customerId: string;
@@ -173,22 +175,25 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
     if (archiveOpen) setArchiveReason("");
   }, [archiveOpen]);
 
-  const archiveMutation = useMutation({
-    mutationFn: () => {
-      if (customer === undefined) throw new Error("Choose a customer");
-      if (customer.archivedAt !== null && customer.archivedAt !== undefined) {
-        return api.post<CustomerResponse>(`/api/customer/${customerId}/unarchive`, {});
-      }
-      return api.post<CustomerResponse>(`/api/customer/${customerId}/archive`, {
-        reason: archiveReason.trim(),
-      });
-    },
-    onSuccess: () => {
+  const archiveMutation = useEntryMutation(archiveOpen, {
+    entry: "archive-customer",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<CustomerResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["customer", customerId] });
       void queryClient.invalidateQueries({ queryKey: ["customers"] });
-      setArchiveOpen(false);
+      if (onScreen) setArchiveOpen(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function saveArchive() {
+    if (customer === undefined) return;
+    archiveMutation.mutate(
+      customer.archivedAt !== null && customer.archivedAt !== undefined
+        ? { path: `/api/customer/${customerId}/unarchive`, body: {} }
+        : { path: `/api/customer/${customerId}/archive`, body: { reason: archiveReason.trim() } },
+    );
+  }
 
   // Offered archived or not — the trail is most wanted after the fact.
   const historyActions: ActionSheetAction[] = canViewHistory
@@ -564,6 +569,7 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
             }
           >
             <div className="flex flex-col gap-4 pb-2">
+              <LastEntryNote mutation={archiveMutation} />
               <p className="text-body text-ink-secondary">
                 {customer.archivedAt !== null && customer.archivedAt !== undefined
                   ? "This puts the customer back into pickers. Existing history is unchanged."
@@ -587,7 +593,7 @@ export function CustomerDetailScreen({ customerId, onBack }: CustomerDetailScree
                   ((customer.archivedAt === null || customer.archivedAt === undefined) &&
                     archiveReason.trim() === "")
                 }
-                onClick={() => archiveMutation.mutate()}
+                onClick={saveArchive}
               >
                 {customer.archivedAt !== null && customer.archivedAt !== undefined
                   ? "Unarchive customer"

@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { PaymentResponse, recordPaymentRequestSchema } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -13,6 +13,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useRequestKey } from "../../lib/useRequestKey.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { useEntryMutation } from "../../lib/useEntryMutation.js";
 
 export interface PayDriverSheetProps {
   open: boolean;
@@ -66,13 +67,15 @@ export function PayDriverSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
-  const mutation = useMutation({
+  const mutation = useEntryMutation(open, {
+    entry: "pay-driver",
+    sameEntry: true,
     mutationFn: (request: PayDriverWireRequest) =>
       api.post<PaymentResponse>("/api/payment", request),
-    onSuccess: (_payment, { partyId, requestKey: savedKey }) => {
+    onSuccess: (_payment, { partyId }, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["driver", partyId, "balances"] });
       void queryClient.invalidateQueries({ queryKey: ["driver", partyId, "view"] });
-      if (savedKey === requestKey()) onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
 
@@ -91,7 +94,7 @@ export function PayDriverSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Pay the driver">
       <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
-        <LastEntryNote open={open} mutation={mutation} />
+        <LastEntryNote mutation={mutation} />
         <Controller
           control={control}
           name="amountMinor"

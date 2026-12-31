@@ -130,6 +130,8 @@ export interface NewCapitalContribution {
   postedPeriodId: string;
   belongsToPeriodId?: string;
   replacesId?: string;
+  /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
+  requestKey?: string;
 }
 
 /** UC-02/W-52: what he PAID — a claim against `ownership_share` (what he OWNS), never a bigger slice. */
@@ -176,6 +178,25 @@ export async function findCapitalContributionForBusiness(
     .select(CAPITAL_CONTRIBUTION_COLUMNS)
     .from(capitalContribution)
     .where(and(eq(capitalContribution.id, id), eq(capitalContribution.businessId, businessId)))
+    .limit(1);
+  return rows[0];
+}
+
+/** GAP-279: the contribution a repeated request already recorded. */
+export async function findCapitalContributionByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<CapitalContributionRow | undefined> {
+  const rows = await db
+    .select(CAPITAL_CONTRIBUTION_COLUMNS)
+    .from(capitalContribution)
+    .where(
+      and(
+        eq(capitalContribution.businessId, businessId),
+        eq(capitalContribution.requestKey, requestKey),
+      ),
+    )
     .limit(1);
   return rows[0];
 }
@@ -362,6 +383,8 @@ export interface NewPartnerPayout {
   postedPeriodId: string;
   belongsToPeriodId?: string;
   replacesId?: string;
+  /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
+  requestKey?: string;
 }
 
 /** F-7.2/UC-63: never a cost of the vehicle — a payout, or a settlement between partners that moves the current account, not the P&L. */
@@ -403,6 +426,20 @@ export async function findPartnerPayoutForBusiness(
     .select(PARTNER_PAYOUT_COLUMNS)
     .from(partnerPayout)
     .where(and(eq(partnerPayout.id, id), eq(partnerPayout.businessId, businessId)))
+    .limit(1);
+  return rows[0] as PartnerPayoutRow | undefined;
+}
+
+/** GAP-279: the payout a repeated request already recorded. */
+export async function findPartnerPayoutByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<PartnerPayoutRow | undefined> {
+  const rows = await db
+    .select(PARTNER_PAYOUT_COLUMNS)
+    .from(partnerPayout)
+    .where(and(eq(partnerPayout.businessId, businessId), eq(partnerPayout.requestKey, requestKey)))
     .limit(1);
   return rows[0] as PartnerPayoutRow | undefined;
 }

@@ -8,10 +8,18 @@ import {
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
+  RequestKeyReusedError,
   ValidationError,
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
-import { findObligationPartyForReplacesCheck, insertObligation } from "../queries/obligation.js";
+import { findOffsetByRequestKey } from "../queries/driver-money.js";
+import {
+  findObligationByRequestKey,
+  findObligationPartyForReplacesCheck,
+  insertObligation,
+  type ChargeRequestDetails,
+} from "../queries/obligation.js";
+import { assertSameEntry, noChecks, saveOnce } from "./request-key.js";
 
 export interface RecordPostClosureChargeInput {
   businessId: string;
@@ -28,6 +36,8 @@ export interface RecordPostClosureChargeInput {
   deductFromFee?: boolean;
   userId: string;
   replacesId?: string;
+  /** GAP-279: a repeat with the same key returns the first charge (migration 0049). */
+  requestKey?: string;
 }
 
 export interface RecordedPostClosureCharge {
@@ -52,6 +62,67 @@ export interface RecordedPostClosureCharge {
  * trip's own period is routinely long settled by the time this arrives.
  */
 export async function recordPostClosureCharge(
+  writer: Writer,
+  input: RecordPostClosureChargeInput,
+  checks = noChecks,
+): Promise<RecordedPostClosureCharge> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedCharge(writer, input, requestKey),
+    async () => {
+      await checks();
+      return insertNewCharge(writer, input);
+    },
+  );
+}
+
+const sentDetails = (input: RecordPostClosureChargeInput): ChargeRequestDetails => ({
+  amountMinor: input.amountMinor.toString(),
+  deductFromFee: input.deductFromFee === true,
+});
+
+/** GAP-279: what the first request recorded, for a repeat of it — with its status as it stands now. */
+async function findRecordedCharge(
+  writer: Writer,
+  input: RecordPostClosureChargeInput,
+  requestKey: string,
+): Promise<RecordedPostClosureCharge | undefined> {
+  const saved = await findObligationByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  const sent = saved.requestDetails;
+  // `partyType` is not listed: an obligation names exactly one party (a CHECK
+  // in migration 0001), so a different type is always a different id as well.
+  assertSameEntry(
+    {
+      ...saved,
+      amountMinor: sent?.amountMinor ?? null,
+      deductFromFee: sent?.deductFromFee ?? null,
+    },
+    {
+      partyCustomerId: input.partyCustomerId,
+      partyDriverId: input.partyDriverId,
+      vehicleId: input.vehicleId,
+      sourceType: input.sourceType,
+      sourceId: input.sourceId,
+      dueOn: input.dueOn,
+      replacesId: input.replacesId,
+      ...sentDetails(input),
+    },
+  );
+
+  const deduction = await findOffsetByRequestKey(writer, input.businessId, requestKey);
+  if (deduction !== undefined && deduction.voidedAt !== null) {
+    throw RequestKeyReusedError.sinceCancelled();
+  }
+
+  return {
+    obligationId: saved.id,
+    status: saved.status,
+    deductedFromFeeOffsetId: deduction?.id ?? null,
+  };
+}
+
+async function insertNewCharge(
   writer: Writer,
   input: RecordPostClosureChargeInput,
 ): Promise<RecordedPostClosureCharge> {
@@ -104,6 +175,9 @@ export async function recordPostClosureCharge(
           ? { belongsToPeriodId: linkage.belongsToPeriodId }
           : {}),
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined
+          ? { requestKey: input.requestKey, requestDetails: sentDetails(input) }
+          : {}),
       });
 
       // GAP-5b: a fine or toll landing on a party who already carries
@@ -145,6 +219,7 @@ export async function recordPostClosureCharge(
           occurredOn: input.dueOn,
           note: "Deducted from driver fee (post-closure charge)",
           userId: input.userId,
+          ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
         });
         status = deduction.obligationStatus;
         deductedFromFeeOffsetId = deduction.offsetId;

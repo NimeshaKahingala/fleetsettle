@@ -4,7 +4,7 @@ import type {
   DriverViewAdvance,
   settleAdvanceRequestSchema,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
@@ -13,6 +13,8 @@ import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface SettleAdvanceSheetProps {
   open: boolean;
@@ -50,25 +52,34 @@ export function SettleAdvanceSheet({
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [occurredOn, setOccurredOn] = useState<BusinessDate>(today);
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      if (advance === null) throw new Error("Choose an advance");
-      if (amountMinor === null) throw new Error("Enter an amount");
-      return api.post<AdvanceResponse>(`/api/advance/${advance.id}/settle`, {
+  const mutation = useEntryMutation(open, {
+    entry: "settle-advance",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<AdvanceResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
+      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "view"] });
+      if (onScreen) {
+        setKind("spent");
+        setAmountMinor(null);
+        setOccurredOn(today);
+        onOpenChange(false);
+      }
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    if (advance === null) return;
+    if (amountMinor === null) return;
+    mutation.mutate({
+      path: `/api/advance/${advance.id}/settle`,
+      body: {
         kind,
         amountMinor: toWire(amountMinor),
         occurredOn,
-      } satisfies SettleAdvanceWireRequest);
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
-      void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "view"] });
-      setKind("spent");
-      setAmountMinor(null);
-      setOccurredOn(today);
-      onOpenChange(false);
-    },
-  });
+      } satisfies SettleAdvanceWireRequest,
+    });
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -85,9 +96,10 @@ export function SettleAdvanceSheet({
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          mutation.mutate();
+          save();
         }}
       >
+        <LastEntryNote mutation={mutation} />
         <div className="grid grid-cols-3 gap-2">
           {(["spent", "returned", "kept_as_fee"] as const).map((value) => (
             <button

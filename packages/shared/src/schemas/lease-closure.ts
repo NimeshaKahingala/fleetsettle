@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { businessDateSchema, moneyWireSchema, uuidSchema } from "./common.js";
+import { businessDateSchema, moneyWireSchema, requestKeySchema, uuidSchema } from "./common.js";
 import { odometerSourceSchema } from "./lease-billing.js";
 
 /**
@@ -85,6 +85,8 @@ export const settleLeaseDepositRequestSchema = z
     amountMinor: moneyWireSchema.optional(),
     reason: z.string().trim().max(500).optional(),
     occurredOn: businessDateSchema,
+    // GAP-279 (migration 0049): see requestKeySchema.
+    requestKey: requestKeySchema.optional(),
   })
   .refine((v) => v.action !== "retain" || v.amountMinor !== undefined, {
     message: "amountMinor is required to retain part of a deposit",

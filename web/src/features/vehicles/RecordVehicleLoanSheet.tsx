@@ -6,7 +6,7 @@ import type {
   CreateVehicleLoanRequest,
   VehicleLoanResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { MoneyField } from "../../components/MoneyField.js";
@@ -24,6 +24,8 @@ import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { loanRefusalMessage } from "./loanErrors.js";
 import { invalidateAfterLoanWrite } from "./loanQueries.js";
 import { useDateAtOpening, useTodayNow } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface RecordVehicleLoanSheetProps {
   open: boolean;
@@ -118,45 +120,12 @@ export function RecordVehicleLoanSheet({
     !startedInFuture &&
     !level2Invalid;
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      if (principalMinor === null || totalRepayableMinor === null || termMonths === null) {
-        throw new Error("Enter the amount borrowed, the total repayable and the term");
-      }
-      // The wire shape of `CreateVehicleLoanRequest` — money as strings,
-      // optional keys absent rather than undefined.
-      const body: Omit<
-        CreateVehicleLoanRequest,
-        | "principalMinor"
-        | "totalRepayableMinor"
-        | "monthlyPaymentMinor"
-        | "downPaymentMinor"
-        | "purchaseCostMinor"
-      > &
-        Record<string, unknown> = {
-        vehicleId,
-        lender: lender.trim(),
-        principalMinor: toWire(principalMinor),
-        totalRepayableMinor: toWire(totalRepayableMinor),
-        termMonths,
-        startedOn,
-        ...(monthlyPaymentMinor !== null && monthlyPaymentMinor > 0n
-          ? { monthlyPaymentMinor: toWire(monthlyPaymentMinor) }
-          : {}),
-        ...(paymentDay !== null ? { paymentDay } : {}),
-        ...(hasDownPayment && downPaymentMinor !== null && downPaymentByUserId !== ""
-          ? { downPaymentMinor: toWire(downPaymentMinor), downPaymentByUserId }
-          : {}),
-        ...(purchaseCostMinor !== null && purchaseCostMinor > 0n
-          ? { purchaseCostMinor: toWire(purchaseCostMinor) }
-          : {}),
-        ...(liabilityOwnerUserId !== "" ? { liabilityOwnerUserId } : {}),
-      };
-      return api.post<VehicleLoanResponse>("/api/vehicle-loan", body);
-    },
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "vehicle-loan",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<VehicleLoanResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       invalidateAfterLoanWrite(queryClient, vehicleId);
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
     onError: (error) => {
       // No answer may still mean the loan was recorded (GAP-238 review 3/C):
@@ -164,6 +133,41 @@ export function RecordVehicleLoanSheet({
       if (!(error instanceof ApiError)) invalidateAfterLoanWrite(queryClient, vehicleId);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    if (principalMinor === null || totalRepayableMinor === null || termMonths === null) return;
+    // The wire shape of `CreateVehicleLoanRequest` — money as strings,
+    // optional keys absent rather than undefined.
+    const body: Omit<
+      CreateVehicleLoanRequest,
+      | "principalMinor"
+      | "totalRepayableMinor"
+      | "monthlyPaymentMinor"
+      | "downPaymentMinor"
+      | "purchaseCostMinor"
+    > &
+      Record<string, unknown> = {
+      vehicleId,
+      lender: lender.trim(),
+      principalMinor: toWire(principalMinor),
+      totalRepayableMinor: toWire(totalRepayableMinor),
+      termMonths,
+      startedOn,
+      ...(monthlyPaymentMinor !== null && monthlyPaymentMinor > 0n
+        ? { monthlyPaymentMinor: toWire(monthlyPaymentMinor) }
+        : {}),
+      ...(paymentDay !== null ? { paymentDay } : {}),
+      ...(hasDownPayment && downPaymentMinor !== null && downPaymentByUserId !== ""
+        ? { downPaymentMinor: toWire(downPaymentMinor), downPaymentByUserId }
+        : {}),
+      ...(purchaseCostMinor !== null && purchaseCostMinor > 0n
+        ? { purchaseCostMinor: toWire(purchaseCostMinor) }
+        : {}),
+      ...(liabilityOwnerUserId !== "" ? { liabilityOwnerUserId } : {}),
+    };
+    mutation.mutate({ path: "/api/vehicle-loan", body });
+  }
   const { reset } = mutation;
 
   useEffect(() => {
@@ -190,9 +194,10 @@ export function RecordVehicleLoanSheet({
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (canSave) mutation.mutate();
+          if (canSave) save();
         }}
       >
+        <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">
           Enter what the leasing document says. The interest and charges are worked out from the
           amount borrowed and the total repayable — you never split a payment yourself.

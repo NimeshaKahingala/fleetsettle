@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { DriverResponse, updateDriverRequestSchema } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -15,6 +15,8 @@ import { useApi } from "../../lib/ApiContext.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { invalidateIdentityReads } from "../../lib/invalidateIdentityReads.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface EditDriverSheetProps {
   open: boolean;
@@ -128,14 +130,19 @@ export function EditDriverSheet({
     defaultValues: defaultsFor(driver),
   });
 
-  const mutation = useMutation({
-    mutationFn: (body: UpdateDriverWireRequest) =>
-      api.patch<DriverResponse>(`/api/driver/${driver.id}`, body),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "edit-driver",
+    mutationFn: ({ path, body }: HeldRequest) => api.patch<DriverResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       invalidateIdentityReads(queryClient);
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(body: UpdateDriverWireRequest) {
+    mutation.mutate({ path: `/api/driver/${driver.id}`, body });
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -158,10 +165,11 @@ export function EditDriverSheet({
               return;
             }
             setNothingChanged(false);
-            mutation.mutate(body);
+            save(body);
           })(e)
         }
       >
+        <LastEntryNote mutation={mutation} />
         <Field label="Name" htmlFor="edit-driver-name" error={errors.name?.message}>
           <Input
             id="edit-driver-name"

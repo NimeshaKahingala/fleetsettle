@@ -64,6 +64,35 @@ export async function expectOneKeyPerEntry(
   }
 }
 
+/**
+ * GAP-280 (M-61), for a sheet with a repeat key, already filled in: its first
+ * try gets no answer and the second is saved. The key makes them one entry, so
+ * the next opening has no doubt to tell.
+ */
+export async function expectNoDoubtLeft(
+  user: ReturnType<typeof userEvent.setup>,
+  saveButton: string | RegExp,
+  unanswered: ReturnType<typeof unansweredPost>,
+  /** The sheet closed itself on being saved. */
+  openAgain: () => void | Promise<void> = () => {
+    fireEvent.click(screen.getByText("toggle"));
+  },
+): Promise<void> {
+  const save = () => screen.getByRole("button", { name: saveButton });
+  await user.click(save());
+  await waitFor(() => expect(unanswered.post).toHaveBeenCalledTimes(1));
+  unanswered.loseAnswer();
+  await waitFor(() => expect(save()).toBeEnabled());
+  await user.click(save());
+  await waitFor(() => expect(unanswered.post).toHaveBeenCalledTimes(2));
+  unanswered.answer({ id: "second" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  await openAgain();
+  await screen.findByRole("dialog");
+  expect(screen.queryByText(/earlier entry/)).toBeNull();
+}
+
 /** Closes the sheet inside a `ReopenableSheet` and opens it again. `fireEvent`: an open sheet covers the rest of the page to a real pointer. */
 export async function reopenSheet(): Promise<void> {
   const toggle = screen.getByText("toggle");
@@ -73,14 +102,15 @@ export async function reopenSheet(): Promise<void> {
   await screen.findByRole("dialog");
 }
 
-/** What happened to the first entry's request once the connection returned. */
-export const HELD_ENDINGS = ["saved", "lost"] as const;
+/** What had become of the first entry when the second was saved. */
+export const HELD_ENDINGS = ["saved", "lost", "still waiting"] as const;
 
 /**
  * GAP-274, for a money sheet already filled in with its first entry: that entry
  * is saved with no connection, and the sheet is opened again and filled in with
  * a different one before the connection returns. Each must reach the server
- * whole, with its own key, whatever became of the first.
+ * whole, in order and with its own key, whatever became of the first
+ * (GAP-280: also when the second is saved while the first is still waiting).
  */
 export async function expectHeldEntryKeptApart(
   user: ReturnType<typeof userEvent.setup>,
@@ -112,17 +142,23 @@ export async function expectHeldEntryKeptApart(
     await user.click(save());
     await waitFor(() => expect(save()).toBeDisabled());
     await fillSecond();
+    if (ending === "still waiting") {
+      expect(save()).toBeEnabled();
+      await user.click(save());
+    }
     expect(unanswered.post).not.toHaveBeenCalled();
 
     onlineManager.setOnline(true);
     await waitFor(() => expect(unanswered.post).toHaveBeenCalledTimes(1));
-    if (ending === "saved") unanswered.answer({ id: "first" });
-    else unanswered.loseAnswer();
+    if (ending === "lost") unanswered.loseAnswer();
+    else unanswered.answer({ id: "first" });
 
-    await afterAnswer?.();
-    // The second entry is still there to save: the first closed nothing.
-    await waitFor(() => expect(save()).toBeEnabled());
-    await user.click(save());
+    if (ending !== "still waiting") {
+      await afterAnswer?.();
+      // The second entry is still there to save: the first closed nothing.
+      await waitFor(() => expect(save()).toBeEnabled());
+      await user.click(save());
+    }
     await waitFor(() => expect(unanswered.post).toHaveBeenCalledTimes(2));
 
     const bodies = sentBodies(unanswered);

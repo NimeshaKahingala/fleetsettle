@@ -296,13 +296,14 @@ export function VehicleOverviewScreen({
   const canStartDailyLease =
     takesNewWork && (vehicle.arrangement === undefined || vehicle.arrangement === "B");
   const archiveMutation = useMutation({
-    mutationFn: () => {
-      if (vehicle === undefined) throw new Error("Choose a vehicle");
-      const action = vehicle.lifecycle === "archived" ? "unarchive" : "archive";
-      return api.post<VehicleResponse>(`/api/vehicle/${vehicleId}/${action}`, {});
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["vehicle", vehicleId] });
+    // Which way is decided at the tap, not when it is sent (M-61).
+    mutationFn: ({ id, lifecycle }: VehicleResponse) =>
+      api.post<VehicleResponse>(
+        `/api/vehicle/${id}/${lifecycle === "archived" ? "unarchive" : "archive"}`,
+        {},
+      ),
+    onSuccess: (_saved, { id }) => {
+      void queryClient.invalidateQueries({ queryKey: ["vehicle", id] });
       void queryClient.invalidateQueries({ queryKey: ["vehicles"] });
       setArchiveVehicleOpen(false);
     },
@@ -819,7 +820,7 @@ export function VehicleOverviewScreen({
                   vehicle.lifecycle === "archived" ? "Unarchive vehicle" : "Archive vehicle"
                 }
                 variant={vehicle.lifecycle === "archived" ? "primary" : "destructive"}
-                onConfirm={() => archiveMutation.mutate()}
+                onConfirm={() => archiveMutation.mutate(vehicle)}
                 onCancel={() => setArchiveVehicleOpen(false)}
               />
             </div>

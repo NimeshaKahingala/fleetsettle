@@ -105,6 +105,7 @@ export const recordDepositMovementHandler: RouteHandler<
       ...(body.obligationId !== undefined ? { obligationId: body.obligationId } : {}),
       userId,
       ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+      ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
     },
     statusesAcceptingMovement(body.movementType),
   );
@@ -137,6 +138,7 @@ export const releaseDepositHandler: RouteHandler<typeof releaseDepositRoute, Env
     ...(body.reason !== undefined ? { reason: body.reason } : {}),
     occurredOn: asBusinessDate(body.occurredOn),
     userId,
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

@@ -18,6 +18,7 @@ import {
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import {
   expectHeldEntryKeptApart,
+  expectNoDoubtLeft,
   expectNothingLeftToSave,
   expectOneKeyPerEntry,
   HELD_ENDINGS,
@@ -324,6 +325,11 @@ test.each(HELD_ENDINGS)(
     });
   },
 );
+
+test("GAP-280: tried again after no answer and saved, it leaves no doubt behind", async () => {
+  const { user, unanswered } = await filledPayDriver();
+  await expectNoDoubtLeft(user, "Pay driver", unanswered, () => openPayDriver(user));
+});
 
 test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
   const { user, unanswered } = await filledPayDriver();

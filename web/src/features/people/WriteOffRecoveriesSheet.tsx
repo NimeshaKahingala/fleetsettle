@@ -4,7 +4,7 @@ import type {
   VoidedResponse,
   WriteOffRecoveryListRow,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Money } from "../../components/Money.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
@@ -14,6 +14,8 @@ import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface WriteOffRecoveriesSheetProps {
   open: boolean;
@@ -66,15 +68,10 @@ export function WriteOffRecoveriesSheet({
   const recoveriesState = useQueryState(recoveriesQuery);
   const recoveries = recoveriesQuery.data ?? [];
 
-  const voidMutation = useMutation({
-    mutationFn: () => {
-      if (voidTarget === null) throw new Error("Choose a recovery");
-      return api.post<VoidedResponse>(
-        `/api/write-off/${writeOffId}/recovery/${voidTarget.id}/void`,
-        { reason: reason.trim() },
-      );
-    },
-    onSuccess: () => {
+  const voidMutation = useEntryMutation(open && (voidTarget?.id ?? "list"), {
+    entry: "void-write-off-recovery",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["write-off", writeOffId, "recovery"] });
       void queryClient.invalidateQueries({ queryKey: ["write-off"] });
       if (party.type === "customer") {
@@ -84,15 +81,27 @@ export function WriteOffRecoveriesSheet({
         void queryClient.invalidateQueries({ queryKey: ["driver", party.id, "view"] });
       }
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
-      setVoidTarget(null);
-      setReason("");
+      if (onScreen) {
+        setVoidTarget(null);
+        setReason("");
+      }
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    if (voidTarget === null) return;
+    voidMutation.mutate({
+      path: `/api/write-off/${writeOffId}/recovery/${voidTarget.id}/void`,
+      body: { reason: reason.trim() },
+    });
+  }
 
   if (voidTarget !== null) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange} title="Void recovery">
         <div className="flex flex-col gap-4">
+          <LastEntryNote mutation={voidMutation} />
           <p className="text-body-sm text-ink-secondary">
             This corrects a recovery entered by mistake. The row stays visible with your reason.
           </p>
@@ -104,7 +113,7 @@ export function WriteOffRecoveriesSheet({
             size="cta"
             variant="destructive"
             disabled={reason.trim() === "" || voidMutation.isPending}
-            onClick={() => voidMutation.mutate()}
+            onClick={save}
           >
             Void recovery
           </Button>
@@ -130,6 +139,7 @@ export function WriteOffRecoveriesSheet({
         <p className="text-body-sm text-ink-secondary">No recoveries recorded yet.</p>
       ) : (
         <div className="flex flex-col gap-3 pb-2">
+          <LastEntryNote mutation={voidMutation} />
           {recoveries.map((recovery) => (
             <Card
               key={recovery.id}

@@ -5,6 +5,11 @@ import { loanPayment, vehicle, vehicleLoan } from "../db/schema.js";
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
 
+/** GAP-279: the price a loan was entered with. It is kept on the vehicle, where it can be changed. */
+export interface LoanRequestDetails {
+  purchaseCostMinor?: string;
+}
+
 export interface NewVehicleLoan {
   id: string;
   vehicleId: string;
@@ -18,6 +23,9 @@ export interface NewVehicleLoan {
   downPaymentMinor?: bigint;
   downPaymentByUserId?: string;
   startedOn: string;
+  /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
+  requestKey?: string;
+  requestDetails?: LoanRequestDetails;
 }
 
 /** GAP-185/F-12.1: scoped through `vehicleId`, no `businessId` of its own — the same shape `ownershipShare`/`managementFeeAgreement` already carry. */
@@ -91,6 +99,21 @@ export async function findVehicleLoanForBusiness(
   return rows[0];
 }
 
+/** GAP-279: the loan a repeated request already recorded. Read across the whole business, not only its vehicle, so one key never registers two loans. */
+export async function findVehicleLoanByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<(VehicleLoanRow & { requestDetails: LoanRequestDetails | null }) | undefined> {
+  const rows = await db
+    .select({ ...VEHICLE_LOAN_COLUMNS, requestDetails: vehicleLoan.requestDetails })
+    .from(vehicleLoan)
+    .innerJoin(vehicle, eq(vehicle.id, vehicleLoan.vehicleId))
+    .where(and(eq(vehicle.businessId, businessId), eq(vehicleLoan.requestKey, requestKey)))
+    .limit(1);
+  return rows[0] as (VehicleLoanRow & { requestDetails: LoanRequestDetails | null }) | undefined;
+}
+
 /** F-1.5-style vehicle-scoped list — every loan against this vehicle, newest-started-first, open and closed alike. */
 export async function listVehicleLoansForVehicle(
   db: ReadDb,
@@ -142,6 +165,8 @@ export interface NewLoanPayment {
   replacesId?: string;
   expenseId?: string;
   partnerPayoutId?: string;
+  /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
+  requestKey?: string;
 }
 
 /** A money table (DM §10's conventions apply). */
@@ -195,6 +220,20 @@ export async function findLoanPaymentForBusiness(
     .select(LOAN_PAYMENT_COLUMNS)
     .from(loanPayment)
     .where(and(eq(loanPayment.id, paymentId), eq(loanPayment.businessId, businessId)))
+    .limit(1);
+  return rows[0];
+}
+
+/** GAP-279: the loan payment a repeated request already recorded. */
+export async function findLoanPaymentByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<LoanPaymentRow | undefined> {
+  const rows = await db
+    .select(LOAN_PAYMENT_COLUMNS)
+    .from(loanPayment)
+    .where(and(eq(loanPayment.businessId, businessId), eq(loanPayment.requestKey, requestKey)))
     .limit(1);
   return rows[0];
 }

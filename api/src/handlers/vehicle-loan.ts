@@ -94,43 +94,52 @@ export const recordVehicleLoanHandler: RouteHandler<typeof recordVehicleLoanRout
   const body = c.req.valid("json");
   const reader = c.get("reader");
 
-  const vehicleRow = await findVehicleForBusiness(reader, businessId, body.vehicleId);
-  if (!vehicleRow) throw new NotFoundError("No such vehicle in this business");
+  const checks = async () => {
+    const vehicleRow = await findVehicleForBusiness(reader, businessId, body.vehicleId);
+    if (!vehicleRow) throw new NotFoundError("No such vehicle in this business");
 
-  if (body.downPaymentByUserId !== undefined) {
-    const member = await findBusinessMemberUserId(reader, businessId, body.downPaymentByUserId);
-    if (!member) throw new NotFoundError("No such partner in this business");
-    assertIsPartner(member);
-  }
-  if (body.liabilityOwnerUserId !== undefined) {
-    const member = await findBusinessMemberUserId(reader, businessId, body.liabilityOwnerUserId);
-    if (!member) throw new NotFoundError("No such partner in this business");
-    assertIsPartner(member);
-  }
+    if (body.downPaymentByUserId !== undefined) {
+      const member = await findBusinessMemberUserId(reader, businessId, body.downPaymentByUserId);
+      if (!member) throw new NotFoundError("No such partner in this business");
+      assertIsPartner(member);
+    }
+    if (body.liabilityOwnerUserId !== undefined) {
+      const member = await findBusinessMemberUserId(reader, businessId, body.liabilityOwnerUserId);
+      if (!member) throw new NotFoundError("No such partner in this business");
+      assertIsPartner(member);
+    }
 
-  assertNotFutureBusinessDate(c, asBusinessDate(body.startedOn), "startedOn");
+    assertNotFutureBusinessDate(c, asBusinessDate(body.startedOn), "startedOn");
+  };
 
-  const { loanId } = await recordVehicleLoan(c.get("writer"), {
-    businessId,
-    vehicleId: body.vehicleId,
-    lender: body.lender,
-    principalMinor: body.principalMinor,
-    totalRepayableMinor: body.totalRepayableMinor,
-    termMonths: body.termMonths,
-    ...(body.monthlyPaymentMinor !== undefined
-      ? { monthlyPaymentMinor: body.monthlyPaymentMinor }
-      : {}),
-    ...(body.paymentDay !== undefined ? { paymentDay: body.paymentDay } : {}),
-    ...(body.downPaymentMinor !== undefined ? { downPaymentMinor: body.downPaymentMinor } : {}),
-    ...(body.downPaymentByUserId !== undefined
-      ? { downPaymentByUserId: body.downPaymentByUserId }
-      : {}),
-    ...(body.liabilityOwnerUserId !== undefined
-      ? { liabilityOwnerUserId: body.liabilityOwnerUserId }
-      : {}),
-    ...(body.purchaseCostMinor !== undefined ? { purchaseCostMinor: body.purchaseCostMinor } : {}),
-    startedOn: asBusinessDate(body.startedOn),
-  });
+  const { loanId } = await recordVehicleLoan(
+    c.get("writer"),
+    {
+      businessId,
+      vehicleId: body.vehicleId,
+      lender: body.lender,
+      principalMinor: body.principalMinor,
+      totalRepayableMinor: body.totalRepayableMinor,
+      termMonths: body.termMonths,
+      ...(body.monthlyPaymentMinor !== undefined
+        ? { monthlyPaymentMinor: body.monthlyPaymentMinor }
+        : {}),
+      ...(body.paymentDay !== undefined ? { paymentDay: body.paymentDay } : {}),
+      ...(body.downPaymentMinor !== undefined ? { downPaymentMinor: body.downPaymentMinor } : {}),
+      ...(body.downPaymentByUserId !== undefined
+        ? { downPaymentByUserId: body.downPaymentByUserId }
+        : {}),
+      ...(body.liabilityOwnerUserId !== undefined
+        ? { liabilityOwnerUserId: body.liabilityOwnerUserId }
+        : {}),
+      ...(body.purchaseCostMinor !== undefined
+        ? { purchaseCostMinor: body.purchaseCostMinor }
+        : {}),
+      startedOn: asBusinessDate(body.startedOn),
+      ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
+    },
+    checks,
+  );
 
   const loanRow = await findVehicleLoanForBusiness(reader, businessId, loanId);
   if (!loanRow) throw new NotFoundError();
@@ -176,6 +185,7 @@ export const recordLoanPaymentHandler: RouteHandler<typeof recordLoanPaymentRout
     paidOn: asBusinessDate(body.paidOn),
     ...(body.note !== undefined ? { note: body.note } : {}),
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

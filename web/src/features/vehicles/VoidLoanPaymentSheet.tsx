@@ -3,16 +3,15 @@ import type {
   VehicleLoanResponse,
   VoidedResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "../../design/primitives/Button.js";
 import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
-import { useApi } from "../../lib/ApiContext.js";
 import { useLastNonNull } from "../../lib/useLastNonNull.js";
-import { isStaleLoanRefusal, loanRefusalMessage } from "./loanErrors.js";
+import { loanRefusalMessage } from "./loanErrors.js";
 import { LoanClosedNotice } from "./LoanClosedNotice.js";
-import { invalidateAfterLoanWrite } from "./loanQueries.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useLoanEntry } from "./useLoanEntry.js";
 
 /** `voidRequestSchema`'s own `reason` ceiling — checked here so the person sees why, not "Request failed validation". */
 const REASON_MAX = 500;
@@ -70,28 +69,26 @@ export function VoidLoanPaymentSheet({
   payment: paymentProp,
   liabilityOwnerName,
 }: VoidLoanPaymentSheetProps) {
-  const api = useApi();
-  const queryClient = useQueryClient();
   // Held through the close animation, so the text never flips as it slides away.
   const loan = useLastNonNull(loanProp);
   const payment = useLastNonNull(paymentProp);
   const [reason, setReason] = useState("");
 
-  const mutation = useMutation({
-    mutationFn: () => {
-      if (loan === null || payment === null) throw new Error("Choose a payment");
-      return api.post<VoidedResponse>(`/api/vehicle-loan/${loan.id}/payment/${payment.id}/void`, {
+  const mutation = useLoanEntry<VoidedResponse>(
+    { open, onOpenChange, vehicleId },
+    "void-loan-payment",
+  );
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    if (loan === null || payment === null) return;
+    mutation.mutate({
+      path: `/api/vehicle-loan/${loan.id}/payment/${payment.id}/void`,
+      body: {
         reason: reason.trim(),
-      });
-    },
-    onSuccess: () => {
-      invalidateAfterLoanWrite(queryClient, vehicleId);
-      onOpenChange(false);
-    },
-    onError: (error) => {
-      if (isStaleLoanRefusal(error)) invalidateAfterLoanWrite(queryClient, vehicleId);
-    },
-  });
+      },
+    });
+  }
   const { reset } = mutation;
 
   useEffect(() => {
@@ -117,6 +114,7 @@ export function VoidLoanPaymentSheet({
         />
       ) : (
         <div className="flex flex-col gap-4">
+          <LastEntryNote mutation={mutation} />
           {consequences(loan, payment, liabilityOwnerName).map((line) => (
             <p key={line} className="text-body-sm text-ink-secondary">
               {line}
@@ -137,7 +135,7 @@ export function VoidLoanPaymentSheet({
             size="cta"
             variant="destructive"
             disabled={!canSave || mutation.isPending}
-            onClick={() => mutation.mutate()}
+            onClick={save}
           >
             Void payment
           </Button>
