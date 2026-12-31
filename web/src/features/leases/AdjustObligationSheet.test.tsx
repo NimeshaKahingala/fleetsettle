@@ -3,6 +3,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { withRequestKey } from "../../test/requestKey.js";
 import { AdjustObligationSheet } from "./AdjustObligationSheet.js";
 
 const due: LeaseObligationRow = {
@@ -47,12 +48,15 @@ test("waiving defaults to sign -1 with no direction toggle shown — the schema 
   await user.click(screen.getByRole("button", { name: "Save adjustment" }));
 
   await vi.waitFor(() =>
-    expect(post).toHaveBeenCalledWith("/api/adjustment", {
-      obligationId: "o1",
-      adjustmentType: "waiver",
-      amountMinor: "500000",
-      sign: -1,
-    }),
+    expect(post).toHaveBeenCalledWith(
+      "/api/adjustment",
+      withRequestKey({
+        obligationId: "o1",
+        adjustmentType: "waiver",
+        amountMinor: "500000",
+        sign: -1,
+      }),
+    ),
   );
   await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
 });
@@ -86,13 +90,16 @@ test("a late fee defaults to +1 and the direction can be flipped", async () => {
   await user.click(screen.getByRole("button", { name: "Save adjustment" }));
 
   await vi.waitFor(() =>
-    expect(post).toHaveBeenCalledWith("/api/adjustment", {
-      obligationId: "o1",
-      adjustmentType: "late_fee",
-      amountMinor: "10000",
-      sign: -1,
-      reason: "goodwill instead",
-    }),
+    expect(post).toHaveBeenCalledWith(
+      "/api/adjustment",
+      withRequestKey({
+        obligationId: "o1",
+        adjustmentType: "late_fee",
+        amountMinor: "10000",
+        sign: -1,
+        reason: "goodwill instead",
+      }),
+    ),
   );
 });
 

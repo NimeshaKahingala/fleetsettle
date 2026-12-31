@@ -24,6 +24,13 @@ import { keepClosingSheets, tapAgain } from "./closingSheet.js";
 import { chooseAction } from "./entityActions.js";
 import { enterMoney } from "./loanFixtures.js";
 import { renderWithProviders } from "./renderWithProviders.js";
+import {
+  expectChangedRetryRefused,
+  expectKeyEach,
+  expectNoDoubtLeft,
+  unansweredPost,
+  withRequestKey,
+} from "./requestKey.js";
 
 /** GAP-280 (M-61): `heldEntries` for the saves that only a whole screen can reach. */
 
@@ -44,10 +51,14 @@ const type = async (user: User, label: string | RegExp, text: string) => {
 };
 const why = (n: number) => `why ${n.toString()}`;
 
-function renderScreen(ui: ReactElement, reads: Record<string, unknown> = {}, answer?: unknown) {
-  const send = vi.fn((_path: string, _body: unknown) =>
+function renderScreen(
+  ui: ReactElement,
+  reads: Record<string, unknown> = {},
+  answer?: unknown,
+  send = vi.fn((_path: string, _body: unknown) =>
     Promise.resolve((answer ?? { id: "saved" }) as never),
-  );
+  ),
+) {
   const get = vi.fn((path: string) =>
     Promise.resolve(
       (path.includes("/view?") ? history : path in reads ? reads[path] : []) as never,
@@ -102,6 +113,8 @@ const lease = {
 
 interface SheetCase {
   name: string;
+  /** Its request carries one (GAP-279), beside what `sent` lists. */
+  repeatKey?: true;
   ui: ReactElement;
   reads?: Record<string, unknown>;
   /** Opens the sheet and enters the first or the second entry. */
@@ -166,6 +179,7 @@ const setupReads = {
 const sheets: SheetCase[] = [
   {
     name: "partner contribution",
+    repeatKey: true,
     ui: partner,
     reads: partnerReads,
     enter: async (user, n) => {
@@ -180,6 +194,7 @@ const sheets: SheetCase[] = [
   },
   {
     name: "partner payout",
+    repeatKey: true,
     ui: partner,
     reads: partnerReads,
     enter: async (user, n) => {
@@ -273,7 +288,11 @@ const sheets: SheetCase[] = [
   },
 ];
 
-describe.each(sheets)("GAP-280: $name", ({ ui, reads, enter, save, sent }) => {
+describe.each(sheets)("GAP-280: $name", ({ ui, reads, enter, save, repeatKey, ...it }) => {
+  const sent = (n: number): Sent => {
+    const [path, body] = it.sent(n);
+    return [path, repeatKey === true ? withRequestKey(body) : body];
+  };
   const saveIt = async (user: User) => {
     const button = (await screen.findAllByRole("button", { name: save })).at(-1) as HTMLElement;
     expect(button).toBeEnabled();
@@ -315,6 +334,7 @@ describe.each(sheets)("GAP-280: $name", ({ ui, reads, enter, save, sent }) => {
     onlineManager.setOnline(true);
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls).toEqual([sent(1), sent(2)]);
+    if (repeatKey === true) expectKeyEach(send.mock.calls);
   });
 
   test("a second tap while the sheet slides away sends nothing more", async () => {
@@ -329,6 +349,51 @@ describe.each(sheets)("GAP-280: $name", ({ ui, reads, enter, save, sent }) => {
     expect(send.mock.calls).toEqual([sent(1)]);
   });
 });
+
+describe.each(sheets.filter(({ repeatKey }) => repeatKey === true))(
+  "GAP-279: $name",
+  ({ ui, reads, enter, save }) => {
+    test("tried again after no answer and saved, leaves no doubt behind", async () => {
+      const user = userEvent.setup();
+      const unanswered = unansweredPost();
+      renderScreen(ui, reads, undefined, unanswered.post);
+      await enter(user, 1);
+      await expectNoDoubtLeft(user, save, unanswered, () => enter(user, 2));
+    });
+
+    test("changed after no answer, it is refused as already saved, in words", async () => {
+      const user = userEvent.setup();
+      const unanswered = unansweredPost();
+      renderScreen(ui, reads, undefined, unanswered.post);
+      await enter(user, 1);
+      await expectChangedRetryRefused(user, save, unanswered, async () => {
+        await press(user, "Rs 0.01");
+        await press(user, "9");
+        await press(user, "Save");
+      });
+    });
+  },
+);
+
+/** GAP-364 (f): these share a hook with the two above and have no repeat key. */
+test.each(sheets.filter(({ name }) => ["void contribution", "void payout"].includes(name)))(
+  "GAP-280: $name, tried again after no answer and saved, is still in doubt",
+  async ({ ui, reads, enter, save }) => {
+    const user = userEvent.setup();
+    const { send } = renderScreen(ui, reads);
+    send.mockRejectedValueOnce(new NoAnswerError(undefined));
+    await enter(user, 1);
+    await press(user, save);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: save })).toBeEnabled());
+    await press(user, save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(send).toHaveBeenCalledTimes(2);
+
+    await enter(user, 2);
+    expect(await screen.findByText(/^About an earlier entry: /)).toBeInTheDocument();
+  },
+);
 
 /* ---------- Screens that are themselves the form ---------- */
 

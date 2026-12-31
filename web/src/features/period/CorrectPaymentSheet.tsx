@@ -25,6 +25,7 @@ import { paymentAuditEntryToTimeline } from "./auditEntryToTimeline.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface CorrectPaymentSheetProps {
   open: boolean;
@@ -64,6 +65,7 @@ export function CorrectPaymentSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [differenceMinor, setDifferenceMinor] = useState<Minor | null>(null);
   const [bearer, setBearer] = useState<"back_to_arrears" | "absorbed_loss" | null>(null);
   const [reason, setReason] = useState("");
@@ -106,6 +108,7 @@ export function CorrectPaymentSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "correct-payment",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<PaymentCorrectionResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["payment"] });
@@ -117,7 +120,7 @@ export function CorrectPaymentSheet({
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save() {
     if (payment === null || differenceMinor === null || bearer === null) return;
     mutation.mutate({
@@ -127,6 +130,7 @@ export function CorrectPaymentSheet({
         bearer,
         reason,
         correctedOn,
+        requestKey: requestKey(),
       } satisfies CorrectPaymentWireRequest,
     });
   }

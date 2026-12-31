@@ -57,14 +57,21 @@ import { NoAnswerError } from "../lib/api.js";
 import { keepClosingSheets, tapAgain } from "./closingSheet.js";
 import { enterMoney, openLoan, payment } from "./loanFixtures.js";
 import { renderWithProviders } from "./renderWithProviders.js";
+import {
+  expectChangedRetryRefused,
+  expectKeyEach,
+  expectNoDoubtLeft,
+  unansweredPost,
+  withRequestKey,
+} from "./requestKey.js";
 
 /**
  * GAP-280 (M-61): for every sheet, an entry saved with no connection is sent as
  * it stood when Save was tapped, whatever the sheet holds by then, and a second
  * one saved after it is sent too, in its turn.
  *
- * Not here: the six that carry a repeat key (`expectHeldEntryKeptApart`, in
- * their own tests), and what only a whole screen can show (`heldScreens`).
+ * Not here: GAP-274's six sheets (`expectHeldEntryKeptApart`, in their own
+ * tests), and what only a whole screen can show (`heldScreens`).
  */
 
 const day = "2026-08-15";
@@ -84,6 +91,8 @@ interface Entry {
 }
 interface Case {
   name: string;
+  /** Its request carries one (GAP-279), beside what `sent` lists. */
+  repeatKey?: true;
   sheet: (entry: Entry) => ReactElement;
   fill?: (user: User, n: number) => Promise<void>;
   save: string;
@@ -146,11 +155,30 @@ const cases: Case[] = [
   },
   {
     name: "release deposit",
+    repeatKey: true,
     sheet: ({ n, target: _target, ...s }) => (
       <ReleaseDepositSheet {...s} depositId={id("d", n)} heldMinor={minor(500n)} today={today} />
     ),
     save: "Refund the deposit",
     sent: (n) => [`/api/deposit/d${n.toString()}/release`, { action: "refund", occurredOn: day }],
+  },
+  {
+    name: "settle a closed rental's deposit",
+    repeatKey: true,
+    sheet: ({ n, target: _target, ...s }) => (
+      <ReleaseDepositSheet
+        {...s}
+        depositId="d"
+        heldMinor={minor(500n)}
+        today={today}
+        settleThroughLeaseId={id("l", n)}
+      />
+    ),
+    save: "Refund the deposit",
+    sent: (n) => [
+      `/api/lease/l${n.toString()}/settle-deposit`,
+      { action: "refund", occurredOn: day },
+    ],
   },
   {
     name: "customer contribution",
@@ -271,6 +299,7 @@ const cases: Case[] = [
   },
   {
     name: "adjust a due",
+    repeatKey: true,
     sheet: ({ n, target: _target, ...s }) => (
       <AdjustObligationSheet {...s} leaseId="l" due={due(n)} />
     ),
@@ -310,6 +339,7 @@ const cases: Case[] = [
   },
   {
     name: "late charge",
+    repeatKey: true,
     sheet: ({ n, target: _target, ...s }) => (
       <PostClosureChargeSheet
         {...s}
@@ -361,6 +391,7 @@ const cases: Case[] = [
   },
   {
     name: "write off a due",
+    repeatKey: true,
     sheet: ({ n, target: _target, ...s }) => (
       <WriteOffObligationSheet
         {...s}
@@ -408,6 +439,7 @@ const cases: Case[] = [
   },
   {
     name: "advance",
+    repeatKey: true,
     sheet: ({ n, target: _target, ...s }) => (
       <AdvanceSheet {...s} driverId={id("d", n)} today={today} />
     ),
@@ -420,6 +452,7 @@ const cases: Case[] = [
   },
   {
     name: "deposit movement",
+    repeatKey: true,
     sheet: ({ n, target, ...s }) => (
       <DepositMovementSheet
         {...s}
@@ -450,6 +483,7 @@ const cases: Case[] = [
   },
   {
     name: "offset",
+    repeatKey: true,
     sheet: ({ n, target: _target, ...s }) => (
       <OffsetSheet {...s} driverId={id("d", n)} today={today} />
     ),
@@ -462,6 +496,7 @@ const cases: Case[] = [
   },
   {
     name: "settle advance",
+    repeatKey: true,
     sheet: ({ n, target, ...s }) => (
       <SettleAdvanceSheet
         {...s}
@@ -529,6 +564,7 @@ const cases: Case[] = [
   },
   {
     name: "write off a balance",
+    repeatKey: true,
     sheet: ({ n, target: _target, ...s }) => (
       <WriteOffBalanceSheet {...s} party={{ type: "driver", id: id("d", n) }} today={today} />
     ),
@@ -561,6 +597,7 @@ const cases: Case[] = [
   },
   {
     name: "write-off recovery",
+    repeatKey: true,
     sheet: ({ n, target: _target, ...s }) => (
       <WriteOffRecoverySheet
         {...s}
@@ -619,6 +656,7 @@ const cases: Case[] = [
   },
   {
     name: "correct payment",
+    repeatKey: true,
     sheet: ({ n, target, ...s }) => (
       <CorrectPaymentSheet
         {...s}
@@ -754,6 +792,7 @@ const cases: Case[] = [
   },
   {
     name: "loan payment",
+    repeatKey: true,
     sheet: ({ n, target, ...s }) => (
       <RecordLoanPaymentSheet
         {...s}
@@ -772,6 +811,7 @@ const cases: Case[] = [
   },
   {
     name: "vehicle loan",
+    repeatKey: true,
     sheet: ({ n, target: _target, ...s }) => (
       <RecordVehicleLoanSheet {...s} vehicleId={id("v", n)} today={today} />
     ),
@@ -912,8 +952,16 @@ async function reopen(): Promise<void> {
   await screen.findByRole("dialog");
 }
 
-function renderCase({ sheet, get = () => [], answer = { id: "saved" } }: Case) {
-  const send = vi.fn((_path: string, _body: unknown) => Promise.resolve(answer as never));
+/** What must reach the server for the `n`th entry. */
+const expected = ({ sent, repeatKey }: Case, n: number): Sent => {
+  const [path, body] = sent(n);
+  return [path, repeatKey === true ? withRequestKey(body) : body];
+};
+
+function renderCase(
+  { sheet, get = () => [], answer = { id: "saved" } }: Case,
+  send = vi.fn((_path: string, _body: unknown) => Promise.resolve(answer as never)),
+) {
   renderWithProviders(<Screen sheet={sheet} />, {
     get: vi.fn((path: string) => Promise.resolve(get(path) as never)),
     post: send,
@@ -939,7 +987,7 @@ describe.each(cases)("GAP-280: $name", (it) => {
 
     onlineManager.setOnline(true);
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    expect(send).toHaveBeenCalledWith(...it.sent(1));
+    expect(send).toHaveBeenCalledWith(...expected(it, 1));
     // Its answer leaves the sheet that is open now alone.
     expect(await screen.findByText("Your last entry was saved.")).toBeInTheDocument();
   });
@@ -974,7 +1022,8 @@ describe.each(cases)("GAP-280: $name", (it) => {
 
     onlineManager.setOnline(true);
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
-    expect(send.mock.calls.at(-1)).toEqual(it.sent(2));
+    expect(send.mock.calls.at(-1)).toEqual(expected(it, 2));
+    if (it.repeatKey === true) expectKeyEach(send.mock.calls);
   });
 
   test("a second tap while the sheet slides away sends nothing more", async () => {
@@ -991,10 +1040,43 @@ describe.each(cases)("GAP-280: $name", (it) => {
   });
 });
 
-/** No repeat key: the server takes both tries, so both may be recorded and only looking will tell. */
-const recordedTwice = ["advance", "driver deposit", "offset", "loan payment", "late charge"];
+/** One of its amounts, or its reason where it has no amount. */
+async function changeEntry(user: User): Promise<void> {
+  const amount = screen.queryAllByRole("button", { name: "Rs 0.01" }).at(-1);
+  if (amount === undefined) {
+    await user.type(screen.getByLabelText(/^Reason/), "changed");
+    return;
+  }
+  await user.click(amount);
+  await press(user, "9");
+  await press(user, "Save");
+}
 
-test.each(cases.filter(({ name }) => recordedTwice.includes(name)))(
+describe.each(cases.filter(({ repeatKey }) => repeatKey === true))("GAP-279: $name", (it) => {
+  test("tried again after no answer and saved, leaves no doubt behind", async () => {
+    const user = userEvent.setup();
+    const unanswered = unansweredPost();
+    renderCase(it, unanswered.post);
+    await it.fill?.(user, 1);
+    await expectNoDoubtLeft(user, it.save, unanswered);
+  });
+
+  test("changed after no answer, it is refused as already saved, in words", async () => {
+    const user = userEvent.setup();
+    const unanswered = unansweredPost();
+    renderCase(it, unanswered.post);
+    await it.fill?.(user, 1);
+    await expectChangedRetryRefused(user, it.save, unanswered, () => changeEntry(user));
+  });
+});
+
+/**
+ * No repeat key, so nothing tells the server that two tries are one: only
+ * looking will tell. The last two share a hook with "loan payment", which has one.
+ */
+const inDoubt = ["driver deposit", "settle a loan", "void loan payment"];
+
+test.each(cases.filter(({ name }) => inDoubt.includes(name)))(
   "GAP-280: $name, tried again after no answer and saved, is still in doubt",
   async (it) => {
     const user = userEvent.setup();

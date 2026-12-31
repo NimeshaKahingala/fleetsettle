@@ -4,6 +4,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { withRequestKey } from "../../test/requestKey.js";
 import { WriteOffObligationSheet } from "./WriteOffObligationSheet.js";
 
 const today = asBusinessDate("2026-08-20");
@@ -58,15 +59,18 @@ test("submits the obligation-scoped write-off", async () => {
   await user.click(screen.getByRole("button", { name: "Write off" }));
 
   await vi.waitFor(() =>
-    expect(post).toHaveBeenCalledWith("/api/write-off", {
-      obligationId: "o1",
-      partyType: "customer",
-      partyCustomerId: "c1",
-      vehicleId: "v1",
-      amountMinor: "6000000",
-      reason: "Customer disappeared",
-      writtenOffOn: asBusinessDate("2026-08-21"),
-    }),
+    expect(post).toHaveBeenCalledWith(
+      "/api/write-off",
+      withRequestKey({
+        obligationId: "o1",
+        partyType: "customer",
+        partyCustomerId: "c1",
+        vehicleId: "v1",
+        amountMinor: "6000000",
+        reason: "Customer disappeared",
+        writtenOffOn: asBusinessDate("2026-08-21"),
+      }),
+    ),
   );
 });
 

@@ -10,6 +10,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface WriteOffRecoverySheetProps {
   open: boolean;
@@ -30,6 +31,7 @@ export function WriteOffRecoverySheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [occurredOn, setOccurredOn] = useState<BusinessDate>(today);
 
@@ -41,6 +43,7 @@ export function WriteOffRecoverySheet({
 
   const mutation = useEntryMutation(open, {
     entry: "write-off-recovery",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<WriteOffRecoveryResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["write-off"] });
@@ -57,13 +60,14 @@ export function WriteOffRecoverySheet({
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save(value: Minor) {
     mutation.mutate({
       path: `/api/write-off/${writeOffId}/recovery`,
       body: {
         amountMinor: toWire(value),
         occurredOn,
+        requestKey: requestKey(),
       },
     });
   }
