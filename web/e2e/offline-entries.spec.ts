@@ -318,7 +318,12 @@ const FIELD_ENTRIES: FieldEntry[] = [
     open: openWork,
     fill: async (page) => {
       await add(/^Fuel/)(page);
-      // It fills in the first vehicle itself, once the list is there.
+      // Filled in by itself at the first opening and not at the second: chosen here at both.
+      await inSheet(page, /^(Choose vehicle|Vehicle: .*)$/).click();
+      await page
+        .getByRole("dialog", { name: "Vehicle", exact: true })
+        .getByRole("button", { name: "WP CAB-1001", exact: true })
+        .click();
       await expect(inSheet(page, "Vehicle: WP CAB-1001")).toBeVisible();
       await five(page);
     },
