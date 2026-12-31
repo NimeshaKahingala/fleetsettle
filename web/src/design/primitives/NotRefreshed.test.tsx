@@ -74,18 +74,26 @@ test("Try again reads it, and the row stays empty for a moment so that a second 
   expect(row()).toBeNull();
 });
 
-test("the time is the oldest of what failed, not of what was read again", async () => {
-  const { again } = open(
+test("the time is the oldest of the reads that failed, whatever else is on screen", async () => {
+  const { queryClient } = open(
     <>
-      <Figures name="old" />
-      <Figures name="new" />
+      <Figures name="never read again" />
+      <Figures name="first" />
+      <Figures name="second" />
     </>,
   );
-  await waitFor(() => expect(screen.getAllByText("Rs 500")).toHaveLength(2));
-  let turn = 0;
-  read = () => ((turn += 1) === 1 ? down() : Promise.resolve("Rs 700"));
-  await again();
-  expect(await screen.findByText(`Couldn't refresh. ${OLD}`)).toBeVisible();
+  await waitFor(() => expect(screen.getAllByText("Rs 500")).toHaveLength(3));
+  const readAgainAt = async (minutes: number, name: string) => {
+    vi.setSystemTime(READ_AT + minutes * 60_000);
+    await act(() => queryClient.refetchQueries({ queryKey: [name] }));
+  };
+  await readAgainAt(5, "first");
+  await readAgainAt(10, "second");
+  read = down;
+  await readAgainAt(20, "second");
+  expect(await screen.findByText(/read on 31 Dec 2026, 00:20 and/)).toBeVisible();
+  await readAgainAt(20, "first");
+  expect(await screen.findByText(/read on 31 Dec 2026, 00:15 and/)).toBeVisible();
 });
 
 test("signed out: the figure stays, it says so, and offers to sign in", async () => {

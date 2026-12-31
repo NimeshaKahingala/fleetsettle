@@ -217,6 +217,6 @@ test("GAP-321: no receipts, and then a read that fails, is still 'No receipts ye
   expect(await screen.findByText("No receipts yet")).toBeInTheDocument();
   get.mockRejectedValue(new TypeError("Failed to fetch"));
   await act(() => queryClient.refetchQueries());
-  expect(screen.getByText("No receipts yet")).toBeInTheDocument();
   expect(await screen.findByText(/Couldn't refresh/)).toBeInTheDocument();
+  expect(screen.getByText("No receipts yet")).toBeInTheDocument();
 });

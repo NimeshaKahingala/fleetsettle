@@ -719,7 +719,7 @@ test("GAP-349: recording a day after midnight has the new day's list read, and t
   const { get, post } = server([]);
   let answer: (rows: ActiveDailyLeaseRow[]) => void = () => undefined;
   const lists: (() => Promise<ActiveDailyLeaseRow[]>)[] = [
-    () => Promise.resolve([bus("a")]),
+    () => Promise.resolve([bus("a"), bus("c")]),
     () =>
       new Promise((resolve) => {
         answer = resolve;
@@ -732,19 +732,24 @@ test("GAP-349: recording a day after midnight has the new day's list read, and t
     return lists[asked - 1]?.() ?? Promise.resolve([]);
   });
   renderWithProviders(home(), { get: read as never, post });
-  const paid = await screen.findByRole("button", { name: "Paid in full" });
+  await waitFor(() =>
+    expect(screen.getAllByRole("button", { name: "Paid in full" })).toHaveLength(2),
+  );
+  const [paid] = screen.getAllByRole("button", { name: "Paid in full" });
   expect(asked).toBe(1);
 
   vi.setSystemTime(midnight + 60_000);
-  await user.click(paid);
+  await user.click(paid as HTMLElement);
   await waitFor(() => expect(asked).toBe(2));
   expect(post.mock.calls[0]?.[1]).toMatchObject({ businessDate: today });
   expect(screen.getAllByText(/CAB-a/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/CAB-c/).length).toBeGreaterThan(0);
   // Off yesterday, running today.
   await act(async () => {
     answer([bus("b")]);
     await Promise.resolve();
   });
-  expect(await screen.findByText(/CAB-b/)).toBeInTheDocument();
+  expect((await screen.findAllByText(/CAB-b/)).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/CAB-c/)).not.toBeInTheDocument();
   vi.useRealTimers();
 });
