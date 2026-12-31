@@ -11,6 +11,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import { noteLostEntries } from "../../lib/heldEntries.js";
 import { businessIdToSend } from "../../lib/savedUnder.js";
 import { setSelectedBusinessId } from "../../lib/storage.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
@@ -349,4 +350,43 @@ test("a closed first period shows the lock explanation, not a raw error", async 
   expect(
     await screen.findByText(/The first accounting period has already closed/),
   ).toBeInTheDocument();
+});
+
+test("GAP-347: saved, then a longer list saved with no connection: the page gone, the later list is not recorded", async () => {
+  const user = userEvent.setup();
+  const put = vi.fn().mockResolvedValue({
+    id: "b1",
+    goLiveDate: today,
+    status: "draft",
+    committedAt: null,
+    entries: [],
+  } satisfies OpeningBalanceBatchResponse);
+  const { queryClient } = renderWithProviders(
+    <OpeningBalanceScreen today={today} onBack={() => {}} />,
+    { get: baseGet(), put },
+  );
+  const saveDraft = () => screen.getByRole("button", { name: "Save as draft" });
+  try {
+    await screen.findByText("Nothing entered yet.");
+    await user.click(saveDraft());
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(saveDraft()).toBeEnabled());
+
+    onlineManager.setOnline(false);
+    await user.click(screen.getByRole("button", { name: "Add a starting figure" }));
+    await user.click(await screen.findByText("A customer owes us"));
+    await user.click(screen.getByRole("button", { name: "Choose customer" }));
+    await user.click(await screen.findByText("Perera Tours"));
+    await enterAmount(user, "5");
+    await user.click(screen.getByRole("button", { name: "Add to the list" }));
+    await user.click(saveDraft());
+    noteLostEntries(queryClient, false);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(localStorage.getItem("fleetsettle.lostEntries") ?? "null")).toEqual([
+      expect.objectContaining({ notSaved: ["opening-balance"], inDoubt: [] }),
+    ]);
+  } finally {
+    onlineManager.setOnline(true);
+    localStorage.clear();
+  }
 });

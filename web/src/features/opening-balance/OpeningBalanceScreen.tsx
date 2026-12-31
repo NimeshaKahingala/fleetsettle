@@ -125,14 +125,14 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
   }
   const saveMutation = useEntryMutation(true, {
     entry: "opening-balance",
-    sameEntry: true,
+    sameEntry: "replaces",
     mutationFn: (batch: ReturnType<typeof wireBatch>) =>
       api.put<OpeningBalanceBatchResponse>("/api/opening-balance", batch),
     onSuccess: keepSaved,
   });
   const commitMutation = useEntryMutation(true, {
     entry: "opening-balance",
-    sameEntry: true,
+    sameEntry: "replaces",
     mutationFn: async (batch: ReturnType<typeof wireBatch>) => {
       const again = sameBusiness();
       await api.put<OpeningBalanceBatchResponse>("/api/opening-balance", batch);
@@ -308,6 +308,7 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
             earlier: saveMutation.earlier,
             isIdle: saveMutation.isIdle && commitMutation.isIdle,
             isPending: saveMutation.isPending || commitMutation.isPending,
+            retrying: saveMutation.retrying || commitMutation.retrying,
           }}
         />
         <p className="text-body-sm text-ink-secondary">

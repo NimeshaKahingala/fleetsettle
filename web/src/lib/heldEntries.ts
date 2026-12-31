@@ -8,7 +8,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { NoAnswerError } from "./api.js";
+import { groupTries, lostAnswer, unsettled } from "./entryTries.js";
 import { isHeldBack, savedUnder, savedUnderOf, type SavedUnder } from "./savedUnder.js";
 import { isTold } from "./useEntryMutation.js";
 
@@ -28,12 +28,6 @@ export interface HeldEntries {
 export const anyHeld = ({ waiting, sending, retrying }: HeldEntries): boolean =>
   waiting.length + sending.length + retrying.length > 0;
 
-/** The part of a save these rules read. */
-interface Sent {
-  opening?: object;
-  sameEntry?: boolean;
-}
-
 interface Entry {
   kind: string;
   /** `refused` and `lost`: over, and nobody has been told. */
@@ -47,16 +41,11 @@ const kindOf = (key: MutationKey | undefined): string | null => {
   return first === "confirm-day" || first === "confirm-days" ? first : null;
 };
 
-/**
- * What the tries of one entry have in common. Where a later try cannot be
- * recorded beside the first (`sameEntry`), an opening of a sheet is one entry,
- * and so is a day on Home, however many times it was sent.
- */
-function entryOf({ options: { mutationKey }, state, mutationId }: Mutation): unknown {
-  const sent = state.variables as Sent | undefined;
-  if (mutationKey?.[0] === "entry") return sent?.sameEntry === true ? sent.opening : mutationId;
-  return kindOf(mutationKey) === null ? mutationId : hashKey(mutationKey as MutationKey);
-}
+/** Every tap on the same day on Home is one entry, however many times it was sent. */
+const dayOf = ({ options: { mutationKey }, mutationId }: Mutation): unknown =>
+  mutationKey === undefined || mutationKey[0] === "entry" || kindOf(mutationKey) === null
+    ? mutationId
+    : hashKey(mutationKey);
 
 /** Home has read since that the day is recorded, whatever became of the answer. */
 function dayIsRecorded(queryClient: QueryClient, key: MutationKey | undefined): boolean {
@@ -67,9 +56,7 @@ function dayIsRecorded(queryClient: QueryClient, key: MutationKey | undefined): 
 
 /** What has become of one entry, from its tries. `null`: it is saved, or the person knows. */
 function standing(queryClient: QueryClient, all: Mutation[]): Entry | null {
-  // One that was saved settles every try before it, and none after it: the
-  // opening balance stays open for the next.
-  const tries = all.slice(all.findLastIndex(({ state }) => state.status === "success") + 1);
+  const tries = unsettled(all);
   const last = tries.at(-1);
   if (last === undefined) return null;
   const key = last.options.mutationKey;
@@ -79,7 +66,7 @@ function standing(queryClient: QueryClient, all: Mutation[]): Entry | null {
     now,
     by: savedUnderOf(last.state.variables),
   });
-  const lost = tries.some(({ state }) => state.error instanceof NoAnswerError);
+  const lost = lostAnswer(tries) !== undefined;
   const pending = tries.filter(({ state }) => state.status === "pending");
   const isHeld = ({ state }: Mutation) => state.isPaused || isHeldBack(state.variables);
 
@@ -88,7 +75,7 @@ function standing(queryClient: QueryClient, all: Mutation[]): Entry | null {
   // question from inside its own answer.
   if (kind === null) return pending.some(isHeld) ? as("waiting") : null;
   if (pending.some((one) => !isHeld(one))) return as("sending");
-  if (lost && dayIsRecorded(queryClient, key)) return null;
+  if (dayIsRecorded(queryClient, key)) return null;
   if (pending.length > 0) return as(lost ? "retrying" : "waiting");
   // A refused day is on Home as it was, still to be confirmed.
   if (key?.[0] !== "entry") return lost ? as("lost") : null;
@@ -97,12 +84,7 @@ function standing(queryClient: QueryClient, all: Mutation[]): Entry | null {
 }
 
 function entriesOf(queryClient: QueryClient): Entry[] {
-  const tries = new Map<unknown, Mutation[]>();
-  for (const mutation of queryClient.getMutationCache().getAll()) {
-    const entry = entryOf(mutation);
-    tries.set(entry, [...(tries.get(entry) ?? []), mutation]);
-  }
-  return [...tries.values()]
+  return groupTries(queryClient.getMutationCache().getAll(), dayOf)
     .map((all) => standing(queryClient, all))
     .filter((entry) => entry !== null);
 }

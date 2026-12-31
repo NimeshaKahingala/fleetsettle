@@ -279,6 +279,9 @@ test("unanswered, then held in the same opening: one entry that may be saved, in
   expect(sent).toHaveLength(1);
 });
 
+const DOUBT = "The server didn't answer, so this may have been saved.";
+const HELD = `${DOUBT} It is waiting for a connection to be tried again. Keep the app open until then.`;
+
 test("unanswered, held, then refused with the sheet closed: the same", async ({ page }) => {
   await openHome(page);
   await loseAnswers(page);
@@ -303,6 +306,46 @@ test("unanswered, held, then refused with the sheet closed: the same", async ({ 
   const notice = page.getByRole("dialog", { name: "1 entry may not have been saved" });
   await expect(notice.getByRole("listitem")).toHaveText(["Fuel fill"]);
   await expect(notice).not.toContainText("Not recorded");
+});
+
+test("unanswered, held, then refused and opened again: one line about one entry", async ({
+  page,
+}) => {
+  await openHome(page);
+  await loseAnswers(page);
+  await openFuel(page);
+  await enterFive(page);
+  const save = fuel(page).getByRole("button", { name: "Log fuel fill" });
+  await save.click();
+  await expect(fuel(page).getByText(/this may have been saved/)).toBeVisible();
+  await page.context().setOffline(true);
+  await save.click();
+  await expect(fuel(page).getByRole("status")).toHaveText(`About your last entry: ${HELD}`);
+  await closeSheet(page);
+  await openFuel(page);
+  await expect(fuel(page).getByRole("status")).toHaveText(`About an earlier entry: ${HELD}`);
+  await expectNoHorizontalScrollAt360And320(page);
+  await closeSheet(page);
+  await mockJson(page, "**/api/expense", 401, {
+    code: "INVALID_TOKEN",
+    error: "Invalid token",
+    requestId: "r1",
+  });
+  const refused = page.waitForResponse("**/api/expense");
+  await page.context().setOffline(false);
+  await refused;
+  await settle(page);
+  // Opened again with the page still there: the same one entry, in the same doubt.
+  await openFuel(page);
+  await expect(fuel(page).getByRole("status")).toHaveText(
+    `About an earlier entry: ${DOUBT} Check what is recorded before saving it again.`,
+  );
+  await page.screenshot({ path: test.info().outputPath("in-doubt-reopened.png") });
+  await closeSheet(page);
+  // Said and read: it is not said again.
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Paid in full" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("a note that cannot be read does not stop the app", async ({ page }) => {

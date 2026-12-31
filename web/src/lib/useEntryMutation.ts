@@ -1,6 +1,7 @@
-import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { notifyManager, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isFromApi } from "./api.js";
+import { groupTries, lostAnswer, unsettled, type SameEntry } from "./entryTries.js";
 import { fixSavedUnder, sendSaved, whileAnswered } from "./savedUnder.js";
 
 /** One opening of a sheet. Compared by identity. */
@@ -13,7 +14,7 @@ interface Opening {
 interface Held<TRequest> {
   request: TRequest;
   opening: Opening;
-  sameEntry: boolean;
+  sameEntry: SameEntry | undefined;
 }
 
 /**
@@ -25,12 +26,15 @@ export interface HeldRequest {
   body: object;
 }
 
-/** A save from an earlier opening, as it stands now. */
+/** An entry from an earlier opening, as it stands now: one, however many times it was tried. */
 export interface EarlierEntry {
   status: "idle" | "pending" | "error" | "success";
+  /** With `pending`: a try before this one got no answer. */
   error: Error | null;
   /** What was handed to `mutate`, which is one object per save. */
   sent: object | undefined;
+  /** The same for each try that is not settled: told once, all are told. */
+  tries: object[];
 }
 
 /** Saves the person has seen the end of: said once, not at every opening. */
@@ -72,12 +76,13 @@ export function useEntryMutation<TData, TRequest>(
     /** Names the kind of entry, the same wherever it can be entered from. */
     entry: string | readonly string[];
     /**
-     * Another save from the same opening cannot be recorded beside the first:
-     * both carry one repeat key (`useRequestKey`), or the later replaces the
-     * earlier. Once a later one is saved, a try with no answer is no longer in
-     * doubt. Left out where the server would take both: there the doubt stands.
+     * Another save from the same opening cannot be recorded beside the first.
+     * `true`: both carry one repeat key (`useRequestKey`), so one that is saved
+     * settles them all. `"replaces"`: the later replaces the earlier, so it
+     * settles only those before it. Left out where the server would take both:
+     * there a try with no answer stays in doubt.
      */
-    sameEntry?: true;
+    sameEntry?: SameEntry;
     mutationFn: (request: TRequest) => Promise<TData>;
     onSuccess: (data: TData, request: TRequest, onScreen: boolean) => void;
     onError?: (error: Error, request: TRequest, onScreen: boolean) => void;
@@ -142,37 +147,56 @@ export function useEntryMutation<TData, TRequest>(
     if (opening.open !== false && variables !== undefined && isFromApi(error)) markTold(variables);
   }, [opening, error, variables]);
 
-  const all = useMutationState({
-    filters: { mutationKey },
-    select: ({ mutationId, state: { status, error: failure, variables: sent } }) => ({
-      id: mutationId,
-      status,
-      error: failure,
-      sent: sent as Held<TRequest> | undefined,
-    }),
-  });
-  // Ids count up as Save is tapped, whenever each is sent. A save made before
-  // this one says nothing of it: the opening balance stays open for the next.
-  const savedSince = ({ id, sent }: (typeof all)[number]) =>
-    sent?.sameEntry === true &&
-    all.some(
-      (other) =>
-        other.id > id && other.status === "success" && other.sent?.opening === sent.opening,
-    );
-  const earlier: EarlierEntry[] = all.filter(
-    (one) => opening.untold.includes(one.id) && !(one.status === "error" && savedSince(one)),
+  const subscribe = useCallback(
+    (listener: () => void) => cache.subscribe(() => notifyManager.schedule(listener)),
+    [cache],
   );
+  // Draws again when one of these saves has changed; what is said of them is
+  // read from the cache itself, where a save and its opening are still the same
+  // objects.
+  useSyncExternalStore(subscribe, () =>
+    cache
+      .findAll({ mutationKey })
+      .map(({ mutationId, state }) => `${mutationId.toString()} ${state.status}`)
+      .join(),
+  );
+  const entries = groupTries(cache.findAll({ mutationKey }));
+  const mine = entries.find((tries) => tries.some(({ state }) => state.variables === variables));
+  const earlier = entries.flatMap((tries): EarlierEntry[] => {
+    const untold = tries.filter(({ mutationId }) => opening.untold.includes(mutationId));
+    if (untold.length === 0) return [];
+    const open = unsettled(tries);
+    const last = open.at(-1)?.state;
+    if (last === undefined) {
+      // Said only if it was still on its way when this opening began.
+      const saved = untold.find(({ state }) => state.status === "success");
+      if (saved === undefined) return [];
+      const sent = saved.state.variables as object;
+      return [{ status: "success", error: null, sent, tries: [] }];
+    }
+    const pending = open.some(({ state }) => state.status === "pending");
+    return [
+      {
+        status: pending ? "pending" : "error",
+        error: lostAnswer(open) ?? (pending ? null : last.error),
+        sent: last.variables as object,
+        tries: open.map(({ state }) => state.variables as object),
+      },
+    ];
+  });
 
   return {
     ...own,
     mutate: (request: TRequest) => {
       if (current.current === null) return;
-      const held = { request, opening: current.current, sameEntry: options.sameEntry === true };
+      const held = { request, opening: current.current, sameEntry: options.sameEntry };
       fixSavedUnder(held, queryClient);
       mutate(held);
     },
     /** What this opening's own save sent. */
     request: own.variables?.request,
     earlier,
+    /** This opening's own save is another try of one that got no answer. */
+    retrying: own.isPending && mine !== undefined && lostAnswer(mine) !== undefined,
   };
 }

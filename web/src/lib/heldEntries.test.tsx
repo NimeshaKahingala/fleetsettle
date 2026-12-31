@@ -10,6 +10,7 @@ import { FirstRunGate } from "../features/setup/FirstRunGate.js";
 import { renderWithProviders } from "../test/renderWithProviders.js";
 import { ApiError, createApiClient, NoAnswerError } from "./api.js";
 import { watchLostEntries } from "./heldEntries.js";
+import type { SameEntry } from "./entryTries.js";
 import { usePhotoUpload } from "./attachmentUploader.js";
 import { businessIdToSend, sameBusiness } from "./savedUnder.js";
 import { setSelectedBusinessId } from "./storage.js";
@@ -23,7 +24,7 @@ const user = userEvent.setup();
 const press = (name: string | RegExp) => user.click(screen.getByRole("button", { name }));
 
 type Send = (request: string) => Promise<unknown>;
-function Entry({ kind, send, sameEntry }: { kind: string; send: Send; sameEntry?: true }) {
+function Entry({ kind, send, sameEntry }: { kind: string; send: Send; sameEntry?: SameEntry }) {
   const [open, setOpen] = useState(true);
   const mutation = useEntryMutation(open, {
     entry: kind,
@@ -723,4 +724,53 @@ test("a photo goes to its entry's business, tried again too", async () => {
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test.each([
+  { sameEntry: true as const, what: "one repeat key: the entry is saved", noted: null },
+  {
+    sameEntry: "replaces" as const,
+    what: "each save replaces the last: the later one is not",
+    noted: [expect.objectContaining({ notSaved: ["fuel"], inDoubt: [] })],
+  },
+])(
+  "saved, and tapped again before the answer with no connection; $what",
+  async ({ sameEntry, noted }) => {
+    const send = vi.fn<Send>().mockImplementationOnce(() => {
+      // The connection drops again before the second goes.
+      onlineManager.setOnline(false);
+      return Promise.resolve(1);
+    });
+    const { queryClient } = renderWithProviders(
+      <Entry kind="fuel" send={send} sameEntry={sameEntry} />,
+      {},
+      undefined,
+      ME,
+    );
+    onlineManager.setOnline(false);
+    const button = screen.getByRole("button", { name: "save fuel" });
+    act(() => {
+      button.click();
+      button.click();
+    });
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await settle();
+    watching(queryClient, goAway);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(localStorage.getItem("fleetsettle.lostEntries") ?? "null")).toEqual(noted);
+  },
+);
+
+test("a day saved, and tapped again before the answer: nothing is noted once Home has it", async () => {
+  const send = vi.fn().mockResolvedValue(1);
+  const { queryClient } = renderEntries(() => Promise.resolve(1), <Day send={send} />);
+  await press("confirm day");
+  await settle();
+  // As the card does with the answer.
+  queryClient.setQueryData(["day-record", "dl1", "2026-08-15"], { state: "ran" });
+  onlineManager.setOnline(false);
+  await press("confirm day");
+  watching(queryClient, goAway);
+  expect(localStorage.getItem("fleetsettle.lostEntries")).toBeNull();
 });

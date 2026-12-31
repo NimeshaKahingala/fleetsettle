@@ -6,7 +6,7 @@ import { useOffline } from "../lib/useOffline.js";
 
 interface LastEntryNoteProps {
   /** From `useEntryMutation`. */
-  mutation: { isIdle: boolean; isPending: boolean; earlier: EarlierEntry[] };
+  mutation: { isIdle: boolean; isPending: boolean; retrying: boolean; earlier: EarlierEntry[] };
   /** GAP-290: the last save was answered, but what it changed is still being read again. Given with the sheet's own `open`. */
   settling?: { open: boolean; now: boolean };
 }
@@ -24,22 +24,27 @@ const lastEntries = (count: number, one: string, more: string) =>
  * person knows it is kept and may close the sheet.
  */
 export function LastEntryNote({ mutation, settling = NOT_SETTLING }: LastEntryNoteProps) {
-  const { isIdle, isPending, earlier } = mutation;
+  const { isIdle, isPending, retrying, earlier } = mutation;
   const offline = useOffline();
   const unread = useAtOpening(settling.open, settling.now);
 
-  const failures = earlier.filter(({ error }) => error !== null);
+  const failures = earlier.filter(({ status }) => status === "error");
   useEffect(() => {
-    for (const { sent } of failures) if (sent !== undefined) markTold(sent);
+    for (const { tries } of failures) tries.forEach(markTold);
   });
 
-  const waiting =
-    earlier.filter(({ status }) => status === "pending").length + (isPending && offline ? 1 : 0);
+  const pending = earlier.filter(({ status }) => status === "pending");
+  // One entry, said once: it may be saved, and it is being tried again.
+  const inDoubt = pending.filter(({ error }) => error !== null).map(() => "an earlier entry");
+  if (retrying && offline) inDoubt.push("your last entry");
+  const waiting = pending.length + (isPending && offline ? 1 : 0) - inDoubt.length;
   // Not once this opening has a save of its own: "your last entry" is that one.
   const saved =
-    isIdle && waiting === 0 && failures.length === 0 ? Math.max(earlier.length, unread ? 1 : 0) : 0;
+    isIdle && pending.length === 0 && failures.length === 0
+      ? Math.max(earlier.length, unread ? 1 : 0)
+      : 0;
 
-  if (waiting === 0 && failures.length === 0 && saved === 0) return null;
+  if (waiting === 0 && inDoubt.length === 0 && failures.length === 0 && saved === 0) return null;
   return (
     <div role="status" className="flex flex-col gap-1 text-body-sm text-ink-secondary">
       {waiting > 0 ? (
@@ -49,6 +54,15 @@ export function LastEntryNote({ mutation, settling = NOT_SETTLING }: LastEntryNo
             : `${lastEntries(waiting, "is", "are")} still being sent.`}
         </p>
       ) : null}
+      {inDoubt.map((which, index) => (
+        <p key={`doubt ${index.toString()}`} className="text-critical-ink">
+          {`About ${which}: The server didn't answer, so this may have been saved. ${
+            offline
+              ? "It is waiting for a connection to be tried again. Keep the app open until then."
+              : "It is being tried again."
+          }`}
+        </p>
+      ))}
       {failures.map(({ error }, index) => (
         <p key={index} className="text-critical-ink">
           {error instanceof NoAnswerError
