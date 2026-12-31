@@ -19,6 +19,7 @@ import { TripDetailScreen } from "../features/trips/TripDetailScreen.js";
 import { StartDailyLeaseScreen } from "../features/vehicles/StartDailyLeaseScreen.js";
 import { StartLeaseScreen } from "../features/vehicles/StartLeaseScreen.js";
 import { VehicleOverviewScreen } from "../features/vehicles/VehicleOverviewScreen.js";
+import { ApiError, NoAnswerError } from "../lib/api.js";
 import { keepClosingSheets, tapAgain } from "./closingSheet.js";
 import { chooseAction } from "./entityActions.js";
 import { enterMoney } from "./loanFixtures.js";
@@ -800,6 +801,101 @@ test("GAP-280: opening balances saved offline are the list as it stood, and the 
   expect(await screen.findByText("Rs 0.05")).toBeInTheDocument();
   expect(screen.getByText("Go-live date")).toBeInTheDocument();
 });
+
+/** A draft of two dues, read from the server. */
+function renderOpeningDraft() {
+  const ui = <OpeningBalanceScreen today={today} onBack={noop} />;
+  const due = { kind: "customer_due", partyCustomerId: "c1", vehicleId: null };
+  const draft = openingBatch([
+    { ...due, id: "x", amountMinor: "5" },
+    { ...due, id: "y", amountMinor: "7" },
+  ]);
+  const { send, rerender } = renderScreen(
+    ui,
+    {
+      "/api/opening-balance": draft,
+      "/api/customer": [customer],
+      "/api/driver": drivers,
+      "/api/vehicle": vehicles,
+    },
+    draft,
+  );
+  return {
+    send,
+    leave: () => rerender(<p>elsewhere</p>),
+    comeBack: () => rerender(ui),
+    removeOne: async (user: User) => {
+      const [first] = await screen.findAllByRole("button", { name: "Remove Nimal Perera" });
+      await user.click(first as HTMLElement);
+    },
+  };
+}
+
+test.each([
+  {
+    name: "refused",
+    error: new ApiError(409, "PERIOD_CLOSED", "The first month is closed", "req-1"),
+    says: "An earlier entry was not saved: The first month is closed",
+  },
+  {
+    name: "not answered",
+    error: new NoAnswerError(undefined),
+    says: `About an earlier entry: ${new NoAnswerError(undefined).message}`,
+  },
+])(
+  "GAP-280: opening balances $name after leaving say so, though an earlier draft was saved",
+  async ({ error, says }) => {
+    const user = userEvent.setup();
+    const { send, leave, comeBack, removeOne } = renderOpeningDraft();
+    const saveDraft = () => screen.getByRole("button", { name: "Save as draft" });
+    await removeOne(user);
+    await user.click(saveDraft());
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(saveDraft()).toBeEnabled());
+
+    onlineManager.setOnline(false);
+    await removeOne(user);
+    await user.click(saveDraft());
+    leave();
+    send.mockRejectedValueOnce(error);
+    onlineManager.setOnline(true);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+
+    comeBack();
+    expect(await screen.findByText(says)).toBeInTheDocument();
+  },
+);
+
+test.each([
+  { button: "Save as draft", open: async () => {} },
+  {
+    button: "Confirm and go live",
+    open: async (user: User) => press(user, "Confirm and go live"),
+  },
+])(
+  "GAP-280: opening balances not answered, then saved by the same button ($button), leave no doubt",
+  async ({ button, open }) => {
+    const user = userEvent.setup();
+    const { send, leave, comeBack, removeOne } = renderOpeningDraft();
+    const tap = async () =>
+      user.click(screen.getAllByRole("button", { name: button }).at(-1) as HTMLElement);
+    await removeOne(user);
+    await open(user);
+    if (button !== "Save as draft") await screen.findByRole("dialog");
+    send.mockRejectedValueOnce(new NoAnswerError(undefined));
+    await tap();
+    expect(await screen.findByText(new NoAnswerError(undefined).message)).toBeInTheDocument();
+    await tap();
+    await waitFor(() =>
+      expect(screen.queryByText(new NoAnswerError(undefined).message)).toBeNull(),
+    );
+
+    leave();
+    comeBack();
+    expect(await screen.findByText("Go-live date")).toBeInTheDocument();
+    expect(screen.queryByText(/earlier entry/)).toBeNull();
+  },
+);
 
 /** The sheet's own button: the screen behind it has one with the same words. */
 function confirmCancel(): HTMLElement {

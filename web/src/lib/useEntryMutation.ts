@@ -72,7 +72,7 @@ export function useEntryMutation<TData, TRequest>(
     /**
      * Another save from the same opening cannot be recorded beside the first:
      * both carry one repeat key (`useRequestKey`), or the later replaces the
-     * earlier. Once one is saved, an earlier try with no answer is no longer in
+     * earlier. Once a later one is saved, a try with no answer is no longer in
      * doubt. Left out where the server would take both: there the doubt stands.
      */
     sameEntry?: true;
@@ -147,9 +147,14 @@ export function useEntryMutation<TData, TRequest>(
       sent: sent as Held<TRequest> | undefined,
     }),
   });
-  const savedSince = ({ sent }: (typeof all)[number]) =>
+  // Ids count up as Save is tapped, whenever each is sent. A save made before
+  // this one says nothing of it: the opening balance stays open for the next.
+  const savedSince = ({ id, sent }: (typeof all)[number]) =>
     sent?.sameEntry === true &&
-    all.some((other) => other.status === "success" && other.sent?.opening === sent.opening);
+    all.some(
+      (other) =>
+        other.id > id && other.status === "success" && other.sent?.opening === sent.opening,
+    );
   const earlier: EarlierEntry[] = all.filter(
     (one) => opening.untold.includes(one.id) && !(one.status === "error" && savedSince(one)),
   );

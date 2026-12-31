@@ -53,6 +53,7 @@ import { SkipDailyLeaseDaySheet } from "../features/vehicles/SkipDailyLeaseDaySh
 import { VoidLeaseDayExceptionSheet } from "../features/vehicles/VoidLeaseDayExceptionSheet.js";
 import { VoidLoanPaymentSheet } from "../features/vehicles/VoidLoanPaymentSheet.js";
 import { VoidVehicleUnavailabilitySheet } from "../features/vehicles/VoidVehicleUnavailabilitySheet.js";
+import { NoAnswerError } from "../lib/api.js";
 import { keepClosingSheets, tapAgain } from "./closingSheet.js";
 import { enterMoney, openLoan, payment } from "./loanFixtures.js";
 import { renderWithProviders } from "./renderWithProviders.js";
@@ -989,3 +990,25 @@ describe.each(cases)("GAP-280: $name", (it) => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 });
+
+/** No repeat key: the server takes both tries, so both may be recorded and only looking will tell. */
+const recordedTwice = ["advance", "driver deposit", "offset", "loan payment", "late charge"];
+
+test.each(cases.filter(({ name }) => recordedTwice.includes(name)))(
+  "GAP-280: $name, tried again after no answer and saved, is still in doubt",
+  async (it) => {
+    const user = userEvent.setup();
+    const send = renderCase(it);
+    send.mockRejectedValueOnce(new NoAnswerError(undefined));
+    await it.fill?.(user, 1);
+    await press(user, it.save);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: it.save })).toBeEnabled());
+    await press(user, it.save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(send).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByText("toggle"));
+    expect(await screen.findByText(/^About an earlier entry: /)).toBeInTheDocument();
+  },
+);

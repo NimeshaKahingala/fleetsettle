@@ -9,6 +9,7 @@ import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { ReopenableSheet } from "../../test/ReopenableSheet.js";
 import {
   expectHeldEntryKeptApart,
+  expectNoDoubtLeft,
   expectNothingLeftToSave,
   expectOneKeyPerEntry,
   HELD_ENDINGS,
@@ -201,6 +202,12 @@ test.each(HELD_ENDINGS.filter((ending) => ending !== "still waiting"))(
     });
   },
 );
+
+test("GAP-280: tried again after no answer and saved, it leaves no doubt behind", async () => {
+  const { user, unanswered } = renderCollect();
+  await typeAmount(user, "500000");
+  await expectNoDoubtLeft(user, "Confirm", unanswered);
+});
 
 test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
   const { user, unanswered } = renderCollect();

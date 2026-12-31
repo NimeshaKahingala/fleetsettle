@@ -4,7 +4,7 @@ import type {
   DriverResponse,
   DriverViewResponse,
 } from "@fleetsettle/shared/schemas";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
@@ -18,6 +18,7 @@ import {
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import {
   expectHeldEntryKeptApart,
+  expectNoDoubtLeft,
   expectNothingLeftToSave,
   expectOneKeyPerEntry,
   HELD_ENDINGS,
@@ -325,6 +326,11 @@ test.each(HELD_ENDINGS)(
   },
 );
 
+test("GAP-280: tried again after no answer and saved, it leaves no doubt behind", async () => {
+  const { user, unanswered } = await filledPayDriver();
+  await expectNoDoubtLeft(user, "Pay driver", unanswered, () => openPayDriver(user));
+});
+
 test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
   const { user, unanswered } = await filledPayDriver();
   await expectNothingLeftToSave(user, "Pay driver", unanswered, {
@@ -336,23 +342,6 @@ test("GAP-274: a sheet opened again during a save does not offer the same entry 
       expect(await screen.findByText("Enter amount")).toBeInTheDocument();
     },
   });
-});
-
-test("GAP-280: a payment tried again after no answer, and saved, leaves no doubt behind", async () => {
-  const { user, unanswered } = await filledPayDriver();
-  const pay = () => screen.getByRole("button", { name: "Pay driver" });
-  await user.click(pay());
-  await waitFor(() => expect(unanswered.post).toHaveBeenCalledTimes(1));
-  unanswered.loseAnswer();
-  await waitFor(() => expect(pay()).toBeEnabled());
-  await user.click(pay());
-  await waitFor(() => expect(unanswered.post).toHaveBeenCalledTimes(2));
-  unanswered.answer({ id: "p1" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-  await openPayDriver(user);
-  expect(await screen.findByText("Enter amount")).toBeInTheDocument();
-  expect(screen.queryByText(/earlier entry/)).toBeNull();
 });
 
 test("GAP-64 — Record an advance posts to /api/advance", async () => {

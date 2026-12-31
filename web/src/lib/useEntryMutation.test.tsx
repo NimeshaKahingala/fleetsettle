@@ -145,6 +145,37 @@ test.each([
   expect(screen.queryAllByText(/^About an earlier entry/)).toHaveLength(notes);
 });
 
+test.each([
+  { name: "a refusal", error: refused(), says: /^An earlier entry was not saved: July is closed/ },
+  { name: "a lost answer", error: new NoAnswerError(undefined), says: /^About an earlier entry: / },
+])("$name is told though the same opening had saved before it", async ({ error, says }) => {
+  const send = vi.fn<Send>().mockResolvedValueOnce(1).mockRejectedValueOnce(error);
+  renderWithProviders(<Sheet kind="fuel" send={send} sameEntry />);
+  await save("fuel", "first");
+  await waitFor(() => expect(screen.getByRole("button", { name: "save fuel" })).toBeEnabled());
+  onlineManager.setOnline(false);
+  await save("fuel", "second");
+  await press("toggle fuel");
+  onlineManager.setOnline(true);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await press("toggle fuel");
+  expect(await screen.findByText(says)).toBeInTheDocument();
+});
+
+test("a save from another opening settles nothing", async () => {
+  const send = vi.fn<Send>().mockRejectedValueOnce(refused()).mockResolvedValue(1);
+  renderWithProviders(<Sheet kind="fuel" send={send} sameEntry />);
+  onlineManager.setOnline(false);
+  await save("fuel", "first");
+  await reopen("fuel");
+  await save("fuel", "second");
+  await press("toggle fuel");
+  onlineManager.setOnline(true);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await press("toggle fuel");
+  expect(await screen.findByText(/^An earlier entry was not saved/)).toBeInTheDocument();
+});
+
 test("tried again with no connection, the doubt goes when that try is saved", async () => {
   const send = vi.fn<Send>().mockResolvedValue(1);
   send.mockRejectedValueOnce(new NoAnswerError(undefined));
