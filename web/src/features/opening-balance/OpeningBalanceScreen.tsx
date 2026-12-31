@@ -415,7 +415,12 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
           onAdd={(entry) => setEntries((current) => [...current, entry])}
         />
 
-        <Sheet open={confirmOpen} onOpenChange={setConfirmOpen} title="Go live?">
+        <Sheet
+          onOldFigures="own-rule"
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          title="Go live?"
+        >
           <div className="flex flex-col gap-4 pb-2">
             <p className="text-body text-ink-secondary">
               This saves the list above and confirms it as the business's starting position. You can

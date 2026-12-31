@@ -201,6 +201,7 @@ export function AddOpeningBalanceEntrySheet({
 
   return (
     <Sheet
+      onOldFigures="typed-only"
       open={open}
       onOpenChange={(next) => {
         if (!next) reset();

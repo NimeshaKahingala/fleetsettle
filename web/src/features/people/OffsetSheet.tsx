@@ -81,7 +81,7 @@ export function OffsetSheet({ open, onOpenChange, driverId, today: todayNow }: O
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Offset">
+    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Offset">
       <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
         <LastEntryNote mutation={mutation} />
         <Controller

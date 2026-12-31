@@ -12,6 +12,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { usePrefill } from "../../lib/usePrefill.js";
 
 export interface WriteOffObligationSheetProps {
   open: boolean;
@@ -38,16 +39,15 @@ export function WriteOffObligationSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
-  const [amountMinor, setAmountMinor] = useState<Minor | null>(outstandingMinor);
+  const [amountMinor, setAmountMinor] = usePrefill<Minor | null>(open, outstandingMinor);
   const [reason, setReason] = useState("");
   const [writtenOffOn, setWrittenOffOn] = useState<BusinessDate>(today);
 
   useEffect(() => {
     if (!open) return;
-    setAmountMinor(outstandingMinor);
     setReason("");
     setWrittenOffOn(today);
-  }, [open, outstandingMinor, today]);
+  }, [open, today]);
 
   const mutation = useEntryMutation(open, {
     entry: "write-off-due",
@@ -78,7 +78,7 @@ export function WriteOffObligationSheet({
   }
 
   return (
-    <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Write off">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Write off">
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {

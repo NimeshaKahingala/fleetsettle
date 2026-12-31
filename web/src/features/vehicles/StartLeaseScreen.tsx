@@ -344,6 +344,8 @@ export function StartLeaseScreen({
       title={vehicleQuery.data?.registration ?? "Start a rental"}
       onBack={goBack}
       primaryAction={primaryAction}
+      // A package's limit and fee are sent as they were read.
+      holdsSavesWhenOld={step === STEP_LABELS.length - 1 && selectedPackage !== null}
     >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
@@ -615,7 +617,12 @@ export function StartLeaseScreen({
           </div>
         ) : null}
 
-        <Sheet open={addCustomerOpen} onOpenChange={setAddCustomerOpen} title="Add a new customer">
+        <Sheet
+          onOldFigures="typed-only"
+          open={addCustomerOpen}
+          onOpenChange={setAddCustomerOpen}
+          title="Add a new customer"
+        >
           <CreateCustomerForm
             onCreated={(created) => {
               setCustomer({ id: created.id, label: created.name });

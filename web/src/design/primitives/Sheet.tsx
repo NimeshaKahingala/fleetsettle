@@ -3,7 +3,9 @@ import { Drawer } from "vaul";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
+import type { OnOldFigures } from "../../lib/savesHeld.js";
 import { useCloseWatcherDismiss } from "../../lib/useCloseWatcherDismiss.js";
+import { HoldsSaves } from "./HoldsSaves.js";
 import { NotRefreshed } from "./NotRefreshed.js";
 
 export interface SheetProps {
@@ -13,8 +15,13 @@ export interface SheetProps {
   description?: string;
   children: React.ReactNode;
   className?: string;
-  /** M-28: it shows figures or records already saved, so it says when they are old. The screen's own row is behind it. */
-  showsRecords?: boolean;
+  /**
+   * M-28: what it does while something on screen is old. `"hold"` if nothing is
+   * said: its Save waits, and it says why under its title, because the screen's
+   * own row is behind it. Every sheet's choice is listed in
+   * `sheetsOnOldFigures.test.ts`.
+   */
+  onOldFigures?: OnOldFigures;
 }
 
 /**
@@ -52,7 +59,7 @@ export function Sheet({
   description,
   children,
   className,
-  showsRecords = false,
+  onOldFigures = "hold",
 }: SheetProps) {
   useCloseWatcherDismiss(open, onOpenChange);
 
@@ -97,10 +104,12 @@ export function Sheet({
               <X className="size-5" aria-hidden />
             </Drawer.Close>
           </div>
-          {showsRecords ? <NotRefreshed place="sheet" /> : null}
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
-            {children}
-          </div>
+          <HoldsSaves rule={onOldFigures}>
+            {onOldFigures === "hold" ? <NotRefreshed place="sheet" /> : null}
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
+              {children}
+            </div>
+          </HoldsSaves>
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>

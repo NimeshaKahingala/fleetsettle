@@ -261,7 +261,7 @@ export function CollectPaymentSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Collect payment">
+    <Sheet onOldFigures="own-rule" open={open} onOpenChange={onOpenChange} title="Collect payment">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} settling={{ open, now: lastPaymentUnread }} />
         {failure !== null ? (

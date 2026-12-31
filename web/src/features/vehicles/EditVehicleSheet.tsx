@@ -20,6 +20,7 @@ import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { invalidateIdentityReads } from "../../lib/invalidateIdentityReads.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useFollowRecord } from "../../lib/useFollowRecord.js";
 
 export interface EditVehicleSheetProps {
   open: boolean;
@@ -74,15 +75,12 @@ export function EditVehicleSheet({ open, onOpenChange, vehicle }: EditVehicleShe
   const api = useApi();
   const queryClient = useQueryClient();
   const [nothingChanged, setNothingChanged] = useState(false);
-  const {
-    register,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = useForm<EditVehicleFormValues>({
+  const { register, handleSubmit, reset, formState } = useForm<EditVehicleFormValues>({
     resolver: zodResolver(editVehicleFormSchema),
     defaultValues: defaultsFor(vehicle),
   });
+
+  const { errors } = formState;
 
   const mutation = useEntryMutation(open, {
     entry: "edit-vehicle",
@@ -106,6 +104,7 @@ export function EditVehicleSheet({ open, onOpenChange, vehicle }: EditVehicleShe
     // Re-seed from the record each time the sheet opens; while open, edits stay local.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
   }, [open]);
+  useFollowRecord({ reset, formState }, open, defaultsFor(vehicle));
 
   const isLegacyType = !(VEHICLE_TYPES as readonly string[]).includes(vehicle.vehicleType);
 

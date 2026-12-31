@@ -16,6 +16,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { adminIdentityLabel } from "../../lib/adminIdentityLabel.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
+import { usePrefill } from "../../lib/usePrefill.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 
 /**
@@ -57,7 +58,6 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
   const [selected, setSelected] = useState<AdminUser | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [allowanceOpen, setAllowanceOpen] = useState(false);
-  const [allowanceValue, setAllowanceValue] = useState("");
   const [grantOpen, setGrantOpen] = useState(false);
 
   const usersQuery = useQuery({
@@ -66,6 +66,10 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
   });
   const usersState = useQueryState(usersQuery);
   const users = usersQuery.data ?? [];
+  const [allowanceValue, setAllowanceValue] = usePrefill(
+    allowanceOpen,
+    String(users.find(({ id }) => id === selected?.id)?.businessAllowance ?? ""),
+  );
 
   const allowanceMutation = useMutation({
     mutationFn: ({ id, input }: { id: string; input: SetBusinessAllowanceInput }) =>
@@ -97,7 +101,6 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
             icon: SlidersHorizontal,
             onSelect: () => {
               allowanceMutation.reset();
-              setAllowanceValue(String(selected.businessAllowance));
               setAllowanceOpen(true);
             },
           },
@@ -213,7 +216,12 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
         })()}
       </Sheet>
 
-      <Sheet open={grantOpen} onOpenChange={setGrantOpen} title="Grant admin access?">
+      <Sheet
+        onOldFigures="typed-only"
+        open={grantOpen}
+        onOpenChange={setGrantOpen}
+        title="Grant admin access?"
+      >
         <div className="flex flex-col gap-4 pb-2">
           <p className="text-body text-ink-secondary">
             {selected !== null ? adminIdentityLabel(selected) : "This user"} will be able to review

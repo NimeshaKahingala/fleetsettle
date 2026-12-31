@@ -54,7 +54,12 @@ export function VoidLeaseDayExceptionSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Undo skipped day">
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Undo skipped day"
+    >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">

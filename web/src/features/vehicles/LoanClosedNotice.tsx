@@ -29,7 +29,7 @@ export function LoanClosedNotice({
           {loan.lender} · settled and closed on {formatShortDate(loan.closedOn ?? "")}. {sentence}
         </span>
       </p>
-      <Button type="button" size="cta" variant="outline" onClick={onDismiss}>
+      <Button type="button" size="cta" saves={false} variant="outline" onClick={onDismiss}>
         Done
       </Button>
     </div>

@@ -34,11 +34,27 @@ const ENDS = [
   ["the connection dead", connectionDead, /Couldn't refresh\. What is shown was read on/],
 ] as const;
 
-function openApp(address: string) {
-  const line: { fault: (() => Error) | null; reads: string[] } = { fault: null, reads: [] };
+function openApp(address: string, leases: unknown[] = []) {
+  const line: {
+    fault: (() => Error) | null;
+    hangs: string | null;
+    reads: string[];
+    leases: unknown[];
+  } = {
+    fault: null,
+    hangs: null,
+    reads: [],
+    leases,
+  };
   const get = (path: string): Promise<unknown> => {
     line.reads.push(path);
     if (line.fault !== null) return Promise.reject(line.fault());
+    if (path === line.hangs) return new Promise(() => undefined);
+    if (path === "/api/daily-lease") return Promise.resolve(line.leases);
+    if (path.startsWith("/api/daily-lease/")) return Promise.resolve(line.leases[0]);
+    if (path.startsWith("/api/day-record/")) {
+      return Promise.reject(new ApiError(404, "NOT_FOUND", "not recorded", "r"));
+    }
     if (path === "/api/session") return Promise.resolve(session);
     if (path === "/api/vehicle/v1") return Promise.resolve(vehicle);
     if (path === "/api/vehicle") return Promise.resolve([vehicle]);
@@ -140,4 +156,54 @@ test("GAP-321: with no save at all, signed out on coming back leaves the filled-
   expect(await screen.findByText(ENDS[0][2])).toBeInTheDocument();
   expect(line.reads).toContain("/api/vehicle/v1");
   formIsThere();
+});
+
+test("a read that never comes is called old after ten seconds, and Try again asks for it anew", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { line } = openApp("/vehicles/v1/daily-lease/new");
+  await screen.findByRole("button", { name: "Choose driver" });
+  line.hangs = "/api/vehicle/v1";
+  comeBack();
+  await act(() => vi.advanceTimersByTimeAsync(8_000));
+  expect(screen.queryByText(/may have changed/)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(await screen.findByText(/^Couldn't refresh\. What is shown was read on/)).toBeVisible();
+  line.hangs = null;
+  line.reads = [];
+  act(() => screen.getByRole("button", { name: "Try again" }).click());
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(line.reads).toContain("/api/vehicle/v1");
+  expect(screen.queryByText(/may have changed/)).toBeNull();
+  vi.useRealTimers();
+});
+
+test("Home past midnight, while the new day's list never comes: yesterday's cards say when they were read", async () => {
+  // 23:59 in Colombo.
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-12-30T18:29:00Z") });
+  window.history.pushState(null, "", "/");
+  const { line } = openApp("/", [
+    {
+      id: "dl1",
+      vehicleId: "v1",
+      vehicleRegistration: "NB-1234",
+      vehicleType: "Bus",
+      driverId: "d1",
+      driverName: "Sunil",
+      dailyLeaseAmountMinor: "500000",
+    },
+  ]);
+  expect(await screen.findByRole("button", { name: "Paid in full" })).toBeInTheDocument();
+  line.hangs = "/api/daily-lease";
+  vi.setSystemTime(new Date("2026-12-30T18:31:00Z"));
+  comeBack();
+  await act(() => vi.advanceTimersByTimeAsync(12_000));
+  expect(screen.getByRole("button", { name: "Paid in full" })).toBeInTheDocument();
+  expect(await screen.findByText(/read on 30 Dec 2026, 23:59 and may have changed/)).toBeVisible();
+  // Asked anew, not left waiting for the one that never comes.
+  line.hangs = null;
+  act(() => screen.getByRole("button", { name: "Try again" }).click());
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(screen.queryByText(/may have changed/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Paid in full" })).toBeInTheDocument();
+  vi.useRealTimers();
 });

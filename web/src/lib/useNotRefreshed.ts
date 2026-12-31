@@ -2,10 +2,13 @@ import {
   notifyManager,
   QueryClientContext,
   type Query,
+  type QueryCache,
   type QueryClient,
+  type QueryKey,
 } from "@tanstack/react-query";
 import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import { ApiError } from "./api.js";
+import { isSlow } from "./slowReads.js";
 import { replacesData } from "./useQueryState.js";
 
 export interface NotRefreshed {
@@ -14,28 +17,60 @@ export interface NotRefreshed {
   readAt: number | null;
   /** It is being read again now. */
   trying: boolean;
+  /** All that is old is shown beside the form, such as who did what before: nothing saved could come from it. */
+  besideOnly: boolean;
 }
 
-/** On screen from an earlier read, because reading it again failed or is waiting for a connection. */
-const isOld = ({ queryKey, state }: Query): boolean =>
+/** `meta: { beside: true }` on every use of the read that is on screen. */
+const isBeside = (query: Query): boolean =>
+  query.observers.every(({ options }) => options.meta?.["beside"] === true);
+
+/** It was asked for and did not come: it failed, waits for a connection, or is taking too long. */
+const didNotCome = (query: Query): boolean =>
+  query.state.fetchStatus === "paused" ||
+  isSlow(query) ||
+  (query.state.status === "error" && !replacesData(query.state.error));
+
+/**
+ * The read whose figures are on screen in place of one that has none yet: the
+ * last day's list while the new day's is read, or one named by the query itself
+ * in `meta.standIn`, which goes on being shown if the read fails.
+ */
+function standIn(cache: QueryCache, query: Query): Query | undefined {
+  const named = query.meta?.["standIn"] as QueryKey | undefined;
+  if (named !== undefined) return cache.find({ queryKey: named, exact: true });
+  const shown: unknown = query.observers
+    .map((observer) => observer.getCurrentResult())
+    .find(({ isPlaceholderData }) => isPlaceholderData)?.data;
+  return shown === undefined
+    ? undefined
+    : cache.getAll().find(({ state }) => state.data === shown && state.dataUpdatedAt > 0);
+}
+
+/** When what is on screen for this read was read, if that is too long ago to pass for now. Otherwise null. */
+function oldSince(cache: QueryCache, query: Query): number | null {
   // Not the session: it is not something shown, and its age says nothing of what is.
-  queryKey[0] !== "session" &&
-  state.data !== undefined &&
-  (state.fetchStatus === "paused" || (state.status === "error" && !replacesData(state.error)));
+  if (query.queryKey[0] === "session" || !didNotCome(query)) return null;
+  const { state } = query.state.data === undefined ? (standIn(cache, query) ?? query) : query;
+  return state.data === undefined ? null : state.dataUpdatedAt;
+}
 
 const isSignedOut = ({ state: { data, status, error } }: Query): boolean =>
   data !== undefined && status === "error" && error instanceof ApiError && error.status === 401;
 
 function notRefreshed(queryClient: QueryClient): NotRefreshed | null {
-  const shown = queryClient.getQueryCache().findAll({ type: "active" });
-  const old = shown.filter(isOld);
+  const cache = queryClient.getQueryCache();
+  const shown = cache.findAll({ type: "active" });
+  const since = shown.map((query) => oldSince(cache, query));
+  const old = shown.filter((_, i) => since[i] !== null);
   const signedOut = shown.some(isSignedOut);
   if (old.length === 0 && !signedOut) return null;
   const waiting = old.some(({ state }) => state.fetchStatus === "paused");
   return {
     why: signedOut ? "signed-out" : waiting ? "offline" : "failed",
-    readAt: old.length === 0 ? null : Math.min(...old.map(({ state }) => state.dataUpdatedAt)),
-    trying: old.some(({ state }) => state.fetchStatus === "fetching"),
+    readAt: old.length === 0 ? null : Math.min(...since.filter((at) => at !== null)),
+    trying: old.some((query) => query.state.fetchStatus === "fetching" && !isSlow(query)),
+    besideOnly: !signedOut && old.every(isBeside),
   };
 }
 
@@ -62,6 +97,16 @@ export function useNotRefreshed(): NotRefreshed | null {
 }
 
 /** Reads again everything on screen that is from an earlier read. */
-export const readAgain = (queryClient: QueryClient): void => {
-  void queryClient.refetchQueries({ type: "active", predicate: isOld });
-};
+export async function readAgain(queryClient: QueryClient): Promise<void> {
+  const cache = queryClient.getQueryCache();
+  const old = new Set(
+    cache.findAll({ type: "active" }).filter((query) => oldSince(cache, query) !== null),
+  );
+  // One that never came is given up first, or asking again would wait for it.
+  await queryClient.cancelQueries({ predicate: isSlow });
+  await queryClient.refetchQueries({ predicate: (query) => old.has(query) });
+}
+
+/** M-51: figures may be handed over unless they could not be read again, which a file would not say. With no connection they are the newest there are. */
+export const mayHandOver = (note: NotRefreshed | null): boolean =>
+  note === null || note.why === "offline";

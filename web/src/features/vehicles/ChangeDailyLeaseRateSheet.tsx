@@ -70,7 +70,12 @@ export function ChangeDailyLeaseRateSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Change the daily lease amount">
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Change the daily lease amount"
+    >
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {

@@ -12,6 +12,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { usePrefill } from "../../lib/usePrefill.js";
 
 /** `RenewLeaseRequest` (the schema's `z.infer`/output type) is post-transform — `Minor`, not the wire string this call actually sends. `z.input` is the pre-transform shape, the same fix `OffsetSheet`'s own doc comment already records for the identical mismatch. */
 type RenewLeaseWireRequest = z.input<typeof renewLeaseRequestSchema>;
@@ -40,18 +41,15 @@ export function RenewLeaseSheet({
 }: RenewLeaseSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const [rentAmountMinor, setRentAmountMinor] = useState<Minor | null>(currentRentMinor);
+  const [rentAmountMinor, setRentAmountMinor] = usePrefill<Minor | null>(open, currentRentMinor);
   const [mileageDailyLimitKm, setMileageDailyLimitKm] = useState("");
   const [mileageExcessRateMinor, setMileageExcessRateMinor] = useState<Minor | null>(null);
 
   useEffect(() => {
     if (!open) {
-      setRentAmountMinor(currentRentMinor);
       setMileageDailyLimitKm("");
       setMileageExcessRateMinor(null);
     }
-    // Reset only on close — `currentRentMinor` is read once per open.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset-on-close only, see above
   }, [open]);
 
   const mutation = useEntryMutation(open, {

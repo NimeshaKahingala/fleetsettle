@@ -13,6 +13,7 @@ import { cn } from "../../lib/cn.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { usePrefill } from "../../lib/usePrefill.js";
 
 export interface SettleInsuranceClaimSheetProps {
   open: boolean;
@@ -55,13 +56,12 @@ export function SettleInsuranceClaimSheet({
   const queryClient = useQueryClient();
   const recoverableMinor = subtract(claimedAmountMinor, excessBorneMinor);
   const initialMinor = receivedAmountMinor ?? recoverableMinor;
-  const [amountMinor, setAmountMinor] = useState<Minor>(initialMinor);
+  const [amountMinor, setAmountMinor] = usePrefill<Minor>(open, initialMinor);
   const [receivedOn, setReceivedOn] = useState<BusinessDate>(today);
   const [status, setStatus] = useState<"settled" | "rejected">("settled");
 
   useEffect(() => {
     if (open) {
-      setAmountMinor(initialMinor);
       setReceivedOn(today);
       setStatus("settled");
     }
@@ -90,12 +90,17 @@ export function SettleInsuranceClaimSheet({
   }
 
   return (
-    <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Settle insurance claim">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Settle insurance claim">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-muted">
           Recoverable <Money value={recoverableMinor} />
         </p>
+        {receivedAmountMinor !== null && receivedAmountMinor > 0n ? (
+          <p className="text-body-sm text-ink-muted">
+            Recorded as received <Money value={receivedAmountMinor} />
+          </p>
+        ) : null}
         <div className="flex flex-col gap-2">
           <Label>Outcome</Label>
           <div className="flex gap-2">

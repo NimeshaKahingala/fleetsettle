@@ -76,7 +76,12 @@ export function DepositSheet({ open, onOpenChange, driverId, today: todayNow }: 
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Record a deposit">
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Record a deposit"
+    >
       <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
         <LastEntryNote mutation={mutation} />
         <Controller

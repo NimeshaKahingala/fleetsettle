@@ -189,7 +189,12 @@ export function RecordVehicleLoanSheet({
   }, [open]);
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Record a vehicle loan">
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Record a vehicle loan"
+    >
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {

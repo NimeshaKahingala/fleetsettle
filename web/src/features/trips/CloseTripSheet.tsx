@@ -117,7 +117,7 @@ export function CloseTripSheet({
   const canSave = !hasReading || (readingKm.trim() !== "" && source !== null);
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Close trip">
+    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Close trip">
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <DateField
@@ -178,7 +178,7 @@ export function CloseTripSheet({
         title="An advance is still open"
         {...(mutation.error?.message !== undefined ? { description: mutation.error.message } : {})}
         footer={
-          <Button size="cta" onClick={() => mutation.reset()}>
+          <Button size="cta" saves={false} onClick={() => mutation.reset()}>
             OK
           </Button>
         }

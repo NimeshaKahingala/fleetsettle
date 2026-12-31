@@ -402,6 +402,7 @@ export function RecordExpenseSheet({
 
   return (
     <Sheet
+      onOldFigures={editing !== undefined ? "hold" : "typed-only"}
       open={open}
       onOpenChange={onOpenChange}
       title={editing !== undefined ? "Edit expense" : "Record expense"}

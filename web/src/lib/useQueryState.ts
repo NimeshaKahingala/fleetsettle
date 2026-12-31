@@ -30,7 +30,7 @@ export type QueryState<T> =
  * `latestOnly` is for what must not be acted on once it is old: then a failed
  * re-read is an error even with data in hand.
  */
-export function useQueryState<T>(
+export function stateOfQuery<T>(
   query: UseQueryResult<T>,
   { latestOnly = false }: { latestOnly?: boolean } = {},
 ): QueryState<T> {
@@ -48,6 +48,9 @@ export function useQueryState<T>(
   }
   return { kind: "ready", data: query.data as T };
 }
+
+/** `stateOfQuery` for the one read of a component; the other is for a list of them. */
+export const useQueryState = stateOfQuery;
 
 type CombinedQueryState =
   { kind: "idle" } | { kind: "pending" } | { kind: "error"; retry: () => void } | { kind: "ready" };

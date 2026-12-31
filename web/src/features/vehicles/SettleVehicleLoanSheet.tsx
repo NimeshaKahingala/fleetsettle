@@ -99,7 +99,6 @@ export function SettleVehicleLoanSheet({
 
   return (
     <Sheet
-      showsRecords
       open={open}
       onOpenChange={onOpenChange}
       title={fullyPaid ? "Close the loan" : "Settle and close"}

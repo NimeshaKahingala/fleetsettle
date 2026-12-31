@@ -205,7 +205,12 @@ export function MembersScreen({ onBack }: MembersScreenProps) {
         />
       )}
 
-      <Sheet open={inviteOpen} onOpenChange={setInviteOpen} title="Invite member">
+      <Sheet
+        onOldFigures="typed-only"
+        open={inviteOpen}
+        onOpenChange={setInviteOpen}
+        title="Invite member"
+      >
         {inviteResult === null ? (
           <form
             className="flex flex-col gap-4"
@@ -231,7 +236,7 @@ export function MembersScreen({ onBack }: MembersScreenProps) {
               <p className="break-all text-title text-ink-primary">{inviteResult.code}</p>
               <p className="text-caption text-ink-muted">Expires {inviteResult.expiresAt}</p>
             </Card>
-            <Button size="cta" onClick={() => setInviteOpen(false)}>
+            <Button size="cta" saves={false} onClick={() => setInviteOpen(false)}>
               Done
             </Button>
           </div>
@@ -265,7 +270,12 @@ export function MembersScreen({ onBack }: MembersScreenProps) {
         </form>
       </Sheet>
 
-      <Sheet open={revokeOpen} onOpenChange={setRevokeOpen} title="Revoke access?">
+      <Sheet
+        onOldFigures="typed-only"
+        open={revokeOpen}
+        onOpenChange={setRevokeOpen}
+        title="Revoke access?"
+      >
         <div className="flex flex-col gap-4 pb-2">
           <p className="text-body text-ink-secondary">
             This member will lose access. Their past records stay attributed to them.

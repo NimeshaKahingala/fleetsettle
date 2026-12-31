@@ -11,6 +11,7 @@ import { useState } from "react";
 import { AlertStrip } from "../../components/AlertStrip.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
+import { Button } from "../../design/primitives/Button.js";
 import { FieldError } from "../../design/primitives/FieldError.js";
 import { Field } from "../../design/primitives/Field.js";
 import { Input } from "../../design/primitives/Input.js";
@@ -164,7 +165,10 @@ function SettingsForm({
 }) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<Draft>(() => toDraft(settings));
+  // Only what has been typed: the rest follows the settings as they are now, or
+  // an old figure would be sent back over a newer one (M-28).
+  const [typed, setTyped] = useState<Partial<Draft>>({});
+  const draft: Draft = { ...toDraft(settings), ...typed };
   const [errors, setErrors] = useState<Partial<Record<FieldKey, string>>>({});
   const [note, setNote] = useState<"saved" | "unchanged" | null>(null);
 
@@ -173,6 +177,12 @@ function SettingsForm({
       api.patch<BusinessSettingsResponse>("/api/business-settings", body),
     onSuccess: (saved) => {
       queryClient.setQueryData(BUSINESS_SETTINGS_QUERY_KEY, saved);
+      const now = toDraft(saved);
+      setTyped((t) =>
+        Object.fromEntries(
+          Object.entries(t).filter(([key, value]) => now[key as FieldKey] !== value),
+        ),
+      );
       void queryClient.invalidateQueries({ queryKey: BUSINESS_SETTINGS_QUERY_KEY });
       // The paperwork window moves Home's warnings at once; every other
       // figure only reaches records made later (INV-52), but `["home"]` is
@@ -183,7 +193,7 @@ function SettingsForm({
   });
 
   const edit = (patch: Partial<Draft>) => {
-    setDraft((d) => ({ ...d, ...patch }));
+    setTyped((t) => ({ ...t, ...patch }));
     setNote(null);
   };
 
@@ -205,6 +215,7 @@ function SettingsForm({
     <Screen
       title="Settings"
       onBack={onBack}
+      holdsSavesWhenOld
       primaryAction={{
         label: mutation.isPending ? "Saving…" : "Save settings",
         onClick: save,
@@ -258,7 +269,7 @@ function SettingsForm({
         ))}
 
         {/* Submitting from the keyboard's own "Go" reaches `save` too. */}
-        <button type="submit" hidden aria-hidden tabIndex={-1} />
+        <Button type="submit" saves hidden aria-hidden tabIndex={-1} />
       </form>
 
       <div aria-live="polite" className="mt-4">

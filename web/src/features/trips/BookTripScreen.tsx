@@ -144,6 +144,16 @@ export function BookTripScreen({
   const [driverFeeMinor, setDriverFeeMinor] = useState<Minor | null>(null);
   const [driverFeeTouched, setDriverFeeTouched] = useState(false);
 
+  // The fee is the driver's own until another is typed, as the record has it now.
+  const recordedFee = driversQuery.data?.find((d) => d.id === driver?.id)?.driverTripFeeMinor;
+  const [feeFollowed, setFeeFollowed] = useState(recordedFee);
+  if (feeFollowed !== recordedFee) {
+    setFeeFollowed(recordedFee);
+    if (!driverFeeTouched && recordedFee !== undefined) {
+      setDriverFeeMinor(recordedFee === null ? null : (BigInt(recordedFee) as Minor));
+    }
+  }
+
   // Step 2 — confirm: what these dates cost (F-5.1 step 3), read from the
   // vehicle's own calendar rather than guessed — a daily-lease day in range
   // that nobody has recorded yet is one this booking pauses (§7.5).
@@ -287,6 +297,8 @@ export function BookTripScreen({
       title={vehicleQuery.data?.registration ?? "Book a trip"}
       onBack={goBack}
       primaryAction={primaryAction}
+      // The driver trip fee comes from the driver's record, and the paused days from the calendar.
+      holdsSavesWhenOld={step === STEP_LABELS.length - 1}
     >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
@@ -438,6 +450,7 @@ export function BookTripScreen({
             <Button
               type="button"
               variant="outline"
+              saves
               onClick={() => save(true)}
               disabled={mutation.isPending}
             >
@@ -446,7 +459,12 @@ export function BookTripScreen({
           </div>
         ) : null}
 
-        <Sheet open={addCustomerOpen} onOpenChange={setAddCustomerOpen} title="Add a new customer">
+        <Sheet
+          onOldFigures="typed-only"
+          open={addCustomerOpen}
+          onOpenChange={setAddCustomerOpen}
+          title="Add a new customer"
+        >
           <CreateCustomerForm
             onCreated={(created) => {
               setCustomer({ id: created.id, label: created.name });
@@ -454,7 +472,12 @@ export function BookTripScreen({
             }}
           />
         </Sheet>
-        <Sheet open={addDriverOpen} onOpenChange={setAddDriverOpen} title="Add a new driver">
+        <Sheet
+          onOldFigures="typed-only"
+          open={addDriverOpen}
+          onOpenChange={setAddDriverOpen}
+          title="Add a new driver"
+        >
           <CreateDriverForm
             onCreated={(created) => {
               setDriver({ id: created.id, label: created.name });
@@ -486,11 +509,12 @@ export function BookTripScreen({
             doubleBooked?.nextFreeFrom !== null && doubleBooked?.nextFreeFrom !== undefined ? (
               <DialogConfirmFooter
                 confirmLabel={`Use ${formatShortDate(doubleBooked.nextFreeFrom)}`}
+                saves={false}
                 onConfirm={() => applySuggestedDate(doubleBooked.nextFreeFrom as BusinessDate)}
                 onCancel={() => mutation.reset()}
               />
             ) : (
-              <Button size="cta" onClick={() => mutation.reset()}>
+              <Button size="cta" saves={false} onClick={() => mutation.reset()}>
                 OK
               </Button>
             )

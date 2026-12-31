@@ -87,11 +87,14 @@ export function CorrectPaymentSheet({
       return api.get<{ entries: AuditLogEntry[] }>(`/api/audit-log/payment/${payment.id}`);
     },
     enabled: open && payment !== null,
+    // The history under the form. What is corrected is the payment, which the screen behind read.
+    meta: { beside: true },
   });
   // allow: reasoned out below — a failed/pending membersQuery degrades
   // each entry to the honest "A former member" label, never a wrong name.
   const membersQuery = useQuery({
     queryKey: ["business-member"],
+    meta: { beside: true },
     queryFn: () => api.get<BusinessMemberResponse[]>("/api/business-member"),
     enabled: open,
   });
@@ -139,7 +142,7 @@ export function CorrectPaymentSheet({
   );
 
   return (
-    <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Correct this payment">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Correct this payment">
       {payment !== null ? (
         <div className="flex flex-col gap-4 pb-2">
           <LastEntryNote mutation={mutation} />

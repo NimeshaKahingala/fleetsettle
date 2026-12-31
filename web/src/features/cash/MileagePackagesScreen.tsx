@@ -85,7 +85,12 @@ function CreateMileagePackageSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Add mileage package">
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Add mileage package"
+    >
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {

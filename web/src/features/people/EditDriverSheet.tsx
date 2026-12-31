@@ -17,6 +17,7 @@ import { invalidateIdentityReads } from "../../lib/invalidateIdentityReads.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useFollowRecord } from "../../lib/useFollowRecord.js";
 
 export interface EditDriverSheetProps {
   open: boolean;
@@ -119,16 +120,12 @@ export function EditDriverSheet({
   const api = useApi();
   const queryClient = useQueryClient();
   const [nothingChanged, setNothingChanged] = useState(false);
-  const {
-    register,
-    control,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = useForm<EditDriverFormValues>({
+  const { register, control, handleSubmit, reset, formState } = useForm<EditDriverFormValues>({
     resolver: zodResolver(editDriverFormSchema),
     defaultValues: defaultsFor(driver),
   });
+
+  const { errors } = formState;
 
   const mutation = useEntryMutation(open, {
     entry: "edit-driver",
@@ -152,6 +149,7 @@ export function EditDriverSheet({
     // Re-seed from the record each time the sheet opens; while open, edits stay local.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
   }, [open]);
+  useFollowRecord({ reset, formState }, open, defaultsFor(driver));
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Edit driver details">

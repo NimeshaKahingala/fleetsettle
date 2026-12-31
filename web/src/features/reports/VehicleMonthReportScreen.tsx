@@ -17,7 +17,7 @@ import { cn } from "../../lib/cn.js";
 import { formatPeriodLabel } from "../../lib/formatPeriodLabel.js";
 import { formatShortDate } from "../../lib/formatShortDate.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
-import { useQueryState } from "../../lib/useQueryState.js";
+import { replacesData, useQueryState } from "../../lib/useQueryState.js";
 import { HorizontalBarChart, type HorizontalBarDatum } from "./charts/HorizontalBarChart.js";
 import { toFileTable, type FileTable } from "./reportCsv.js";
 import { datesOfMonth } from "./reportOutput.js";
@@ -357,7 +357,7 @@ function PeriodPickerSheet({
   onSelect: (periodId: string) => void;
 }) {
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Choose a month">
+    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Choose a month">
       <div className="flex flex-col gap-1 pb-2">
         {periods.map((p) => (
           <button
@@ -433,11 +433,20 @@ export function VehicleMonthReportScreen({
     queryFn: readMonth,
     enabled: closed,
     placeholderData: () => sharedQuery.data,
+    // What is shown while this has none of its own, so that its age is said (M-28).
+    meta: { standIn: sharedKey },
     // The same figures stay the same object, so nothing on screen is drawn again for them.
     structuralSharing: (last, next) => replaceEqualDeep(last ?? sharedQuery.data, next),
   });
-  // If it never lands, the figures already read are still worth showing.
-  const showsClosed = closed && !(closedQuery.isLoadingError && sharedQuery.data !== undefined);
+  // If it never lands, the figures already read are still worth showing, unless
+  // the answer was about the month itself.
+  const showsClosed =
+    closed &&
+    !(
+      closedQuery.isLoadingError &&
+      sharedQuery.data !== undefined &&
+      !replacesData(closedQuery.error)
+    );
   const canHandOver = !closed || (showsClosed && !closedQuery.isPlaceholderData);
   const periodsState = useQueryState(periodsQuery);
   const sharedState = useQueryState(sharedQuery);

@@ -109,7 +109,12 @@ export function AdminManagementScreen({ onBack }: AdminManagementScreenProps) {
         />
       )}
 
-      <Sheet open={revokeOpen} onOpenChange={setRevokeOpen} title="Revoke admin access?">
+      <Sheet
+        onOldFigures="typed-only"
+        open={revokeOpen}
+        onOpenChange={setRevokeOpen}
+        title="Revoke admin access?"
+      >
         <div className="flex flex-col gap-4 pb-2">
           <p className="text-body text-ink-secondary">
             {selected !== null ? adminIdentityLabel(selected) : "This admin"} will lose access to

@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import { currentVisit, leaveScreen, noteDoubt } from "../../lib/entryOnScreen.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { AppShell } from "./AppShell.js";
@@ -96,24 +97,82 @@ test("the time is the oldest of the reads that failed, whatever else is on scree
   expect(await screen.findByText(/read on 31 Dec 2026, 00:15 and/)).toBeVisible();
 });
 
-test("signed out: the figure stays, it says so, and offers to sign in", async () => {
-  const user = userEvent.setup();
+/** What the browser tells the page of a changed sign-in, with the clock running: the guard on the button goes by it. */
+async function signedOut(ui: React.ReactElement) {
   const signOut = vi.fn(() => Promise.resolve());
-  const { queryClient } = open(<Figures />, signOut);
+  const view = open(ui, signOut);
   await screen.findByText("Rs 500");
-  // The guard below goes by the clock.
   vi.useRealTimers();
   read = refuse(401);
+  await act(() => view.queryClient.refetchQueries());
+  return { ...view, signOut };
+}
+
+test("signed out: the figure goes, the words and Sign in stand in its place, and it is back if the sign-in is renewed", async () => {
+  const { queryClient } = await signedOut(<Figures />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("You've been signed out.");
+  expect(screen.getByText("Rs 500").closest(".hidden")).not.toBeNull();
+  // Said once.
+  expect(screen.queryByText(/may have changed/)).toBeNull();
+  // The connection going next does not bring them back; an answer does.
+  read = down;
   await act(() => queryClient.refetchQueries());
-  expect(screen.getByText("Rs 500")).toBeVisible();
-  expect(await screen.findByText(`You've been signed out. ${OLD}`)).toBeVisible();
-  const button = screen.getByRole("button", { name: "Sign in" });
+  expect(screen.getByRole("alert")).toBeInTheDocument();
+  read = () => Promise.resolve("Rs 700");
+  await act(() => queryClient.refetchQueries());
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(screen.getByText("Rs 700").closest(".hidden")).toBeNull();
+});
+
+test("signed out: Sign in is not taken for a tap on what stood there, and nothing comes back while the browser goes", async () => {
+  const user = userEvent.setup();
+  const { signOut } = await signedOut(<Figures />);
+  const button = await screen.findByRole("button", { name: "Sign in" });
   // Meant for what stood there a moment ago.
   await user.click(button);
   expect(signOut).not.toHaveBeenCalled();
   await new Promise((resolve) => setTimeout(resolve, 550));
   await user.click(button);
   expect(signOut).toHaveBeenCalledOnce();
+  expect(screen.getByRole("alert")).toBeInTheDocument();
+});
+
+test("signed out with something being entered: it stays, and the row says it", async () => {
+  await signedOut(
+    <>
+      <Figures />
+      <input aria-label="Amount" />
+    </>,
+  );
+  expect(
+    await screen.findByText(/^You've been signed out\. What is shown was read on/),
+  ).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByLabelText("Amount").closest(".hidden")).toBeNull();
+});
+
+test("signed out after a save that may have been saved: the screen that says so stays", async () => {
+  noteDoubt(currentVisit());
+  await signedOut(<Figures />);
+  expect(await screen.findByText(/^You've been signed out\. What is shown/)).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  act(() => leaveScreen());
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+});
+
+test("once the figures have gone, a sheet opened after that does not bring them back behind it", async () => {
+  const { rerender } = await signedOut(<Figures />);
+  await screen.findByRole("alert");
+  rerender(
+    <AppShell shell="operate">
+      <Figures />
+      <Sheet open onOpenChange={() => undefined} title="Add">
+        list
+      </Sheet>
+    </AppShell>,
+  );
+  await screen.findByRole("dialog");
+  expect(screen.getByText("Rs 500").closest(".hidden")).not.toBeNull();
 });
 
 test("waiting for a connection counts too, without a button that could do nothing", async () => {
@@ -166,7 +225,7 @@ test("a sheet says it only if it shows what was saved before", async () => {
   const sheets = (
     <>
       <Figures />
-      <Sheet open onOpenChange={() => undefined} title="Settlements" showsRecords>
+      <Sheet open onOpenChange={() => undefined} title="Settlements">
         list
       </Sheet>
     </>
@@ -179,7 +238,7 @@ test("a sheet says it only if it shows what was saved before", async () => {
   rerender(
     <AppShell shell="operate">
       <Figures />
-      <Sheet open onOpenChange={() => undefined} title="Pay the driver">
+      <Sheet open onOpenChange={() => undefined} title="Pay the driver" onOldFigures="typed-only">
         form
       </Sheet>
     </AppShell>,

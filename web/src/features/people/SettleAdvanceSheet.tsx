@@ -91,7 +91,7 @@ export function SettleAdvanceSheet({
   }, [open, today]);
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Settle advance">
+    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Settle advance">
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {

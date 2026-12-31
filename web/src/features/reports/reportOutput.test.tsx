@@ -1,4 +1,5 @@
 import { asBusinessDate } from "@fleetsettle/shared";
+import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor } from "@testing-library/react";
 import { cloneElement } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -235,6 +236,35 @@ test("the page is there only while it prints, however the browser says so", asyn
   expect(paper()).toHaveTextContent("Lanka Tours");
   media.change();
   expect(paper()).toBeNull();
+});
+
+test("M-28: with no connection the page can still be printed, and says that its figures are old", async () => {
+  mockMatchMedia();
+  const { queryClient } = renderWithProviders(
+    <ReceivablesReportScreen onBack={noop} />,
+    { get: answering(() => Promise.resolve(OWED)) },
+    undefined,
+    ME,
+  );
+  await screen.findByText("Lanka Tours");
+  const page = () => {
+    act(() => void window.dispatchEvent(new Event("beforeprint")));
+    const words = document.querySelector(".print-area")?.textContent;
+    act(() => void window.dispatchEvent(new Event("afterprint")));
+    return words;
+  };
+  expect(page()).not.toContain("may have changed");
+  onlineManager.setOnline(false);
+  try {
+    await act(async () => {
+      void queryClient.refetchQueries();
+      await Promise.resolve();
+    });
+    // Not in a `waitFor`: printing changes the page, which would call it again.
+    expect(page()).toMatch(/No connection\. What is shown was read on .* and may have changed\./);
+  } finally {
+    onlineManager.setOnline(true);
+  }
 });
 
 /** The four with no dates of their own, which are as of the day they were read. */

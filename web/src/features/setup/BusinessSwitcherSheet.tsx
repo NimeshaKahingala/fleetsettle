@@ -142,7 +142,7 @@ export function BusinessSwitcherSheet({
     // title (see its doc comment: dedicated content behind the sheet, not
     // nothing), and two identical headings on screen at once is confusing
     // for a screen reader as much as for a sighted reader.
-    <Sheet open={open} onOpenChange={onOpenChange} title="Businesses">
+    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Businesses">
       <div className="flex flex-col gap-4">
         <ul className="flex flex-col gap-1">
           {businesses.map((membership) => {

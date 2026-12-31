@@ -503,7 +503,12 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
         recordId={driverId}
         of="this driver"
       />
-      <Sheet open={linkInviteOpen} onOpenChange={setLinkInviteOpen} title="Driver account link">
+      <Sheet
+        onOldFigures="typed-only"
+        open={linkInviteOpen}
+        onOpenChange={setLinkInviteOpen}
+        title="Driver account link"
+      >
         <div className="flex flex-col gap-4">
           {linkInviteMutation.isPending ? (
             <p className="text-body-sm text-ink-muted">Creating link…</p>
@@ -516,7 +521,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
               <p className="text-caption text-ink-muted">Expires {linkInvite.expiresAt}</p>
             </Card>
           ) : null}
-          <Button size="cta" onClick={() => setLinkInviteOpen(false)}>
+          <Button size="cta" saves={false} onClick={() => setLinkInviteOpen(false)}>
             Done
           </Button>
         </div>
@@ -566,7 +571,12 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
           </div>
         </Sheet>
       ) : null}
-      <Sheet open={unlinkOpen} onOpenChange={setUnlinkOpen} title="Unlink account?">
+      <Sheet
+        onOldFigures="typed-only"
+        open={unlinkOpen}
+        onOpenChange={setUnlinkOpen}
+        title="Unlink account?"
+      >
         <div className="flex flex-col gap-4 pb-2">
           <p className="text-body text-ink-secondary">
             The driver will lose app access. Their driver record and history stay unchanged.

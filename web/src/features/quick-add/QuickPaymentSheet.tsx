@@ -118,7 +118,12 @@ export function QuickPaymentSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title={titleFor(direction)}>
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title={titleFor(direction)}
+    >
       <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
         {party !== null ? (
           <p className="text-body-sm text-ink-secondary">{party.label}</p>

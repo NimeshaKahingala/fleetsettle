@@ -78,7 +78,12 @@ export function PostClosureChargeSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Record late charge">
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Record late charge"
+    >
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {

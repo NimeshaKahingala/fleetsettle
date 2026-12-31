@@ -1,6 +1,7 @@
 import { Download, Printer } from "lucide-react";
 import { useLayoutEffect } from "react";
 import { Button } from "../../design/primitives/Button.js";
+import { NotRefreshedOnPaper } from "../../design/primitives/NotRefreshed.js";
 import { cn } from "../../lib/cn.js";
 import { formatTimestamp } from "../../lib/formatTimestamp.js";
 import { saveBlob } from "../../lib/saveBlob.js";
@@ -78,6 +79,7 @@ function Paper({ title, output }: { title: string; output: ReportOutput }) {
       )}
     >
       <header className="mb-4">
+        <NotRefreshedOnPaper />
         <p className="text-body-sm text-ink-secondary">{business.name}</p>
         <h1 className="text-title-lg font-semibold text-ink-primary">{title}</h1>
         {output.vehicle !== undefined ? (

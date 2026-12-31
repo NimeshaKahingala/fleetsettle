@@ -4,6 +4,7 @@ import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { AppBarMergeContext } from "./AppShell.js";
 import { Button } from "./Button.js";
+import { HoldsSaves, WhyNotSaved } from "./HoldsSaves.js";
 import { usePane } from "./ListDetail.js";
 
 export interface ScreenAction {
@@ -61,6 +62,12 @@ export interface ScreenProps {
   offlineBanner?: React.ReactNode;
   /** §14/M-31: top-level routes can opt into a wider canvas for a route-owned two-pane layout; ordinary forms/lists stay at the readable default. */
   contentWidth?: "default" | "wide";
+  /**
+   * M-28: this screen is a form that fills in, shows or sends a figure from a
+   * read, so what saves in it waits while that read is old (`savesHeld.ts`).
+   * For a form in steps, only the step that saves.
+   */
+  holdsSavesWhenOld?: boolean;
   children: React.ReactNode;
 }
 
@@ -84,7 +91,15 @@ export interface ScreenProps {
  * pane's width — its own app bar, its own scroll region, and the action row
  * still a sibling below that region.
  */
-export function Screen({
+export function Screen({ holdsSavesWhenOld = false, ...frame }: ScreenProps) {
+  return (
+    <HoldsSaves rule={holdsSavesWhenOld ? "hold" : undefined}>
+      <Frame {...frame} />
+    </HoldsSaves>
+  );
+}
+
+function Frame({
   title,
   onBack,
   action,
@@ -92,7 +107,7 @@ export function Screen({
   offlineBanner,
   contentWidth = "default",
   children,
-}: ScreenProps) {
+}: Omit<ScreenProps, "holdsSavesWhenOld">) {
   const ActionIcon = action?.icon;
   const merged = useContext(AppBarMergeContext);
   const showBack = usePane() !== "detail";
@@ -156,6 +171,7 @@ export function Screen({
       >
         {children}
       </div>
+      <WhyNotSaved />
       {primaryAction !== undefined ? (
         <div
           className={cn(

@@ -106,7 +106,12 @@ export function ReadOdometerSheet({
   const canSave = readingKm.trim() !== "" && source !== null;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Read the odometer">
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Read the odometer"
+    >
       {result === null ? (
         <div className="flex flex-col gap-4">
           <LastEntryNote mutation={mutation} />
@@ -170,7 +175,7 @@ export function ReadOdometerSheet({
               Below the auto-waive threshold — recorded as waived automatically.
             </p>
           ) : null}
-          <Button size="cta" onClick={() => onOpenChange(false)}>
+          <Button size="cta" saves={false} onClick={() => onOpenChange(false)}>
             Done
           </Button>
         </div>

@@ -187,7 +187,12 @@ export function FuelFillSheet({
     !odometerReadingInvalid;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Log a fuel fill">
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Log a fuel fill"
+    >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         {vehiclesState.kind === "error" ? (

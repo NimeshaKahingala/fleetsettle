@@ -230,10 +230,20 @@ export function PeopleListScreen({
         ]}
       />
 
-      <Sheet open={addDriverOpen} onOpenChange={setAddDriverOpen} title="Add a driver">
+      <Sheet
+        onOldFigures="typed-only"
+        open={addDriverOpen}
+        onOpenChange={setAddDriverOpen}
+        title="Add a driver"
+      >
         <CreateDriverForm onCreated={() => setAddDriverOpen(false)} />
       </Sheet>
-      <Sheet open={addCustomerOpen} onOpenChange={setAddCustomerOpen} title="Add a customer">
+      <Sheet
+        onOldFigures="typed-only"
+        open={addCustomerOpen}
+        onOpenChange={setAddCustomerOpen}
+        title="Add a customer"
+      >
         <CreateCustomerForm onCreated={() => setAddCustomerOpen(false)} />
       </Sheet>
     </Screen>

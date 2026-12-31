@@ -72,7 +72,12 @@ export function InsuranceClaimSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Submit insurance claim">
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Submit insurance claim"
+    >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <MoneyField

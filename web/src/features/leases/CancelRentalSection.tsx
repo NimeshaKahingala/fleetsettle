@@ -57,7 +57,7 @@ export function CancelRentalSection({ lease, customerName, startsOn }: CancelRen
       <Button variant="outline" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         Cancel this rental
       </Button>
-      <Sheet showsRecords open={open} onOpenChange={setOpen} title="Cancel this rental">
+      <Sheet open={open} onOpenChange={setOpen} title="Cancel this rental">
         <div className="flex flex-col gap-4">
           <LastEntryNote mutation={mutation} />
           <p className="text-body text-ink-primary">

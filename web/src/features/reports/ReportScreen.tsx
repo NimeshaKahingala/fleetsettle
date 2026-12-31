@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Screen } from "../../design/primitives/Screen.js";
 import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
-import { useNotRefreshed } from "../../lib/useNotRefreshed.js";
+import { mayHandOver, useNotRefreshed } from "../../lib/useNotRefreshed.js";
 import type { ReportOutput } from "./reportOutput.js";
 import { ReportActions, ReportPaper } from "./ReportPaper.js";
 import { SortMemoryContext, useSortMemory } from "./sortMemory.js";
@@ -78,7 +78,7 @@ export function ReportScreen({
   // M-51: nothing is handed over from a read that failed. A file would not say
   // that it may have changed.
   const note = useNotRefreshed();
-  const output = note === null || note.why === "offline" ? read : undefined;
+  const output = mayHandOver(note) ? read : undefined;
   const chartShown = chart !== undefined && (wide || !showTable);
   const tableShown = chart === undefined || wide || showTable;
 

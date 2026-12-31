@@ -107,7 +107,7 @@ function BankingEventSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Record banking">
+    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Record banking">
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {

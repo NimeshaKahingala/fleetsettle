@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 import { Input } from "../design/primitives/Input.js";
 import { Label } from "../design/primitives/Label.js";
 import { Sheet } from "../design/primitives/Sheet.js";
+import { useSavesHeld } from "../lib/savesHeld.js";
 import { AmountPad } from "./AmountPad.js";
 import { Money } from "./Money.js";
 
@@ -30,6 +31,8 @@ export function MoneyField({
   degrade = false,
 }: MoneyFieldProps) {
   const [open, setOpen] = useState(false);
+  // The pad covers its form, so it says and does what the form would.
+  const { rule } = useSavesHeld();
   const inputId = useId();
   const [text, setText] = useState(() => (valueMinor !== null ? format(valueMinor) : ""));
 
@@ -77,7 +80,18 @@ export function MoneyField({
           <span className="text-ink-muted">Enter {label.toLowerCase()}</span>
         )}
       </button>
-      <Sheet open={open} onOpenChange={setOpen} title={label}>
+      <Sheet
+        open={open}
+        onOpenChange={setOpen}
+        title={label}
+        onOldFigures={
+          expectedMinor !== undefined
+            ? rule === "own-rule"
+              ? rule
+              : "hold"
+            : (rule ?? "typed-only")
+        }
+      >
         <AmountPad
           title={label}
           {...(valueMinor !== null ? { initialValueMinor: valueMinor } : {})}

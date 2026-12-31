@@ -182,7 +182,7 @@ function OwnershipSharesSheet({
                 : "Every active vehicle already has a current split."}
             </p>
           </Card>
-          <Button size="cta" onClick={() => onOpenChange(false)}>
+          <Button size="cta" saves={false} onClick={() => onOpenChange(false)}>
             Done
           </Button>
         </div>
@@ -329,7 +329,7 @@ function ManagementAgreementSheet({
   const canSave = vehicleId !== "" && managerUserId !== "" && !mutation.isPending;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Share vehicle">
+    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Share vehicle">
       {vehicles.length === 0 || managers.length === 0 ? (
         <div className="flex flex-col gap-4">
           <Card>
@@ -337,7 +337,7 @@ function ManagementAgreementSheet({
               {vehicles.length === 0 ? "No active vehicles." : "No manager members are active."}
             </p>
           </Card>
-          <Button size="cta" onClick={() => onOpenChange(false)}>
+          <Button size="cta" saves={false} onClick={() => onOpenChange(false)}>
             Done
           </Button>
         </div>
@@ -627,7 +627,12 @@ export function PartnerSetupScreen({ today, onBack }: PartnerSetupScreenProps) {
         vehicles={vehicles}
         managers={managers}
       />
-      <Sheet open={revokeOpen} onOpenChange={setRevokeOpen} title="Revoke sharing?">
+      <Sheet
+        onOldFigures="typed-only"
+        open={revokeOpen}
+        onOpenChange={setRevokeOpen}
+        title="Revoke sharing?"
+      >
         <div className="flex flex-col gap-4 pb-2">
           <p className="text-body text-ink-secondary">
             This manager loses access to this vehicle. Their past records stay attributed to them.

@@ -11,6 +11,7 @@ import { ReleaseDepositSheet } from "../home/ReleaseDepositSheet.js";
 import { DepositCard } from "./DepositCard.js";
 import { DepositMovementSheet } from "./DepositMovementSheet.js";
 import { VoidDepositMovementSheet } from "./VoidDepositMovementSheet.js";
+import { asItIsNow } from "../../lib/asItIsNow.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 
 export interface CustomerDepositsSectionProps {
@@ -108,7 +109,8 @@ export function CustomerDepositsSection({
     depositId: string;
     movement: DriverViewDepositMovement;
   } | null>(null);
-  const [settleTarget, setSettleTarget] = useState<CustomerDeposit | null>(null);
+  const [settleTapped, setSettleTarget] = useState<CustomerDeposit | null>(null);
+  const settleTarget = asItIsNow(settleTapped, deposits, "id");
   const [topUpTarget, setTopUpTarget] = useState<string | null>(null);
   const topUpDate = useDateAtOpening(topUpTarget !== null, today);
 

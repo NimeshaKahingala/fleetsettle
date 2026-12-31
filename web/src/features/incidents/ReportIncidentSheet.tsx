@@ -71,7 +71,12 @@ export function ReportIncidentSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Report incident">
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Report incident"
+    >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <DateField label="Date" value={occurredOn} today={today} onChange={setOccurredOn} />

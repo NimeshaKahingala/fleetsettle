@@ -13,6 +13,7 @@ import { Screen } from "../../design/primitives/Screen.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
+import { asItIsNow } from "../../lib/asItIsNow.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { ReleaseDepositSheet } from "./ReleaseDepositSheet.js";
 import { useBusinessToday } from "../../lib/useBusinessToday.js";
@@ -76,7 +77,8 @@ export function DepositReleasesScreen({
   // Business-date strings compare correctly as text (YYYY-MM-DD).
   const dueRows = rows.filter((r) => r.holdReleaseDate <= today);
   const upcomingRows = rows.filter((r) => r.holdReleaseDate > today);
-  const [releasing, setReleasing] = useState<DepositReleaseRow | null>(null);
+  const [tapped, setReleasing] = useState<DepositReleaseRow | null>(null);
+  const releasing = asItIsNow(tapped, rows, "depositId");
 
   function renderRow(row: DepositReleaseRow, due: boolean) {
     return (

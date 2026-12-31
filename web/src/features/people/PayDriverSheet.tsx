@@ -92,7 +92,7 @@ export function PayDriverSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Pay the driver">
+    <Sheet onOldFigures="typed-only" open={open} onOpenChange={onOpenChange} title="Pay the driver">
       <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
         <LastEntryNote mutation={mutation} />
         <Controller

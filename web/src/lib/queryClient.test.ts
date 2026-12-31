@@ -395,3 +395,47 @@ test("GAP-271: a sheet opened while the question is unanswered has nothing read 
   await pass(60_000);
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+test("GAP-343: one read that never comes does not hold back the rest for ever: coming back reads the screen again", async () => {
+  vi.useFakeTimers();
+  const { client, write } = setUp();
+  const read = vi.fn(() => Promise.resolve("driver"));
+  const hangs = vi.fn(() => Promise.resolve("list"));
+  new QueryObserver(client, { queryKey: ["driver"], queryFn: read }).subscribe(() => undefined);
+  new QueryObserver(client, { queryKey: ["list"], queryFn: hangs }).subscribe(() => undefined);
+  await pass(0);
+  hangs.mockReturnValue(new Promise(() => undefined));
+  await write(unanswered).catch(() => undefined);
+  await pass(2_000);
+  expect(read).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new Event("visibilitychange"));
+  await pass(5_000);
+  expect(read).toHaveBeenCalledTimes(2);
+  // It has had its ten seconds.
+  await pass(5_000);
+  window.dispatchEvent(new Event("visibilitychange"));
+  await pass(0);
+  expect(read).toHaveBeenCalledTimes(3);
+  // And the asking is over: nothing is read again by itself.
+  await pass(120_000);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test("GAP-343: a read still being tried after those ten seconds, and failing, keeps the asking up", async () => {
+  vi.useFakeTimers();
+  const { client, write } = setUp();
+  const slowly = () =>
+    new Promise((_resolve, reject) => {
+      setTimeout(() => reject(new TypeError("Failed to fetch")), 3_000);
+    });
+  const read = vi.fn<() => Promise<unknown>>(() => Promise.resolve("driver"));
+  new QueryObserver(client, { queryKey: ["driver"], queryFn: read }).subscribe(() => undefined);
+  await pass(0);
+  read.mockImplementation(slowly);
+  await write(unanswered).catch(() => undefined);
+  await pass(60_000);
+  read.mockResolvedValue("driver");
+  read.mockClear();
+  await pass(60_000);
+  expect(read).toHaveBeenCalled();
+});

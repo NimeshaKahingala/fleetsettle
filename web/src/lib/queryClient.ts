@@ -1,8 +1,9 @@
 import { MutationCache, QueryCache, QueryClient, type Query } from "@tanstack/react-query";
 import { ApiError, isFromApi, NoAnswerError } from "./api.js";
 import { checkForUpdate } from "./appUpdate.js";
-import { currentVisit, isDialogOpen, noteSave, whenNoDialog } from "./entryOnScreen.js";
+import { currentVisit, isDialogOpen, noteDoubt, noteSave, whenNoDialog } from "./entryOnScreen.js";
 import { shouldRetryQuery } from "./queryRetry.js";
+import { SLOW_READ_MS, watchSlowReads } from "./slowReads.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
 /**
@@ -47,7 +48,9 @@ const ASK_TIMEOUT_MS = 10_000;
  *
  * Until then a screen keeps what it was showing, and says that it is old and
  * since when (`NotRefreshed`, M-28). If the connection goes again during the
- * reading, or the sign-in runs out, the asking starts over.
+ * reading, or the sign-in runs out, the asking starts over. A read that never
+ * comes ends it: the server has answered, that read is called old where it is
+ * shown, and coming back to the tab reads everything again as usual.
  */
 function rereadWhenAnswered(queryClient: QueryClient, ask: () => Promise<unknown>) {
   let running = false;
@@ -114,13 +117,24 @@ function rereadWhenAnswered(queryClient: QueryClient, ask: () => Promise<unknown
       if (event.type !== "updated" || event.action.type !== "error") return;
       if (shown.has(event.query) && !saidNo(event.action.error)) complete = false;
     });
-    await Promise.all([
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const longEnough = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SLOW_READ_MS);
+    });
+    const everything = Promise.all([
       queryClient.invalidateQueries({
         predicate: (query) => notSession(query) && query.queryKey[0] !== "reports",
       }),
       markReportsStale(queryClient),
     ]);
+    await Promise.race([everything, longEnough]);
+    clearTimeout(timer);
     stop();
+    // Still being tried, but its first try got no answer.
+    const failing = cache
+      .findAll({ predicate: isShown })
+      .some(({ state }) => state.fetchFailureCount > 0 && !saidNo(state.fetchFailureReason));
+    if (failing) complete = false;
     return complete;
   };
 
@@ -178,7 +192,10 @@ export function createAppQueryClient(ask: () => Promise<unknown>): QueryClient {
         noteSave(false, sentOn.get(mutation));
       },
       onError: (err, _variables, _result, mutation) => {
-        if (err instanceof NoAnswerError) rereadInDoubt.start();
+        if (err instanceof NoAnswerError) {
+          noteDoubt(sentOn.get(mutation));
+          rereadInDoubt.start();
+        }
         if (!(err instanceof ApiError)) return;
         // GAP-274: this refusal sends the person to look at what was recorded,
         // and everything read since is missing it.
@@ -222,6 +239,7 @@ export function createAppQueryClient(ask: () => Promise<unknown>): QueryClient {
       },
     },
   });
+  watchSlowReads(queryClient);
   const rereadInDoubt = rereadWhenAnswered(queryClient, ask);
   return queryClient;
 }

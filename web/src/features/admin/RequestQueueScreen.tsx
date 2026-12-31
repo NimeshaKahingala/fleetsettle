@@ -163,7 +163,12 @@ export function RequestQueueScreen({ onBack }: RequestQueueScreenProps) {
         actions={requestActions}
       />
 
-      <Sheet open={approveOpen} onOpenChange={setApproveOpen} title="Approve this request?">
+      <Sheet
+        onOldFigures="typed-only"
+        open={approveOpen}
+        onOpenChange={setApproveOpen}
+        title="Approve this request?"
+      >
         <div className="flex flex-col gap-4 pb-2">
           <p className="text-body text-ink-secondary">
             {selected?.name} will become a real business, ready to use right away.
@@ -184,7 +189,12 @@ export function RequestQueueScreen({ onBack }: RequestQueueScreenProps) {
         </div>
       </Sheet>
 
-      <Sheet open={rejectOpen} onOpenChange={setRejectOpen} title="Decline this request?">
+      <Sheet
+        onOldFigures="typed-only"
+        open={rejectOpen}
+        onOpenChange={setRejectOpen}
+        title="Decline this request?"
+      >
         <div className="flex flex-col gap-4 pb-2">
           <p className="text-body text-ink-secondary">
             The requester will see this reason, and can submit a new request.

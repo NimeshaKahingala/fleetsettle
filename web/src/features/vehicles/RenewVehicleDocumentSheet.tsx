@@ -22,6 +22,7 @@ import {
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useFollowRecord } from "../../lib/useFollowRecord.js";
 
 export interface RenewVehicleDocumentSheetProps {
   open: boolean;
@@ -53,22 +54,18 @@ export function RenewVehicleDocumentSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
-  const {
-    control,
-    register,
-    handleSubmit,
-    setValue,
-    watch,
-    reset,
-    formState: { errors },
-  } = useForm<RenewVehicleDocumentValues>({
-    resolver: zodResolver(renewVehicleDocumentSchema),
-    defaultValues: {
-      docType: initialDocument?.docType ?? "insurance",
-      expiryDate: (initialDocument?.expiryDate ?? today) as BusinessDate,
-      reference: initialDocument?.reference ?? "",
-    },
-  });
+  const recorded: RenewVehicleDocumentValues = {
+    docType: initialDocument?.docType ?? "insurance",
+    expiryDate: (initialDocument?.expiryDate ?? today) as BusinessDate,
+    reference: initialDocument?.reference ?? "",
+  };
+  const { control, register, handleSubmit, setValue, watch, reset, formState } =
+    useForm<RenewVehicleDocumentValues>({
+      resolver: zodResolver(renewVehicleDocumentSchema),
+      defaultValues: recorded,
+    });
+
+  const { errors } = formState;
 
   const mutation = useEntryMutation(open, {
     entry: "renew-paperwork",
@@ -96,14 +93,11 @@ export function RenewVehicleDocumentSheet({
   useEffect(() => {
     if (!open) return;
     mutation.reset();
-    reset({
-      docType: initialDocument?.docType ?? "insurance",
-      expiryDate: (initialDocument?.expiryDate ?? today) as BusinessDate,
-      reference: initialDocument?.reference ?? "",
-    });
+    reset(recorded);
     // Sync when the sheet opens; while open, user edits should stay local.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
   }, [open]);
+  useFollowRecord({ reset, formState }, open, recorded);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Renew paperwork">

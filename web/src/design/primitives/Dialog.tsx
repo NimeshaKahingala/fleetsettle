@@ -75,6 +75,7 @@ export function DialogConfirmFooter({
   onCancel,
   variant = "primary",
   confirmDisabled = false,
+  saves = true,
 }: {
   confirmLabel: string;
   onConfirm: () => void;
@@ -82,10 +83,18 @@ export function DialogConfirmFooter({
   variant?: "primary" | "destructive";
   /** e.g. a required reason field not yet filled in (`RequestQueueScreen`'s decline sheet) — the confirm stays visible but inert rather than submitting an empty value the server would 400 on anyway. */
   confirmDisabled?: boolean;
+  /** False if confirming saves nothing (`Button`). */
+  saves?: boolean;
 }) {
   return (
     <>
-      <Button size="cta" variant={variant} onClick={onConfirm} disabled={confirmDisabled}>
+      <Button
+        size="cta"
+        variant={variant}
+        onClick={onConfirm}
+        disabled={confirmDisabled}
+        saves={saves}
+      >
         {confirmLabel}
       </Button>
       <Button variant="ghost" onClick={onCancel}>

@@ -38,6 +38,8 @@ let entryAddress: string | null = null;
 let visit = 0;
 /** Whether the last save sent on this visit was refused as invalid. */
 let refusedHere = false;
+/** Whether a save sent on this visit got no answer, which the screen says until the person leaves it. */
+let doubtHere = false;
 const listeners = new Set<() => void>();
 
 function pageHasEntryField(): boolean {
@@ -64,6 +66,7 @@ function tellListeners(): void {
 export function leaveScreen(): void {
   visit += 1;
   refusedHere = false;
+  doubtHere = false;
   tellListeners();
 }
 
@@ -73,8 +76,19 @@ export const currentVisit = (): number => visit;
 export function noteSave(refused: boolean, sentOn: number | undefined): void {
   if (sentOn !== visit) return;
   refusedHere = refused;
+  if (!refused) doubtHere = false;
   tellListeners();
 }
+
+/** A save sent on that visit may or may not have been saved. */
+export function noteDoubt(sentOn: number | undefined): void {
+  if (sentOn !== visit) return;
+  doubtHere = true;
+  tellListeners();
+}
+
+/** Something would be lost with this screen: an entry, or that a save on it may have been saved. */
+export const isWorkOnScreen = (): boolean => doubtHere || entryOnScreen() !== null;
 
 export function entryOnScreen(): EntryOnScreen {
   const address = window.location.pathname;

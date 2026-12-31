@@ -153,7 +153,7 @@ export function ReleaseDepositSheet({
   }
 
   return (
-    <Sheet showsRecords open={open} onOpenChange={onOpenChange} title="Release this deposit">
+    <Sheet open={open} onOpenChange={onOpenChange} title="Release this deposit">
       <form className="flex flex-col gap-4" onSubmit={(e) => void handleSubmit(save)(e)}>
         <LastEntryNote mutation={mutation} />
         <Card className="flex items-center justify-between gap-4">

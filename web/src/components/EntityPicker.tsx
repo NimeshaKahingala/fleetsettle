@@ -72,7 +72,13 @@ export function EntityPicker({
         )}
       </button>
 
-      <Sheet open={open} onOpenChange={setOpen} title={label} className="flex max-h-[85svh]">
+      <Sheet
+        onOldFigures="typed-only"
+        open={open}
+        onOpenChange={setOpen}
+        title={label}
+        className="flex max-h-[85svh]"
+      >
         {pending ? (
           <p className="text-body text-ink-muted">Loading…</p>
         ) : (

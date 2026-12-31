@@ -13,6 +13,7 @@ import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { invalidateIdentityReads } from "../../lib/invalidateIdentityReads.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useFollowRecord } from "../../lib/useFollowRecord.js";
 
 export interface EditCustomerSheetProps {
   open: boolean;
@@ -109,15 +110,12 @@ export function EditCustomerSheet({ open, onOpenChange, customer }: EditCustomer
     () => editCustomerFormSchema(customer.customerType),
     [customer.customerType],
   );
-  const {
-    register,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = useForm<EditCustomerFormValues>({
+  const { register, handleSubmit, reset, formState } = useForm<EditCustomerFormValues>({
     resolver: zodResolver(schema),
     defaultValues: defaultsFor(customer),
   });
+
+  const { errors } = formState;
 
   const mutation = useEntryMutation(open, {
     entry: "edit-customer",
@@ -141,6 +139,7 @@ export function EditCustomerSheet({ open, onOpenChange, customer }: EditCustomer
     // Re-seed from the record each time the sheet opens; while open, edits stay local.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
   }, [open]);
+  useFollowRecord({ reset, formState }, open, defaultsFor(customer));
 
   const isPerson = customer.customerType === "person";
 

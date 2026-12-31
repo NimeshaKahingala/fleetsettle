@@ -485,6 +485,12 @@
     display: none;
   }
 
+  /* Signed out (M-28): the screen behind the words is hidden, and must not come
+     back on paper through the rules above. */
+  body .covered.covered {
+    display: none;
+  }
+
   /* 5b — a report on paper (GAP-260, M-51). A row and the lines beneath it
      are one `tbody`, and a heading stays with the table it heads. */
   .print-portrait {

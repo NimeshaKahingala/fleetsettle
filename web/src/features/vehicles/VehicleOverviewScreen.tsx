@@ -56,6 +56,7 @@ import {
   INCIDENT_STATUS_BADGE_VARIANT,
   INCIDENT_STATUS_LABEL,
 } from "../../lib/incidentStatusLabel.js";
+import { asItIsNow } from "../../lib/asItIsNow.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { VEHICLE_DOC_TYPE_LABEL } from "../../lib/vehicleDocumentLabel.js";
 import { VEHICLE_LIFECYCLE_LABEL, VEHICLE_LIFECYCLE_VARIANT } from "../../lib/vehicleLifecycle.js";
@@ -179,7 +180,7 @@ export function VehicleOverviewScreen({
   // GAP-239/F-1.12: `dailyOperations`, the gate on both reads the history
   // sheet makes (`GET /api/audit-log/…` and `GET /api/business-member`).
   const canViewHistory = selectedRole !== undefined && can(selectedRole, "dailyOperations");
-  const [selectedDocument, setSelectedDocument] = useState<VehicleDocumentResponse | null>(null);
+  const [documentTapped, setSelectedDocument] = useState<VehicleDocumentResponse | null>(null);
   const [selectedLeaseDayException, setSelectedLeaseDayException] =
     useState<LeaseDayExceptionResponse | null>(null);
   const vehicleQuery = useQuery({
@@ -243,6 +244,7 @@ export function VehicleOverviewScreen({
   const incidentsState = useQueryState(incidentsQuery);
 
   const documents = documentsQuery.data ?? [];
+  const selectedDocument = asItIsNow(documentTapped, documents, "docType");
   const expenses = expensesQuery.data ?? [];
   const incidents = incidentsQuery.data ?? [];
   const leaseDayExceptions = leaseDayExceptionsQuery.data ?? [];

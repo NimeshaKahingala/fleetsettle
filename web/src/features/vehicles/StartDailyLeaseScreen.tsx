@@ -352,7 +352,12 @@ export function StartDailyLeaseScreen({
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
         ) : null}
 
-        <Sheet open={addDriverOpen} onOpenChange={setAddDriverOpen} title="Add a driver">
+        <Sheet
+          onOldFigures="typed-only"
+          open={addDriverOpen}
+          onOpenChange={setAddDriverOpen}
+          title="Add a driver"
+        >
           <CreateDriverForm
             onCreated={(created) => {
               setDriver({ id: created.id, label: created.name });

@@ -75,7 +75,12 @@ export function CustomerContributionSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Customer contribution">
+    <Sheet
+      onOldFigures="typed-only"
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Customer contribution"
+    >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <MoneyField

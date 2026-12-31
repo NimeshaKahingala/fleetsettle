@@ -4,6 +4,7 @@ import {
   expectNoHorizontalScrollAt360And320,
   mockJson,
   mockOperateDashboardEndpoints,
+  SESSION_OPERATE,
 } from "./support/mocks.js";
 import { mockVehicles } from "./support/vehicles.js";
 
@@ -17,6 +18,7 @@ const START = new Date("2026-12-30T18:40:00Z");
 const READ = "What is shown was read on 31 Dec 2026, 00:10 and may have changed.";
 
 type Fault = "none" | "dead" | "signed out" | "broken";
+const BROKEN = { status: 500, json: { code: "INTERNAL_ERROR", error: "No", requestId: "r1" } };
 
 /** What becomes of every request from now on. */
 async function server(page: Page) {
@@ -194,3 +196,214 @@ for (const width of [360, 1280]) {
     if (width === 360) await expectNoHorizontalScrollAt360And320(page);
   });
 }
+
+/** One record on screen, which another device then changes while this one cannot read it. */
+async function changedElsewhere(page: Page, address: string, records: Record<string, unknown>) {
+  await page.clock.install({ time: START });
+  const state = { records, failing: null as RegExp | null, hanging: null as RegExp | null };
+  const writes: { path: string; body: unknown }[] = [];
+  const reads: string[] = [];
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== "GET") {
+      writes.push({ path, body: request.postDataJSON() });
+      return route.fulfill({ status: 200, json: { id: "saved" } });
+    }
+    reads.push(path);
+    if (state.hanging?.test(path) === true) return;
+    if (state.failing?.test(path) === true) return route.fulfill(BROKEN);
+    const record = state.records[path];
+    if (record !== undefined) return route.fulfill({ status: 200, json: record });
+    if (path === "/api/session") return route.fulfill({ status: 200, json: SESSION_OPERATE });
+    return route.fulfill({ status: 200, json: [] });
+  });
+  await page.goto(address);
+  return { state, writes, reads };
+}
+const ALL_BUT_SESSION = /^\/api\/(?!session)/;
+const WAITS = `Couldn't refresh. ${READ} Try again before saving.`;
+
+const incident = (received: string) => ({
+  id: "i1",
+  vehicleId: "v1",
+  leaseId: "l1",
+  tripId: null,
+  occurredOn: "2026-12-01",
+  description: "Bumper",
+  status: "recovery_pending",
+  offRoadFrom: null,
+  offRoadTo: null,
+  rentTreatment: null,
+  closedAt: null,
+  bottomLine: {
+    totalRepairCostMinor: "10000000",
+    totalRecoveredMinor: received,
+    pendingRecoveryMinor: "0",
+    netCostMinor: "0",
+  },
+  recoveries: [
+    {
+      id: "r1",
+      incidentId: "i1",
+      source: "customer",
+      agreedAmountMinor: "5000000",
+      receivedAmountMinor: received,
+      replacesId: null,
+      belongsToPeriodStart: null,
+      voidedAt: null,
+      voidedReason: null,
+    },
+  ],
+  insuranceClaim: {
+    id: "c1",
+    incidentId: "i1",
+    claimedAmountMinor: "6000000",
+    excessBorneMinor: "1000000",
+    status: "submitted",
+    receivedAmountMinor: received,
+    receivedOn: null,
+  },
+});
+
+for (const [sheetName, open, path] of [
+  ["Mark received", /^Mark received$/, "/api/incident/i1/recovery/r1/receive"],
+  ["Settle insurance claim", /Insurance claim/, "/api/incident/i1/insurance-claim/c1/settle"],
+] as const) {
+  test(`GAP-321: ${sheetName} does not save an old amount over a newer one`, async ({ page }) => {
+    const { state, writes } = await changedElsewhere(page, "/incidents/i1", {
+      "/api/incident/i1": incident("2000000"),
+    });
+    await expect(page.getByText("Bumper")).toBeVisible();
+    state.records["/api/incident/i1"] = incident("3500000");
+    state.failing = ALL_BUT_SESSION;
+    await comeBack(page);
+    await secondsPass(page, 20);
+    await page.getByRole("button", { name: open }).click();
+    const sheet = page.getByRole("dialog", { name: sheetName });
+    await expect(sheet.getByText(WAITS)).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Rs 20,000" })).toBeVisible();
+    const save = sheet.getByRole("button", { name: "Save", exact: true });
+    await expect(save).toBeDisabled();
+    await expectNoHorizontalScrollAt360And320(page);
+
+    state.failing = null;
+    await sheet.getByRole("button", { name: "Try again" }).click();
+    await expect(sheet.getByRole("button", { name: "Rs 35,000" })).toBeVisible();
+    await save.click();
+    await expect.poll(() => writes.length).toBe(1);
+    expect(writes[0]).toMatchObject({ path, body: { receivedAmountMinor: "3500000" } });
+  });
+}
+
+const rental = (rent: string) => ({
+  id: "l1",
+  vehicleId: "v1",
+  customerId: "c1",
+  status: "active",
+  startDate: "2026-01-12",
+  endDate: null,
+  billingDay: 12,
+  rentAmountMinor: rent,
+  mileageDailyLimitKm: 100,
+  mileageExcessRateMinor: "5000",
+  reminderDaysBefore: 3,
+});
+
+test("GAP-321: Renew does not put an old rent back", async ({ page }) => {
+  const { state, writes } = await changedElsewhere(page, "/leases/l1", {
+    "/api/lease/l1": rental("5000000"),
+    "/api/customer/c1": { id: "c1", name: "Kamal", customerType: "person" },
+  });
+  await expect(page.getByText("Monthly amount")).toBeVisible();
+  state.records["/api/lease/l1"] = rental("6000000");
+  state.failing = ALL_BUT_SESSION;
+  await comeBack(page);
+  await secondsPass(page, 20);
+  await page.getByRole("button", { name: "Lease actions" }).click();
+  await page.getByRole("button", { name: "Renew" }).click();
+  const sheet = page.getByRole("dialog", { name: "Renew" });
+  await expect(sheet.getByText(WAITS)).toBeVisible();
+  const save = sheet.getByRole("button", { name: "Save new terms" });
+  await expect(save).toBeDisabled();
+  await sheet.getByRole("button", { name: "More" }).click();
+  await sheet.getByLabel("Daily km limit").fill("150");
+
+  state.failing = null;
+  await sheet.getByRole("button", { name: "Try again" }).click();
+  await expect(sheet.getByRole("button", { name: "Rs 60,000" })).toBeVisible();
+  // What was typed is still there.
+  await expect(sheet.getByLabel("Daily km limit")).toHaveValue("150");
+  await save.click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]?.body).toEqual({ rentAmountMinor: "6000000", mileageDailyLimitKm: 150 });
+});
+
+test("GAP-321: the driver statement is not printed from old figures, and the browser's own print says that they are old", async ({
+  page,
+}) => {
+  const { state } = await changedElsewhere(page, "/people/drivers/d1/statement", {
+    "/api/driver/d1": { id: "d1", name: "Sunil", mobile: null },
+    "/api/driver/d1/balances": { driverId: "d1", owedToUsMinor: "0", owedByUsMinor: "1200000" },
+    "/api/driver/d1/view": {
+      owedToUsMinor: "0",
+      owedByUsMinor: "1200000",
+      days: [],
+      trips: [],
+      advances: [],
+      offsets: [],
+      deposit: null,
+      owedToUsObligations: [],
+    },
+  });
+  const print = page.getByRole("button", { name: "Print" });
+  await expect(print).toBeVisible();
+  state.failing = ALL_BUT_SESSION;
+  await comeBack(page);
+  await secondsPass(page, 20);
+  await expect(page.getByText(`Couldn't refresh. ${READ}`).first()).toBeAttached();
+  await expect(print).toHaveCount(0);
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".print-area").getByText(`Couldn't refresh. ${READ}`)).toBeVisible();
+  await expect(page.locator(".print-area").getByText("Rs 12,000").first()).toBeVisible();
+  await page.emulateMedia({ media: null });
+
+  // Signed out, the figures go: from the screen, and from paper.
+  await page.unroute("**/api/**");
+  await page.route("**/api/**", (route) =>
+    route.fulfill({
+      status: 401,
+      json: { code: "INVALID_TOKEN", error: "Invalid token", requestId: "r1" },
+    }),
+  );
+  await comeBack(page);
+  await secondsPass(page, 20);
+  await expect(page.getByRole("alert")).toContainText("You've been signed out.");
+  await expect(page.getByText("Rs 12,000").first()).toBeHidden();
+  await page.emulateMedia({ media: "print" });
+  await expect(page.getByText("Rs 12,000").first()).toBeHidden();
+});
+
+test("GAP-343: after a save with no answer, one read that never comes is called old and does not stop the others", async ({
+  page,
+}) => {
+  const api = await fillInDailyLease(page);
+  let hangs = true;
+  await page.route("**/api/driver", (route) => (hangs ? undefined : route.fallback()));
+  api.fault = "dead";
+  await start(page).click();
+  await expect(page.getByText(MAY_HAVE_BEEN_SAVED)).toBeVisible();
+  api.fault = "none";
+  await secondsPass(page, 60);
+  await expect(page.getByText(`Couldn't refresh. ${READ}`)).toBeVisible();
+  await expect(page.getByText(MAY_HAVE_BEEN_SAVED)).toBeVisible();
+  await expectForm(page);
+  api.reads = [];
+  await comeBack(page);
+  await expect.poll(() => api.reads).toContain("/api/vehicle/v1");
+  hangs = false;
+  await secondsPass(page, 15);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText(READ)).toHaveCount(0);
+  await expectForm(page);
+});
