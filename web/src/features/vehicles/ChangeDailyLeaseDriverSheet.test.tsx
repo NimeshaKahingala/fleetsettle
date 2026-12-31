@@ -3,6 +3,7 @@ import type { DailyLeaseResponse, DriverResponse } from "@fleetsettle/shared/sch
 import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import { dailyLeaseRow } from "../../test/dailyLeases.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { ChangeDailyLeaseDriverSheet } from "./ChangeDailyLeaseDriverSheet.js";
 
@@ -48,8 +49,7 @@ test("submits the selected replacement driver and effective date", async () => {
       open
       onOpenChange={() => {}}
       vehicleId="v1"
-      dailyLeaseId="dl1"
-      currentDriverId="d1"
+      dailyLeases={[dailyLeaseRow("dl1", "2026-06-01", null)]}
       today={today}
     />,
     { get, post },
@@ -78,8 +78,7 @@ test("keeps submit disabled until a replacement driver is chosen", async () => {
       open
       onOpenChange={() => {}}
       vehicleId="v1"
-      dailyLeaseId="dl1"
-      currentDriverId="d1"
+      dailyLeases={[dailyLeaseRow("dl1", "2026-06-01", null)]}
       today={today}
     />,
     { get },
