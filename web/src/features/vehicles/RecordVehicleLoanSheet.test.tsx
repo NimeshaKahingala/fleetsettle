@@ -11,6 +11,7 @@ import {
   seedLoanReads,
 } from "../../test/loanFixtures.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
+import { withRequestKey } from "../../test/requestKey.js";
 import { RecordVehicleLoanSheet } from "./RecordVehicleLoanSheet.js";
 
 const today = asBusinessDate("2026-08-15");
@@ -52,14 +53,14 @@ test("U-2: saves with level-1 fields only, and the body carries nothing else", a
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   expect(post.mock.calls[0]).toEqual([
     "/api/vehicle-loan",
-    {
+    withRequestKey({
       vehicleId: "v1",
       lender: "People's Leasing",
       principalMinor: "1000",
       totalRepayableMinor: "1240",
       termMonths: 24,
       startedOn: today,
-    },
+    }),
   ]);
 });
 
@@ -110,19 +111,21 @@ test("level 2: instalment, down payment with its one owner, and an owner's name 
   await user.click(screen.getByRole("button", { name: "Record the loan" }));
 
   await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-  expect(post.mock.calls[0]?.[1]).toEqual({
-    vehicleId: "v1",
-    lender: "People's Leasing",
-    principalMinor: "1000",
-    totalRepayableMinor: "1240",
-    termMonths: 24,
-    startedOn: today,
-    monthlyPaymentMinor: "50",
-    paymentDay: 12,
-    downPaymentMinor: "200",
-    downPaymentByUserId: OWNER_ID,
-    liabilityOwnerUserId: OWNER_ID,
-  });
+  expect(post.mock.calls[0]?.[1]).toEqual(
+    withRequestKey({
+      vehicleId: "v1",
+      lender: "People's Leasing",
+      principalMinor: "1000",
+      totalRepayableMinor: "1240",
+      termMonths: 24,
+      startedOn: today,
+      monthlyPaymentMinor: "50",
+      paymentDay: 12,
+      downPaymentMinor: "200",
+      downPaymentByUserId: OWNER_ID,
+      liabilityOwnerUserId: OWNER_ID,
+    }),
+  );
 });
 
 test("the owner pickers offer owners only, never the manager", async () => {

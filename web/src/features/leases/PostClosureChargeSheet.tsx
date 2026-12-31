@@ -11,6 +11,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface PostClosureChargeSheetProps {
   open: boolean;
@@ -33,6 +34,7 @@ export function PostClosureChargeSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
+  const requestKey = useRequestKey(open);
   const [amountMinor, setAmountMinor] = useState<Minor | null>(null);
   const [dueOn, setDueOn] = useState<BusinessDate>(today);
   const [note, setNote] = useState("");
@@ -46,6 +48,7 @@ export function PostClosureChargeSheet({
 
   const mutation = useEntryMutation(open, {
     entry: "late-charge",
+    sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<PostClosureChargeResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
       if (source.type === "lease") {
@@ -60,7 +63,7 @@ export function PostClosureChargeSheet({
     },
   });
 
-  // M-61: the whole request is fixed here, at the tap.
+  // GAP-279: the whole request is fixed here, at the tap (see `useRequestKey`).
   function save(value: Minor) {
     mutation.mutate({
       path: "/api/post-closure-charge",
@@ -73,6 +76,7 @@ export function PostClosureChargeSheet({
         amountMinor: toWire(value),
         dueOn,
         ...(note.trim() !== "" ? { note: note.trim() } : {}),
+        requestKey: requestKey(),
       },
     });
   }
