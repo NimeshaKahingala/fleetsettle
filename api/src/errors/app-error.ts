@@ -174,7 +174,7 @@ export class DailyLeaseOverlapsError extends AppError {
   }
 }
 
-/** GAP-278: DM §13.3 lists the two known pairs of saves that can meet like this. */
+/** GAP-278: DM §13.3 lists the known pairs of saves that can meet like this. */
 export class TryAgainError extends AppError {
   constructor() {
     super(

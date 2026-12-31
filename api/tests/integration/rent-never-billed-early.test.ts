@@ -294,6 +294,8 @@ describe("billing while the rental is being changed (two connections)", SLOW, ()
         closingDate: asBusinessDate("2026-04-25"),
         finalPeriodMode: "full",
         userId,
+        // The day billing runs, when the second month has begun: only the close stops it.
+        today: asBusinessDate(secondMonth),
       }),
     );
     expect(result).toMatchObject({ ok: false, err: { status: 400, code: "VALIDATION_ERROR" } });
