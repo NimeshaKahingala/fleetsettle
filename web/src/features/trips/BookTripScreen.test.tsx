@@ -34,6 +34,11 @@ const driver: DriverResponse = {
   licenceExpiry: null,
 };
 
+/** The one amount a daily lease has had since long before any day here. */
+const atOneAmount = (dailyLeaseAmountMinor: string) => [
+  { dailyLeaseAmountMinor, effectiveFrom: "2025-01-01", effectiveTo: null },
+];
+
 function baseGet(overrides: Record<string, unknown> = {}) {
   const get = vi.fn();
   get.mockImplementation((path: string) => {
@@ -181,12 +186,19 @@ test.each([
       effectiveFrom: "2026-01-01",
       effectiveTo,
       dailyLeaseAmountMinor: "500000",
+      amounts: atOneAmount("500000"),
       driverId: "d1",
       driverName: "Sunil Perera",
     };
     const over = { effectiveFrom: "2025-01-01", effectiveTo: "2025-12-31" };
     const dailyLeases = [
-      { ...paused, ...over, id: "dl0", dailyLeaseAmountMinor: "300000" },
+      {
+        ...paused,
+        ...over,
+        id: "dl0",
+        dailyLeaseAmountMinor: "300000",
+        amounts: atOneAmount("300000"),
+      },
       paused,
     ];
     const get = baseGet({
@@ -231,6 +243,7 @@ describe("GAP-314: a day already recorded is not paused, and its income stays", 
       effectiveFrom: "2026-07-13",
       effectiveTo: null,
       dailyLeaseAmountMinor: "700000",
+      amounts: atOneAmount("700000"),
       driverId: "d2",
       driverName: "Kamal Silva",
     },
@@ -239,6 +252,7 @@ describe("GAP-314: a day already recorded is not paused, and its income stays", 
       effectiveFrom: "2026-01-01",
       effectiveTo: "2026-07-12",
       dailyLeaseAmountMinor: "500000",
+      amounts: atOneAmount("500000"),
       driverId: "d1",
       driverName: "Sunil Perera",
     },
@@ -274,6 +288,55 @@ describe("GAP-314: a day already recorded is not paused, and its income stays", 
   test("open days either side of a driver change: each at its own daily lease's amount", async () => {
     await openConfirmStep([row({ sourceId: "first" }), row({ businessDate: "2026-07-16" })]);
     expect(await screen.findByText(/pauses 2 days/)).toHaveTextContent("Rs 12,000");
+  });
+});
+
+describe("GAP-315: an amount agreed from a later date", () => {
+  const paused = (businessDate: string): VehicleCalendarDay => ({
+    businessDate,
+    arrangement: "B",
+    sourceType: "daily_lease",
+    sourceId: "dl1",
+    isHold: false,
+    dayRecordState: "open",
+  });
+  // Rs 5,000 a day until 15 Jul, Rs 6,000 from the 16th.
+  const amounts = [
+    { dailyLeaseAmountMinor: "500000", effectiveFrom: "2026-01-01", effectiveTo: "2026-07-15" },
+    { dailyLeaseAmountMinor: "600000", effectiveFrom: "2026-07-16", effectiveTo: null },
+  ];
+
+  test.each([
+    ["the last day before it", ["2026-07-15"], amounts, "Rs 5,000"],
+    ["its first day", ["2026-07-16"], amounts, "Rs 6,000"],
+    ["days either side of it", ["2026-07-15", "2026-07-16"], amounts, "Rs 11,000"],
+    ["a day no amount covers: the sum is left unsaid", ["2026-07-16"], amounts.slice(0, 1), null],
+    // A release puts the web out before the Worker: every day at the one amount given.
+    ["an answer from before the list was sent", ["2026-07-15"], undefined, "Rs 5,000"],
+  ])("%s", async (_, days, agreed, worth) => {
+    const user = userEvent.setup();
+    const row = {
+      id: "dl1",
+      effectiveFrom: "2026-01-01",
+      effectiveTo: null,
+      dailyLeaseAmountMinor: "500000",
+      ...(agreed !== undefined ? { amounts: agreed } : {}),
+      driverId: "d1",
+      driverName: "Sunil Perera",
+    };
+    const get = baseGet({
+      "/api/vehicle/v1/calendar?from=2026-07-15&to=2026-07-15": days.map(paused),
+      "/api/vehicle/v1/daily-lease": [row],
+    });
+    renderWithProviders(
+      <BookTripScreen vehicleId="v1" today={today} onBack={() => {}} onBooked={() => {}} />,
+      { get, post: vi.fn() },
+    );
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    const warning = await screen.findByText(/pauses \d days? of/);
+    if (worth === null) expect(warning).not.toHaveTextContent("Rs");
+    else expect(warning).toHaveTextContent(worth);
   });
 });
 

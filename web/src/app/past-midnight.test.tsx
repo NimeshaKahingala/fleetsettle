@@ -1,4 +1,8 @@
-import type { SessionResponse, VehicleResponse } from "@fleetsettle/shared/schemas";
+import type {
+  SessionResponse,
+  VehicleDailyLeaseHistoryRow,
+  VehicleResponse,
+} from "@fleetsettle/shared/schemas";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -109,22 +113,48 @@ test("Deposits to release, left open, has the one due on the new day as due", as
   expect(await screen.findByText("Due back since 1 Jan")).toBeInTheDocument();
 });
 
-test("a vehicle left open no longer offers to end a daily lease whose last day has gone", async () => {
-  const lease = {
+const agreed = (
+  dailyLeaseAmountMinor: string,
+  effectiveFrom: string,
+  effectiveTo: string | null = null,
+) => ({ dailyLeaseAmountMinor, effectiveFrom, effectiveTo });
+
+/** The vehicle's screen, with one daily lease that has run since June. */
+function openVehicle(over: Partial<VehicleDailyLeaseHistoryRow>) {
+  const lease: VehicleDailyLeaseHistoryRow = {
     id: "dl1",
     effectiveFrom: "2026-06-01",
-    effectiveTo: "2027-01-01",
-    dailyLeaseAmountMinor: "1500000",
+    effectiveTo: null,
+    dailyLeaseAmountMinor: "500000",
+    amounts: [agreed("500000", "2026-06-01")],
     driverId: "d1",
     driverName: "Sunil",
+    ...over,
   };
-  open("/vehicles/v1", {
+  return open("/vehicles/v1", {
     "/api/vehicle/v1": vehicle,
     "/api/vehicle/v1/daily-lease": [lease],
     ...Object.fromEntries(
       ["document", "expense", "lease", "incident"].map((of) => [`/api/vehicle/v1/${of}`, []]),
     ),
   });
+}
+
+// GAP-315. The row still says what it said when it was read: the 31st's amount.
+test("a vehicle left open is at the daily lease amount that began on the new day", async () => {
+  openVehicle({
+    amounts: [agreed("500000", "2026-06-01", "2026-12-31"), agreed("600000", "2027-01-01")],
+  });
+  expect(
+    await screen.findByText("Daily lease · Rs 5,000/day, then Rs 6,000/day from 1 Jan 2027"),
+  ).toBeInTheDocument();
+  vi.setSystemTime(AFTER);
+  comeBack();
+  expect(await screen.findByText("Daily lease · Rs 6,000/day")).toBeInTheDocument();
+});
+
+test("a vehicle left open no longer offers to end a daily lease whose last day has gone", async () => {
+  openVehicle({ effectiveTo: "2027-01-01" });
   const actions = await screen.findByRole("button", { name: "Vehicle actions" });
   await user.click(actions);
   expect(await screen.findByText("End daily lease")).toBeInTheDocument();
