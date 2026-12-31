@@ -348,6 +348,30 @@ describe.each(SHEETS)("GAP-323: $title", (sheetCase) => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  test("with nothing left to act on, it says so and shows no fields", async () => {
+    const slow = { resolve: () => {} };
+    let reads = 0;
+    const { user, queryClient } = await open(() => {
+      reads += 1;
+      if (reads === 1) return Promise.resolve([running]);
+      return new Promise((resolve) => {
+        slow.resolve = () => resolve([ended]);
+      });
+    }, "");
+    void queryClient.invalidateQueries({ queryKey: ["vehicle", "v1", "daily-lease"] });
+    await chooseAction(user, "Vehicle actions", action);
+    const sheet = within(await theSheet(title));
+    slow.resolve();
+    expect(
+      await sheet.findByText("This vehicle has no daily lease running or agreed."),
+    ).toBeInTheDocument();
+    expect(sheet.queryByLabelText(/opens a date picker$/)).toBeNull();
+    expect(sheet.queryByRole("textbox")).toBeNull();
+    expect(sheet.queryByText(/^Past days and whatever/)).toBeNull();
+    expect(sheet.getAllByRole("button")).toHaveLength(2); // Close, and Save
+    expect(save(title)).toBeDisabled();
+  });
+
   test("closed and opened again, it is back to the one running", async () => {
     const { user } = await open([next, runningToTheFifth], action);
     const sheet = await theSheet(title);
@@ -557,7 +581,7 @@ describe("GAP-323: the rest of the sheets", () => {
     expect(sheet.queryByRole("button", { name: /Daily lease: / })).toBeNull();
     expect(
       sheet.getByText(
-        "It has not begun. Its first day, 6 Jan 2027, is the earliest it can end, and the daily lease amount is still expected for that day.",
+        "It has not begun. The earliest it can end is its first day, 6 Jan 2027, and that day stays part of it.",
       ),
     ).toBeInTheDocument();
     // Pressed as if for today's driver, it cuts nothing short.

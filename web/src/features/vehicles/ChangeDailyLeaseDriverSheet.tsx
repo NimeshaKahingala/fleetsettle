@@ -124,35 +124,39 @@ export function ChangeDailyLeaseDriverSheet({
         >
           <LastEntryNote mutation={mutation} />
           <DailyLeaseField entry={entry} />
-          {driversState.kind === "error" ? (
-            <QueryStateFailure
-              error={driversState.error}
-              retry={driversState.retry}
-              of="the driver list"
-            />
-          ) : null}
-          <EntityPicker
-            label="Driver"
-            options={driverOptions}
-            value={driver}
-            onChange={setDriver}
-            onAddNew={() => setAddDriverOpen(true)}
-            addNewLabel="Add a new driver"
-            pending={driversState.kind !== "ready" && driversState.kind !== "error"}
-          />
-          {driversState.kind === "ready" && driverOptions.length === 0 ? (
-            <p className="text-body-sm text-ink-secondary">No other drivers yet.</p>
-          ) : null}
-          <DailyLeaseDateField
-            label="Effective from"
-            entry={entry}
-            says={says}
-            note={
-              entry.notBegun && dailyLease !== undefined
-                ? `Days before this date stay with ${dailyLease.driverName}.`
-                : undefined
-            }
-          />
+          {entry.nothing ? null : (
+            <>
+              {driversState.kind === "error" ? (
+                <QueryStateFailure
+                  error={driversState.error}
+                  retry={driversState.retry}
+                  of="the driver list"
+                />
+              ) : null}
+              <EntityPicker
+                label="Driver"
+                options={driverOptions}
+                value={driver}
+                onChange={setDriver}
+                onAddNew={() => setAddDriverOpen(true)}
+                addNewLabel="Add a new driver"
+                pending={driversState.kind !== "ready" && driversState.kind !== "error"}
+              />
+              {driversState.kind === "ready" && driverOptions.length === 0 ? (
+                <p className="text-body-sm text-ink-secondary">No other drivers yet.</p>
+              ) : null}
+              <DailyLeaseDateField
+                label="Effective from"
+                entry={entry}
+                says={says}
+                note={
+                  entry.notBegun && dailyLease !== undefined
+                    ? `Days before this date stay with ${dailyLease.driverName}.`
+                    : undefined
+                }
+              />
+            </>
+          )}
           {mutation.isError ? (
             <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
           ) : null}

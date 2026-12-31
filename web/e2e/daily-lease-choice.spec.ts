@@ -264,3 +264,40 @@ test("End daily lease: with two ahead the later one can be chosen and ended", as
     .poll(() => sent)
     .toEqual([{ path: "/api/daily-lease/dl4/end", body: { effectiveTo: "2027-01-25" } }]);
 });
+
+test("End daily lease: on one that has not begun the date can be typed", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const { sheet, sent } = await openSheet(page, [NEXT], "End daily lease", "End daily lease");
+  const save = sheet.getByRole("button", { name: "End daily lease" });
+  await expect(save).toBeDisabled();
+  await sheet.getByLabel(/^Last day/).focus();
+  await page.keyboard.type("01062027", { delay: 60 });
+  await expect(sheet.getByText("Wed 6 Jan")).toBeVisible();
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect
+    .poll(() => sent)
+    .toEqual([{ path: "/api/daily-lease/dl2/end", body: { effectiveTo: "2027-01-06" } }]);
+  expect(errors).toEqual([]);
+});
+
+test("Skip daily lease day: a date typed over the one offered is the date typed", async ({
+  page,
+}) => {
+  const { sheet, sent } = await openSheet(
+    page,
+    [NEXT],
+    "Skip daily lease day",
+    "Skip daily lease day",
+  );
+  await sheet.getByLabel(/^Skipped date/).focus();
+  await page.keyboard.type("01082027", { delay: 60 });
+  await expect(sheet.getByText("Fri 8 Jan")).toBeVisible();
+  await sheet.getByRole("button", { name: "Skip daily lease day" }).click();
+  await expect
+    .poll(() => sent)
+    .toMatchObject([
+      { path: "/api/daily-lease/dl2/exception", body: { exceptionDate: "2027-01-08" } },
+    ]);
+});

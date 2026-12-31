@@ -116,21 +116,25 @@ export function ChangeDailyLeaseRateSheet({
       >
         <LastEntryNote mutation={mutation} />
         <DailyLeaseField entry={entry} />
-        <MoneyField
-          label="New daily lease amount"
-          valueMinor={dailyLeaseAmountMinor}
-          onChange={setDailyLeaseAmountMinor}
-        />
-        <DailyLeaseDateField
-          label="Effective from"
-          entry={entry}
-          says={says}
-          note={
-            entry.notBegun
-              ? "Days before this date keep the daily lease amount already agreed."
-              : undefined
-          }
-        />
+        {entry.nothing ? null : (
+          <>
+            <MoneyField
+              label="New daily lease amount"
+              valueMinor={dailyLeaseAmountMinor}
+              onChange={setDailyLeaseAmountMinor}
+            />
+            <DailyLeaseDateField
+              label="Effective from"
+              entry={entry}
+              says={says}
+              note={
+                entry.notBegun
+                  ? "Days before this date keep the daily lease amount already agreed."
+                  : undefined
+              }
+            />
+          </>
+        )}
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
         ) : null}

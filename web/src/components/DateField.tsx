@@ -1,5 +1,5 @@
 import { asBusinessDate, type BusinessDate } from "@fleetsettle/shared";
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { Label } from "../design/primitives/Label.js";
 
 const weekdayFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -12,6 +12,15 @@ const weekdayFormatter = new Intl.DateTimeFormat("en-GB", {
 /** Business dates are calendar dates with no time — formatted as UTC midnight so no device timezone can shift the day (CLAUDE.md → Time). */
 function formatWeekday(date: BusinessDate): string {
   return weekdayFormatter.format(new Date(`${date}T00:00:00Z`));
+}
+
+/** Null until the date is complete: typed digit by digit, the year 2027 is first 0002, 0020 and 0202. */
+function readDate(typed: string): BusinessDate | null {
+  try {
+    return asBusinessDate(typed);
+  } catch {
+    return null;
+  }
 }
 
 export interface DateFieldProps {
@@ -40,6 +49,10 @@ export interface DateFieldProps {
 export function DateField({ label, value, onChange, today }: DateFieldProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
+  // A date still being typed ("" while a part is missing), handed back to the
+  // field as it is. Given any other value it loses the digits so far: "01"
+  // typed over a filled month came out as October.
+  const [typing, setTyping] = useState<string | null>(null);
   const shown = value !== null ? formatWeekday(value) : "Choose a day";
   void today;
 
@@ -57,11 +70,15 @@ export function DateField({ label, value, onChange, today }: DateFieldProps) {
           ref={inputRef}
           id={inputId}
           type="date"
-          value={value ?? ""}
+          value={typing ?? value ?? ""}
           aria-label={`${label}: ${shown}, opens a date picker`}
           onChange={(e) => {
-            if (e.target.value !== "") onChange(asBusinessDate(e.target.value));
+            const typed = e.target.value;
+            const date = readDate(typed);
+            setTyping(date === null ? typed : null);
+            if (date !== null) onChange(date);
           }}
+          onBlur={() => setTyping(null)}
           onClick={() => {
             if (typeof inputRef.current?.showPicker === "function") {
               inputRef.current.showPicker();

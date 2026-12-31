@@ -154,6 +154,8 @@ function problemWith(days: SavableDays, date: BusinessDate): DateProblem | null 
 export interface DailyLeaseEntry {
   reading: Reading;
   options: VehicleDailyLeaseHistoryRow[];
+  /** The list has been read, and there is no daily lease in it to act on. */
+  nothing: boolean;
   /** The one the sheet acts on; undefined while the list is read, and until one is chosen when none is taken by itself. */
   dailyLease: VehicleDailyLeaseHistoryRow | undefined;
   /** One is running, so it was taken without asking. */
@@ -233,6 +235,7 @@ export function useDailyLeaseEntry<TList extends { dailyLeases: VehicleDailyLeas
   return {
     reading: held === undefined ? reading : READY,
     options,
+    nothing: held !== undefined && options.length === 0,
     dailyLease,
     running,
     notBegun,

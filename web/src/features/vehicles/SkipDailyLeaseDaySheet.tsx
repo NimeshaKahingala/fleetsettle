@@ -119,15 +119,18 @@ export function SkipDailyLeaseDaySheet({
       >
         <LastEntryNote mutation={mutation} />
         <DailyLeaseField entry={entry} />
-        <DailyLeaseDateField label="Skipped date" entry={entry} says={says} />
-        <Field label="Reason" htmlFor="leaseDayExceptionReason" optional>
-          <Input
-            id="leaseDayExceptionReason"
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </Field>
-
+        {entry.nothing ? null : (
+          <>
+            <DailyLeaseDateField label="Skipped date" entry={entry} says={says} />
+            <Field label="Reason" htmlFor="leaseDayExceptionReason" optional>
+              <Input
+                id="leaseDayExceptionReason"
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </Field>
+          </>
+        )}
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
         ) : null}

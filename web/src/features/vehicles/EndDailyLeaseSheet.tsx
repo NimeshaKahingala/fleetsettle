@@ -104,21 +104,24 @@ export function EndDailyLeaseSheet({
       >
         <LastEntryNote mutation={mutation} />
         <DailyLeaseField entry={entry} />
-        <p className="text-body-sm text-ink-secondary">
-          Past days and whatever the driver owes or is owed stay exactly as they are, on his own
-          page.
-        </p>
-        <DailyLeaseDateField
-          label="Last day"
-          entry={entry}
-          says={says}
-          note={
-            entry.notBegun && dailyLease !== undefined
-              ? `It has not begun. Its first day, ${formatShortDate(dailyLease.effectiveFrom)}, is the earliest it can end, and the daily lease amount is still expected for that day.`
-              : undefined
-          }
-        />
-
+        {entry.nothing ? null : (
+          <>
+            <p className="text-body-sm text-ink-secondary">
+              Past days and whatever the driver owes or is owed stay exactly as they are, on his own
+              page.
+            </p>
+            <DailyLeaseDateField
+              label="Last day"
+              entry={entry}
+              says={says}
+              note={
+                entry.notBegun && dailyLease !== undefined
+                  ? `It has not begun. The earliest it can end is its first day, ${formatShortDate(dailyLease.effectiveFrom)}, and that day stays part of it.`
+                  : undefined
+              }
+            />
+          </>
+        )}
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
         ) : null}
