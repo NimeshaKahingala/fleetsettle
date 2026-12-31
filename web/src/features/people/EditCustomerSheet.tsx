@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { CustomerResponse, UpdateCustomerRequest } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -11,6 +11,8 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { invalidateIdentityReads } from "../../lib/invalidateIdentityReads.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface EditCustomerSheetProps {
   open: boolean;
@@ -117,14 +119,19 @@ export function EditCustomerSheet({ open, onOpenChange, customer }: EditCustomer
     defaultValues: defaultsFor(customer),
   });
 
-  const mutation = useMutation({
-    mutationFn: (body: UpdateCustomerRequest) =>
-      api.patch<CustomerResponse>(`/api/customer/${customer.id}`, body),
-    onSuccess: () => {
+  const mutation = useEntryMutation(open, {
+    entry: "edit-customer",
+    mutationFn: ({ path, body }: HeldRequest) => api.patch<CustomerResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       invalidateIdentityReads(queryClient);
-      onOpenChange(false);
+      if (onScreen) onOpenChange(false);
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(body: UpdateCustomerRequest) {
+    mutation.mutate({ path: `/api/customer/${customer.id}`, body });
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -149,10 +156,11 @@ export function EditCustomerSheet({ open, onOpenChange, customer }: EditCustomer
               return;
             }
             setNothingChanged(false);
-            mutation.mutate(body);
+            save(body);
           })(e)
         }
       >
+        <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-secondary">{isPerson ? "Person" : "Organisation"}</p>
         <Field label="Name" htmlFor="edit-customer-name" error={errors.name?.message}>
           <Input

@@ -4,7 +4,7 @@ import type {
   ListAdvanceSettlementsResponse,
   VoidedResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Money } from "../../components/Money.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
@@ -14,6 +14,8 @@ import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface AdvanceSettlementsSheetProps {
   open: boolean;
@@ -71,28 +73,35 @@ export function AdvanceSettlementsSheet({
   const settlementsState = useQueryState(settlementsQuery);
   const settlements = settlementsQuery.data ?? [];
 
-  const voidMutation = useMutation({
-    mutationFn: () => {
-      if (voidTarget === null) throw new Error("Choose a settlement");
-      return api.post<VoidedResponse>(
-        `/api/advance/${advanceId}/settlement/${voidTarget.id}/void`,
-        { reason: reason.trim() },
-      );
-    },
-    onSuccess: () => {
+  const voidMutation = useEntryMutation(open && (voidTarget?.id ?? "list"), {
+    entry: "void-advance-settlement",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<VoidedResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["advance", advanceId, "settlement"] });
       void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "view"] });
       void queryClient.invalidateQueries({ queryKey: ["driver", driverId, "balances"] });
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
-      setVoidTarget(null);
-      setReason("");
+      if (onScreen) {
+        setVoidTarget(null);
+        setReason("");
+      }
     },
   });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    if (voidTarget === null) return;
+    voidMutation.mutate({
+      path: `/api/advance/${advanceId}/settlement/${voidTarget.id}/void`,
+      body: { reason: reason.trim() },
+    });
+  }
 
   if (voidTarget !== null) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange} title="Void settlement">
         <div className="flex flex-col gap-4">
+          <LastEntryNote mutation={voidMutation} />
           <p className="text-body-sm text-ink-secondary">
             This corrects a settlement entered by mistake. The row stays visible with your reason,
             and the advance's status recomputes from what remains live.
@@ -105,7 +114,7 @@ export function AdvanceSettlementsSheet({
             size="cta"
             variant="destructive"
             disabled={reason.trim() === "" || voidMutation.isPending}
-            onClick={() => voidMutation.mutate()}
+            onClick={save}
           >
             Void settlement
           </Button>
@@ -131,6 +140,7 @@ export function AdvanceSettlementsSheet({
         <p className="text-body-sm text-ink-secondary">No settlements recorded yet.</p>
       ) : (
         <div className="flex flex-col gap-3 pb-2">
+          <LastEntryNote mutation={voidMutation} />
           {settlements.map((settlement) => (
             <Card
               key={settlement.id}

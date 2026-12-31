@@ -1,12 +1,14 @@
 import { format, parse } from "@fleetsettle/shared";
 import type { LeaseDepositResponse, LeaseResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface CancelRentalSectionProps {
   lease: LeaseResponse;
@@ -32,18 +34,19 @@ export function CancelRentalSection({ lease, customerName, startsOn }: CancelRen
   const depositState = useQueryState(depositQuery);
   const heldMinor = depositQuery.data != null ? parse(depositQuery.data.heldMinor) : null;
 
-  const mutation = useMutation({
-    mutationFn: () => api.post<LeaseResponse>(`/api/lease/${lease.id}/cancel`, {}),
-    onSuccess: () => {
-      setOpen(false);
+  const mutation = useEntryMutation(open, {
+    entry: "cancel-rental",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<LeaseResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      if (onScreen) setOpen(false);
       // The vehicle, Home, the customer and the deposits all name this rental.
       void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "session" });
     },
   });
 
-  function onOpenChange(next: boolean): void {
-    if (next) mutation.reset();
-    setOpen(next);
+  // M-61: the whole request is fixed here, at the tap.
+  function save() {
+    mutation.mutate({ path: `/api/lease/${lease.id}/cancel`, body: {} });
   }
 
   return (
@@ -51,11 +54,12 @@ export function CancelRentalSection({ lease, customerName, startsOn }: CancelRen
       <p className="text-body-sm text-ink-secondary">
         This rental has not started. It starts on {startsOn}.
       </p>
-      <Button variant="outline" aria-haspopup="dialog" onClick={() => onOpenChange(true)}>
+      <Button variant="outline" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         Cancel this rental
       </Button>
-      <Sheet open={open} onOpenChange={onOpenChange} title="Cancel this rental">
+      <Sheet open={open} onOpenChange={setOpen} title="Cancel this rental">
         <div className="flex flex-col gap-4">
+          <LastEntryNote mutation={mutation} />
           <p className="text-body text-ink-primary">
             {customerName}, from {startsOn}. The monthly amount will no longer be owed, and the
             vehicle will be free on those days.
@@ -83,7 +87,7 @@ export function CancelRentalSection({ lease, customerName, startsOn }: CancelRen
             variant="destructive"
             // Until the deposit is read, nobody has been told that one is held.
             disabled={depositQuery.data === undefined || mutation.isPending}
-            onClick={() => mutation.mutate()}
+            onClick={save}
           >
             Cancel this rental
           </Button>

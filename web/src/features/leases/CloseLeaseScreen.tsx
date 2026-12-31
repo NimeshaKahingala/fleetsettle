@@ -17,7 +17,7 @@ import type {
   settleLeaseDepositRequestSchema,
   SettleLeaseDepositResponse,
 } from "@fleetsettle/shared/schemas";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
@@ -45,6 +45,8 @@ import {
 } from "../../lib/incidentStatusLabel.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { useLeaseQuery } from "./useLeaseQuery.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface CloseLeaseScreenProps {
   leaseId: string;
@@ -265,46 +267,29 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
     if (leaseStatus === "closing") setStep((current) => (current === 0 ? 1 : current));
   }, [leaseStatus]);
 
-  const closeMutation = useMutation({
-    mutationFn: () => {
-      const km = Number.parseInt(closingOdometerKm, 10);
-      return api.post<CloseLeaseResponse>(`/api/lease/${leaseId}/close`, {
-        closingDate,
-        finalPeriodMode,
-        ...(finalPeriodMode === "agreed" && agreedAmountMinor !== null
-          ? { agreedAmountMinor: toWire(agreedAmountMinor) }
-          : {}),
-        ...(note.trim() !== "" ? { note: note.trim() } : {}),
-        ...(hasClosingReading && !Number.isNaN(km) && odometerSource !== null
-          ? { closingOdometerKm: km, odometerSource }
-          : {}),
-      } satisfies CloseLeaseWireRequest);
-    },
-    onSuccess: (result) => {
-      setClosed(result);
+  // M-61: each step's whole request is fixed at the tap, in the three functions
+  // after these. One name for all three: they are one closure, sent in order.
+  const closeMutation = useEntryMutation(true, {
+    entry: "close-lease",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<CloseLeaseResponse>(path, body),
+    onSuccess: (result, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["lease", leaseId] });
       // GAP-310: Home's "Rent due" counts the months just taken off (GAP-144).
       void queryClient.invalidateQueries({ queryKey: ["reports"] });
       // And the customer's own dues, payments and deposit, when money moved off those months.
       void queryClient.invalidateQueries({ queryKey: ["customer"] });
+      if (!onScreen) return;
+      setClosed(result);
       setStep(1);
     },
   });
 
-  const settleDepositMutation = useMutation({
-    mutationFn: () => {
-      if (depositAction === null) throw new Error("Choose what to do with the deposit first");
-      return api.post<SettleLeaseDepositResponse>(`/api/lease/${leaseId}/settle-deposit`, {
-        action: depositAction,
-        ...(depositAction === "retain" && retainAmountMinor !== null
-          ? { amountMinor: toWire(retainAmountMinor) }
-          : {}),
-        ...(depositReason.trim() !== "" ? { reason: depositReason.trim() } : {}),
-        occurredOn: depositOccurredOn,
-      } satisfies SettleDepositWireRequest);
-    },
-    onSuccess: (result) => {
+  const settleDepositMutation = useEntryMutation(true, {
+    entry: "close-lease",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<SettleLeaseDepositResponse>(path, body),
+    onSuccess: (result, _request, onScreen) => {
       void queryClient.invalidateQueries({ queryKey: ["lease", leaseId, "deposit"] });
+      if (!onScreen) return;
       // GAP-232: retaining part is not the end of the deposit — the rest is
       // still the customer's money, still `held`. Moving on to close out here
       // would leave it with no screen that could ever pay it back, so the
@@ -321,10 +306,50 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
     },
   });
 
-  const closeOutMutation = useMutation({
-    mutationFn: () => api.post<LeaseResponse>(`/api/lease/${leaseId}/close-out`, {}),
-    onSuccess: (lease) => onClosed(lease.vehicleId),
+  const closeOutMutation = useEntryMutation(true, {
+    entry: "close-lease",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<LeaseResponse>(path, body),
+    onSuccess: (lease, _request, onScreen) => {
+      if (onScreen) onClosed(lease.vehicleId);
+    },
   });
+
+  function stopTheClock() {
+    const km = Number.parseInt(closingOdometerKm, 10);
+    closeMutation.mutate({
+      path: `/api/lease/${leaseId}/close`,
+      body: {
+        closingDate,
+        finalPeriodMode,
+        ...(finalPeriodMode === "agreed" && agreedAmountMinor !== null
+          ? { agreedAmountMinor: toWire(agreedAmountMinor) }
+          : {}),
+        ...(note.trim() !== "" ? { note: note.trim() } : {}),
+        ...(hasClosingReading && !Number.isNaN(km) && odometerSource !== null
+          ? { closingOdometerKm: km, odometerSource }
+          : {}),
+      } satisfies CloseLeaseWireRequest,
+    });
+  }
+
+  function settleDeposit() {
+    if (depositAction === null) return;
+    settleDepositMutation.mutate({
+      path: `/api/lease/${leaseId}/settle-deposit`,
+      body: {
+        action: depositAction,
+        ...(depositAction === "retain" && retainAmountMinor !== null
+          ? { amountMinor: toWire(retainAmountMinor) }
+          : {}),
+        ...(depositReason.trim() !== "" ? { reason: depositReason.trim() } : {}),
+        occurredOn: depositOccurredOn,
+      } satisfies SettleDepositWireRequest,
+    });
+  }
+
+  function closeOut() {
+    closeOutMutation.mutate({ path: `/api/lease/${leaseId}/close-out`, body: {} });
+  }
 
   const leaseState = useQueryState(leaseQuery);
   const summaryState = useQueryState(summaryQuery);
@@ -342,7 +367,7 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
     step === 0
       ? {
           label: "Stop the clock",
-          onClick: () => closeMutation.mutate(),
+          onClick: stopTheClock,
           disabled:
             closeMutation.isPending ||
             (finalPeriodMode === "agreed" && agreedAmountMinor === null) ||
@@ -373,7 +398,7 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
               : depositToSettle
                 ? {
                     label: "Settle deposit",
-                    onClick: () => settleDepositMutation.mutate(),
+                    onClick: settleDeposit,
                     disabled:
                       settleDepositMutation.isPending ||
                       depositAction === null ||
@@ -387,7 +412,7 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
                   }
             : {
                 label: "Close out",
-                onClick: () => closeOutMutation.mutate(),
+                onClick: closeOut,
                 disabled: closeOutMutation.isPending,
               };
 
@@ -420,6 +445,11 @@ export function CloseLeaseScreen({ leaseId, today, onBack, onClosed }: CloseLeas
     >
       {/* An entry on every step: a lease already being closed opens on one with no field. */}
       <div className="flex flex-col gap-4" data-entry-field>
+        <LastEntryNote
+          mutation={
+            step === 0 ? closeMutation : step === 3 ? settleDepositMutation : closeOutMutation
+          }
+        />
         <div className="flex flex-col gap-1">
           <p className="text-caption text-ink-muted">
             Step {step + 1} of {STEP_LABELS.length} · {STEP_LABELS[step]}

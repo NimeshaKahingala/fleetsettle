@@ -1,6 +1,6 @@
 import { toWire, type BusinessDate, type Minor } from "@fleetsettle/shared";
 import type { IncidentRecoveryResponse } from "@fleetsettle/shared/schemas";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { MoneyField } from "../../components/MoneyField.js";
@@ -9,6 +9,8 @@ import { NoteField } from "../../design/primitives/NoteField.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
+import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 
 export interface CustomerContributionSheetProps {
   open: boolean;
@@ -51,22 +53,31 @@ export function CustomerContributionSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- sync-on-open only
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: (value: Minor) =>
-      api.post<IncidentRecoveryResponse>(`/api/incident/${incidentId}/customer-contribution`, {
+  const mutation = useEntryMutation(open, {
+    entry: "customer-contribution",
+    mutationFn: ({ path, body }: HeldRequest) => api.post<IncidentRecoveryResponse>(path, body),
+    onSuccess: (_saved, _request, onScreen) => {
+      void queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
+      if (onScreen) onRecorded();
+    },
+  });
+
+  // M-61: the whole request is fixed here, at the tap.
+  function save(value: Minor) {
+    mutation.mutate({
+      path: `/api/incident/${incidentId}/customer-contribution`,
+      body: {
         agreedAmountMinor: toWire(value),
         agreedOn,
         ...(note.trim() !== "" ? { note: note.trim() } : {}),
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
-      onRecorded();
-    },
-  });
+      },
+    });
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Customer contribution">
       <div className="flex flex-col gap-4">
+        <LastEntryNote mutation={mutation} />
         <MoneyField
           label="Agreed amount"
           valueMinor={agreedAmountMinor}
@@ -82,7 +93,7 @@ export function CustomerContributionSheet({
           size="cta"
           disabled={agreedAmountMinor === null || mutation.isPending}
           onClick={() => {
-            if (agreedAmountMinor !== null) mutation.mutate(agreedAmountMinor);
+            if (agreedAmountMinor !== null) save(agreedAmountMinor);
           }}
         >
           Save

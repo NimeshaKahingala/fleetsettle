@@ -9,6 +9,7 @@ import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { ReopenableSheet } from "../../test/ReopenableSheet.js";
 import {
   expectHeldEntryKeptApart,
+  expectNoDoubtLeft,
   expectNothingLeftToSave,
   expectOneKeyPerEntry,
   HELD_ENDINGS,
@@ -171,7 +172,9 @@ test("GAP-274: every try of one entry carries the key taken at the first tap", a
   await expectOneKeyPerEntry(user, "Confirm", unanswered);
 });
 
-test.each(HELD_ENDINGS)(
+// Not "still waiting": Confirm waits for the earlier payment, which decides
+// what this one settles (M-57, M-61).
+test.each(HELD_ENDINGS.filter((ending) => ending !== "still waiting"))(
   "GAP-274: an entry held offline is sent as it was, apart from the next one (%s)",
   async (ending) => {
     const { user, unanswered } = renderCollect();
@@ -187,7 +190,9 @@ test.each(HELD_ENDINGS)(
       },
       // Back at the pad: empty once the first is saved, as typed if it failed.
       afterAnswer: async () => {
-        await screen.findByText(ending === "saved" ? "Your last entry was saved." : "network");
+        await screen.findByText(
+          ending === "saved" ? "Your last entry was saved." : /not saved: network/,
+        );
         expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
         expect(amountReceived()).toHaveTextContent(ending === "saved" ? "Rs 0" : "Rs 9");
         await typeAmount(user, ending === "saved" ? "900" : "");
@@ -197,6 +202,12 @@ test.each(HELD_ENDINGS)(
     });
   },
 );
+
+test("GAP-280: tried again after no answer and saved, it leaves no doubt behind", async () => {
+  const { user, unanswered } = renderCollect();
+  await typeAmount(user, "500000");
+  await expectNoDoubtLeft(user, "Confirm", unanswered);
+});
 
 test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
   const { user, unanswered } = renderCollect();
