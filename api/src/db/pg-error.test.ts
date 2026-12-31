@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
+  isAdvancesUnsettledViolation,
   isBusinessHasNoOwnerViolation,
   isExclusionViolation,
   isNumericOutOfRangeViolation,
@@ -57,6 +58,18 @@ describe("B18: P0001 raisers disambiguated by message text", () => {
   test("isSharesNotFullViolation matches assert_shares_total()'s exact wording (migrations/0001)", () => {
     const err = pgError("P0001", "ownership shares total 9500 bp on 2026-08-01, must be 10000");
     expect(isSharesNotFullViolation(err)).toBe(true);
+  });
+
+  test("isAdvancesUnsettledViolation matches assert_advances_settled()'s exact wording (migrations/0001), and nothing else's", () => {
+    const err = pgError(
+      "P0001",
+      "trip 3f9e4b2a-1c2d-4e3f-9a8b-7c6d5e4f3a2b has an unreconciled driver advance (INV-17)",
+    );
+    expect(isAdvancesUnsettledViolation(err)).toBe(true);
+    expect(isPeriodClosedViolation(err)).toBe(false);
+    expect(isAdvancesUnsettledViolation(pgError("P0001", "accounting period x is closed"))).toBe(
+      false,
+    );
   });
 
   test("isBusinessHasNoOwnerViolation matches assert_business_has_owner()'s exact wording (migrations/0010)", () => {
