@@ -37,9 +37,9 @@ import { TestContext } from "../support/factories.js";
  * day has passed. Each test has a business of its own and they run side by
  * side, because a request takes seconds in CI; none runs the nightly job.
  *
- * **Not covered:** that the move's lock on the daily leases really makes
+ * **Not covered here:** that the move's lock on the daily leases really makes
  * another person wait. Only two people writing at the same moment would show
- * it, and no test here does that. What the move does about a daily lease made
+ * it: confirm-day-locks.test.ts. What the move does about a daily lease made
  * while it waited is in `day-cards-when-something-fails.test.ts`, where a hook
  * stands in for the wait.
  */

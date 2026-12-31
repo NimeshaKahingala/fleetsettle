@@ -13,7 +13,6 @@ import { isPatternDay } from "../domain/day-card-plan.js";
 import { NotFoundError, ValidationError } from "../errors/app-error.js";
 import {
   findDailyLeaseForBusiness,
-  findDailyLeaseRateForDate,
   listLiveExceptionDatesForLease,
 } from "../queries/dailyLease.js";
 import {
@@ -91,9 +90,6 @@ export const confirmDayHandler: RouteHandler<typeof confirmDayRoute, Env> = asyn
     throw new ValidationError("This date has been individually skipped on this daily lease");
   }
 
-  const rate = await findDailyLeaseRateForDate(reader, body.dailyLeaseId, body.businessDate);
-  if (!rate) throw new NotFoundError("No rate is in force for this daily lease on this date");
-
   const action =
     body.action === "paid_in_full"
       ? ({ kind: "paid_in_full" } as const)
@@ -112,7 +108,6 @@ export const confirmDayHandler: RouteHandler<typeof confirmDayRoute, Env> = asyn
     driverId: lease.driverId,
     businessDate,
     today: businessToday(requireBusinessTimezone(c)),
-    expectedMinor: rate.dailyLeaseAmountMinor as Minor,
     userId,
     ...(body.note !== undefined ? { note: body.note } : {}),
     action,
