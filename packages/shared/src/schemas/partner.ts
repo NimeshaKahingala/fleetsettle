@@ -63,6 +63,8 @@ export const recordCapitalContributionRequestSchema = z.object({
   // replacement for one already voided — the target must belong to this
   // business and already be voided, checked server-side.
   replacesId: uuidSchema.optional(),
+  // GAP-279 (migration 0049): see requestKeySchema.
+  requestKey: requestKeySchema.optional(),
 });
 export type RecordCapitalContributionRequest = z.infer<
   typeof recordCapitalContributionRequestSchema
@@ -214,6 +216,8 @@ export const recordPartnerPayoutRequestSchema = z.object({
   occurredOn: businessDateSchema,
   // GAP-60/D-16/F-8.5: see recordCapitalContributionRequestSchema's own comment.
   replacesId: uuidSchema.optional(),
+  // GAP-279 (migration 0049): see requestKeySchema.
+  requestKey: requestKeySchema.optional(),
 });
 export type RecordPartnerPayoutRequest = z.infer<typeof recordPartnerPayoutRequestSchema>;
 

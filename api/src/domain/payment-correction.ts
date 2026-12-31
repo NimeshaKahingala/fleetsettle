@@ -16,8 +16,12 @@ import {
   updatePaymentAfterCorrection,
   voidPaymentAllocation,
 } from "../queries/payment.js";
-import { insertPaymentCorrection } from "../queries/payment-correction.js";
+import {
+  findPaymentCorrectionByRequestKey,
+  insertPaymentCorrection,
+} from "../queries/payment-correction.js";
 import { computeObligationStatus } from "./obligation-status.js";
+import { assertSameEntry, saveOnce } from "./request-key.js";
 
 export interface CorrectPaymentInput {
   businessId: string;
@@ -27,6 +31,8 @@ export interface CorrectPaymentInput {
   reason: string;
   correctedOn: BusinessDate;
   userId: string;
+  /** GAP-279: a repeat with the same key returns the first correction (migration 0049). */
+  requestKey?: string;
 }
 
 export interface CorrectedPayment {
@@ -62,6 +68,51 @@ export interface CorrectedPayment {
  * messaging exists before P14 — recorded here rather than half-built.
  */
 export async function correctPayment(
+  writer: Writer,
+  input: CorrectPaymentInput,
+): Promise<CorrectedPayment> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedCorrection(writer, input, requestKey),
+    () => insertNewCorrection(writer, input),
+  );
+}
+
+/** GAP-279: what the first request recorded, for a repeat of it — the payment as it stands now, which that correction may have reversed. */
+async function findRecordedCorrection(
+  writer: Writer,
+  input: CorrectPaymentInput,
+  requestKey: string,
+): Promise<CorrectedPayment | undefined> {
+  const saved = await findPaymentCorrectionByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(
+    { ...saved, voidedAt: null }, // a correction cannot be cancelled
+    {
+      paymentId: input.paymentId,
+      differenceMinor: input.differenceMinor,
+      bearer: input.bearer,
+      reason: input.reason,
+      correctedOn: input.correctedOn,
+    },
+  );
+  const paymentRow = await findPaymentForBusiness(writer, input.businessId, saved.paymentId);
+  if (!paymentRow) throw new NotFoundError("No such payment in this business");
+  return {
+    correctionId: saved.id,
+    paymentId: saved.paymentId,
+    differenceMinor: saved.differenceMinor as Minor,
+    bearer: saved.bearer,
+    payment: {
+      id: saved.paymentId,
+      // A reversal keeps `amount_minor` (see below); nothing of it is left.
+      amountMinor: paymentRow.status === "reversed" ? 0n : paymentRow.amountMinor,
+      status: paymentRow.status,
+    },
+  };
+}
+
+async function insertNewCorrection(
   writer: Writer,
   input: CorrectPaymentInput,
 ): Promise<CorrectedPayment> {
@@ -125,6 +176,7 @@ export async function correctPayment(
           ? { belongsToPeriodId: linkage.belongsToPeriodId }
           : {}),
         createdBy: input.userId,
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
 
       return {

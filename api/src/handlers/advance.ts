@@ -51,7 +51,7 @@ export const issueAdvanceHandler: RouteHandler<typeof issueAdvanceRoute, Env> = 
 
   assertNotFutureBusinessDate(c, asBusinessDate(body.issuedOn), "issuedOn");
 
-  const { advanceId } = await issueAdvance(c.get("writer"), {
+  const { advance, settledMinor } = await issueAdvance(c.get("writer"), {
     businessId,
     driverId: body.driverId,
     ...(body.tripId !== undefined ? { tripId: body.tripId } : {}),
@@ -59,25 +59,10 @@ export const issueAdvanceHandler: RouteHandler<typeof issueAdvanceRoute, Env> = 
     issuedOn: asBusinessDate(body.issuedOn),
     issuedByUserId: userId,
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
-  return c.json(
-    toResponse(
-      {
-        id: advanceId,
-        businessId,
-        driverId: body.driverId,
-        tripId: body.tripId ?? null,
-        amountMinor: body.amountMinor,
-        issuedOn: body.issuedOn,
-        status: "open",
-        voidedAt: null,
-        replacesId: body.replacesId ?? null,
-      },
-      0n,
-    ),
-    201,
-  );
+  return c.json(toResponse(advance, settledMinor), 201);
 };
 
 export const settleAdvanceHandler: RouteHandler<typeof settleAdvanceRoute, Env> = async (c) => {
@@ -95,6 +80,7 @@ export const settleAdvanceHandler: RouteHandler<typeof settleAdvanceRoute, Env> 
     amountMinor: body.amountMinor,
     occurredOn: asBusinessDate(body.occurredOn),
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

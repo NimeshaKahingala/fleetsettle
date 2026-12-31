@@ -79,7 +79,7 @@ export const recordCapitalContributionRoute = createRoute({
     404: { description: "No such vehicle, partner or replacesId contribution in this business" },
     409: {
       description:
-        "That accounting period is closed, replacesId names a contribution that isn't voided yet, or it has already been replaced (GAP-60)",
+        "That accounting period is closed, replacesId names a contribution that isn't voided yet, it has already been replaced (GAP-60), or requestKey already recorded something different or since voided (GAP-279)",
     },
   },
 });
@@ -246,7 +246,7 @@ export const recordPartnerPayoutRoute = createRoute({
     404: { description: "No such partner or replacesId payout in this business" },
     409: {
       description:
-        "That accounting period is closed, replacesId names a payout that isn't voided yet, or it has already been replaced (GAP-60)",
+        "That accounting period is closed, replacesId names a payout that isn't voided yet, it has already been replaced (GAP-60), or requestKey already recorded something different or since voided (GAP-279)",
     },
   },
 });

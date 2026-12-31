@@ -28,7 +28,7 @@ export const recordPostClosureChargeRoute = createRoute({
     },
     409: {
       description:
-        "That accounting period is closed, replacesId names an obligation that isn't voided yet, or it has already been replaced (GAP-60)",
+        "That accounting period is closed, replacesId names an obligation that isn't voided yet, it has already been replaced (GAP-60), or requestKey already recorded something different or since voided (GAP-279)",
     },
   },
 });

@@ -966,3 +966,34 @@ describe("a close saved with no connection", () => {
     expect(screen.getByRole("button", { name: "Stop the clock" })).toBeEnabled();
   });
 });
+
+test("GAP-280: a close-out sent after the screen was left takes nobody anywhere", async () => {
+  const user = userEvent.setup();
+  const onClosed = vi.fn();
+  const post = vi.fn().mockResolvedValue({ ...lease, status: "closed" });
+  const { rerender, queryClient } = renderWithProviders(
+    <CloseLeaseScreen leaseId="l1" today={today} onBack={noop} onClosed={onClosed} />,
+    { get: baseGet({ "/api/lease/l1": { ...lease, status: "closing" } }), post },
+  );
+  for (const step of ["Condition", "Deposit", "Close out"]) {
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByText(new RegExp(`^Step . of 5 · ${step}$`));
+  }
+  onlineManager.setOnline(false);
+  await user.click(screen.getByRole("button", { name: "Close out" }));
+  rerender(<p>elsewhere</p>);
+  expect(post).not.toHaveBeenCalled();
+
+  onlineManager.setOnline(true);
+  await waitFor(() =>
+    expect(
+      queryClient
+        .getMutationCache()
+        .getAll()
+        .map(({ state }) => state.status),
+    ).toEqual(["success"]),
+  );
+  expect(post.mock.calls).toEqual([["/api/lease/l1/close-out", {}]]);
+  expect(onClosed).not.toHaveBeenCalled();
+});

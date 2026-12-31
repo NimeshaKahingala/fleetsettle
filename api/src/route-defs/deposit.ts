@@ -54,7 +54,7 @@ export const recordDepositMovementRoute = createRoute({
     404: { description: "No such deposit, obligation, or replacesId movement in this business" },
     409: {
       description:
-        "That accounting period is closed, replacesId names a movement that isn't voided yet, or it has already been replaced (GAP-60)",
+        "That accounting period is closed, replacesId names a movement that isn't voided yet, it has already been replaced (GAP-60), or requestKey already recorded something different or since voided (GAP-279)",
     },
   },
 });
@@ -84,7 +84,10 @@ export const releaseDepositRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot release a deposit" },
     404: { description: "No such deposit in this business" },
-    409: { description: "That accounting period is closed" },
+    409: {
+      description:
+        "That accounting period is closed, or requestKey already recorded something different or since voided (GAP-279)",
+    },
   },
 });
 

@@ -122,6 +122,7 @@ export const recordWriteOffHandler: RouteHandler<typeof recordWriteOffRoute, Env
     writtenOffOn: asBusinessDate(body.writtenOffOn),
     userId,
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(
@@ -161,6 +162,7 @@ export const recordWriteOffRecoveryHandler: RouteHandler<
     occurredOn: asBusinessDate(body.occurredOn),
     userId,
     ...(body.replacesId !== undefined ? { replacesId: body.replacesId } : {}),
+    ...(body.requestKey !== undefined ? { requestKey: body.requestKey } : {}),
   });
 
   return c.json(

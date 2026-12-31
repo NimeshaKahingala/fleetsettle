@@ -230,7 +230,10 @@ export const settleLeaseDepositRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot settle a deposit" },
     404: { description: "No such lease in this business, or no deposit was taken on it" },
-    409: { description: "That accounting period is closed" },
+    409: {
+      description:
+        "That accounting period is closed, or requestKey already recorded something different or since voided (GAP-279)",
+    },
   },
 });
 

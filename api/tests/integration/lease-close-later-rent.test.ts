@@ -621,6 +621,70 @@ describe("money and other entries on a month after the last day", SLOW, () => {
     expect(refund.status, await refund.clone().text()).toBe(200);
   });
 
+  // GAP-279: a settlement sent again with the same key records nothing.
+  it("a repeat of a settlement the close undid part of is refused, and the next one is still recorded once", async () => {
+    const f = await setup();
+    const other = await rental(
+      { ...f, vehicleId: await anotherVehicle(f) },
+      { from: on("2026-01-05"), to: on("2026-01-20"), rentAmountMinor: "3000000" },
+    );
+    const id = await rental(f, { months: 2 });
+    const paid = { requestKey: newId() };
+    const payIt = () =>
+      post("/api/payment", f.token, {
+        direction: "received",
+        partyType: "customer",
+        partyId: f.nimal,
+        amountMinor: "9500000",
+        occurredOn: "2026-02-12",
+        method: "cash",
+        ...paid,
+      });
+    const first = await payIt();
+    expect(first.status, await first.clone().text()).toBe(201);
+    const paymentId = await idOf(first);
+    ctx.trackCreatedPayment(paymentId);
+
+    await close(f, other, on("2026-01-20"));
+    const settle = (action: string, requestKey: string) =>
+      post(`/api/lease/${other}/settle-deposit`, f.token, {
+        action,
+        occurredOn: "2026-02-12",
+        requestKey,
+      });
+    // 20,000 of the other rental's deposit: 5,000 to this one's first month, 15,000 to its second.
+    const apply = newId();
+    const applied = await settle("apply", apply);
+    expect(applied.status, await applied.clone().text()).toBe(200);
+    const appliedOnce = await stateOf(f, id);
+    expect((await settle("apply", apply)).status).toBe(200);
+    expect(await stateOf(f, id)).toEqual(appliedOnce);
+    expect(await settled(id)).toEqual([RENT, 1_500_000n]);
+
+    const answer = await close(f, id, LAST_OF_FIRST_MONTH);
+    expect(answer.depositPutBackMinor).toBe("1500000");
+    expect(await depositOf(f, other)).toMatchObject({ heldMinor: "1500000", status: "held" });
+    const closed = await stateOf(f, id);
+
+    // The one that carries the key still stands; what was applied with it does not.
+    const repeated = await settle("apply", apply);
+    expect(repeated.status).toBe(409);
+    expect(await repeated.json()).toMatchObject({ code: "REQUEST_KEY_REUSED" });
+    // The payment stands as it was entered, so its repeat is answered with it.
+    const paidAgain = await payIt();
+    expect([paidAgain.status, await idOf(paidAgain)]).toEqual([201, paymentId]);
+    expect(await stateOf(f, id)).toEqual(closed);
+
+    const refund = newId();
+    const refunded = await settle("refund", refund);
+    expect(refunded.status, await refunded.clone().text()).toBe(200);
+    const after = await stateOf(f, id);
+    expect(after.movements).toHaveLength(closed.movements.length + 1);
+    expect(await (await settle("refund", refund)).json()).toEqual(await refunded.json());
+    expect(await stateOf(f, id)).toEqual(after);
+    expect(await depositOf(f, other)).toMatchObject({ heldMinor: "0" });
+  });
+
   it("a deposit used for it in a month since closed cannot be put back: refused whole", async () => {
     const f = await setup({ periodStart: "2026-01-01", periodEnd: "2026-02-28" });
     const id = await rental(f, { months: 2 });

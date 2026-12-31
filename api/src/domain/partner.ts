@@ -17,7 +17,6 @@ import {
   PeriodClosedError,
   ReplacesTargetAlreadyReplacedError,
   ReplacesTargetNotVoidedError,
-  RequestKeyReusedError,
   ValidationError,
   VoidBlockedError,
 } from "../errors/app-error.js";
@@ -31,8 +30,10 @@ import {
   closeOpenOwnershipShares,
   findBankingEventByRequestKey,
   findBankingEventForBusiness,
+  findCapitalContributionByRequestKey,
   findCapitalContributionForBusiness,
   findOpenOwnershipShareEffectiveFroms,
+  findPartnerPayoutByRequestKey,
   findPartnerPayoutForBusiness,
   insertBankingEvent,
   insertCapitalContribution,
@@ -48,7 +49,6 @@ import {
   voidCapitalContributionRow,
   voidPartnerPayoutRow,
   type OwnershipShareRow,
-  type BankingEventRow,
 } from "../queries/partner.js";
 import {
   listOwnershipShareHistoryForVehicles,
@@ -59,6 +59,7 @@ import {
 import { listVehiclesForBusiness } from "../queries/vehicle.js";
 import { findLiveLoanPaymentByPartnerPayoutId } from "../queries/vehicle-loan.js";
 import { listVehicleMonthFigures, readBulkMinor } from "./reports.js";
+import { assertSameEntry, noChecks, saveOnce } from "./request-key.js";
 
 export interface SetOwnershipSharesInput {
   vehicleId: string;
@@ -147,6 +148,8 @@ export interface RecordCapitalContributionInput {
   contributedOn: BusinessDate;
   note?: string;
   replacesId?: string;
+  /** GAP-279: a repeat with the same key returns the first contribution (migration 0049). */
+  requestKey?: string;
 }
 
 export interface RecordedCapitalContribution {
@@ -163,6 +166,40 @@ export interface RecordedCapitalContribution {
  * 0025, is the constraint stopping a second reply at the same voided row).
  */
 export async function recordCapitalContribution(
+  writer: Writer,
+  input: RecordCapitalContributionInput,
+  checks = noChecks,
+): Promise<RecordedCapitalContribution> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedContribution(writer, input, requestKey),
+    async () => {
+      await checks();
+      return insertNewContribution(writer, input);
+    },
+  );
+}
+
+/** GAP-279: what the first request recorded, for a repeat of it. */
+async function findRecordedContribution(
+  writer: Writer,
+  input: RecordCapitalContributionInput,
+  requestKey: string,
+): Promise<RecordedCapitalContribution | undefined> {
+  const saved = await findCapitalContributionByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(saved, {
+    vehicleId: input.vehicleId,
+    userId: input.userId,
+    amountMinor: input.amountMinor,
+    contributedOn: input.contributedOn,
+    note: input.note,
+    replacesId: input.replacesId,
+  });
+  return { contributionId: saved.id };
+}
+
+async function insertNewContribution(
   writer: Writer,
   input: RecordCapitalContributionInput,
 ): Promise<RecordedCapitalContribution> {
@@ -201,6 +238,7 @@ export async function recordCapitalContribution(
           ? { belongsToPeriodId: linkage.belongsToPeriodId }
           : {}),
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
     });
   } catch (err) {
@@ -325,18 +363,29 @@ export interface RecordedBankingEvent {
   voidedAt: string | null;
 }
 
-/** GAP-274: `isSameExpense`'s counterpart (domain/expense.ts). */
-function isSameBankingEvent(existing: BankingEventRow, input: RecordBankingEventInput): boolean {
-  return (
-    existing.fromUserId === input.fromUserId &&
-    existing.amountRecordedMinor === input.amountRecordedMinor &&
-    existing.amountCountedMinor === input.amountCountedMinor &&
-    existing.bankedOn === input.bankedOn &&
-    existing.destination === input.destination &&
-    existing.reference === (input.reference ?? null) &&
-    existing.discrepancyBearer === (input.discrepancyBearer ?? null) &&
-    existing.replacesId === (input.replacesId ?? null)
-  );
+/** GAP-274: what the first request recorded, for a repeat of it. */
+async function findRecordedBankingEvent(
+  writer: Writer,
+  input: RecordBankingEventInput,
+  requestKey: string,
+): Promise<RecordedBankingEvent | undefined> {
+  const saved = await findBankingEventByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(saved, {
+    fromUserId: input.fromUserId,
+    amountRecordedMinor: input.amountRecordedMinor,
+    amountCountedMinor: input.amountCountedMinor,
+    bankedOn: input.bankedOn,
+    destination: input.destination,
+    reference: input.reference,
+    discrepancyBearer: input.discrepancyBearer,
+    replacesId: input.replacesId,
+  });
+  return {
+    bankingEventId: saved.id,
+    discrepancyMinor: saved.discrepancyMinor as Minor,
+    voidedAt: saved.voidedAt,
+  };
 }
 
 /**
@@ -349,6 +398,17 @@ function isSameBankingEvent(existing: BankingEventRow, input: RecordBankingEvent
  * for the shape.
  */
 export async function recordBankingEvent(
+  writer: Writer,
+  input: RecordBankingEventInput,
+): Promise<RecordedBankingEvent> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedBankingEvent(writer, input, requestKey),
+    () => insertNewBankingEvent(writer, input),
+  );
+}
+
+async function insertNewBankingEvent(
   writer: Writer,
   input: RecordBankingEventInput,
 ): Promise<RecordedBankingEvent> {
@@ -392,28 +452,9 @@ export async function recordBankingEvent(
     });
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
-    const alreadyReplaced = isUniqueViolation(err, "banking_event_replaces_id_key");
-    // GAP-274: either index, for the reason `createExpense` gives.
-    if (
-      input.requestKey !== undefined &&
-      (alreadyReplaced || isUniqueViolation(err, "banking_event_request_key_key"))
-    ) {
-      const existing = await findBankingEventByRequestKey(
-        writer,
-        input.businessId,
-        input.requestKey,
-      );
-      if (existing) {
-        if (existing.voidedAt !== null) throw RequestKeyReusedError.sinceCancelled();
-        if (!isSameBankingEvent(existing, input)) throw new RequestKeyReusedError();
-        return {
-          bankingEventId: existing.id,
-          discrepancyMinor: existing.discrepancyMinor as Minor,
-          voidedAt: existing.voidedAt,
-        };
-      }
+    if (isUniqueViolation(err, "banking_event_replaces_id_key")) {
+      throw new ReplacesTargetAlreadyReplacedError();
     }
-    if (alreadyReplaced) throw new ReplacesTargetAlreadyReplacedError();
     throw err;
   }
 
@@ -468,6 +509,8 @@ export interface RecordPartnerPayoutInput {
   kind: "payout" | "partner_settlement";
   occurredOn: BusinessDate;
   replacesId?: string;
+  /** GAP-279: a repeat with the same key returns the first payout (migration 0049). */
+  requestKey?: string;
 }
 
 export interface RecordedPartnerPayout {
@@ -482,6 +525,39 @@ export interface RecordedPartnerPayout {
  * for the shape.
  */
 export async function recordPartnerPayout(
+  writer: Writer,
+  input: RecordPartnerPayoutInput,
+  checks = noChecks,
+): Promise<RecordedPartnerPayout> {
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findRecordedPayout(writer, input, requestKey),
+    async () => {
+      await checks();
+      return insertNewPayout(writer, input);
+    },
+  );
+}
+
+/** GAP-279: what the first request recorded, for a repeat of it. */
+async function findRecordedPayout(
+  writer: Writer,
+  input: RecordPartnerPayoutInput,
+  requestKey: string,
+): Promise<RecordedPartnerPayout | undefined> {
+  const saved = await findPartnerPayoutByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(saved, {
+    userId: input.userId,
+    amountMinor: input.amountMinor,
+    kind: input.kind,
+    occurredOn: input.occurredOn,
+    replacesId: input.replacesId,
+  });
+  return { payoutId: saved.id };
+}
+
+async function insertNewPayout(
   writer: Writer,
   input: RecordPartnerPayoutInput,
 ): Promise<RecordedPartnerPayout> {
@@ -514,6 +590,7 @@ export async function recordPartnerPayout(
           ? { belongsToPeriodId: linkage.belongsToPeriodId }
           : {}),
         ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+        ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
       });
     });
   } catch (err) {

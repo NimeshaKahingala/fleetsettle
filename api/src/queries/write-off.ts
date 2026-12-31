@@ -20,6 +20,8 @@ export interface NewWriteOff {
   belongsToPeriodId?: string;
   createdBy?: string;
   replacesId?: string;
+  /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
+  requestKey?: string;
 }
 
 /** F-8.3/UC-90/W-28. */
@@ -41,6 +43,20 @@ export interface WriteOffRow {
   replacesId: string | null;
 }
 
+const WRITE_OFF_COLUMNS = {
+  id: writeOff.id,
+  obligationId: writeOff.obligationId,
+  partyType: writeOff.partyType,
+  partyCustomerId: writeOff.partyCustomerId,
+  partyDriverId: writeOff.partyDriverId,
+  vehicleId: writeOff.vehicleId,
+  amountMinor: writeOff.amountMinor,
+  reason: writeOff.reason,
+  writtenOffOn: writeOff.writtenOffOn,
+  voidedAt: writeOff.voidedAt,
+  replacesId: writeOff.replacesId,
+};
+
 /**
  * Scoped by `businessId` — the same tenancy shape every P2+ read gets.
  *
@@ -57,23 +73,25 @@ export async function findWriteOffForBusiness(
   forUpdate = false,
 ): Promise<WriteOffRow | undefined> {
   const query = db
-    .select({
-      id: writeOff.id,
-      obligationId: writeOff.obligationId,
-      partyType: writeOff.partyType,
-      partyCustomerId: writeOff.partyCustomerId,
-      partyDriverId: writeOff.partyDriverId,
-      vehicleId: writeOff.vehicleId,
-      amountMinor: writeOff.amountMinor,
-      reason: writeOff.reason,
-      writtenOffOn: writeOff.writtenOffOn,
-      voidedAt: writeOff.voidedAt,
-      replacesId: writeOff.replacesId,
-    })
+    .select(WRITE_OFF_COLUMNS)
     .from(writeOff)
     .where(and(eq(writeOff.id, writeOffId), eq(writeOff.businessId, businessId)))
     .limit(1);
   const rows = await (forUpdate ? query.for("update") : query);
+  return rows[0] as WriteOffRow | undefined;
+}
+
+/** GAP-279: the write-off a repeated request already recorded. */
+export async function findWriteOffByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<WriteOffRow | undefined> {
+  const rows = await db
+    .select(WRITE_OFF_COLUMNS)
+    .from(writeOff)
+    .where(and(eq(writeOff.businessId, businessId), eq(writeOff.requestKey, requestKey)))
+    .limit(1);
   return rows[0] as WriteOffRow | undefined;
 }
 
@@ -183,6 +201,8 @@ export interface NewWriteOffRecovery {
   postedPeriodId: string;
   belongsToPeriodId?: string;
   replacesId?: string;
+  /** GAP-279: marks a repeat of the same entry, migration 0049. Absent on every row the server writes for itself. */
+  requestKey?: string;
 }
 
 /** INV-15: nets against the write-off it recovers — never fresh income. */
@@ -234,6 +254,34 @@ export interface WriteOffRecoveryListRow {
   replacesId: string | null;
 }
 
+const RECOVERY_LIST_COLUMNS = {
+  id: writeOffRecovery.id,
+  writeOffId: writeOffRecovery.writeOffId,
+  paymentId: writeOffRecovery.paymentId,
+  amountMinor: writeOffRecovery.amountMinor,
+  occurredOn: payment.occurredOn,
+  voidedAt: writeOffRecovery.voidedAt,
+  voidedReason: writeOffRecovery.voidedReason,
+  replacesId: writeOffRecovery.replacesId,
+};
+
+/** GAP-279: the recovery a repeated request already recorded, its date read from the payment saved with it. */
+export async function findWriteOffRecoveryByRequestKey(
+  db: ReadDb,
+  businessId: string,
+  requestKey: string,
+): Promise<WriteOffRecoveryListRow | undefined> {
+  const rows = await db
+    .select(RECOVERY_LIST_COLUMNS)
+    .from(writeOffRecovery)
+    .innerJoin(payment, eq(payment.id, writeOffRecovery.paymentId))
+    .where(
+      and(eq(writeOffRecovery.businessId, businessId), eq(writeOffRecovery.requestKey, requestKey)),
+    )
+    .limit(1);
+  return rows[0];
+}
+
 /**
  * GAP-147: every recovery ever recorded against one write-off, newest
  * first — the read a manager needs to find one to void, the same
@@ -250,16 +298,7 @@ export async function listWriteOffRecoveriesForWriteOff(
   writeOffId: string,
 ): Promise<WriteOffRecoveryListRow[]> {
   return db
-    .select({
-      id: writeOffRecovery.id,
-      writeOffId: writeOffRecovery.writeOffId,
-      paymentId: writeOffRecovery.paymentId,
-      amountMinor: writeOffRecovery.amountMinor,
-      occurredOn: payment.occurredOn,
-      voidedAt: writeOffRecovery.voidedAt,
-      voidedReason: writeOffRecovery.voidedReason,
-      replacesId: writeOffRecovery.replacesId,
-    })
+    .select(RECOVERY_LIST_COLUMNS)
     .from(writeOffRecovery)
     .innerJoin(payment, eq(payment.id, writeOffRecovery.paymentId))
     .where(

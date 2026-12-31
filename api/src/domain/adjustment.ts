@@ -12,9 +12,11 @@ import {
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
 import {
+  findAdjustmentByRequestKey,
   findAdjustmentForBusiness,
   insertAdjustment,
   voidAdjustmentRow,
+  type AdjustmentRequestDetails,
 } from "../queries/adjustment.js";
 import {
   findPaymentAllocationsForObligation,
@@ -29,6 +31,7 @@ import {
 } from "../queries/obligation.js";
 import { assertRentCanStillChange } from "./cancelled-rental.js";
 import { computeObligationStatus } from "./obligation-status.js";
+import { assertSameEntry, saveOnce } from "./request-key.js";
 
 const WAIVER_TYPES: readonly AdjustmentType[] = ["waiver", "auto_waiver"];
 
@@ -40,8 +43,12 @@ export interface ApplyAdjustmentInput {
   sign: -1 | 1;
   reason?: string;
   occurredOn: BusinessDate;
+  /** The person gave no date and `occurredOn` is today's. A repeat then has to have none either; the day it arrives is not compared. */
+  dateAssumed?: boolean;
   userId: string;
   replacesId?: string;
+  /** GAP-279: a repeat with the same key returns the first adjustment (migration 0049). */
+  requestKey?: string;
 }
 
 export interface AppliedAdjustment {
@@ -137,6 +144,9 @@ export async function applyAdjustmentTx(
         : {}),
       createdBy: input.userId,
       ...(input.replacesId !== undefined ? { replacesId: input.replacesId } : {}),
+      ...(input.requestKey !== undefined
+        ? { requestKey: input.requestKey, requestDetails: sentDetails(input) }
+        : {}),
     });
     await applyAdjustmentToObligation(tx, input.businessId, input.obligationId, {
       amountMinor: newAmountMinor,
@@ -170,7 +180,39 @@ export async function applyAdjustment(
   writer: Writer,
   input: ApplyAdjustmentInput,
 ): Promise<AppliedAdjustment> {
-  return writer.transaction((tx) => applyAdjustmentTx(tx, input));
+  return saveOnce(
+    input.requestKey,
+    (requestKey) => findAppliedAdjustment(writer, input, requestKey),
+    () => writer.transaction((tx) => applyAdjustmentTx(tx, input)),
+  );
+}
+
+const sentDetails = (input: ApplyAdjustmentInput): AdjustmentRequestDetails =>
+  input.dateAssumed === true ? {} : { occurredOn: input.occurredOn };
+
+/** GAP-279: what the first request recorded, for a repeat of it — the due as it stands now, which that adjustment may have cleared. */
+async function findAppliedAdjustment(
+  writer: Writer,
+  input: ApplyAdjustmentInput,
+  requestKey: string,
+): Promise<AppliedAdjustment | undefined> {
+  const saved = await findAdjustmentByRequestKey(writer, input.businessId, requestKey);
+  if (!saved) return undefined;
+  assertSameEntry(
+    { ...saved, occurredOn: saved.requestDetails?.occurredOn ?? null },
+    {
+      obligationId: input.obligationId,
+      adjustmentType: input.adjustmentType,
+      amountMinor: input.amountMinor,
+      sign: input.sign,
+      reason: input.reason,
+      replacesId: input.replacesId,
+      occurredOn: sentDetails(input).occurredOn,
+    },
+  );
+  const ob = await findObligationForBusiness(writer, input.businessId, saved.obligationId);
+  if (!ob) throw new NotFoundError("No such obligation in this business");
+  return { adjustmentId: saved.id, obligation: ob };
 }
 
 export interface VoidAdjustmentInput {
