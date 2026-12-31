@@ -16,7 +16,14 @@ import {
   materializeDailyLeaseHorizon,
 } from "../../src/domain/day-card-generation.js";
 import { changeDailyLeaseDriver, changeDailyLeaseRate } from "../../src/domain/dailyLease.js";
-import { newId, type Minor } from "@fleetsettle/shared";
+import {
+  addDays,
+  asBusinessDate,
+  monthEnd,
+  newId,
+  type BusinessDate,
+  type Minor,
+} from "@fleetsettle/shared";
 import type * as DailyLeaseQueries from "../../src/queries/dailyLease.js";
 import type * as DayRecordQueries from "../../src/queries/day-record.js";
 import type * as ScheduledQueries from "../../src/queries/scheduled.js";
@@ -147,21 +154,66 @@ const errorsOf = async (dailyLeaseId: string) =>
   (await generateDayCards(db, day(0), 10)).errors.filter((e) => e.sourceId === dailyLeaseId);
 
 describe("the close makes its own cards, with no job run at all", SLOW, () => {
-  it("the closing month's before it is counted, and the new month's once it is open", async () => {
-    const ctx = new TestContext(db);
-    // Closed late: the month ended three days ago.
-    const f = await fleet(db, ctx, { periodStart: day(-15), periodEnd: day(-3) });
-    const dailyLeaseId = await leaseWithNoCards(ctx, f, day(-5));
-
-    const { newPeriod, checklist } = await closeMonth(ctx, f);
-    expect(checklist.unconfirmedDays).toBe(3);
+  // A set day, not the real one: which month it falls in is the point here.
+  // Only the date is set: the database driver still needs its timers.
+  const itIs = (today: BusinessDate) =>
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${today}T09:00:00+05:30`) });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const month = (firstDay: BusinessDate) => ({
+    periodStart: firstDay,
+    periodEnd: monthEnd(firstDay),
+  });
+  const daysOf = (firstDay: BusinessDate) => daysBetween(firstDay, monthEnd(firstDay));
+  /** The days that have a card in one month's books. */
+  async function postedTo(dailyLeaseId: string, periodId: string) {
     const cards = await liveCards(db, dailyLeaseId);
-    const postedTo = (periodId: string) =>
-      cards.filter((c) => c.postedPeriodId === periodId).map((c) => c.businessDate);
-    expect(postedTo(f.periodId)).toEqual(daysBetween(day(-5), day(-3)));
-    expect(postedTo(newPeriod.id).filter((date) => date <= day(0))).toEqual(
-      daysBetween(day(-2), day(0)),
-    );
+    return cards.filter((c) => c.postedPeriodId === periodId).map((c) => c.businessDate);
+  }
+
+  it.each([
+    ["2027-01-01", "2026-12-01"],
+    ["2027-01-02", "2026-12-01"],
+    ["2027-01-03", "2026-12-01"],
+    ["2028-02-29", "2028-01-01"],
+    ["2028-03-01", "2028-02-01"],
+  ])(
+    "on %s, for the month from %s: that month's before it is counted, and the new month's once it is open",
+    async (now, closing) => {
+      const [today, closingStart] = [asBusinessDate(now), asBusinessDate(closing)];
+      const lastDay = monthEnd(closingStart);
+      itIs(today);
+      const ctx = new TestContext(db);
+      const f = await fleet(db, ctx, month(closingStart));
+      const dailyLeaseId = await leaseWithNoCards(ctx, f, addDays(lastDay, -2));
+
+      const { newPeriod, checklist } = await closeMonth(ctx, f);
+      expect(checklist.unconfirmedDays).toBe(3);
+      expect(await postedTo(dailyLeaseId, f.periodId)).toEqual(
+        daysBetween(addDays(lastDay, -2), lastDay),
+      );
+      // The days gone by, today, and the rest of the month (F-4.2).
+      const newCards = await postedTo(dailyLeaseId, newPeriod.id);
+      expect(newCards).toContain(today);
+      expect(newCards).toEqual(daysOf(addDays(lastDay, 1)));
+      await ctx.cleanup();
+    },
+  );
+
+  it("two months behind: a day after the open month's end waits for its own month to open (F-4.2)", async () => {
+    itIs(asBusinessDate("2027-01-02"));
+    const ctx = new TestContext(db);
+    const f = await fleet(db, ctx, month(asBusinessDate("2026-11-01")));
+    const dailyLeaseId = await leaseWithNoCards(ctx, f, asBusinessDate("2026-11-29"));
+
+    const { newPeriod: december } = await closeMonth(ctx, f);
+    expect(await postedTo(dailyLeaseId, december.id)).toEqual(daysOf(asBusinessDate("2026-12-01")));
+    // Two in November and December's: January, today included, has none yet.
+    expect(await liveCards(db, dailyLeaseId)).toHaveLength(2 + 31);
+
+    const { newPeriod: january } = await closeMonth(ctx, { ...f, periodId: december.id });
+    expect(await postedTo(dailyLeaseId, january.id)).toEqual(daysOf(asBusinessDate("2027-01-01")));
     await ctx.cleanup();
   });
 });
