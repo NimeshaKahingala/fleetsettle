@@ -740,7 +740,12 @@ const cases: Case[] = [
   {
     name: "end daily lease",
     sheet: ({ n, target: _target, ...s }) => (
-      <EndDailyLeaseSheet {...s} vehicleId="v" dailyLeaseId={id("dl", n)} today={today} />
+      <EndDailyLeaseSheet
+        {...s}
+        vehicleId="v"
+        dailyLeases={[dailyLeaseRow(id("dl", n), "2026-06-01", null)]}
+        today={today}
+      />
     ),
     save: "End daily lease",
     sent: (n) => [`/api/daily-lease/dl${n.toString()}/end`, { effectiveTo: day }],

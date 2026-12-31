@@ -1499,12 +1499,9 @@ test.each([
     expect(await screen.findByRole("button", { name })).toBeInTheDocument();
   }
   await user.click(screen.getByRole("button", { name: "Skip daily lease day" }));
-  // GAP-323: with two, the person says which.
-  await user.click(await screen.findByRole("button", { name: "Choose daily lease" }));
-  await user.click(await screen.findByRole("button", { name: /Running since/ }));
   await user.click(await screen.findByRole("button", { name: "Skip daily lease day" }));
   await vi.waitFor(() => expect(post).toHaveBeenCalledOnce());
-  // The one chosen, which is running today, not the next one.
+  // The one running today, not the next one.
   expect(post.mock.calls[0]?.[0]).toBe("/api/daily-lease/dl-fixed/exception");
 });
 

@@ -4,6 +4,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import { dailyLeaseRow } from "../../test/dailyLeases.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { EndDailyLeaseSheet } from "./EndDailyLeaseSheet.js";
 
@@ -31,7 +32,7 @@ test("F-4.8: submits with today's date by default, on this lease's own id", asyn
       open
       onOpenChange={onOpenChange}
       vehicleId="v1"
-      dailyLeaseId="dl1"
+      dailyLeases={[dailyLeaseRow("dl1", "2026-06-01", null)]}
       today={today}
       onEnded={onEnded}
     />,
@@ -60,7 +61,7 @@ test("shows the server's error message rather than a silent failure", async () =
       open
       onOpenChange={() => {}}
       vehicleId="v1"
-      dailyLeaseId="dl1"
+      dailyLeases={[dailyLeaseRow("dl1", "2026-06-01", null)]}
       today={today}
     />,
     { post },

@@ -3,8 +3,9 @@ import { expectNoHorizontalScrollAt360And320, mockJson } from "./support/mocks.j
 import { mockVehicles } from "./support/vehicles.js";
 
 /**
- * GAP-323: the next daily lease is already agreed, so each sheet asks which of
- * the two it is for, on the smallest phone. It is 1 Jan 2027 in Colombo.
+ * GAP-323: with more than one daily lease not yet ended, each sheet says which
+ * it is for, on the smallest phone: the one running, or, with none running, the
+ * one the person chooses. It is 1 Jan 2027 in Colombo.
  */
 test.use({ viewport: { width: 360, height: 640 } });
 
@@ -20,6 +21,8 @@ const row = (id: string, from: string, to: string | null, driverId: string, name
 });
 const RUNNING = row("dl1", "2026-06-01", "2027-01-05", "d1", "Sunil Perera");
 const NEXT = row("dl2", "2027-01-06", null, "d2", LONG);
+const NEXT_ENDS = { ...NEXT, effectiveTo: "2027-01-20" };
+const LATER = row("dl4", "2027-01-21", null, "d4", "Ruwan Alwis");
 
 async function openSheet(page: Page, dailyLeases: object[], action: string, title: string) {
   const sent: { path: string; body: unknown }[] = [];
@@ -36,7 +39,7 @@ async function openSheet(page: Page, dailyLeases: object[], action: string, titl
     { id: "d2", name: LONG, mobile: null },
     { id: "d3", name: "Kamal Dias", mobile: null },
   ]);
-  await mockJson(page, /\/api\/daily-lease\/dl2\/(change-driver|rate)$/, 201, {});
+  await mockJson(page, /\/api\/daily-lease\/dl\d\/(change-driver|rate|end)$/, 201, {});
   await mockJson(page, "**/api/daily-lease/*/exception", 200, []);
   await page.goto("/vehicles/v1");
   await expect(page.getByText(/^History · /)).toBeVisible();
@@ -85,13 +88,20 @@ const SHEETS = [
     path: "/api/daily-lease/dl2/exception",
     body: { exceptionDate: "2027-01-06" },
   },
+  {
+    action: "End daily lease",
+    title: "End daily lease",
+    fill: () => Promise.resolve(),
+    path: "/api/daily-lease/dl2/end",
+    body: { effectiveTo: "2027-01-06" },
+  },
 ];
 
 for (const { action, title, fill, path, body } of SHEETS) {
-  test(`${title}: with two daily leases the person says which, and it goes to that one`, async ({
+  test(`${title}: with two ahead and none running the person says which, and it goes to that one`, async ({
     page,
   }) => {
-    const { sheet, sent } = await openSheet(page, [NEXT, RUNNING], action, title);
+    const { sheet, sent } = await openSheet(page, [LATER, NEXT_ENDS], action, title);
     const save = sheet.getByRole("button", { name: title, exact: true });
     await fill(page);
     await expect(save).toBeDisabled();
@@ -102,13 +112,13 @@ for (const { action, title, fill, path, body } of SHEETS) {
     await expectTapSize(picker);
     await picker.click();
     const list = page.getByRole("dialog", { name: "Daily lease", exact: true });
-    const next = list.getByRole("button", { name: /Starts 6 Jan 2027, no last day agreed/ });
+    const next = list.getByRole("button", { name: /Starts 6 Jan 2027, last day 20 Jan 2027/ });
     await expectTapSize(next);
-    await expectTapSize(list.getByRole("button", { name: /Running since 1 Jun 2026, last day/ }));
+    await expectTapSize(list.getByRole("button", { name: /Starts 21 Jan 2027, no last day/ }));
     await page.screenshot({ path: test.info().outputPath("list.png") });
     await next.click();
     await expect(list).toBeHidden();
-    await expect(sheet.getByText("Starts 6 Jan 2027, no last day agreed")).toBeVisible();
+    await expect(sheet.getByText("Starts 6 Jan 2027, last day 20 Jan 2027")).toBeVisible();
     await page.screenshot({ path: test.info().outputPath("chosen.png") });
 
     expect(sent).toEqual([]);
@@ -116,6 +126,29 @@ for (const { action, title, fill, path, body } of SHEETS) {
     await save.click();
     await expect.poll(() => sent).toEqual([{ path, body }]);
     await expectNoHorizontalScrollAt360And320(page);
+  });
+
+  test(`${title}: with one running it is that one, and Change picks the next`, async ({ page }) => {
+    const { sheet, sent } = await openSheet(page, [NEXT, RUNNING], action, title);
+    await expect(sheet.getByText("Running since 1 Jun 2026, last day 5 Jan 2027")).toBeVisible();
+    const change = sheet.getByRole("button", { name: /^Change\. Daily lease: Sunil Perera/ });
+    await expectTapSize(change);
+    for (const width of [320, 360]) {
+      await page.setViewportSize({ width, height: 640 });
+      expect(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+    await fill(page);
+    await change.click();
+    const list = page.getByRole("dialog", { name: "Daily lease", exact: true });
+    await list.getByRole("button", { name: /Starts 6 Jan 2027/ }).click();
+    await expect(list).toBeHidden();
+    await expect(sheet.getByText("Starts 6 Jan 2027, no last day agreed")).toBeVisible();
+    // Focus is back on the button, which now names the one chosen.
+    await expect(sheet.getByRole("button", { name: /^Change\. Daily lease: War/ })).toBeFocused();
+    await page.screenshot({ path: test.info().outputPath("changed.png") });
+    expect(sent).toEqual([]);
+    await sheet.getByRole("button", { name: title, exact: true }).click();
+    await expect.poll(() => sent).toEqual([{ path, body }]);
   });
 
   test(`${title}: with one daily lease it is named and there is nothing to choose`, async ({
@@ -135,3 +168,40 @@ for (const { action, title, fill, path, body } of SHEETS) {
     await expect.poll(() => sent).toEqual([{ path, body }]);
   });
 }
+
+test("Skip daily lease day: with one running and the next agreed, one tap skips today on the one running", async ({
+  page,
+}) => {
+  const { sheet, sent } = await openSheet(
+    page,
+    [NEXT, RUNNING],
+    "Skip daily lease day",
+    "Skip daily lease day",
+  );
+  await page.screenshot({ path: test.info().outputPath("skip.png") });
+  await sheet.getByRole("button", { name: "Skip daily lease day" }).click();
+  await expect
+    .poll(() => sent)
+    .toEqual([{ path: "/api/daily-lease/dl1/exception", body: { exceptionDate: "2027-01-01" } }]);
+});
+
+test("End daily lease: with two ahead the later one can be chosen and ended", async ({ page }) => {
+  const { sheet, sent } = await openSheet(
+    page,
+    [LATER, NEXT_ENDS],
+    "End daily lease",
+    "End daily lease",
+  );
+  await sheet.getByRole("button", { name: "Choose daily lease" }).click();
+  await page.getByRole("button", { name: /^Ruwan Alwis/ }).click();
+  await expect(
+    sheet.getByRole("button", {
+      name: "Daily lease: Ruwan Alwis, starts 21 Jan 2027, no last day agreed",
+    }),
+  ).toBeVisible();
+  await sheet.getByLabel(/^Last day/).fill("2027-01-25");
+  await sheet.getByRole("button", { name: "End daily lease" }).click();
+  await expect
+    .poll(() => sent)
+    .toEqual([{ path: "/api/daily-lease/dl4/end", body: { effectiveTo: "2027-01-25" } }]);
+});
