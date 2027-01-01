@@ -33,7 +33,7 @@ const ctx = new TestContext(db);
 afterAll(async () => {
   await ctx.cleanup();
   await db.$client.end();
-}, 120_000);
+});
 
 const { bookTrip, daysOf, holderOn, refused, rentalOf, setup, start } = rentals(db, ctx);
 const RENT = 7_000_000n;

@@ -26,6 +26,13 @@ const integration = {
   // default 5s, and worth it: this schema's correctness is largely
   // its constraints, and a mock has none of them.
   testTimeout: 20_000,
+  // A hook's work is clean-up: one round trip for everything a file made
+  // (`TestContext.cleanup()`), then closing the connection. Sent one at a
+  // time, the longest clean-up of any file took at most about 10s beside the
+  // database, so a minute is reached only by something stuck. Set
+  // here once; a file that needs its own number has clean-up that waits for
+  // each answer, and that is what to fix (GAP-391).
+  hookTimeout: 60_000,
 };
 const ALL = "tests/integration/**/*.test.ts";
 const alone = RUN_ALONE.map(({ file }) => `tests/integration/${file}`);
