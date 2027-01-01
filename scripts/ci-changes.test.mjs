@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { answer, changedFiles, decide, explain } from "./ci-changes.mjs";
+import { answer, changedFiles, decide, explain, findGit } from "./ci-changes.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const toDevelop = { eventName: "pull_request", baseRef: "develop" };
@@ -131,6 +139,27 @@ describe("against a real repository", () => {
     baseIs(first);
   });
 
+  for (const baseRef of ["", "develop2", "--output=x", "develop..main", "develop:api", "../x"]) {
+    it(`a base branch named ${JSON.stringify(baseRef)} never reaches git`, () => {
+      assert.throws(() => changedFiles({ baseRef, headSha: first, cwd: dir }), /base branch/);
+    });
+  }
+
+  it("runs the job when git is missing, or is there and cannot be run", () => {
+    const broken = join(dir, ".git", "not-git");
+    writeFileSync(broken, "not a program");
+    assert.throws(() => findGit(["/nowhere/git", broken]), /git was not found/);
+    chmodSync(broken, 0o755);
+    const env = { EVENT_NAME: "pull_request", BASE_REF: "develop", HEAD_SHA: first };
+    for (const places of [["/nowhere/git"], [broken]]) {
+      const result = answer("verify", env, (range) =>
+        changedFiles({ ...range, cwd: dir, git: findGit(places) }),
+      );
+      assert.equal(result.run, true);
+      assert.match(result.reason, /could not be read/);
+    }
+  });
+
   const SCRIPT = resolve(import.meta.dirname, "ci-changes.mjs");
   const run = (job, env) => {
     const output = join(dir, ".git", "output");
@@ -157,6 +186,17 @@ describe("against a real repository", () => {
     assert.equal(skipped.output, "verify=false\n");
     assert.match(skipped.summary, /\*\*verify\*\* is skipped: .*\n\n- `web\/a\.ts`/);
     assert.equal(run("browser", { HEAD_SHA: head }).output, "browser=true\n");
+  });
+
+  it("a git that PATH offers first is not the one used", () => {
+    const bin = join(dir, ".git", "planted");
+    mkdirSync(bin);
+    // It would answer with a document only, which skips the job.
+    writeFileSync(join(bin, "git"), "#!/bin/sh\nprintf 'docs/a.md\\0'\n", { mode: 0o755 });
+    const head = branch(() => write("api/src/c.ts", "x"));
+    const result = run("verify", { HEAD_SHA: head, PATH: `${bin}:${process.env.PATH}` });
+    assert.equal(result.output, "verify=true\n");
+    assert.match(result.summary, /api\/src\/c\.ts/);
   });
 
   for (const [name, env] of [

@@ -15,7 +15,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { accessSync, appendFileSync, constants } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -74,6 +74,28 @@ export function decide(job, { eventName, baseRef, files }) {
     : { run: false, reason: "none of the changed files can affect it", because: [...files] };
 }
 
+/** The branches a pull request is compared with. Anything else is not a name to hand to git. */
+const BASES = ["develop", "main"];
+
+/**
+ * Where git is installed: Linux and the GitHub runner, macOS, Homebrew. Named
+ * in full, so that no directory somebody put on PATH can supply another one.
+ */
+const GIT = ["/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git"];
+
+/** @param {readonly string[]} places */
+export function findGit(places = GIT) {
+  for (const place of places) {
+    try {
+      accessSync(place, constants.X_OK);
+      return place;
+    } catch {
+      // Not here; the next place may have it.
+    }
+  }
+  throw new Error("git was not found");
+}
+
 /**
  * Every path the pull request changes, all of its commits together: from where
  * it left the base branch to its head.
@@ -85,12 +107,13 @@ export function decide(job, { eventName, baseRef, files }) {
  * `--no-renames` lists a renamed file under its old path and its new one, so
  * moving a file out of `api/` still runs `verify`. `-z` leaves names unquoted.
  *
- * @param {{ baseRef: string, headSha: string | undefined, cwd?: string }} range
+ * @param {{ baseRef: string, headSha: string | undefined, cwd?: string, git?: string }} range
  */
-export function changedFiles({ baseRef, headSha, cwd }) {
+export function changedFiles({ baseRef, headSha, cwd, git = findGit() }) {
+  if (!BASES.includes(baseRef)) throw new Error("the base branch is not one this compares with");
   if (!/^[0-9a-f]{40}$/.test(headSha ?? "")) throw new Error("the head commit is not known");
   return execFileSync(
-    "git",
+    git,
     [
       "diff",
       "--name-only",
