@@ -1,6 +1,8 @@
 # Implementation Guidelines
 
-**Status:** v1.13 — **§9.3 and §16.3: a pull request to `develop` runs the database check and the browser suite only when it can affect them, and the database check runs four files at once (GAP-363, 1 Jan 2027).** From most GitHub runners the database check could no longer finish inside its 75 minutes: seven of its last eight runs were cancelled with no test failing, and pull requests that touched no API code waited on it too. §8.1 says which files still run alone; §13 records what was not taken.
+**Status:** v1.15 — **§8.1 and §8.3: how clean-up after a test file works, and its one time limit (GAP-391, 1 Jan 2027).** It waited for an answer after every delete. Far from the database that took one file past its two minutes, and the check failed with all 1,839 tests passed. §13 records what was not taken. (v1.14 is in another open pull request.)
+
+**v1.13** — **§9.3 and §16.3: a pull request to `develop` runs the database check and the browser suite only when it can affect them, and the database check runs four files at once (GAP-363, 1 Jan 2027).** From most GitHub runners the database check could no longer finish inside its 75 minutes: seven of its last eight runs were cancelled with no test failing, and pull requests that touched no API code waited on it too. §8.1 says which files still run alone; §13 records what was not taken.
 
 **v1.12** — **§4.3: a constraint is not enough for `generate-billing-periods` (GAP-350, 30 Dec 2026).** It said a duplicate run hits one and stops. For that job a second run asked for the next period instead, and got it.
 
@@ -390,7 +392,7 @@ Once an identity may hold more than one membership, §7.1's chain gains a step: 
 ### 8.1 Two Vitest projects
 
 - **Unit** — pure functions only. The money codec, the business-date helper, allocation ordering, period arithmetic. No DB, no network.
-- **Integration** — the real Hono app via `app.request()` against a **real Neon test branch**. Never mock the database; this schema's correctness is largely its constraints, and a mock has none of them. One file at a time, unless `TEST_PARALLEL=1`: then four, which is only safe on a branch nobody else is using. CI's branch is made for one run, so CI sets it. **Some files must have the database to themselves even then**: those that run the nightly job, which works on every business there is; those that take a schema rule off and put it back; and the one about the last platform admin. They are listed, with the reason for each, in `api/tests/support/run-alone.ts`, and run first, one by one, in the same command. A new test that does any of these has to be added there. A unit test, `run-alone.test.ts`, reads the test files for the usual ways of writing them (a part of the nightly job by name, a schema statement, the revoke of an admin) and fails until such a file is listed. **It is a tripwire, not a proof**: it cannot see a test that counts a whole table, or anything written in a way it does not know, so whoever adds a test still has to ask the question.
+- **Integration** — the real Hono app via `app.request()` against a **real Neon test branch**. Never mock the database; this schema's correctness is largely its constraints, and a mock has none of them. One file at a time, unless `TEST_PARALLEL=1`: then four, which is only safe on a branch nobody else is using. CI's branch is made for one run, so CI sets it. **Some files must have the database to themselves even then**: those that run the nightly job, which works on every business there is; those that take a schema rule off and put it back; and the one about the last platform admin. They are listed, with the reason for each, in `api/tests/support/run-alone.ts`, and run first, one by one, in the same command. A new test that does any of these has to be added there. A unit test, `run-alone.test.ts`, reads the test files for the usual ways of writing them (a part of the nightly job by name, a schema statement, the revoke of an admin) and fails until such a file is listed. **It is a tripwire, not a proof**: it cannot see a test that counts a whole table, or anything written in a way it does not know, so whoever adds a test still has to ask the question. **A hook has one limit, `hookTimeout` in `api/vitest.config.ts`**; no file sets its own. Hooks clean up, clean-up is one message to the database (§8.3), and so a file that needs longer is one whose clean-up should be looked at.
 
 ### 8.2 The golden fixtures are the regression suite
 
@@ -409,6 +411,8 @@ The seed walks the real period lifecycle — open July, write July, close July a
 | `support/auth.ts` | Mocks the verifier; mints users in each W-49 role, including a linked driver |
 | `support/factories.ts` | Business, vehicle, driver, lease, **an open accounting period**, and a cascade-safe cleanup |
 | `support/fixtures.ts` | The §9.1 golden seeds |
+
+**Clean-up is sent as one message, not one per row** (GAP-391). `ctx.trackUndo(...)` records the statements that undo a write; `ctx.cleanup()` sends them all, newest write first, as one `DO` block. Each wait for an answer costs about 70 ms from a runner far from the database, and one file had about 1,470 of them. Anything an undo must look up goes inside its statement as a subquery. If one delete fails, clean-up fails with Postgres's own error for it and the block keeps none of its deletes: a row left behind is a finding, not noise. `ctx.track(async () => …)` is still there for what is not plain SQL, and costs its own round trips.
 
 The safety rail is non-negotiable:
 
@@ -567,6 +571,12 @@ Each is cheap now and expensive to retrofit.
 - **Splitting `verify` into parallel jobs, each on its own Neon branch.** The free plan stops at 10 branches (§9.2) and the project keeps four. Three or four branches for each pull request would leave room for one or two pull requests at a time.
 - **Pull requests against Postgres inside the runner, or the in-memory harness, with real Neon nightly and before a release.** It would be quick from any region. It also changes what "verified" means on a pull request, from the database the business runs on to one like it. That is the owner's decision, and it has not been made.
 - **Only raising the time limit.** A runner in the eastern United States would need 150 to 180 minutes, for every push.
+
+**Considered for slow clean-up and not taken (GAP-391, 1 Jan 2027):**
+
+- **A longer limit.** The time grows with the file and with the distance, so the next file, or the next region, would pass it again.
+- **No clean-up in CI**, where the branch is thrown away. Clean-up is also a check: it fails when something wrote a row no test knew about.
+- **Deleting everything a business has, by `business_id`.** Shorter still, but it would delete those unknown rows too, and say nothing.
 
 ---
 
