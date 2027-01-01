@@ -1,6 +1,8 @@
 # Tech Stack
 
-**Status:** v1.8 — **§4: what makes `generate-billing-periods` safe to run twice (GAP-350, 30 Dec 2026).** §4 said a duplicate run hits a constraint. For this job it did not: a second run worked out the following month and billed it.
+**Status:** v1.9 — **§9: a pull request gets a Neon branch only when it can affect the API (GAP-363, 1 Jan 2027).** It said every one does. `implementation-guidelines.md` §9.3 owns the rule.
+
+**v1.8** — **§4: what makes `generate-billing-periods` safe to run twice (GAP-350, 30 Dec 2026).** §4 said a duplicate run hits a constraint. For this job it did not: a second run worked out the following month and billed it.
 
 **v1.7** — **§9 says what a deploy does to a tab that is already open (GAP-266, 29 Dec 2026):** the service worker keeps `registerType: "autoUpdate"`, and why `"prompt"` was declined.
 
@@ -10,7 +12,7 @@
 
 **v1.4** — **the `email` scope added (§2.1), and self-registration's activation moved from an Asgardeo-console gate to the platform tier's own approval queue.** The `email` scope shipped 18 Aug 2026 (Track A, PR #70) — `middleware/auth.ts` has always read `payload.email`/`payload.name` off the access token; the client had simply never asked for it. Self-registration itself stays off pending the platform tier (`use-cases.md` Group L, W-63/W-64) — enabling it at the console before that queue exists would let anyone create a business with no approval step at all. Mechanises `PLATFORM-ADMIN-AND-MULTI-BUSINESS-DESIGN-2026-08-17.md` decision 28.
 **v1.3** — deployed. QA and production live on Cloudflare Workers; real binding values, both Neon branches migrated (§8, §9, §10)
-**Date:** 30 December 2026
+**Date:** 1 January 2027
 **Companion:** `data-model.md` (schema) · `use-cases.md` (intent) · `user-flows.md` (mechanics)
 
 This document exists for one reason beyond inventory: **four platform constraints change the data model**, and they are listed in §7. Read that section before reviewing the schema.
@@ -216,7 +218,7 @@ Secrets via `wrangler secret put --env <name>`, never in `wrangler.jsonc`. The s
 
 | Environment | Branch | Hostname | Database |
 |---|---|---|---|
-| PR gate | any PR | — | ephemeral Neon branch, deleted after |
+| PR gate | any PR | — | ephemeral Neon branch, deleted after; none for a PR to `develop` that cannot affect the API |
 | QA | `develop` | `qa.fleetsettle.com` | Neon `qa` |
 | Production | `main` | `fleetsettle.com` | Neon `main` |
 
@@ -226,7 +228,7 @@ The Custom Domain also creates its own DNS record and certificate, which is why 
 
 **A deploy reaches an open tab through the service worker** (`vite-plugin-pwa`, `registerType: "autoUpdate"`). The new worker installs, takes control of every open tab at once and drops the old version's files. The page itself stays on the old version until it is reloaded, and says so (UI M-55). **Declined: `registerType: "prompt"`**, where the new worker waits to be let in. It would keep the old version's files for as long as they are needed, which is a real advantage, but an ordinary reload would go on bringing the *old* version back while any tab stays open; tabs opened before the prompt existed would have had no way out but closing every one; and accepting it in one tab changes the worker under the others all the same. **Declined: `virtual:pwa-register`** in the present mode: unless told otherwise it reloads the page by itself, and all that is needed from it is one browser event. The cost of the choice: a screen loaded on demand, such as a report, that an old tab has not opened yet can no longer be fetched, and fails until the reload.
 
-**Neon database branching is worth using deliberately here.** The golden fixtures in `user-flows.md` §9.1 are the regression suite; an ephemeral branch seeded with them means every PR can assert that §7.1's `134,000` and §7.3's `7,500` still come out right against real Postgres, not a mock.
+**Neon database branching is worth using deliberately here.** The golden fixtures in `user-flows.md` §9.1 are the regression suite; an ephemeral branch seeded with them means every PR that can affect them can assert that §7.1's `134,000` and §7.3's `7,500` still come out right against real Postgres, not a mock.
 
 Migrations are **forward-only**, and run automatically only against QA. Production's are a separate, manually triggered act, with a guard that refuses to deploy code whose schema has not been applied.
 

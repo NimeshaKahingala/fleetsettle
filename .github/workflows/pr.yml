@@ -9,5 +9,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # GAP-363: does this pull request need the browser suite? The rule, and why
+  # it may skip, are in scripts/ci-changes.mjs and IG §9.3.
+  #
+  # Here and not in checks.yml, because the deploy workflows call that file
+  # too: a deploy has no such job, so nothing can talk it out of a check.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      browser: ${{ steps.decide.outputs.browser }}
+    steps:
+      # The whole history, to find where the branch left its base, without the
+      # contents of old files, which a list of names does not need.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      # No setup-node or install: the script needs only the runner's own Node.
+      # The values go through `env`, never into the command's text, where a
+      # branch name could carry a command of its own.
+      - name: Does the browser suite need to run?
+        id: decide
+        timeout-minutes: 2
+        run: node scripts/ci-changes.mjs browser
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
   checks:
+    needs: changes
+    # Without this a failed `changes` would skip the gate as well, and GitHub
+    # counts a skipped required check as passed. `!cancelled()` and not
+    # `always()`, which a newer push could not cancel.
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/checks.yml
+    with:
+      # Empty when `changes` failed, and empty runs the suite.
+      browser: ${{ needs.changes.outputs.browser }}

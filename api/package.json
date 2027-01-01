@@ -12,7 +12,7 @@
     "check:drift": "node scripts/check-drift.mjs",
     "audit:ledger": "node scripts/ledger-audit.mjs",
     "test": "vitest run --project unit",
-    "test:integration": "vitest run --project integration",
+    "test:integration": "vitest run --project \"integration*\"",
     "deploy:qa": "wrangler deploy --env qa",
     "deploy:production": "wrangler deploy --env production"
   },
