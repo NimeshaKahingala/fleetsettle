@@ -1,4 +1,4 @@
-import type { VehicleDailyLeaseHistoryRow } from "@fleetsettle/shared/schemas";
+import type { VehicleDailyLeaseHistoryRow } from "./schemas/index.js";
 
 type AgreedAmount = VehicleDailyLeaseHistoryRow["amounts"][number];
 

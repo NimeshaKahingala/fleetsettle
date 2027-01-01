@@ -1,4 +1,4 @@
-import type { BusinessDate } from "@fleetsettle/shared";
+import { agreedAmounts, type BusinessDate } from "@fleetsettle/shared";
 import type { VehicleDailyLeaseHistoryRow } from "@fleetsettle/shared/schemas";
 import {
   useMutationState,
@@ -10,7 +10,6 @@ import { useEffect, useState } from "react";
 import { formatShortDate } from "../../lib/formatShortDate.js";
 import type { HeldRequest } from "../../lib/useEntryMutation.js";
 import { useKeptWhile } from "../../lib/useKeptWhile.js";
-import { agreedAmounts } from "./dailyLeaseAmounts.js";
 
 /**
  * GAP-293: a vehicle's daily leases whose last day has not passed, first to

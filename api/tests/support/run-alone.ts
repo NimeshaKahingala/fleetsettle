@@ -44,6 +44,10 @@ export const RUN_ALONE: readonly { file: string; why: string }[] = [
     why: "nightly job: releaseAllExpiredHolds, which cancels every business's expired holds",
   },
   {
+    file: "trip-and-hold-on-one-day.test.ts",
+    why: "nightly job: generateDayCards and releaseAllExpiredHolds",
+  },
+  {
     file: "advance-trip-tenancy.test.ts",
     why: "schema: a foreign key between advance and trip is dropped and added back",
   },

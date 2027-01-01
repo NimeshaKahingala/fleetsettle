@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { parse } from "yaml";
 import { answer, changedFiles, decide, explain, findGit } from "./ci-changes.mjs";
+import { allCrossings, crossings } from "./workspace-reads.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const toDevelop = { eventName: "pull_request", baseRef: "develop" };
@@ -240,6 +241,100 @@ it("any failure while listing files runs the job", () => {
 it("a file name cannot add lines or markup to the summary", () => {
   const text = explain("verify", { run: true, reason: "r", because: ["a`\n# b"] });
   assert.match(text, /^- `a\?\?# b`$/m);
+});
+
+/**
+ * `verify` is skipped for a change under `web/`, and `browser` for one under
+ * `api/`, because neither reads the other. One import across and a change to
+ * the file it names skips the very test that pins it. What both need belongs in
+ * `packages/shared`, which runs both jobs.
+ */
+describe("neither side reads the other", () => {
+  it("no file under api/, web/ or packages/ does", () => {
+    const { files, crossed } = allCrossings(ROOT);
+    assert.deepEqual(crossed, []);
+    // An empty or partial list would pass as well, and say nothing.
+    for (const known of [
+      "api/src/index.ts",
+      "api/tests/integration/trip.test.ts",
+      "api/vitest.config.ts",
+      "web/src/main.tsx",
+      "web/e2e/smoke.spec.ts",
+      "web/tsconfig.json",
+      "web/index.html",
+      "packages/shared/src/index.ts",
+    ]) {
+      assert.ok(files.includes(known), known);
+    }
+    assert.ok(!files.some((f) => /(^|\/)\.(env|dev\.vars)/.test(f)), "an env file is never read");
+  });
+
+  const T = "api/tests/integration/a.test.ts";
+  const W = "web/src/lib/a.ts";
+  /** @type {[string, string, string, string[]][]} */
+  const cases = [
+    // The import that made this test (GAP-345), and its mirror.
+    [
+      "an import",
+      T,
+      'import { a } from "../../../web/src/features/trips/pausedDays.js";',
+      ["../../../web/src/features/trips/pausedDays.js"],
+    ],
+    [
+      "the other way",
+      W,
+      'import { a } from "../../../api/src/domain/trip.js";',
+      ["../../../api/src/domain/trip.js"],
+    ],
+    [
+      "a type only",
+      T,
+      'import type { A } from "../../../web/src/a.js";',
+      ["../../../web/src/a.js"],
+    ],
+    ["a type in place", W, 'type A = import("../../../api/a.js").A;', ["../../../api/a.js"]],
+    ["a re-export", W, 'export * from "../../../api/a.js";', ["../../../api/a.js"]],
+    ["an import while running", T, 'await import("../../../web/a.js");', ["../../../web/a.js"]],
+    ["a mock", T, 'vi.mock("../../../web/a.js");', ["../../../web/a.js"]],
+    ["the package", T, 'import "@fleetsettle/web";', ["@fleetsettle/web"]],
+    ["inside the package", W, 'import "@fleetsettle/api/src/a.js";', ["@fleetsettle/api/src/a.js"]],
+    [
+      "a file read from the workspace",
+      T,
+      'readFileSync("../web/index.html");',
+      ["../web/index.html"],
+    ],
+    ["a file read from the root", T, 'readFileSync("web/index.html");', ["web/index.html"]],
+    ["a path in parts", T, 'join(here, "..", "..", "..", "web");', ["../../../web"]],
+    ["a path in parts from the root", W, 'join(ROOT, "api", "src");', ["api/src"]],
+    ["a template", T, "readFileSync(`../../../web/${name}`);", ["../../../web/"]],
+    ["a configuration", "web/tsconfig.json", '{ "include": ["../api/src"] }', ["../api/src"]],
+    ["a script", "api/package.json", '{ "a": "node ../web/a.mjs" }', ["../web/a.mjs"]],
+    ["a stylesheet", "web/src/a.css", '@source "../../api/src";', ["../../api/src"]],
+    [
+      "the package both read",
+      "packages/shared/src/a.ts",
+      'import "../../../web/src/a.js";',
+      ["../../../web/src/a.js"],
+    ],
+
+    ["a comment", T, '// import "../../../web/a.js";\n/* web/src/a.ts @fleetsettle/web */', []],
+    ["a comment in a configuration", "web/wrangler.jsonc", "{ // as in api/wrangler.jsonc\n}", []],
+    ["a comment in a stylesheet", "web/src/a.css", '/* "../../api/src" */', []],
+    ["shared code", T, 'import "@fleetsettle/shared"; import "../../../packages/shared/a.js";', []],
+    [
+      "its own files",
+      W,
+      'import "./api.js"; import "../api/client.js"; import "../../web/a.js";',
+      [],
+    ],
+    ["a request", W, 'get("/api/vehicle"); get(`/api/vehicle/${id}/calendar`);', []],
+    ["a word", T, 'const from = "web"; const other = "webhook/a";', []],
+  ];
+  for (const [name, path, source, expected] of cases) {
+    it(`${expected.length > 0 ? "sees" : "is not misled by"} ${name}`, () =>
+      assert.deepEqual(crossings(path, source), expected));
+  }
 });
 
 /**

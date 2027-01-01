@@ -65,6 +65,13 @@ describe("planLeaseDays (GAP-276)", () => {
     expect(toReserve).toEqual([]);
   });
 
+  it("a booking keeps its day whichever row comes first, its own or a hold's (GAP-390)", () => {
+    const hold = (day: number) => holder(day, { sourceId: "enquiry", isHold: true });
+    const trip = (day: number) => holder(day, { sourceId: "trip" });
+    const holders = [hold(1), trip(1), trip(2), hold(2), hold(3)];
+    expect(plan({ holders })).toMatchObject({ toReserve: [], needsCard: [d(3)] });
+  });
+
   it("a skipped day is neither reserved nor given a card, even one still reserved from before", () => {
     const skipped = [1, 2].map((day) => ({ dailyLeaseId: "lease", businessDate: d(day) }));
     expect(plan({ skipped, holders: [holder(1)] })).toMatchObject({

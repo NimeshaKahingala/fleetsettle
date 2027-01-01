@@ -168,7 +168,7 @@ export async function listArchivedDailyLeasesForCount(
 
 /** GAP-276: what `planLeaseDays` needs to know about a set of daily leases over a range of days. */
 export interface LeaseDayFacts {
-  /** Who has each vehicle-day reserved. `one_arrangement_per_vehicle_day` allows one live row a day. */
+  /** The calendar's rows, in no order. A day can have a booking and holds together: `domain/day-holder.ts` says who has it. */
   holders: { vehicleId: string; businessDate: string; sourceId: string; isHold: boolean }[];
   /** The rentals themselves: their days are only reserved from the night the job first sees them. */
   rentals: { vehicleId: string; startDate: string; endDate: string | null }[];
@@ -299,6 +299,9 @@ export interface DayHolderRow {
  * finished work, so a card is never made for a day a trip is taking at the
  * same moment. Only means anything inside a transaction. Oldest first, so two
  * callers take the rows in the same order.
+ *
+ * GAP-390: every row of a day, in no order of their own. A hold shares its day
+ * with the booking that has it, so who has it is `domain/day-holder.ts`'s to say.
  */
 export async function lockDayHolders(
   tx: Tx,
