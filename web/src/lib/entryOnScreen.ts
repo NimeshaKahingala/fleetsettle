@@ -234,12 +234,14 @@ function tellListeners(): void {
   for (const listener of listeners) listener();
 }
 
-/** Told by the router, whatever took the person there: a refusal belongs to the form it was sent from, and that one is gone. */
+/** Told by the router, whatever took the person there, and on signing out: a refusal belongs to the form it was sent from, and that one is gone. */
 export function leaveScreen(): void {
   visit += 1;
   refusedHere = false;
   doubtHere = false;
   onPage = null;
+  // The tap that did it. Signing out keeps the address, so its form going would pass for an entry.
+  tap = null;
   tellListeners();
 }
 

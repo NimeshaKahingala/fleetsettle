@@ -1,9 +1,11 @@
 import { newId } from "@fleetsettle/shared";
 import type { AttachmentKind, AttachmentSubjectType } from "@fleetsettle/shared/schemas";
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useReducer, useState } from "react";
 import type { CapturedPhoto } from "../components/PhotoCapture.js";
 import { useApi } from "./ApiContext.js";
 import type { ApiClient } from "./api.js";
+import { sendForEntry } from "./savedUnder.js";
 
 export type UploadStatus = "uploading" | "uploaded" | "error";
 
@@ -15,6 +17,8 @@ interface QueuedUpload {
   kind: AttachmentKind;
   subjectType: AttachmentSubjectType;
   subjectId: string;
+  /** GAP-347: sends it, and any retry, for the person and business its record was saved under. */
+  sendFor: ReturnType<typeof sendForEntry>;
 }
 
 interface TrackedUpload {
@@ -102,10 +106,8 @@ class AttachmentUploader {
     });
     const tracked = this.#uploads.get(request.id);
     try {
-      await api.postBinary(
-        `/api/attachment?${query.toString()}`,
-        request.blob,
-        request.contentType,
+      await request.sendFor(() =>
+        api.postBinary(`/api/attachment?${query.toString()}`, request.blob, request.contentType),
       );
       if (tracked) tracked.status = "uploaded";
     } catch {
@@ -152,6 +154,7 @@ interface PendingPhoto {
 export function usePhotoUpload(kind: AttachmentKind, subjectType: AttachmentSubjectType) {
   useUploaderTick();
   const api = useApi();
+  const queryClient = useQueryClient();
   const [pending, setPending] = useState<Record<string, PendingPhoto>>({});
 
   const onCapture = useCallback((key: string, photo: CapturedPhoto) => {
@@ -163,6 +166,7 @@ export function usePhotoUpload(kind: AttachmentKind, subjectType: AttachmentSubj
 
   const flush = useCallback(
     (subjectId: string) => {
+      const sendFor = sendForEntry(queryClient);
       for (const photo of Object.values(pending)) {
         attachmentUploader.enqueue(api, {
           id: photo.id,
@@ -171,10 +175,11 @@ export function usePhotoUpload(kind: AttachmentKind, subjectType: AttachmentSubj
           kind,
           subjectType,
           subjectId,
+          sendFor,
         });
       }
     },
-    [pending, api, kind, subjectType],
+    [pending, api, queryClient, kind, subjectType],
   );
 
   const onRetryUpload = useCallback(

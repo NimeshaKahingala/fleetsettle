@@ -6,11 +6,13 @@ import type {
 import { useQueryClient } from "@tanstack/react-query";
 import { Building2, Check, KeyRound, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
+import { LeaveEntriesConfirm } from "../../components/LeaveEntriesConfirm.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Card } from "../../design/primitives/Card.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { BUSINESS_MEMBER_ROLE_LABEL } from "../../lib/businessMemberRoleLabel.js";
 import { cn } from "../../lib/cn.js";
+import { anyHeld, noteLostEntries, useHeldEntries } from "../../lib/heldEntries.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { setSelectedBusinessId } from "../../lib/storage.js";
 import { CreateBusinessForm } from "./CreateBusinessForm.js";
@@ -71,6 +73,10 @@ function membershipRoleLabel(role: SessionMembership["role"]): string {
  * `["partner-payout", userId]`, `["banking-event", userId]`) are the
  * concrete, named case (design doc open question 19 / implementation plan
  * §5), covered by this component's own test.
+ *
+ * GAP-347: that clear also discards the entries this page still holds, so while
+ * any wait, the change is asked about first, in a second sheet. A business just
+ * created or joined is kept either way; staying only leaves it unopened.
  */
 export function BusinessSwitcherSheet({
   open,
@@ -83,6 +89,10 @@ export function BusinessSwitcherSheet({
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
   const [joining, setJoining] = useState(false);
+  const held = useHeldEntries();
+  const entriesHeld = anyHeld(held);
+  /** The change waiting for an answer about those entries. */
+  const [asking, setAsking] = useState<{ businessId: string; added: boolean } | null>(null);
 
   // Every caller mounts this sheet unconditionally and drives it by `open`, so
   // the component instance — and this state with it — survives a dismiss.
@@ -95,8 +105,9 @@ export function BusinessSwitcherSheet({
     }
   }, [open]);
 
-  function selectBusiness(businessId: string) {
-    setSelectedBusinessId(businessId);
+  function changeTo(businessId: string | null, entriesAgreed: boolean) {
+    noteLostEntries(queryClient, entriesAgreed);
+    if (businessId !== null) setSelectedBusinessId(businessId);
     queryClient.clear();
     // `onSelected` before `onOpenChange`, deliberately (19 Aug 2026, gitar
     // review on PR #78): `FirstRunGate`'s own usage passes an inert
@@ -112,11 +123,31 @@ export function BusinessSwitcherSheet({
     onOpenChange(false);
   }
 
-  function handleBusinessCreated(business: { id: string }) {
-    setSelectedBusinessId(business.id);
-    queryClient.clear();
-    onSelected?.();
+  function askOrChangeTo(businessId: string, added: boolean) {
+    if (!entriesHeld) changeTo(businessId, false);
+    else if (businessId === currentBusinessId) keepCurrent();
+    else setAsking({ businessId, added });
+  }
+
+  /**
+   * Closes on the business already open, with what it holds. It is stored first:
+   * somebody with one business has none stored, and once there are two the app
+   * would ask which to open.
+   */
+  function keepCurrent() {
+    if (currentBusinessId != null) setSelectedBusinessId(currentBusinessId);
     onOpenChange(false);
+  }
+
+  /** As `keepCurrent`, and reads the list of businesses again, which has one more. */
+  function keepCurrentAndReread() {
+    keepCurrent();
+    void queryClient.invalidateQueries({ queryKey: ["session"] });
+  }
+
+  function stay() {
+    setAsking(null);
+    if (asking?.added === true) keepCurrentAndReread();
   }
 
   /**
@@ -130,10 +161,10 @@ export function BusinessSwitcherSheet({
    * opens.
    */
   function handleBusinessJoined(result: RedeemInviteResponse) {
-    if (result.kind === "business_member") setSelectedBusinessId(result.businessId);
-    queryClient.clear();
-    onSelected?.();
-    onOpenChange(false);
+    if (result.kind === "business_member") askOrChangeTo(result.businessId, true);
+    // The business stays the same, so nothing that waits has to be given up.
+    else if (entriesHeld) keepCurrentAndReread();
+    else changeTo(null, false);
   }
 
   return (
@@ -151,7 +182,7 @@ export function BusinessSwitcherSheet({
               <li key={membership.businessId}>
                 <button
                   type="button"
-                  onClick={() => selectBusiness(membership.businessId)}
+                  onClick={() => askOrChangeTo(membership.businessId, false)}
                   aria-current={isCurrent ? "true" : undefined}
                   className={cn(
                     "flex min-h-tap w-full items-center gap-3 rounded-sm px-2 text-left active:bg-brand-wash",
@@ -190,7 +221,7 @@ export function BusinessSwitcherSheet({
                 </div>
                 <CreateBusinessForm
                   pendingRequest={createBusiness.pendingRequest}
-                  onCreated={handleBusinessCreated}
+                  onCreated={({ id }) => askOrChangeTo(id, true)}
                 />
               </Card>
             ) : (
@@ -244,6 +275,25 @@ export function BusinessSwitcherSheet({
           </div>
         ) : null}
       </div>
+
+      <Sheet
+        open={asking !== null}
+        onOpenChange={(next) => {
+          if (!next) stay();
+        }}
+        title="Change business?"
+      >
+        <LeaveEntriesConfirm
+          held={held}
+          leaving="Changing business"
+          stayLabel="Stay in this business"
+          leaveLabel="Change"
+          onStay={stay}
+          onLeave={() => {
+            if (asking !== null) changeTo(asking.businessId, true);
+          }}
+        />
+      </Sheet>
     </Sheet>
   );
 }

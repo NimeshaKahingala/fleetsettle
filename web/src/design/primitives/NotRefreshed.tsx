@@ -222,7 +222,8 @@ export function SignedOutCover() {
       className="flex min-h-0 flex-1 flex-col items-center gap-3 px-4 py-8 text-center"
     >
       <CircleAlert className="size-6 text-critical-ink" aria-hidden />
-      <p className="text-body text-ink-secondary">You&apos;ve been signed out.</p>
+      {/* A heading, so that focus has somewhere to go when a sheet over it closes (`returnFocus`). */}
+      <h1 className="text-body text-ink-secondary">You&apos;ve been signed out.</h1>
       <SignInButton />
     </div>
   );

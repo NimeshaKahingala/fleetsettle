@@ -13,8 +13,9 @@ import {
 } from "./lib/auth-asgardeo.js";
 import { createStubSignOut, createStubTokenGetter, isStubAuthEnabled } from "./lib/auth-stub.js";
 import { leaveScreen, watchEntryFields } from "./lib/entryOnScreen.js";
+import { watchLostEntries } from "./lib/heldEntries.js";
 import { createAppQueryClient } from "./lib/queryClient.js";
-import { getSelectedBusinessId } from "./lib/storage.js";
+import { businessIdToSend } from "./lib/savedUnder.js";
 import "./design/tokens.css";
 
 const root = document.getElementById("root");
@@ -33,8 +34,9 @@ const signOut = stubbed ? createStubSignOut() : createAsgardeoSignOutGetter();
 watchForUpdates();
 watchEntryFields();
 
-const apiClient = createApiClient(apiBaseUrl, getToken, getSelectedBusinessId);
+const apiClient = createApiClient(apiBaseUrl, getToken, businessIdToSend);
 const queryClient = createAppQueryClient(() => apiClient.get("/api/session"));
+watchLostEntries(queryClient);
 const router = createAppRouteTree();
 router.subscribe("onBeforeNavigate", ({ pathChanged }) => {
   if (pathChanged) leaveScreen();

@@ -79,6 +79,10 @@ const SHEETS: Record<string, string> = {
   "components/EntityPicker.tsx: label": "free",
   "components/ReasonPicker.tsx: title": "free",
   "components/SignOutRow.tsx: Sign out?": "free",
+  // They name kinds of entry from this page or this device, not from a read (GAP-347).
+  'components/LostEntriesNotice.tsx: notSaved > 0 ? entriesAre(notSaved, "was not saved", "were not saved") : entriesAre(inDoubt, "may not have been saved", "may not have been saved")':
+    "free",
+  "features/setup/BusinessSwitcherSheet.tsx: Change business?": "free",
   "features/admin/AdminManagementScreen.tsx: Revoke admin access?": "free",
   "features/admin/RequestQueueScreen.tsx: Approve this request?": "free",
   "features/admin/RequestQueueScreen.tsx: Decline this request?": "free",
