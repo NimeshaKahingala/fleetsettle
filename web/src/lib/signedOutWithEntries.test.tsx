@@ -31,13 +31,13 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 40))
 const FIGURE = "Due from Nimal: Rs 90,000";
 const NOT_SAVED = "1 entry was not saved";
 
-/** An entry in a sheet, sent as the sheets of the app send theirs. */
-function EntrySheet({ kind, send }: { kind: string; send: Send }) {
+/** An entry in a sheet, sent as the sheets of the app send theirs. `keyless`: the server would take it twice. */
+function EntrySheet({ kind, send, keyless }: { kind: string; send: Send; keyless?: true }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const mutation = useEntryMutation(open, {
     entry: kind,
-    sameEntry: true,
+    ...(keyless ? {} : { sameEntry: true }),
     mutationFn: send,
     onSuccess: (_data, _request, onScreen) => {
       if (onScreen) setOpen(false);
@@ -99,6 +99,7 @@ function Work({ send }: { send: Send }) {
       {onForm ? <EntryScreen send={send} /> : null}
       <EntrySheet kind="fuel" send={send} />
       <EntrySheet kind="expense" send={send} />
+      <EntrySheet kind="report-incident" send={send} keyless />
       <input aria-label="On the page" data-testid="page-field" />
       <SignOutRow />
     </>
@@ -163,6 +164,7 @@ async function openApp() {
   return {
     state,
     send,
+    queryClient,
     rawSignOut,
     readAgain,
     /** The answer to a read sent before the connection went, heard after. */
@@ -438,6 +440,157 @@ test("a refusal seen, and the sign-in back since: it is not said again when the 
   await press("Close");
   await app.endSession();
   await signInAs(app, "u1");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+/** A save the test answers when it likes. */
+function refusedLater(app: Running): () => void {
+  let refuse: () => void = () => undefined;
+  app.send.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        refuse = () => reject(new ApiError(401, "INVALID_TOKEN", "Invalid token", "r2"));
+      }),
+  );
+  return () => act(() => refuse());
+}
+const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+test.each(["refused first", "refused, with the session read in between"])(
+  "sent, the sheet closed and opened again, and %s: the cover takes the sheet, so the next sign-in says it",
+  async (how) => {
+    const app = await openApp();
+    await press("Open fuel");
+    const refuse = refusedLater(app);
+    await press("Save fuel");
+    await press("Close");
+    await closed();
+    // The sign-in was good after the tap, but not after the refusal.
+    if (how !== "refused first") await app.readAgain();
+    await press("Open fuel");
+    await app.endSession();
+    refuse();
+    await closed();
+    expectFigureHidden();
+    await signInAs(app, "u1");
+    expect(screen.getByRole("dialog", { name: NOT_SAVED })).toHaveTextContent("Fuel fill");
+  },
+);
+
+test("saved offline and refused on reconnecting, the session read while it waited: the next sign-in says it", async () => {
+  const app = await openApp();
+  await hold("fuel", "one");
+  // Heard from just before the connection went.
+  await settle();
+  act(() => {
+    app.queryClient.setQueryData(["session"], sessionOf("u1"));
+  });
+  await settle();
+  await press("Open fuel");
+  app.state.signedOut = true;
+  reconnect();
+  await screen.findByText("An earlier entry was not saved: Invalid token");
+  await app.readAgain();
+  await closed();
+  await signInAs(app, "u1");
+  expect(screen.getByRole("dialog", { name: NOT_SAVED })).toHaveTextContent("Fuel fill");
+});
+
+const INCIDENT = "report-incident";
+/** Refused with the sign-in lapsed, in front of the person; then it is good for saves, and no read has heard. */
+async function refusedThenRenewed(app: Running) {
+  await press(`Open ${INCIDENT}`);
+  await user.type(screen.getByLabelText(`Note for ${INCIDENT}`), "one");
+  await app.endSession();
+  await press(`Save ${INCIDENT}`);
+  await screen.findByText("Refused: Invalid token");
+  app.state.signedOut = false;
+}
+
+test("refused, and saved by a second tap once the sign-in was good again: it is recorded, and not said to be lost", async () => {
+  const app = await openApp();
+  await refusedThenRenewed(app);
+  await press(`Save ${INCIDENT}`);
+  await closed();
+  expectFigureHidden();
+  await signInAs(app, "u1");
+  expect(app.send).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test.each(["refused, and the second tap never answered", "never answered, and the second refused"])(
+  "%s: one entry, which may have been saved",
+  async (order) => {
+    const app = await openApp();
+    const lose = () =>
+      app.send.mockImplementationOnce(() => Promise.reject(new NoAnswerError("r")));
+    if (order === "never answered, and the second refused") {
+      await press(`Open ${INCIDENT}`);
+      lose();
+      await press(`Save ${INCIDENT}`);
+      await settle();
+      app.state.signedOut = true;
+      await press(`Save ${INCIDENT}`);
+      await screen.findByText("Refused: Invalid token");
+      await app.readAgain();
+    } else {
+      await refusedThenRenewed(app);
+      lose();
+      await press(`Save ${INCIDENT}`);
+      await settle();
+    }
+    expect(app.send).toHaveBeenCalledTimes(2);
+    if (screen.queryByRole("dialog") !== null) await press("Close");
+    await closed();
+    await signInAs(app, "u1");
+    const notice = screen.getByRole("dialog", { name: "1 entry may not have been saved" });
+    expect(notice).toHaveTextContent("Incident");
+    expect(notice).not.toHaveTextContent("Not recorded");
+  },
+);
+
+test.each(["fuel", INCIDENT])(
+  "two entries of one kind (%s), the first refused and the second saved from another opening: the first is said",
+  async (kind) => {
+    const app = await openApp();
+    await press(`Open ${kind}`);
+    await user.type(screen.getByLabelText(`Note for ${kind}`), "one");
+    app.state.signedOut = true;
+    await press(`Save ${kind}`);
+    await screen.findByText("Refused: Invalid token");
+    await press("Close");
+    await closed();
+    // Good again for a moment, and no read has heard of any of it.
+    app.state.signedOut = false;
+    await press(`Open ${kind}`);
+    await user.type(screen.getByLabelText(`Note for ${kind}`), "two");
+    await press(`Save ${kind}`);
+    await closed();
+    expect(app.send).toHaveBeenCalledTimes(2);
+    await app.endSession();
+    expectFigureHidden();
+    await signInAs(app, "u1");
+    const names = kind === "fuel" ? "Fuel fill" : "Incident";
+    const notice = screen.getByRole("dialog", { name: NOT_SAVED });
+    expect(notice).toHaveTextContent(names);
+    expect(notice).not.toHaveTextContent(`${names} (2)`);
+  },
+);
+
+test("refused on its sheet with nothing put away, and then signed out by choice: it was in front of them, and is not said again", async () => {
+  const app = await openApp();
+  await press("Open fuel");
+  app.state.signedOut = true;
+  await press("Save fuel");
+  await screen.findByText("Refused: Invalid token");
+  await press("Close");
+  await closed();
+  expectFigureShown();
+  await user.click(screen.getByText("Sign out"));
+  await press("Sign out");
+  await waitFor(() => expect(app.rawSignOut).toHaveBeenCalledTimes(1));
+  await waitFor(expectFigureShown);
+  await settle();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 

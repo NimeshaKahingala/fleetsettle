@@ -463,6 +463,10 @@ test("the session ends while 'Sign out?' is open: it stays over the words, shows
   await expect(sheet).toBeHidden();
   await expect(signedOut(page)).toBeVisible();
   await expect(page.getByText("Opening balances")).toBeHidden();
+  // What opened the question is put away, so the words have the focus and Tab is "Sign in".
+  await expect(signedOut(page).getByRole("heading")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeFocused();
 
   await restore();
   await signIn(page);
@@ -513,6 +517,46 @@ for (const next of [SESSION_OPERATE.userId, "somebody-else"]) {
     expect(sent).toEqual(["POST"]);
   });
 }
+
+test("a slow save refused by an ended session, which was read as good while it was on its way: told at the sign-in", async ({
+  page,
+}) => {
+  await openHome(page);
+  let answer: () => Promise<void> = () => Promise.resolve();
+  const sent = new Promise<void>((resolve) => {
+    void page.route("**/api/expense", (route) => {
+      answer = () =>
+        route.fulfill({
+          status: 401,
+          json: { code: "INVALID_TOKEN", error: "Invalid token", requestId: "r2" },
+        });
+      resolve();
+    });
+  });
+  await openFuel(page);
+  await enterFive(page);
+  await fuel(page).getByRole("button", { name: "Log fuel fill" }).click();
+  await sent;
+  await closeSheet(page);
+  const read = page.waitForResponse("**/api/session");
+  await comeBack(page);
+  expect((await read).status()).toBe(200);
+  await settle(page);
+
+  await openFuel(page);
+  await expect(fuel(page).getByText("Your last entry is still being sent.")).toBeVisible();
+  const restore = await endSession(page);
+  await comeBack(page);
+  await expect(signedOut(page)).toBeVisible();
+  // The sheet says so as it slides away, which is no time to read it.
+  await answer();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await restore();
+  await signIn(page);
+  const notice = page.getByRole("dialog", { name: "1 entry was not saved" });
+  await expect(notice.getByRole("listitem")).toHaveText(["Fuel fill"]);
+});
 
 test("the session ends while the lost entries are being read: put away with Home, and back with the sign-in", async ({
   page,

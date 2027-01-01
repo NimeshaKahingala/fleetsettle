@@ -44,6 +44,10 @@ export const markTold = (sent: object): void => {
 };
 export const isTold = (sent: object): boolean => told.has(sent);
 
+/** When the answer came that it was not saved, which for a held entry can be long after the tap. */
+const refusedAt = new WeakMap<object, number>();
+export const whenRefused = (sent: object): number => refusedAt.get(sent) ?? 0;
+
 /** Every held entry goes in one queue, so they reach the server in the order they were saved. */
 const ENTRIES = { id: "entries" };
 
@@ -126,7 +130,10 @@ export function useEntryMutation<TData, TRequest>(
       if (onScreen) markTold(held);
       whileAnswered(held, () => options.onSuccess(data, held.request, onScreen));
     },
-    onError: (error, held) => options.onError?.(error, held.request, isOnScreen(held)),
+    onError: (error, held) => {
+      refusedAt.set(held, Date.now());
+      options.onError?.(error, held.request, isOnScreen(held));
+    },
   });
 
   const { reset, mutate } = own;

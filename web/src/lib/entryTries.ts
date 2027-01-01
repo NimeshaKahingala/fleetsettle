@@ -1,4 +1,4 @@
-import type { Mutation } from "@tanstack/react-query";
+import { hashKey, type Mutation } from "@tanstack/react-query";
 import { NoAnswerError } from "./api.js";
 
 /**
@@ -45,6 +45,28 @@ export function unsettled(tries: readonly Mutation[]): Mutation[] {
   // A save says nothing of what was tapped after it: the opening balance stays
   // open for the next list, and a day can be confirmed again after a correction.
   return tries.slice(saved + 1);
+}
+
+/**
+ * What came of one opening of a sheet since something from it was last saved.
+ * Unlike the tries of one entry, this holds for a request the server would take
+ * twice: a later try there is still the person's own answer to the refusal they
+ * had in front of them. Where each save replaces the last there is one list,
+ * whichever button saved it.
+ */
+export function sinceSaved(one: Mutation, mutations: readonly Mutation[]): Mutation[] {
+  const mine = sentBy(one);
+  const key = one.options.mutationKey;
+  return unsettled(
+    mutations.filter(
+      (other) =>
+        sentBy(other)?.opening === mine?.opening ||
+        (mine?.sameEntry === "replaces" &&
+          key !== undefined &&
+          other.options.mutationKey !== undefined &&
+          hashKey(other.options.mutationKey) === hashKey(key)),
+    ),
+  );
 }
 
 /** The answer that never came, if there is one: then the entry may be recorded, whatever became of its other tries. */

@@ -1,15 +1,16 @@
 import type { MeResponse, SessionResponse } from "@fleetsettle/shared/schemas";
 import { onlineManager, type QueryClient } from "@tanstack/react-query";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { QueryStateFailure } from "../components/QueryState.js";
 import { SignOutRow } from "../components/SignOutRow.js";
 import { FirstRunGate } from "../features/setup/FirstRunGate.js";
 import { renderWithProviders } from "../test/renderWithProviders.js";
 import { ApiError, createApiClient, NoAnswerError } from "./api.js";
-import { watchLostEntries } from "./heldEntries.js";
+import { ENTRY_NAMES } from "./entryNames.js";
+import { lostEntriesOf, noteLostEntries, watchLostEntries } from "./heldEntries.js";
 import type { SameEntry } from "./entryTries.js";
 import { usePhotoUpload } from "./attachmentUploader.js";
 import { businessIdToSend, sameBusiness } from "./savedUnder.js";
@@ -507,6 +508,46 @@ test("refused on the sheet and then held: one entry, not recorded", async () => 
   await signInAs("u1");
   const notice = await screen.findByRole("dialog", { name: "1 entry was not saved" });
   expect(notice).not.toHaveTextContent("may have been saved");
+});
+
+const KINDS = Object.keys(ENTRY_NAMES).filter((kind) => !kind.startsWith("confirm-day"));
+describe.each([undefined, true, "replaces"] as const)("sameEntry %s", (sameEntry) => {
+  // Whatever a kind says of its requests now or later, and whichever kinds are added.
+  test.each(KINDS)(
+    "%s: refused by a lapsed sign-in, and then saved, is not noted",
+    async (kind) => {
+      let failing = true;
+      const send = vi.fn<Send>(() => (failing ? Promise.reject(signedOut) : Promise.resolve(1)));
+      const { queryClient } = renderEntries(
+        send,
+        <Entry kind={kind} send={send} {...(sameEntry ? { sameEntry } : {})} />,
+        [],
+      );
+      queryClient
+        .getQueryCache()
+        .build(queryClient, { queryKey: ["dues"] })
+        .setState({ status: "error", error: signedOut });
+      const noted = () => {
+        noteLostEntries(queryClient, false);
+        const all = lostEntriesOf("u1").flatMap(({ notSaved, inDoubt }) => [
+          ...notSaved,
+          ...inDoubt,
+        ]);
+        localStorage.clear();
+        return all;
+      };
+      const save = async () => {
+        fireEvent.click(screen.getByText(`save ${kind}`));
+        await settle();
+      };
+      await save();
+      expect(noted()).toEqual([kind]);
+      failing = false;
+      await save();
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(noted()).toEqual([]);
+    },
+  );
 });
 
 test("signing out with a second try waiting says the first may be saved, and discards no entry by name", async () => {

@@ -9,9 +9,9 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { ApiError } from "./api.js";
-import { groupTries, lostAnswer, unsettled } from "./entryTries.js";
+import { groupTries, lostAnswer, sinceSaved, unsettled } from "./entryTries.js";
 import { isHeldBack, savedUnder, savedUnderOf, type SavedUnder } from "./savedUnder.js";
-import { isTold } from "./useEntryMutation.js";
+import { isTold, whenRefused } from "./useEntryMutation.js";
 
 /**
  * GAP-347: entries that signing out, changing business or losing the page would
@@ -64,11 +64,27 @@ const isSignedOut = (error: unknown): boolean => error instanceof ApiError && er
  */
 const refusedWithSignIn = (queryClient: QueryClient, { state }: Mutation): boolean =>
   isSignedOut(state.error) &&
-  (queryClient.getQueryState(["session"])?.dataUpdatedAt ?? 0) <= state.submittedAt &&
+  (queryClient.getQueryState(["session"])?.dataUpdatedAt ?? 0) <=
+    whenRefused(state.variables as object) &&
   queryClient
     .getQueryCache()
     .getAll()
     .some((query) => isSignedOut(query.state.error));
+
+const told = ({ state }: Mutation): boolean => isTold(state.variables as object);
+
+/** What is still to be said of an entry whose every try the person has been told of. */
+function stillUnsaid(queryClient: QueryClient, tries: Mutation[]): "refused" | "lost" | null {
+  const last = tries.at(-1);
+  if (last === undefined || !refusedWithSignIn(queryClient, last)) return null;
+  const since = sinceSaved(last, queryClient.getMutationCache().getAll());
+  // Tried again: what became of that is said, or known, in its place.
+  if (since.at(-1) !== last) return null;
+  const inDoubt = since.filter((one) => lostAnswer([one]) !== undefined);
+  // One of those not told yet is named by itself, as one that may be recorded.
+  if (inDoubt.some((one) => !told(one))) return null;
+  return inDoubt.length > 0 ? "lost" : "refused";
+}
 
 /** What has become of one entry, from its tries. `null`: it is saved, or the person knows. */
 function standing(queryClient: QueryClient, all: Mutation[]): Entry | null {
@@ -95,11 +111,9 @@ function standing(queryClient: QueryClient, all: Mutation[]): Entry | null {
   if (pending.length > 0) return as(lost ? "retrying" : "waiting");
   // A refused day is on Home as it was, still to be confirmed.
   if (key?.[0] !== "entry") return lost ? as("lost") : null;
-  if (
-    tries.every(({ state }) => isTold(state.variables as object)) &&
-    !refusedWithSignIn(queryClient, last)
-  ) {
-    return null;
+  if (tries.every(told)) {
+    const unsaid = stillUnsaid(queryClient, tries);
+    return unsaid === null ? null : as(unsaid);
   }
   return as(lost ? "lost" : "refused");
 }
