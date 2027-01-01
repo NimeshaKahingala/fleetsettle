@@ -384,6 +384,34 @@ export const cardThatRan = <T extends Pick<DayRecordRow, "state">>(
   cards: readonly T[],
 ): T | undefined => cards.find((card) => RAN.includes(card.state));
 
+/**
+ * GAP-396: the first of these days the vehicle ran for a driver, on whichever
+ * daily lease it was recorded. Asked of the card, because the calendar may have
+ * nothing for that day: the next driver's days can be other ones (F-4.7).
+ */
+export async function findFirstDayRan(
+  db: ReadDb,
+  vehicleId: string,
+  from: string,
+  to: string | null,
+): Promise<{ dailyLeaseId: string; businessDate: string } | undefined> {
+  const rows = await db
+    .select({ dailyLeaseId: dayRecord.dailyLeaseId, businessDate: dayRecord.businessDate })
+    .from(dayRecord)
+    .where(
+      and(
+        eq(dayRecord.vehicleId, vehicleId),
+        gte(dayRecord.businessDate, from),
+        to !== null ? lte(dayRecord.businessDate, to) : undefined,
+        inArray(dayRecord.state, RAN),
+        isNull(dayRecord.voidedAt),
+      ),
+    )
+    .orderBy(asc(dayRecord.businessDate))
+    .limit(1);
+  return rows[0];
+}
+
 /** F-4.8 (GAP-264): whether a day after `afterDate` already says what happened — confirmed, or did not run. A card still open, or paused for a trip, does not. */
 export async function hasRecordedDayAfter(
   db: ReadDb,

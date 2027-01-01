@@ -7,7 +7,6 @@ import { findCustomerForBusiness } from "../queries/customer.js";
 import { findDailyLeaseForBusiness } from "../queries/dailyLease.js";
 import { findDriverForBusiness } from "../queries/driver.js";
 import {
-  findBookingOnDates,
   findLeaseClaimingDates,
   isLastDayTakenByNextLease,
   releaseDaysNoLongerTheirLeases,
@@ -16,6 +15,7 @@ import {
 import { insertAllocationDaysIdempotent } from "../queries/scheduled.js";
 import { findTripForBusiness, insertAllocationDays } from "../queries/trip.js";
 import { HORIZON_DAYS, openMonthStart } from "./day-card-generation.js";
+import { findFirstDayTaken } from "./first-day-taken.js";
 import { rentalDays } from "./lease-days-plan.js";
 
 export interface RentalDates {
@@ -68,12 +68,12 @@ export async function reserveLeaseDays(
     ),
   );
 
-  const booking = await findBookingOnDates(
+  const booking = await findFirstDayTaken(
     tx,
-    vehicleId,
+    { id: leaseId, businessId, vehicleId },
     startDate,
     endDate,
-    horizonEndFrom(today),
+    today,
   );
   if (booking !== undefined) throw await bookedError(tx, businessId, booking, notStarted);
 }
@@ -110,12 +110,12 @@ export async function takeAddedLeaseDays(tx: Tx, added: AddedLeaseDays): Promise
   const { businessId, leaseId, vehicleId, previousEndDate, endDate, change, today } = added;
   if (previousEndDate === null || endDate <= previousEndDate) return;
   const from = addDays(previousEndDate, 1);
-  const booking = await findBookingOnDates(
+  const booking = await findFirstDayTaken(
     tx,
-    vehicleId,
+    { id: leaseId, businessId, vehicleId },
     from,
     change === "closed" ? addDays(endDate, -1) : endDate,
-    horizonEndFrom(today),
+    today,
   );
   if (booking !== undefined) {
     throw await bookedError(
@@ -278,12 +278,12 @@ export async function explainRefusedStart(
   }
   if (isUniqueViolation(err, "one_arrangement_per_vehicle_day")) {
     try {
-      const booking = await findBookingOnDates(
+      const booking = await findFirstDayTaken(
         writer,
-        dates.vehicleId,
+        dates,
         dates.startDate,
         dates.endDate,
-        horizonEndFrom(dates.today),
+        dates.today,
       );
       if (booking !== undefined) {
         return await bookedError(writer, dates.businessId, booking, notStarted);
