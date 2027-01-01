@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { parse } from "yaml";
 import { answer, changedFiles, decide, explain, findGit } from "./ci-changes.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -244,38 +245,78 @@ it("a file name cannot add lines or markup to the summary", () => {
 /**
  * The half of "fail open" that lives in YAML. Each of these is one word away
  * from a broken detector reading as a green check, because GitHub counts a
- * skipped job as a passed one.
+ * skipped job as a passed one. Compared whole, so an addition such as
+ * `|| 'false'` fails as surely as a removal.
  */
 describe("the workflows", () => {
-  const workflow = (name) => readFileSync(join(ROOT, ".github/workflows", name), "utf8");
+  const DIR = join(ROOT, ".github/workflows");
+  const workflow = (name) => parse(readFileSync(join(DIR, name), "utf8"));
+
+  for (const [file, job] of [
+    ["integration.yml", "verify"],
+    ["pr.yml", "browser"],
+  ]) {
+    it(`${file} asks the detector about ${job}, with what the event says`, () => {
+      const { changes } = workflow(file).jobs;
+      const [checkout, decideStep, ...rest] = changes.steps;
+      assert.deepEqual(rest, []);
+      assert.match(checkout.uses, /^actions\/checkout@/);
+      // Less history than all of it, and there is no base to compare with.
+      assert.equal(checkout.with["fetch-depth"], 0);
+      // Another commit or repository here would answer for other code.
+      assert.equal(checkout.with.ref, undefined);
+      assert.equal(checkout.with.repository, undefined);
+
+      assert.equal(decideStep.run, `node scripts/ci-changes.mjs ${job}`);
+      assert.deepEqual(decideStep.env, {
+        EVENT_NAME: "${{ github.event_name }}",
+        BASE_REF: "${{ github.event.pull_request.base.ref }}",
+        HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+      });
+      // A misspelt step or output is not an error on GitHub, only empty.
+      assert.deepEqual(changes.outputs, { [job]: `\${{ steps.${decideStep.id}.outputs.${job} }}` });
+      assert.deepEqual(changes.permissions, { contents: "read" });
+    });
+  }
 
   it("skip only on an explicit false, and not because the detector failed", () => {
-    assert.match(
-      workflow("integration.yml"),
-      /^ {2}verify:\n(?: {4}.*\n)*? {4}if: \$\{\{ !cancelled\(\) && needs\.changes\.outputs\.verify != 'false' \}\}$/m,
-    );
-    assert.match(
-      workflow("pr.yml"),
-      /^ {2}checks:\n(?: {4}.*\n)*? {4}if: \$\{\{ !cancelled\(\) \}\}$/m,
-    );
-    assert.match(
-      workflow("checks.yml"),
-      /^ {2}browser:\n(?: {4}.*\n)*? {4}if: \$\{\{ inputs\.browser != 'false' \}\}$/m,
-    );
+    const { verify } = workflow("integration.yml").jobs;
+    assert.equal(verify.needs, "changes");
+    assert.equal(verify.if, "${{ !cancelled() && needs.changes.outputs.verify != 'false' }}");
+
+    const { checks } = workflow("pr.yml").jobs;
+    assert.equal(checks.needs, "changes");
+    assert.equal(checks.if, "${{ !cancelled() }}");
+    assert.deepEqual(checks.with, { browser: "${{ needs.changes.outputs.browser }}" });
+
+    const { gate, browser } = workflow("checks.yml").jobs;
+    assert.equal(gate.if, "${{ !cancelled() }}");
+    assert.equal(browser.if, "${{ !cancelled() && inputs.browser != 'false' }}");
   });
 
-  it("never filter by path, which would leave a required check pending for ever", () => {
-    for (const name of readdirSync(join(ROOT, ".github/workflows"))) {
-      assert.doesNotMatch(workflow(name), /^\s*paths(-ignore)?:/m, name);
+  it("run everything for a caller that says nothing, as the deploys do", () => {
+    const { browser } = workflow("checks.yml").on.workflow_call.inputs;
+    assert.equal(browser.default, "true");
+    // As a boolean, the empty answer of a failed detector would become false.
+    assert.equal(browser.type, "string");
+
+    for (const name of ["deploy-qa.yml", "deploy-production.yml"]) {
+      const { checks, ...after } = workflow(name).jobs;
+      assert.deepEqual(checks, { uses: "./.github/workflows/checks.yml" }, name);
+      // No condition of their own, so a failed gate still stops all of them.
+      for (const [id, job] of Object.entries(after)) {
+        assert.ok(["checks", "guard"].includes(job.needs), `${name}: ${id}`);
+        assert.equal(job.if, undefined, `${name}: ${id}`);
+      }
     }
   });
 
-  it("ask for nothing to be skipped when they deploy", () => {
-    for (const name of ["deploy-qa.yml", "deploy-production.yml"]) {
-      assert.match(
-        workflow(name),
-        /^ {4}uses: \.\/\.github\/workflows\/checks\.yml\n(?! {4}with:)/m,
-      );
+  it("never filter by path, which would leave a required check pending for ever", () => {
+    for (const name of readdirSync(DIR)) {
+      for (const trigger of Object.values(workflow(name).on)) {
+        assert.equal(trigger?.paths, undefined, name);
+        assert.equal(trigger?.["paths-ignore"], undefined, name);
+      }
     }
   });
 });

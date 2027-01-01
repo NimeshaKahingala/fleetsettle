@@ -18,6 +18,11 @@ on:
 
 jobs:
   gate:
+    # A job with no condition gets GitHub's own `success()`. Whether that looks
+    # past this file, at a failed `changes` job in pr.yml, is not documented.
+    # If it does, the gate is skipped and reads as passed, so it is not left to
+    # that. Nothing here comes before this job, so nothing is being ignored.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -90,7 +95,8 @@ jobs:
   browser:
     # On the job, not on the workflow's trigger: a skipped job still reports,
     # so a required check is answered instead of pending for ever.
-    if: ${{ inputs.browser != 'false' }}
+    # `!cancelled()` for the same reason as `gate`.
+    if: ${{ !cancelled() && inputs.browser != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

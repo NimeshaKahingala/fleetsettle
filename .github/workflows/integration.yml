@@ -71,8 +71,9 @@ jobs:
     # the central ones. Seven of the last eight runs were cancelled here, with
     # nothing failing; those in the east had 769 to 928 of 1,834 tests done,
     # which projects to 150 to 180 minutes. So the answer is four files at once
-    # (below) and not a higher limit. To be lowered once there are figures for
-    # that.
+    # (below) and not a higher limit. The first run that way, 1 Jan 2027 from
+    # westus3: 25 minutes for the tests. To be lowered once there are figures
+    # from further east.
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
