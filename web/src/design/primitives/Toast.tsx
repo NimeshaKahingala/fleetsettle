@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
+import { useTapGuard } from "../../lib/useTapGuard.js";
 
 export interface ToastAction {
   label: string;
@@ -75,6 +76,8 @@ function ToastItem({
   toast: ToastRecord;
   dismissToast: (id: string) => void;
 }) {
+  // It can come by itself, and then lifts what was under a finger.
+  const isMeant = useTapGuard();
   useEffect(() => {
     if (toast.durationMs === null) return;
     const timeout = window.setTimeout(() => dismissToast(toast.id), toast.durationMs);
@@ -108,7 +111,9 @@ function ToastItem({
         type="button"
         aria-label={`Dismiss ${toast.title}`}
         className={iconButton}
-        onClick={() => dismissToast(toast.id)}
+        onClick={(event) => {
+          if (isMeant(event)) dismissToast(toast.id);
+        }}
       >
         <X className="size-4" aria-hidden />
       </button>

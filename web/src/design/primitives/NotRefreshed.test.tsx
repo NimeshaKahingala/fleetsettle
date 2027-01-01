@@ -9,6 +9,7 @@ import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { AppShell } from "./AppShell.js";
 import { NotRefreshed } from "./NotRefreshed.js";
 import { Sheet } from "./Sheet.js";
+import { useToast } from "./Toast.js";
 
 /** GAP-321 (M-28). 18:40 UTC on 30 Dec is ten past midnight on the 31st in Colombo; the tests run in Chicago. */
 const READ_AT = new Date("2026-12-30T18:40:00Z").getTime();
@@ -178,6 +179,29 @@ test("signed out with something typed: it stays, and the row says it; a form nob
   expect(await screen.findByText(ROW)).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByLabelText("Amount").closest(".hidden")).toBeNull();
+});
+
+test("GAP-392: signed out, a toast goes with the figures, and is back with the sign-in", async () => {
+  function Say() {
+    const { showToast } = useToast();
+    return <button onClick={() => showToast({ title: "Rs 7", durationMs: null })}>Say</button>;
+  }
+  const { again } = open(
+    <>
+      <Figures />
+      <Say />
+    </>,
+  );
+  await screen.findByText("Rs 500");
+  await userEvent.click(screen.getByRole("button", { name: "Say" }));
+  expect(screen.getByText("Rs 7")).toBeVisible();
+  read = refuse(401);
+  await again();
+  await screen.findByRole("alert");
+  expect(screen.queryByText("Rs 7")).toBeNull();
+  read = () => Promise.resolve("Rs 500");
+  await again();
+  expect(await screen.findByText("Rs 7")).toBeVisible();
 });
 
 test("signed out with a sheet open that takes no entry: its figures go too, and are back with the sign-in", async () => {

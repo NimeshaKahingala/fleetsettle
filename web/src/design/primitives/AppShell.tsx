@@ -336,10 +336,10 @@ export function AppShell({
         </div>
         {covered ? null : <NotRefreshed place="shell" lowest={wide || nav === null} />}
         <UpdatePrompt lowest={wide || nav === null} />
-        {/* Inside the content column here: as a sibling of a row it would be a third column. */}
-        {wide ? <ToastViewport /> : null}
+        {/* In the column: above the tab bar, which stays put, and never a third column beside the
+            rail. Signed out, its figures go with the screen's; they come back with it (M-28). */}
+        {covered ? null : <ToastViewport />}
       </div>
-      {wide ? null : <ToastViewport />}
     </div>
   );
 }

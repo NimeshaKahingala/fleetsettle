@@ -283,6 +283,19 @@ describe("M-45: the rail that replaces the bottom bar at lg", () => {
     expect(viewport.listenerCount(WIDE_QUERY)).toBe(0);
   });
 
+  test("GAP-392: on a phone a toast is above the tab bar, so one that comes by itself does not move it", async () => {
+    const user = userEvent.setup();
+    function SaveButton() {
+      const { showToast } = useToast();
+      return <button onClick={() => showToast({ title: "Saved" })}>Save</button>;
+    }
+    render(<ToastProvider>{homeShell(<SaveButton />)}</ToastProvider>);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("status").compareDocumentPosition(screen.getByRole("navigation"))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
   test("a toast sits in the content column, not beside it as a third one", async () => {
     mockMatchMedia(WIDE_QUERY);
     const user = userEvent.setup();
