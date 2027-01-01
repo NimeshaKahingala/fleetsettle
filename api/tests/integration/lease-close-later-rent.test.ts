@@ -685,6 +685,61 @@ describe("money and other entries on a month after the last day", SLOW, () => {
     expect(await depositOf(f, other)).toMatchObject({ heldMinor: "0" });
   });
 
+  it("a payment sent again after the close is answered with where its money is now", async () => {
+    const f = await setup();
+    const other = await rental(
+      { ...f, vehicleId: await anotherVehicle(f) },
+      { from: on("2026-01-05"), to: on("2026-01-20"), rentAmountMinor: "3000000" },
+    );
+    const id = await rental(f, { months: 2 });
+    const requestKey = newId();
+    const payIt = async () => {
+      const res = await post("/api/payment", f.token, {
+        direction: "received",
+        partyType: "customer",
+        partyId: f.nimal,
+        amountMinor: "15000000",
+        occurredOn: "2026-02-12",
+        method: "cash",
+        requestKey,
+      });
+      expect(res.status, await res.clone().text()).toBe(201);
+      const answer: { id: string; allocations: unknown; unallocatedMinor: string } =
+        await res.json();
+      return answer;
+    };
+    const on5Jan = { obligationId: await dueAt(other, 1), kind: "rent", dueOn: "2026-01-05" };
+    const on12Jan = { obligationId: await dueAt(id, 1), kind: "rent", dueOn: "2026-01-12" };
+    const on12Feb = { obligationId: await dueAt(id, 2), kind: "rent", dueOn: "2026-02-12" };
+    const first = await payIt();
+    ctx.trackCreatedPayment(first.id);
+    expect([first.allocations, first.unallocatedMinor]).toEqual([
+      [
+        { ...on5Jan, amountMinor: "3000000", status: "paid" },
+        { ...on12Jan, amountMinor: "7000000", status: "paid" },
+        { ...on12Feb, amountMinor: "5000000", status: "part_paid" },
+      ],
+      "0",
+    ]);
+
+    // 50,000 comes off February: 15,000 of it pays the other rental's late fee,
+    // in a new entry for its due (W-50), and 35,000 is credit.
+    await adjust(f, on5Jan.obligationId, "late_fee", "1500000", 1);
+    await close(f, id, LAST_OF_FIRST_MONTH);
+    const closed = await stateOf(f, id);
+    const again = await payIt();
+    expect([again.id, again.allocations, again.unallocatedMinor]).toEqual([
+      first.id,
+      [
+        { ...on5Jan, amountMinor: "4500000", status: "paid" },
+        { ...on12Jan, amountMinor: "7000000", status: "paid" },
+      ],
+      "3500000",
+    ]);
+    expect(await credit(f)).toBe(3_500_000n);
+    expect(await stateOf(f, id)).toEqual(closed);
+  });
+
   it("a deposit used for it in a month since closed cannot be put back: refused whole", async () => {
     const f = await setup({ periodStart: "2026-01-01", periodEnd: "2026-02-28" });
     const id = await rental(f, { months: 2 });

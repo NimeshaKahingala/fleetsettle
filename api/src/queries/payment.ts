@@ -253,7 +253,11 @@ export interface PaidDueRow {
   status: string;
 }
 
-/** GAP-317: what a payment went to, in the order it was split, and how each due stands now. */
+/**
+ * GAP-317: what a payment went to, in the order it was split, and how each due
+ * stands now. By due and not by entry: a close can write a new entry on an
+ * older due (GAP-310).
+ */
 export async function findDuesPaidByPayment(
   db: ReadDb,
   businessId: string,
@@ -276,7 +280,7 @@ export async function findDuesPaidByPayment(
         isNull(paymentAllocation.voidedAt),
       ),
     )
-    .orderBy(asc(paymentAllocation.id));
+    .orderBy(asc(obligation.dueOn), asc(obligation.id));
 }
 
 /** Partially unwinding an allocation — `amount_minor > 0` is a CHECK constraint, so this is only ever called with `newAmountMinor > 0n`; a full unwind uses `voidPaymentAllocation` instead. */
