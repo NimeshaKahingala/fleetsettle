@@ -410,6 +410,57 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
     );
   });
 
+  it("a repeated payment is answered with its own dues, each as it stands by then (GAP-317)", async () => {
+    const ctx = new TestContext(db);
+    const s = await setup(ctx);
+    const due = (kind: "rent" | "mileage_excess", dueOn: string) =>
+      ctx.createObligation(s.businessId, s.periodId, {
+        partyType: "customer",
+        customerId: s.customerId,
+        amountMinor: 70_000n,
+        kind,
+        dueOn,
+      });
+    const older = await due("rent", "2026-06-12");
+    const newer = await due("mileage_excess", "2026-07-12");
+    const collect = (amountMinor: string) => ({
+      partyType: "customer",
+      partyId: s.customerId,
+      amountMinor,
+      occurredOn: "2026-07-15",
+      requestKey: newId(),
+    });
+    const sent = collect("100000");
+    ctx.trackCreatedPayment((await created(await post("/api/payment", s.token, sent))).id);
+    // Somebody collects the rest, so neither due is on the list of open ones.
+    ctx.trackCreatedPayment(
+      (await created(await post("/api/payment", s.token, collect("40000")))).id,
+    );
+    const repeat: unknown = await (await post("/api/payment", s.token, sent)).json();
+    await ctx.cleanup();
+
+    expect(repeat).toMatchObject({
+      amountMinor: "100000",
+      allocations: [
+        {
+          obligationId: older,
+          amountMinor: "70000",
+          kind: "rent",
+          dueOn: "2026-06-12",
+          status: "paid",
+        },
+        {
+          obligationId: newer,
+          amountMinor: "30000",
+          kind: "mileage_excess",
+          dueOn: "2026-07-12",
+          status: "paid",
+        },
+      ],
+      unallocatedMinor: "0",
+    });
+  });
+
   it("a repeated fuel fill keeps one expense and one odometer reading", async () => {
     const ctx = new TestContext(db);
     const s = await setup(ctx);

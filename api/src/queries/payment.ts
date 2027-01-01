@@ -1,6 +1,6 @@
-import { and, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
-import { payment, paymentAllocation } from "../db/schema.js";
+import { obligation, payment, paymentAllocation } from "../db/schema.js";
 
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
@@ -243,6 +243,40 @@ export async function findPaymentAllocationsForPayment(
     .where(and(eq(paymentAllocation.paymentId, paymentId), isNull(paymentAllocation.voidedAt)))
     .orderBy(desc(paymentAllocation.id));
   return rows;
+}
+
+export interface PaidDueRow {
+  obligationId: string;
+  amountMinor: bigint;
+  kind: string;
+  dueOn: string;
+  status: string;
+}
+
+/** GAP-317: what a payment went to, in the order it was split, and how each due stands now. */
+export async function findDuesPaidByPayment(
+  db: ReadDb,
+  businessId: string,
+  paymentId: string,
+): Promise<PaidDueRow[]> {
+  return db
+    .select({
+      obligationId: paymentAllocation.obligationId,
+      amountMinor: paymentAllocation.amountMinor,
+      kind: obligation.kind,
+      dueOn: obligation.dueOn,
+      status: obligation.status,
+    })
+    .from(paymentAllocation)
+    .innerJoin(obligation, eq(obligation.id, paymentAllocation.obligationId))
+    .where(
+      and(
+        eq(obligation.businessId, businessId),
+        eq(paymentAllocation.paymentId, paymentId),
+        isNull(paymentAllocation.voidedAt),
+      ),
+    )
+    .orderBy(asc(paymentAllocation.id));
 }
 
 /** Partially unwinding an allocation — `amount_minor > 0` is a CHECK constraint, so this is only ever called with `newAmountMinor > 0n`; a full unwind uses `voidPaymentAllocation` instead. */

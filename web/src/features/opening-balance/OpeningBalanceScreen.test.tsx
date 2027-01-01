@@ -426,3 +426,46 @@ test("GAP-347: saved, then a longer list saved with no connection: the page gone
     localStorage.clear();
   }
 });
+
+test("GAP-347: a draft refused by a lapsed sign-in, then the list saved by going live: nothing was lost", async () => {
+  const user = userEvent.setup();
+  const signedOut = new ApiError(401, "INVALID_TOKEN", "Invalid token", "req-1");
+  const saved: OpeningBalanceBatchResponse = {
+    id: "b1",
+    goLiveDate: today,
+    status: "committed",
+    committedAt: null,
+    entries: [],
+  };
+  const put = vi.fn().mockRejectedValueOnce(signedOut).mockResolvedValue(saved);
+  const { queryClient } = renderWithProviders(
+    <OpeningBalanceScreen today={today} onBack={() => {}} />,
+    { get: baseGet(), put, post: vi.fn().mockResolvedValue(saved) },
+  );
+  /** What the next sign-in would be told. */
+  const noted = () => {
+    noteLostEntries(queryClient, false);
+    const stored = JSON.parse(localStorage.getItem("fleetsettle.lostEntries") ?? "null") as unknown;
+    localStorage.clear();
+    return stored;
+  };
+  try {
+    await screen.findByText("Nothing entered yet.");
+    queryClient
+      .getQueryCache()
+      .build(queryClient, { queryKey: ["something-read"] })
+      .setState({ status: "error", error: signedOut });
+    await user.click(screen.getByRole("button", { name: "Save as draft" }));
+    await screen.findByText("Invalid token");
+    expect(noted()).toEqual([expect.objectContaining({ notSaved: ["opening-balance"] })]);
+
+    // Another button, but the same list: what it saved took the draft's place.
+    await user.click(screen.getByRole("button", { name: "Confirm and go live" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm and go live" }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(noted()).toBeNull();
+  } finally {
+    localStorage.clear();
+  }
+});

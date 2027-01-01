@@ -119,6 +119,14 @@ export type RecordPaymentRequest = z.infer<typeof recordPaymentRequestSchema>;
 export const paymentAllocationSchema = z.object({
   obligationId: z.string().uuid(),
   amountMinor: z.string(),
+  /**
+   * GAP-317: what the due is, and how it stands at this answer. A repeat can be
+   * answered after the due was paid and is on no list of open dues, and its
+   * payment may have gone to one the client never saw.
+   */
+  kind: z.string(),
+  dueOn: z.string(),
+  status: z.enum(["pending", "part_paid", "paid", "waived", "written_off"]),
 });
 export type PaymentAllocationEntry = z.infer<typeof paymentAllocationSchema>;
 

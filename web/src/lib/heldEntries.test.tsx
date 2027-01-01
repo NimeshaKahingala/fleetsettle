@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { LastEntryNote } from "../components/LastEntryNote.js";
 import { QueryStateFailure } from "../components/QueryState.js";
 import { SignOutRow } from "../components/SignOutRow.js";
 import { FirstRunGate } from "../features/setup/FirstRunGate.js";
@@ -25,7 +26,14 @@ const user = userEvent.setup();
 const press = (name: string | RegExp) => user.click(screen.getByRole("button", { name }));
 
 type Send = (request: string) => Promise<unknown>;
-function Entry({ kind, send, sameEntry }: { kind: string; send: Send; sameEntry?: SameEntry }) {
+interface EntryProps {
+  kind: string;
+  send: Send;
+  sameEntry?: SameEntry;
+  /** Says what became of the earlier ones, as every sheet does. */
+  told?: boolean;
+}
+function Entry({ kind, send, sameEntry, told = false }: EntryProps) {
   const [open, setOpen] = useState(true);
   const mutation = useEntryMutation(open, {
     entry: kind,
@@ -35,6 +43,7 @@ function Entry({ kind, send, sameEntry }: { kind: string; send: Send; sameEntry?
   });
   return (
     <>
+      {told && open ? <LastEntryNote mutation={mutation} /> : null}
       <button type="button" onClick={() => setOpen(!open)}>{`toggle ${kind}`}</button>
       <button type="button" onClick={() => mutation.mutate(kind)}>{`save ${kind}`}</button>
     </>
@@ -472,6 +481,38 @@ test("one entry, unanswered, held, and refused with the sheet closed: the same",
   await signInAs("u1");
   const notice = await screen.findByRole("dialog", { name: "1 entry may not have been saved" });
   expect(notice).not.toHaveTextContent(/Not recorded|\(2\)/);
+});
+
+test("one entry, unanswered, then refused by a lapsed sign-in, and read on the sheet: still one that may have been saved", async () => {
+  const send = vi.fn<Send>().mockRejectedValue(signedOut);
+  const { queryClient, unmount } = renderWithProviders(
+    <>
+      <Entry kind="fuel" send={send} sameEntry told />
+      <Lapsed />
+    </>,
+    {},
+    undefined,
+    ME,
+  );
+  queryClient
+    .getQueryCache()
+    .build(queryClient, { queryKey: ["dues"] })
+    .setState({ status: "error", error: signedOut });
+  await lostThenHeld(send);
+  act(() => onlineManager.setOnline(true));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await settle();
+  // Opened again, the sheet says it: both tries are told.
+  await press("toggle fuel");
+  await press("toggle fuel");
+  expect(screen.getByRole("status")).toHaveTextContent(/^About an earlier entry: .*may have been/);
+
+  watching(queryClient, goAway);
+  unmount();
+  await signInAs("u1");
+  const notice = await screen.findByRole("dialog", { name: "1 entry may not have been saved" });
+  expect(notice).toHaveTextContent(`${MAY_BE}Fuel fill`);
+  expect(notice).not.toHaveTextContent(/Not recorded/);
 });
 
 test("a try that was saved settles the ones before it, though the last answer was lost before", async () => {
