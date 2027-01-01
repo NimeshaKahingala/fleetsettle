@@ -16,7 +16,11 @@ export interface AllocationLine {
   rest?: "waived" | "written_off";
 }
 
-/** How the due stands once the line is on it. A waiver and a write-off never share a word (W-28). */
+/**
+ * How the due stands once the line is on it. One word for the whole due, from
+ * the one status the server sends: a due partly waived and partly written off
+ * reads "rest written off" (`computeObligationStatus`).
+ */
 export const standsAs = ({ clears, rest }: AllocationLine): string => {
   if (!clears) return "part paid";
   if (rest === undefined) return "settled";

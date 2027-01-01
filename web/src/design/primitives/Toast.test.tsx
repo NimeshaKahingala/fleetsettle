@@ -1,5 +1,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { useAuthActions } from "../../lib/AuthActionsContext.js";
+import { currentVisit, leaveScreen, noteSave } from "../../lib/entryOnScreen.js";
+import { byKey } from "../../test/byKey.js";
+import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { ToastProvider, ToastViewport, useToast } from "./Toast.js";
 
 function ToastHarness({
@@ -106,4 +111,78 @@ test("ToastViewport keeps AppShell's reserved host when no provider is present",
 
   expect(document.querySelector("#toast-root")).toBeInTheDocument();
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+describe("GAP-392: one that comes by itself", () => {
+  /** A screen, with an entry on it or not, that a toast can come to. */
+  function Screen({
+    entry,
+    durationMs = null,
+  }: {
+    entry: string | null;
+    durationMs?: number | null;
+  }) {
+    const { showToast } = useToast();
+    const { signOut } = useAuthActions();
+    return (
+      <>
+        <h1>{entry ?? "Lease"}</h1>
+        {entry !== null ? <input aria-label={entry} /> : null}
+        <button onClick={() => showToast({ title: "Rs 7 was saved", durationMs })}>Comes</button>
+        <button onClick={() => void signOut()}>Sign out</button>
+        <ToastViewport />
+      </>
+    );
+  }
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const said = () => screen.queryByText("Rs 7 was saved");
+
+  test("waits while the screen takes an entry, from one form to the next, and is said once that is left", async () => {
+    const { rerender } = renderWithProviders(<Screen entry="Amount" />);
+    press("Comes");
+    expect(said()).toBeNull();
+    rerender(<Screen key="next" entry="Driver" />);
+    expect(said()).toBeNull();
+    rerender(<Screen entry={null} />);
+    expect(await screen.findByText("Rs 7 was saved")).toBeInTheDocument();
+    // And goes back to waiting, if it was not put away.
+    rerender(<Screen entry="Amount" />);
+    await vi.waitFor(() => expect(said()).toBeNull());
+  });
+
+  test("waits on a form whose save was refused too: it is at the foot, where the save button is", () => {
+    renderWithProviders(<Screen entry="Amount" />);
+    act(() => noteSave(true, currentVisit()));
+    press("Comes");
+    expect(said()).toBeNull();
+    act(leaveScreen);
+  });
+
+  test("its 5 seconds start when it is shown, not while it waits", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { rerender } = renderWithProviders(<Screen entry="Amount" durationMs={5_000} />);
+    press("Comes");
+    act(() => void vi.advanceTimersByTime(20_000));
+    rerender(<Screen entry={null} durationMs={5_000} />);
+    expect(await screen.findByText("Rs 7 was saved")).toBeInTheDocument();
+    act(() => void vi.advanceTimersByTime(5_000));
+    expect(said()).toBeNull();
+  });
+
+  test("one still waiting is gone with the person who signs out", async () => {
+    const { rerender } = renderWithProviders(<Screen entry="Amount" />);
+    press("Comes");
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    rerender(<Screen entry={null} />);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(said()).toBeNull();
+  });
+
+  test("put away, focus goes to the screen's heading and not to the top of the page", async () => {
+    renderWithProviders(<Screen entry={null} />);
+    press("Comes");
+    await byKey(userEvent.setup()).click(screen.getByRole("button", { name: /^Dismiss/ }));
+    expect(said()).toBeNull();
+    expect(screen.getByRole("heading", { name: "Lease" })).toHaveFocus();
+  });
 });

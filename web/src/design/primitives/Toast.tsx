@@ -1,7 +1,10 @@
 import { X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { cn } from "../../lib/cn.js";
+import { isEntryScreen } from "../../lib/entryOnScreen.js";
 import { iconButton } from "../../lib/iconButton.js";
+import { focusNewScreen } from "../../lib/returnFocus.js";
+import { useEntryOnScreen } from "../../lib/useEntryOnScreen.js";
 import { useTapGuard } from "../../lib/useTapGuard.js";
 
 export interface ToastAction {
@@ -84,12 +87,19 @@ function ToastItem({
     return () => window.clearTimeout(timeout);
   }, [dismissToast, toast.durationMs, toast.id]);
 
+  /** The button that had focus goes with the toast, so focus goes to the screen's heading. */
+  function putAway() {
+    dismissToast(toast.id);
+    focusNewScreen();
+  }
+
   return (
     <div
       role="status"
-      className="pointer-events-auto flex items-start gap-3 rounded-sm border border-line-strong bg-surface px-3 py-2 shadow-lg"
+      // Never lower than its dismiss button, however many there are.
+      className="pointer-events-auto flex min-h-[calc(var(--spacing-tap)+1rem+2px)] items-start gap-3 rounded-sm border border-line-strong bg-surface px-3 py-2 shadow-lg"
     >
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 self-stretch overflow-y-auto wrap-anywhere">
         <p className="text-body-sm font-medium text-ink-primary">{toast.title}</p>
         {toast.description !== undefined ? (
           <p className="mt-1 text-caption text-ink-muted">{toast.description}</p>
@@ -100,7 +110,7 @@ function ToastItem({
             className="mt-2 min-h-tap rounded-sm text-body-sm font-medium text-brand-ink"
             onClick={() => {
               toast.action?.onClick();
-              dismissToast(toast.id);
+              putAway();
             }}
           >
             {toast.action.label}
@@ -112,7 +122,7 @@ function ToastItem({
         aria-label={`Dismiss ${toast.title}`}
         className={iconButton}
         onClick={(event) => {
-          if (isMeant(event)) dismissToast(toast.id);
+          if (isMeant(event)) putAway();
         }}
       >
         <X className="size-4" aria-hidden />
@@ -121,10 +131,22 @@ function ToastItem({
   );
 }
 
+/**
+ * M-57 (GAP-392): a toast can come by itself and can be long.
+ *
+ * - On a screen that takes an entry it waits, by the rule `UpdatePrompt` and
+ *   `NotRefreshed` use: it would lift the save button to where a field had
+ *   been. It is drawn, and its time starts, once the person has left.
+ * - Together they take up to two fifths of the window. Past that the text
+ *   scrolls and the dismiss button stays where it is.
+ */
 export function ToastViewport() {
   const context = useContext(ToastContext);
+  const waiting = context?.toasts ?? [];
+  const entry = useEntryOnScreen(waiting.length > 0);
 
   if (context === null) return <div id="toast-root" />;
+  const toasts = isEntryScreen(entry) ? [] : waiting;
 
   return (
     <div
@@ -133,11 +155,11 @@ export function ToastViewport() {
       aria-relevant="additions text"
       className={cn(
         "pointer-events-none shrink-0 px-4",
-        context.toasts.length > 0 ? "pb-3 max-md:landscape:pb-2" : "p-0",
+        toasts.length > 0 ? "pb-3 max-md:landscape:pb-2" : "p-0",
       )}
     >
-      <div className="flex flex-col gap-2 md:mx-auto md:w-full md:max-w-2xl">
-        {context.toasts.map((toast) => (
+      <div className="flex max-h-[40svh] flex-col gap-2 overflow-y-auto md:mx-auto md:w-full md:max-w-2xl">
+        {toasts.map((toast) => (
           <ToastItem key={toast.id} toast={toast} dismissToast={context.dismissToast} />
         ))}
       </div>

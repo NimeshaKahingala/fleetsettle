@@ -1,7 +1,7 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import type { LeaseObligationRow } from "@fleetsettle/shared/schemas";
 import { onlineManager } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ToastViewport } from "../../design/primitives/Toast.js";
@@ -72,15 +72,15 @@ function server(owed: LeaseObligationRow[]) {
 
 function renderCollect(owed: LeaseObligationRow[] = [july, august], initialDueId?: string) {
   const api = server(owed);
-  renderWithProviders(
+  const ui = (customerId: string, customerName: string) => (
     <>
       <ReopenableSheet>
         {(open, setOpen) => (
           <CollectPaymentSheet
             open={open}
             onOpenChange={setOpen}
-            customerId="c1"
-            customerName="Acme Traders"
+            customerId={customerId}
+            customerName={customerName}
             today={today}
             onCollected={() => {}}
             {...(initialDueId !== undefined ? { initialDueId } : {})}
@@ -88,10 +88,17 @@ function renderCollect(owed: LeaseObligationRow[] = [july, august], initialDueId
         )}
       </ReopenableSheet>
       <ToastViewport />
-    </>,
-    { get: api.get as never, post: api.post as never },
+    </>
   );
-  return api;
+  const { rerender } = renderWithProviders(ui("c1", "Acme Traders"), {
+    get: api.get as never,
+    post: api.post as never,
+  });
+  return {
+    ...api,
+    /** The screen goes on to another customer. */
+    showCustomer: (id: string, name: string) => rerender(ui(id, name)),
+  };
 }
 
 const user = userEvent.setup();
@@ -601,6 +608,13 @@ describe("GAP-392: sent only once it could be read, and then told truly", () => 
       await byKey(user).click(confirm());
       await screen.findByText(SAVED);
       expect(lines()).toEqual([`${PART}${word}`]);
+      // The tick is for what was paid, and only for that.
+      const mark = within(screen.getByRole("listitem")).getByText(word);
+      const isPaid = word === "settled";
+      expect(mark.querySelector("svg")).toHaveClass(
+        isPaid ? "lucide-check" : "lucide-circle-slash",
+      );
+      expect(mark.classList.contains("text-good-ink")).toBe(isPaid);
     },
   );
 
@@ -642,12 +656,15 @@ describe("GAP-392: sent only once it could be read, and then told truly", () => 
     expect([api.recorded(), keys(api)]).toEqual([1, 1]);
   });
 
-  /** Confirmed with no connection, and the sheet closed. */
-  async function holdAndClose(api: ReturnType<typeof renderCollect>, digits = "700") {
-    await preview(digits);
+  /** Confirmed with no connection, and the sheet closed. Without digits, what is on its preview by now. */
+  async function holdAndClose(
+    api: ReturnType<typeof renderCollect>,
+    digits: string | null = "700",
+  ) {
+    if (digits !== null) await preview(digits);
     act(() => onlineManager.setOnline(false));
     await byKey(user).click(confirm());
-    await screen.findByText(/^Your last entry is waiting/);
+    await screen.findByText(/waiting for a connection/);
     fireEvent.click(screen.getByText("toggle"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     return api;
@@ -678,5 +695,38 @@ describe("GAP-392: sent only once it could be read, and then told truly", () => 
     await waitFor(() => expect(api.recorded()).toBe(1));
     await settle();
     expect(screen.queryByText(/was saved/)).toBeNull();
+  });
+
+  test("its answer lost, held on the second try, the sheet closed, and saved as previewed: that is still told", async () => {
+    const api = renderCollect();
+    await loseAnswer(api, "answer lost");
+    await holdAndClose(api, null);
+    act(() => onlineManager.setOnline(true));
+    expect(await screen.findByText("Rs 7 from Acme Traders was saved.")).toBeInTheDocument();
+    expect(screen.getByText("It went to: Rent · 12 Jul, Rs 7, settled.")).toBeInTheDocument();
+    expect([api.recorded(), keys(api)]).toEqual([1, 1]);
+  });
+
+  test.each([
+    ["another customer's screen is open", "c2", "Nimal Perera"],
+    ["they have been renamed", "c1", "Acme Holdings"],
+  ])("it names who paid, as the preview did, though %s by then", async (_, id, name) => {
+    const api = await holdAndClose(renderCollect());
+    api.change((rows) => rows.slice(1));
+    api.showCustomer(id, name);
+    act(() => onlineManager.setOnline(true));
+    expect(await screen.findByText(/^Rs 7 from Acme Traders was saved/)).toBeInTheDocument();
+  });
+
+  test("the heading says how many dues a payment is for, because the list may be cut", async () => {
+    renderCollect();
+    await preview("700");
+    expect(screen.getByText(/^Received/)).toHaveTextContent(/^Received Rs 7 from Acme Traders$/);
+    await changeAmount();
+    for (const digit of ["Backspace", "Backspace", "Backspace", "1", "4", "0", "0"])
+      await tap(digit);
+    await tap("Save");
+    await waitFor(() => expect(lines()).toHaveLength(2));
+    expect(screen.getByText(/^Received/)).toHaveTextContent("from Acme Traders, for 2 dues");
   });
 });

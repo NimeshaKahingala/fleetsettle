@@ -1,4 +1,4 @@
-import type { LeaseResponse } from "@fleetsettle/shared/schemas";
+import type { LeaseObligationRow, LeaseResponse } from "@fleetsettle/shared/schemas";
 import { expect, test, type Page } from "@playwright/test";
 import { paymentsServer, dueOf, type PaymentBody } from "../src/test/paymentsServer.js";
 import { goOffline, goOnline } from "./support/connection.js";
@@ -7,6 +7,7 @@ import {
   SESSION_OPERATE,
   expectNoHorizontalScrollAt360And320,
   mockJson,
+  mockVehicleOverviewSections,
 } from "./support/mocks.js";
 
 /**
@@ -38,13 +39,18 @@ const lease: LeaseResponse = {
 const JULY_AND_AUGUST = [dueOf("july", "2026-07-12"), dueOf("august", "2026-08-12")];
 
 /** The pad, from the lease screen, with the amount typed. They owe Rs 7 on each due. */
-async function openLease(page: Page, owed = JULY_AND_AUGUST, amount = "700") {
+async function openLease(
+  page: Page,
+  owed = JULY_AND_AUGUST,
+  amount = "700",
+  customerName = "Nimal Perera",
+) {
   await mockJson(page, "**/api/me", 200, ME_OPERATE);
   await mockJson(page, "**/api/session", 200, SESSION_OPERATE);
   await mockJson(page, "**/api/customer/c1", 200, {
     id: "c1",
     customerType: "person",
-    name: "Nimal Perera",
+    name: customerName,
     nic: null,
     registrationNo: null,
     contactPerson: null,
@@ -54,7 +60,15 @@ async function openLease(page: Page, owed = JULY_AND_AUGUST, amount = "700") {
   await mockJson(page, "**/api/lease/l1", 200, lease);
   await mockJson(page, "**/api/lease/l1/billing-period", 200, []);
   const dues = paymentsServer(owed);
-  const state = { ...dues, sent: [] as PaymentBody[], loseNext: false, reads: 0, signedOut: false };
+  const state = {
+    ...dues,
+    sent: [] as PaymentBody[],
+    loseNext: false,
+    reads: 0,
+    signedOut: false,
+    /** No payment is answered until it is. */
+    wait: Promise.resolve(),
+  };
   const refused = {
     status: 401,
     json: { code: "INVALID_TOKEN", error: "Invalid token", requestId: "r1" },
@@ -63,10 +77,11 @@ async function openLease(page: Page, owed = JULY_AND_AUGUST, amount = "700") {
     if (route.request().url().includes("/customer/")) state.reads += 1;
     return route.fulfill(state.signedOut ? refused : { json: dues.open() });
   });
-  await page.route("**/api/payment", (route) => {
+  await page.route("**/api/payment", async (route) => {
     const body = route.request().postDataJSON() as PaymentBody;
     state.sent.push(body);
     if (state.signedOut) return route.fulfill(refused);
+    await state.wait;
     const json = dues.pay(body);
     if (state.loseNext) {
       state.loseNext = false;
@@ -84,8 +99,8 @@ async function openLease(page: Page, owed = JULY_AND_AUGUST, amount = "700") {
 const beRead = (page: Page) => page.waitForTimeout(600);
 
 /** And its preview, read. */
-async function openPreview(page: Page, owed = JULY_AND_AUGUST, amount = "700") {
-  const state = await openLease(page, owed, amount);
+async function openPreview(page: Page, ...lease: [LeaseObligationRow[]?, string?, string?]) {
+  const state = await openLease(page, ...lease);
   await page.getByRole("button", { name: "Save" }).click();
   await expect(confirm(page)).toBeEnabled();
   await beRead(page);
@@ -304,4 +319,127 @@ test("GAP-392: held, the sheet closed, and July collected meanwhile: the screen 
   await dismiss.click();
   await expect(said).toBeHidden();
   expect(api.sent).toHaveLength(1);
+});
+
+/** Confirmed, and the sheet closed before the answer, which comes with `answer()`. */
+async function closeBeforeTheAnswer(page: Page, api: Awaited<ReturnType<typeof openLease>>) {
+  let answer = () => {};
+  api.wait = new Promise((resolve) => {
+    answer = resolve;
+  });
+  await confirm(page).click();
+  await expect.poll(() => api.sent.length).toBe(1);
+  await sheet(page).getByRole("button", { name: "Close" }).click();
+  await expect(sheet(page)).toBeHidden();
+  // Somebody else collects the first one.
+  api.change((rows) => rows.slice(1));
+  return answer;
+}
+
+/** As a link does it: the app stays open. */
+async function goTo(page: Page, path: string) {
+  await page.evaluate((to) => window.history.pushState(null, "", to), path);
+}
+
+for (const { width, height, rootPx } of [
+  { width: 360, height: 640, rootPx: 16 },
+  { width: 320, height: 640, rootPx: 16 },
+  { width: 360, height: 560, rootPx: 16 },
+  { width: 360, height: 640, rootPx: 21 },
+  { width: 360, height: 640, rootPx: 32 },
+]) {
+  test(`GAP-392: 30 dues and a long name, told at ${width.toString()} × ${height.toString()} with ${rootPx.toString()} px text: it can be read to its end and put away`, async ({
+    page,
+  }) => {
+    const owed = Array.from({ length: 31 }, (_, i) =>
+      dueOf(`trip ${i.toString()}`, `2026-07-${(i + 1).toString().padStart(2, "0")}`, {
+        kind: "trip_fare",
+      }),
+    );
+    const name = `${"Wijesekara Mudiyanselage ".repeat(3)}${"Bandaranayake".repeat(5)}`;
+    const api = await openPreview(page, owed, "21000", name);
+    const answer = await closeBeforeTheAnswer(page, api);
+    await page.setViewportSize({ width, height });
+    await page.addStyleTag({ content: `:root { font-size: ${rootPx.toString()}px }` });
+    answer();
+
+    const dismiss = page.getByRole("button", { name: /^Dismiss/ });
+    await expect(dismiss).toBeInViewport({ ratio: 1 });
+    await shot(page, "long-toast");
+    const box = (await dismiss.boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    // Under the header, and the screen keeps some of its own room.
+    const header = (await page.getByRole("button", { name: "Back" }).boundingBox())!;
+    expect(box.y - (header.y + header.height)).toBeGreaterThanOrEqual(90);
+
+    const end = page.getByText(/^It went to: .*Trip fare · 31 Jul, Rs 7, settled\.$/);
+    const last = () =>
+      end.evaluate((text) => {
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const lines = [...range.getClientRects()];
+        const area = text.parentElement!.getBoundingClientRect();
+        return lines.at(-1)!.bottom <= area.bottom + 1;
+      });
+    expect(await last()).toBe(false);
+    await end.hover();
+    await page.mouse.wheel(0, 5_000);
+    await expect.poll(last).toBe(true);
+    expect(await dismiss.boundingBox()).toEqual(box);
+    const text = (await end.boundingBox())!;
+    expect(text.x + text.width).toBeLessThan(box.x);
+
+    // Wherever on it the tap lands.
+    await beRead(page);
+    await page.mouse.click(box.x + box.width / 2, box.y + 4);
+    await expect(dismiss).toBeHidden();
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  });
+}
+
+test("GAP-392: on a screen that takes an entry it waits, and the sending button stays under the finger", async ({
+  page,
+}) => {
+  const said = page.getByText("Rs 7 from Nimal Perera was saved, but what was owed had changed.");
+  await mockJson(page, "**/api/vehicle/v1", 200, {
+    id: "v1",
+    registration: "CAB-1234",
+    vehicleType: "Bus",
+    lifecycle: "active",
+    arrangement: "B",
+  });
+  await mockVehicleOverviewSections(page, "v1");
+  await mockJson(page, "**/api/driver", 200, []);
+  await mockJson(page, "**/api/customer", 200, []);
+  const api = await openPreview(page);
+  const answer = await closeBeforeTheAnswer(page, api);
+
+  await goTo(page, "/vehicles/v1/daily-lease/new");
+  const start = page.getByRole("button", { name: "Start daily lease" });
+  await expect(start).toBeVisible();
+  await page.waitForTimeout(300);
+  const before = await start.boundingBox();
+  const answered = page.waitForResponse("**/api/payment");
+  answer();
+  await answered;
+  await page.waitForTimeout(500);
+  expect(await start.boundingBox()).toEqual(before);
+  await expect(said).toBeHidden();
+  await shot(page, "it-waits");
+
+  // From one form to another it still waits.
+  await goTo(page, "/vehicles/v1/trip/new");
+  await expect(page.getByLabel("Destination (optional)")).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(said).toBeHidden();
+
+  await goTo(page, "/leases/l1");
+  await expect(said).toBeInViewport({ ratio: 1 });
+  // And a form opened with it on screen has its button where it always is.
+  await goTo(page, "/vehicles/v1/daily-lease/new");
+  await expect(start).toBeVisible();
+  await expect(said).toBeHidden();
+  expect(await start.boundingBox()).toEqual(before);
+  await goTo(page, "/leases/l1");
+  await expect(said).toBeVisible();
 });
