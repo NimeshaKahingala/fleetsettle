@@ -11,6 +11,7 @@ import { useState } from "react";
 import { AlertStrip } from "../../components/AlertStrip.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
+import { Button } from "../../design/primitives/Button.js";
 import { FieldError } from "../../design/primitives/FieldError.js";
 import { Field } from "../../design/primitives/Field.js";
 import { Input } from "../../design/primitives/Input.js";
@@ -20,6 +21,7 @@ import { can } from "../../lib/capabilities.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { useMe } from "../../lib/useMe.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
 
 const BUSINESS_SETTINGS_QUERY_KEY = ["business-settings"] as const;
 
@@ -164,7 +166,14 @@ function SettingsForm({
 }) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<Draft>(() => toDraft(settings));
+  // Only what has been typed: the rest follows the settings as they are now, or
+  // an old figure would be sent back over a newer one (M-28).
+  const [typed, setTyped] = useState<Partial<Draft>>({});
+  const draft: Draft = { ...toDraft(settings), ...typed };
+  const [opening, setOpening] = useState(draft);
+  /** What a figure nobody has touched was at the opening, if it has changed. */
+  const was = (key: FieldKey) =>
+    key in typed || opening[key] === draft[key] ? undefined : opening[key];
   const [errors, setErrors] = useState<Partial<Record<FieldKey, string>>>({});
   const [note, setNote] = useState<"saved" | "unchanged" | null>(null);
 
@@ -173,6 +182,13 @@ function SettingsForm({
       api.patch<BusinessSettingsResponse>("/api/business-settings", body),
     onSuccess: (saved) => {
       queryClient.setQueryData(BUSINESS_SETTINGS_QUERY_KEY, saved);
+      const now = toDraft(saved);
+      setOpening(now);
+      setTyped((t) =>
+        Object.fromEntries(
+          Object.entries(t).filter(([key, value]) => now[key as FieldKey] !== value),
+        ),
+      );
       void queryClient.invalidateQueries({ queryKey: BUSINESS_SETTINGS_QUERY_KEY });
       // The paperwork window moves Home's warnings at once; every other
       // figure only reaches records made later (INV-52), but `["home"]` is
@@ -183,7 +199,7 @@ function SettingsForm({
   });
 
   const edit = (patch: Partial<Draft>) => {
-    setDraft((d) => ({ ...d, ...patch }));
+    setTyped((t) => ({ ...t, ...patch }));
     setNote(null);
   };
 
@@ -205,6 +221,7 @@ function SettingsForm({
     <Screen
       title="Settings"
       onBack={onBack}
+      heldBy={[BUSINESS_SETTINGS_QUERY_KEY]}
       primaryAction={{
         label: mutation.isPending ? "Saving…" : "Save settings",
         onClick: save,
@@ -229,6 +246,7 @@ function SettingsForm({
             valueMinor={draft.autoWaiveThresholdMinor}
             onChange={(value) => edit({ autoWaiveThresholdMinor: value })}
           />
+          <ChangedSince was={was("autoWaiveThresholdMinor")} />
           <p className="text-caption text-ink-muted">{WAIVER_HELP}</p>
           <FieldError
             id={fieldErrorId("autoWaiveThresholdMinor")}
@@ -251,6 +269,7 @@ function SettingsForm({
                 onChange={(e) => edit({ [key]: e.target.value })}
               />
             </Field>
+            <ChangedSince was={was(key)} />
             <p id={`${key}-help`} className="text-caption text-ink-muted">
               {help}
             </p>
@@ -258,7 +277,7 @@ function SettingsForm({
         ))}
 
         {/* Submitting from the keyboard's own "Go" reaches `save` too. */}
-        <button type="submit" hidden aria-hidden tabIndex={-1} />
+        <Button type="submit" saves hidden aria-hidden tabIndex={-1} />
       </form>
 
       <div aria-live="polite" className="mt-4">

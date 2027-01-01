@@ -139,8 +139,9 @@ export function createApiClient(
       throw init?.method === undefined ? cause : new NoAnswerError(cause);
     };
     refuseAlteredPath(path);
-    const token = await getToken();
+    // Before anything is waited for: a held entry's business is known only now (`sendUnder`).
     const businessId = getBusinessId();
+    const token = await getToken();
     const res = await fetch(`${baseUrl}${path}`, {
       ...init,
       headers: {

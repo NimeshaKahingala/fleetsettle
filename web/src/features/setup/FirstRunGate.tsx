@@ -9,6 +9,7 @@ import type {
 import { Building2, KeyRound, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { QueryStateFailure } from "../../components/QueryState.js";
+import { LostEntriesNotice } from "../../components/LostEntriesNotice.js";
 import { SignOutRow } from "../../components/SignOutRow.js";
 import { Card } from "../../design/primitives/Card.js";
 import { useApi } from "../../lib/ApiContext.js";
@@ -268,11 +269,22 @@ function FirstRunGateInner({
     return <>{renderAdmin()}</>;
   }
 
+  // GAP-347: not beside the mandatory switcher, which is a sheet itself and
+  // comes first. By user: one left for somebody else is not theirs to read.
+  const lostEntries = (
+    <LostEntriesNotice key={sessionState.data.userId} session={sessionState.data} />
+  );
+
   const renderMembershipShell = (membership: SessionMembership) => {
     if (isOperateRole(membership) && isBlockedOperatePathname(pathname, membership.role)) {
       return <>{renderBlockedOperatePathname?.() ?? null}</>;
     }
-    return <>{renderShellFor(membership, renderOperate, renderReview, renderMine)}</>;
+    return (
+      <>
+        {renderShellFor(membership, renderOperate, renderReview, renderMine)}
+        {lostEntries}
+      </>
+    );
   };
 
   const refreshSession = () => {
@@ -293,6 +305,7 @@ function FirstRunGateInner({
             </p>
           </Card>
           <SignOutRow />
+          {lostEntries}
         </div>
       );
     }

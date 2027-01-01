@@ -12,6 +12,9 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { usePrefill } from "../../lib/usePrefill.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
+import { WRITE_OFF_DUE } from "./useDueBeingWrittenOff.js";
 import { useRequestKey } from "../../lib/useRequestKey.js";
 
 export interface WriteOffObligationSheetProps {
@@ -39,20 +42,19 @@ export function WriteOffObligationSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
+  const [amountMinor, setAmountMinor, was] = usePrefill<Minor | null>(open, outstandingMinor);
   const requestKey = useRequestKey(open);
-  const [amountMinor, setAmountMinor] = useState<Minor | null>(outstandingMinor);
   const [reason, setReason] = useState("");
   const [writtenOffOn, setWrittenOffOn] = useState<BusinessDate>(today);
 
   useEffect(() => {
     if (!open) return;
-    setAmountMinor(outstandingMinor);
     setReason("");
     setWrittenOffOn(today);
-  }, [open, outstandingMinor, today]);
+  }, [open, today]);
 
   const mutation = useEntryMutation(open, {
-    entry: "write-off-due",
+    entry: WRITE_OFF_DUE,
     sameEntry: true,
     mutationFn: ({ path, body }: HeldRequest) => api.post<WriteOffResponse>(path, body),
     onSuccess: (_saved, _request, onScreen) => {
@@ -82,7 +84,12 @@ export function WriteOffObligationSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Write off">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Write off"
+      heldBy={[["lease", leaseId, "obligation"]]}
+    >
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {
@@ -92,6 +99,7 @@ export function WriteOffObligationSheet({
       >
         <LastEntryNote mutation={mutation} />
         <MoneyField label="Amount" valueMinor={amountMinor} onChange={setAmountMinor} />
+        <ChangedSince was={was} />
         <Field label="Reason" htmlFor="writeOffReason">
           <Input
             id="writeOffReason"

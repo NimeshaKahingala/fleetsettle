@@ -3,7 +3,10 @@ import { X } from "lucide-react";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
+import { useSavesHeld } from "../../lib/savesHeld.js";
+import { useIsCovered } from "../../lib/signedOutCover.js";
 import { Button } from "./Button.js";
+import { NotRefreshed } from "./NotRefreshed.js";
 
 export interface DialogProps {
   open: boolean;
@@ -25,7 +28,16 @@ export interface DialogProps {
  * Never put it on one that saves, whose refusal is what opened the dialog; focus
  * then goes to the sheet or heading around it (`returnFocus` has the reason).
  */
-export function Dialog({ open, onOpenChange, title, description, children, footer }: DialogProps) {
+export function Dialog({
+  open: isOpen,
+  onOpenChange,
+  title,
+  description,
+  children,
+  footer,
+}: DialogProps) {
+  // Signed out, it goes with the screen it is about (M-28).
+  const open = useIsCovered() ? false : isOpen;
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
@@ -75,6 +87,7 @@ export function DialogConfirmFooter({
   onCancel,
   variant = "primary",
   confirmDisabled = false,
+  saves = true,
 }: {
   confirmLabel: string;
   onConfirm: () => void;
@@ -82,10 +95,25 @@ export function DialogConfirmFooter({
   variant?: "primary" | "destructive";
   /** e.g. a required reason field not yet filled in (`RequestQueueScreen`'s decline sheet) — the confirm stays visible but inert rather than submitting an empty value the server would 400 on anyway. */
   confirmDisabled?: boolean;
+  /** False if confirming saves nothing (`Button`). */
+  saves?: boolean;
 }) {
+  const { heldBy } = useSavesHeld();
   return (
     <>
-      <Button size="cta" variant={variant} onClick={onConfirm} disabled={confirmDisabled}>
+      {/* The row of the form behind says it too, but cannot be read or tapped from here. */}
+      {saves && heldBy.length > 0 ? (
+        <div className="-mx-4">
+          <NotRefreshed place="sheet" reads={heldBy} />
+        </div>
+      ) : null}
+      <Button
+        size="cta"
+        variant={variant}
+        onClick={onConfirm}
+        disabled={confirmDisabled}
+        saves={saves}
+      >
         {confirmLabel}
       </Button>
       <Button variant="ghost" onClick={onCancel}>

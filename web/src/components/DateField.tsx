@@ -78,6 +78,12 @@ export function DateField({ label, value, onChange, today }: DateFieldProps) {
             setTyping(date === null ? typed : null);
             if (date !== null) onChange(date);
           }}
+          // From the first key, not the first change: the "1" of 12 over a
+          // January is no change to the browser, and a record read again just
+          // then would take it away (M-28).
+          onKeyDown={(e) => {
+            if (/^\d$/.test(e.key)) setTyping(e.currentTarget.value);
+          }}
           onBlur={() => setTyping(null)}
           onClick={() => {
             if (typeof inputRef.current?.showPicker === "function") {

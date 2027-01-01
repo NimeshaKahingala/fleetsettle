@@ -66,7 +66,13 @@ test("allocates oldest-first before writing, and shows any remainder as held cre
     id: "p1",
     amountMinor: "900000",
     occurredOn: today,
-    allocations: [],
+    allocations: dues.map(({ id, kind, dueOn, amountMinor }) => ({
+      obligationId: id,
+      kind,
+      dueOn,
+      amountMinor,
+      status: "paid",
+    })),
     unallocatedMinor: "100000",
   });
   const onOpenChange = vi.fn();
@@ -442,6 +448,16 @@ test("GAP-290: when the dues cannot be read, Confirm waits and the read can be t
   expect(confirm()).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(confirm()).toBeEnabled());
+});
+
+test("GAP-321: dues that were read and then could not be read again are not paid against", async () => {
+  const { user, get, queryClient } = renderCollect({ owed: julyAndAugust });
+  await typeAmount(user, "700");
+  await waitFor(() => expect(confirm()).toBeEnabled());
+  get.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await act(() => queryClient.refetchQueries({ queryKey: ["dues-to-pay"] }));
+  await screen.findByRole("alert");
+  expect(confirm()).toBeDisabled();
 });
 
 /** Rs 700 of rent with Rs 400 written off, then Rs 700 in full: the payment is Rs 500. */

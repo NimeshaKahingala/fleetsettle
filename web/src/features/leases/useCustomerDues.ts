@@ -1,10 +1,10 @@
 import type { LeaseObligationRow } from "@fleetsettle/shared/schemas";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useState, useSyncExternalStore } from "react";
+import { focusManager, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 
-/** Counts openings of the sheet and writes that ended, so that a read of the dues can be placed before or after each. */
+/** Counts openings of the sheet, returns to the app and writes that ended, so that a read of the dues can be placed before or after each. */
 interface Clock {
   tick: () => number;
   /** When a write last ended, saved or not: one whose answer was lost may still have been saved. */
@@ -56,17 +56,18 @@ function newestRead(queryClient: QueryClient, customerId: string) {
  * Every open due of one customer, oldest first: the list the server pays off,
  * read through the same query (GAP-263).
  *
- * `dues` is only ever a list whose read started after this opening of the sheet
- * and after the last write this client knows of (GAP-290). That holds because
- * the moment is part of the query's key: each opening and each write that ends
- * asks for a list under a key nothing has used before, so a list already held,
+ * `dues` is only ever a list whose read started after this opening of the sheet,
+ * after the last write this client knows of (GAP-290) and after the person last
+ * came back to the app with the sheet open (GAP-319). That holds because the
+ * moment is part of the query's key: each of them asks for a list under a key nothing has used before, so a list already held,
  * or a read already on its way, cannot answer for it. Marking one key out of
  * date does not do this: TanStack Query lets a first read in flight finish and
  * pass for the new one. (`queryClient.ts` cancels its reads for that reason.)
  *
  * Offline no new read can start. Then the newest list serves, so a payment can
  * still be held, unless a write has ended since. That is why it is also read
- * once before the sheet is opened.
+ * once before the sheet is opened, and why no list is dropped while the page is
+ * open: one that serves is no longer the query being watched.
  */
 export function useCustomerDues(customerId: string, open: boolean) {
   const api = useApi();
@@ -79,12 +80,21 @@ export function useCustomerDues(customerId: string, open: boolean) {
   const [opening, setOpening] = useState(() => ({ open, at: open ? clock.tick() : 0 }));
   if (opening.open !== open) setOpening({ open, at: open ? clock.tick() : opening.at });
 
+  const [returnedAt, setReturnedAt] = useState(0);
   const query = useQuery({
-    queryKey: ["dues-to-pay", customerId, Math.max(opening.at, lastWrite)],
+    queryKey: ["dues-to-pay", customerId, Math.max(opening.at, lastWrite, returnedAt)],
     queryFn: () => api.get<LeaseObligationRow[]>(`/api/customer/${customerId}/obligation`),
     staleTime: Infinity,
+    gcTime: Infinity,
   });
-  const state = useQueryState(query);
+  useEffect(() => {
+    if (!open) return;
+    return focusManager.subscribe((isBack) => {
+      if (isBack) setReturnedAt(clock.tick());
+    });
+  }, [open, clock]);
+  // A payment is not split over dues that may since have been paid (M-57).
+  const state = useQueryState(query, { latestOnly: true });
   const newest = newestRead(queryClient, customerId);
 
   let dues: LeaseObligationRow[] | undefined;

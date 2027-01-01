@@ -197,7 +197,9 @@ test("a day waiting again whose own read cannot be made is not left showing as r
       : (answer?.(path) as Promise<unknown>),
   );
   await refetch(queryClient);
-  expect(await screen.findByText("Something went wrong loading CAB-A's day.")).toBeInTheDocument();
+  // As the list has it (GAP-321), not an error in place of the work.
+  expect(await screen.findByRole("button", { name: "Paid in full" })).toBeInTheDocument();
+  expect(screen.getByText("Earlier days · 1")).toBeInTheDocument();
   expect(screen.queryByText("Confirmed")).not.toBeInTheDocument();
 });
 
@@ -699,4 +701,55 @@ test("today's card unanswered, Home left before midnight and opened after it: st
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("GAP-349: recording a day after midnight has the new day's list read, and the old one stays until it lands", async () => {
+  const midnight = Date.parse(`${today}T18:30:00Z`);
+  vi.useFakeTimers({ toFake: ["Date"], now: midnight - 60_000 });
+  const user = userEvent.setup();
+  const bus = (n: string): ActiveDailyLeaseRow => ({
+    id: n,
+    vehicleId: `v-${n}`,
+    vehicleRegistration: `CAB-${n}`,
+    vehicleType: "Bus",
+    driverId: `d-${n}`,
+    driverName: `Driver ${n}`,
+    dailyLeaseAmountMinor: "500000",
+  });
+  const { get, post } = server([]);
+  let answer: (rows: ActiveDailyLeaseRow[]) => void = () => undefined;
+  const lists: (() => Promise<ActiveDailyLeaseRow[]>)[] = [
+    () => Promise.resolve([bus("a"), bus("c")]),
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  ];
+  let asked = 0;
+  const read = vi.fn((path: string): Promise<unknown> => {
+    if (path !== "/api/daily-lease") return get(path) as Promise<unknown>;
+    asked += 1;
+    return lists[asked - 1]?.() ?? Promise.resolve([]);
+  });
+  renderWithProviders(home(), { get: read as never, post });
+  await waitFor(() =>
+    expect(screen.getAllByRole("button", { name: "Paid in full" })).toHaveLength(2),
+  );
+  const [paid] = screen.getAllByRole("button", { name: "Paid in full" });
+  expect(asked).toBe(1);
+
+  vi.setSystemTime(midnight + 60_000);
+  await user.click(paid as HTMLElement);
+  await waitFor(() => expect(asked).toBe(2));
+  expect(post.mock.calls[0]?.[1]).toMatchObject({ businessDate: today });
+  expect(screen.getAllByText(/CAB-a/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/CAB-c/).length).toBeGreaterThan(0);
+  // Off yesterday, running today.
+  await act(async () => {
+    answer([bus("b")]);
+    await Promise.resolve();
+  });
+  expect((await screen.findAllByText(/CAB-b/)).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/CAB-c/)).not.toBeInTheDocument();
+  vi.useRealTimers();
 });

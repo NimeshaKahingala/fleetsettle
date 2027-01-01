@@ -80,6 +80,45 @@ describe("planVehicleCalendar (GAP-314)", () => {
     it("an unrecorded day shows the hold alone", () => {
       expect(shown([hold], [card("next", "open")])).toEqual([[ON, "hold", null]]);
     });
+
+    describe("and names the daily lease a trip would take the day from (GAP-345)", () => {
+      const named = (...args: Parameters<typeof planVehicleCalendar>) =>
+        planVehicleCalendar(...args).map((d) => [d.sourceId, d.heldDailyLeaseId]);
+      const noCard = new Map([[ON, "next"]]);
+
+      it("the one with the open card, or the one that has the day with no card yet", () => {
+        expect(named([hold], [card("next", "open")])).toEqual([["hold", "next"]]);
+        expect(named([hold], [], noCard)).toEqual([["hold", "next"]]);
+        expect(named([hold], [])).toEqual([["hold", undefined]]);
+      });
+
+      it("another lease's day that did not run leaves it; one that ran does not", () => {
+        const lost = card("first", "did_not_run");
+        const expected = [
+          ["hold", "next"],
+          ["first", undefined],
+        ];
+        expect(named([hold], [lost, card("next", "open")])).toEqual(expected);
+        expect(named([hold], [lost], noCard)).toEqual(expected);
+        const ran = card("first", "ran_unpaid");
+        expect(named([hold], [ran, card("next", "open")])).toEqual([
+          ["hold", undefined],
+          ["first", undefined],
+        ]);
+      });
+
+      it("none when somebody has the day", () => {
+        const trip = reserved("trip", { arrangement: "C", sourceType: "trip" });
+        expect(named([hold, trip], [card("next", "open")], noCard)).toEqual([
+          ["hold", undefined],
+          ["trip", undefined],
+        ]);
+        expect(named([hold, reserved("next")], [card("next", "open")])).toEqual([
+          ["hold", undefined],
+          ["next", undefined],
+        ]);
+      });
+    });
   });
 
   it("a day nobody has reserved is shown in its place once recorded, and not before", () => {

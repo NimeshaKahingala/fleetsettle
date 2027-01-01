@@ -6,10 +6,14 @@ import type {
   OpeningBalanceBatchResponse,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ApiError } from "../../lib/api.js";
+import { noteLostEntries } from "../../lib/heldEntries.js";
+import { businessIdToSend } from "../../lib/savedUnder.js";
+import { setSelectedBusinessId } from "../../lib/storage.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { OpeningBalanceScreen } from "./OpeningBalanceScreen.js";
 
@@ -212,6 +216,46 @@ test("Confirm and go live saves then commits, in order", async () => {
   expect(putOrder).toBeLessThan(postOrder as number);
 });
 
+test("GAP-364 (b): held offline, the list and the going live both go to the business they were saved under", async () => {
+  const user = userEvent.setup();
+  const sentTo: [string, string | null][] = [];
+  const saved: OpeningBalanceBatchResponse = {
+    id: "ob1",
+    goLiveDate: today,
+    status: "draft",
+    committedAt: null,
+    entries: [],
+  };
+  const send = vi.fn((path: string) => {
+    sentTo.push([path, businessIdToSend()]);
+    return Promise.resolve(saved as never);
+  });
+  setSelectedBusinessId("b1");
+  try {
+    renderWithProviders(<OpeningBalanceScreen today={today} onBack={() => {}} />, {
+      get: baseGet(),
+      put: send,
+      post: send,
+    });
+    await screen.findByText("Nothing entered yet.");
+    onlineManager.setOnline(false);
+    await user.click(await screen.findByRole("button", { name: "Confirm and go live" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm and go live" }));
+    // Another tab changes business.
+    setSelectedBusinessId("b2");
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() =>
+      expect(sentTo).toEqual([
+        ["/api/opening-balance", "b1"],
+        ["/api/opening-balance/commit", "b1"],
+      ]),
+    );
+  } finally {
+    onlineManager.setOnline(true);
+    localStorage.clear();
+  }
+});
+
 test("loads an existing draft batch and resolves party names for display", async () => {
   const get = baseGet({
     "/api/opening-balance": {
@@ -273,6 +317,42 @@ test("GAP-101: a saved batch with real entries that fails to hydrate blocks Save
   expect(screen.getByRole("button", { name: "Confirm and go live" })).toBeDisabled();
 });
 
+test("GAP-321: a saved list that cannot be read again holds Save and Confirm, and what was entered stays", async () => {
+  const user = userEvent.setup();
+  const get = baseGet({
+    "/api/opening-balance": {
+      id: "b1",
+      goLiveDate: "2026-08-01",
+      status: "draft",
+      committedAt: null,
+      entries: [
+        {
+          id: "e1",
+          kind: "driver_arrears",
+          partyDriverId: "d1",
+          amountMinor: "120000",
+          vehicleId: null,
+          originalDueDate: null,
+        },
+      ],
+    } satisfies OpeningBalanceBatchResponse,
+  });
+  const { queryClient } = renderWithProviders(
+    <OpeningBalanceScreen today={today} onBack={() => {}} />,
+    { get },
+  );
+  await screen.findByText("Sunil Perera");
+  const save = screen.getByRole("button", { name: "Save as draft" });
+  expect(save).toBeEnabled();
+  get.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await act(() => queryClient.refetchQueries({ queryKey: ["opening-balance"] }));
+  await waitFor(() => expect(save).toBeDisabled());
+  expect(screen.getByRole("button", { name: "Confirm and go live" })).toBeDisabled();
+  expect(screen.getByText("Sunil Perera")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(save).toBeEnabled());
+});
+
 test("GAP-101: the driver list failing inside 'Add a starting figure' shows a failure notice in place of an empty picker", async () => {
   const user = userEvent.setup();
   const get = baseGet({
@@ -306,4 +386,86 @@ test("a closed first period shows the lock explanation, not a raw error", async 
   expect(
     await screen.findByText(/The first accounting period has already closed/),
   ).toBeInTheDocument();
+});
+
+test("GAP-347: saved, then a longer list saved with no connection: the page gone, the later list is not recorded", async () => {
+  const user = userEvent.setup();
+  const put = vi.fn().mockResolvedValue({
+    id: "b1",
+    goLiveDate: today,
+    status: "draft",
+    committedAt: null,
+    entries: [],
+  } satisfies OpeningBalanceBatchResponse);
+  const { queryClient } = renderWithProviders(
+    <OpeningBalanceScreen today={today} onBack={() => {}} />,
+    { get: baseGet(), put },
+  );
+  const saveDraft = () => screen.getByRole("button", { name: "Save as draft" });
+  try {
+    await screen.findByText("Nothing entered yet.");
+    await user.click(saveDraft());
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(saveDraft()).toBeEnabled());
+
+    onlineManager.setOnline(false);
+    await user.click(screen.getByRole("button", { name: "Add a starting figure" }));
+    await user.click(await screen.findByText("A customer owes us"));
+    await user.click(screen.getByRole("button", { name: "Choose customer" }));
+    await user.click(await screen.findByText("Perera Tours"));
+    await enterAmount(user, "5");
+    await user.click(screen.getByRole("button", { name: "Add to the list" }));
+    await user.click(saveDraft());
+    noteLostEntries(queryClient, false);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(localStorage.getItem("fleetsettle.lostEntries") ?? "null")).toEqual([
+      expect.objectContaining({ notSaved: ["opening-balance"], inDoubt: [] }),
+    ]);
+  } finally {
+    onlineManager.setOnline(true);
+    localStorage.clear();
+  }
+});
+
+test("GAP-347: a draft refused by a lapsed sign-in, then the list saved by going live: nothing was lost", async () => {
+  const user = userEvent.setup();
+  const signedOut = new ApiError(401, "INVALID_TOKEN", "Invalid token", "req-1");
+  const saved: OpeningBalanceBatchResponse = {
+    id: "b1",
+    goLiveDate: today,
+    status: "committed",
+    committedAt: null,
+    entries: [],
+  };
+  const put = vi.fn().mockRejectedValueOnce(signedOut).mockResolvedValue(saved);
+  const { queryClient } = renderWithProviders(
+    <OpeningBalanceScreen today={today} onBack={() => {}} />,
+    { get: baseGet(), put, post: vi.fn().mockResolvedValue(saved) },
+  );
+  /** What the next sign-in would be told. */
+  const noted = () => {
+    noteLostEntries(queryClient, false);
+    const stored = JSON.parse(localStorage.getItem("fleetsettle.lostEntries") ?? "null") as unknown;
+    localStorage.clear();
+    return stored;
+  };
+  try {
+    await screen.findByText("Nothing entered yet.");
+    queryClient
+      .getQueryCache()
+      .build(queryClient, { queryKey: ["something-read"] })
+      .setState({ status: "error", error: signedOut });
+    await user.click(screen.getByRole("button", { name: "Save as draft" }));
+    await screen.findByText("Invalid token");
+    expect(noted()).toEqual([expect.objectContaining({ notSaved: ["opening-balance"] })]);
+
+    // Another button, but the same list: what it saved took the draft's place.
+    await user.click(screen.getByRole("button", { name: "Confirm and go live" }));
+    await user.click(await screen.findByRole("button", { name: "Confirm and go live" }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(noted()).toBeNull();
+  } finally {
+    localStorage.clear();
+  }
 });

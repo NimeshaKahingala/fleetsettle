@@ -9,6 +9,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
 
 export interface CancelRentalSectionProps {
   lease: LeaseResponse;
@@ -75,6 +76,7 @@ export function CancelRentalSection({ lease, customerName, startsOn }: CancelRen
             <p className="text-body text-ink-primary">
               You still hold the deposit of Rs {format(heldMinor)}. It will be in Deposits to
               release on Home, to give back to the customer.
+              <MayBeOld reads={[["lease", lease.id, "deposit"]]} />
             </p>
           ) : null}
           {mutation.isError ? (

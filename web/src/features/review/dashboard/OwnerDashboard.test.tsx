@@ -651,3 +651,18 @@ describe("on This month", () => {
     expect(asked(get).filter((p) => p.includes("vehicle-month"))).toHaveLength(2);
   });
 });
+
+test("M-28: a month that worked once and cannot be read again keeps its figures", async () => {
+  let down = false;
+  const { queryClient } = open({
+    "vehicle-month": (path: string) =>
+      down
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : Promise.resolve(monthReport(path.split("periodId=")[1] ?? "")),
+  });
+  expect(await month("November 2026")).toHaveTextContent("Rs 197,800");
+  down = true;
+  await act(() => queryClient.refetchQueries({ queryKey: ["reports", "vehicle-month"] }));
+  expect(await month("November 2026")).toHaveTextContent("Rs 197,800");
+  expect(within(panel("Profit by month")).queryByRole("button", { name: "Try again" })).toBeNull();
+});

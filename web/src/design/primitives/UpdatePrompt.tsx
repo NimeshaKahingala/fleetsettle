@@ -1,6 +1,6 @@
 import type { AttachmentSubjectType } from "@fleetsettle/shared/schemas";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { isUpdateReady, reloadApp, subscribeToUpdate } from "../../lib/appUpdate.js";
 import {
   failedPhotoSubject,
@@ -9,6 +9,7 @@ import {
 } from "../../lib/attachmentUploader.js";
 import { cn } from "../../lib/cn.js";
 import { entryOnScreen, subscribeToPage } from "../../lib/entryOnScreen.js";
+import { useTapGuard } from "../../lib/useTapGuard.js";
 import { Button } from "./Button.js";
 
 const subscribeToNothing = () => () => undefined;
@@ -24,27 +25,15 @@ function subscribeToOnline(listener: () => void): () => void {
   };
 }
 
-/**
- * A tap sooner than this after the button appears was aimed at what stood there
- * before: the row lifts a screen's bottom button, and lands where it was. Half
- * a second is a judgement, not a measurement.
- */
-const TAP_GUARD_MS = 500;
-
 function ReloadButton() {
   const queryClient = useQueryClient();
-  const appearedAt = useRef(Number.POSITIVE_INFINITY);
-  useEffect(() => {
-    // Read off an event, so that it is the same clock as the tap it is compared with.
-    appearedAt.current = new Event("appeared").timeStamp;
-  }, []);
+  const isMeant = useTapGuard();
   return (
     <Button
       variant="outline"
       className="shrink-0"
       onClick={(event) => {
-        // `detail` is 0 for a key or a screen reader, which chose this button by name.
-        if (event.detail > 0 && event.timeStamp - appearedAt.current < TAP_GUARD_MS) return;
+        if (!isMeant(event)) return;
         // Asked again at the tap: something may have started since this was drawn.
         const busy = queryClient.isMutating() > 0 || hasUploadingPhoto();
         if (!busy && entryOnScreen() === null && isOnline()) reloadApp();

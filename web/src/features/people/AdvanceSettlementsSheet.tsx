@@ -127,7 +127,12 @@ export function AdvanceSettlementsSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Settlements">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Settlements"
+      showsFrom={[["advance", advanceId, "settlement"]]}
+    >
       {settlementsState.kind === "error" ? (
         <QueryStateFailure
           error={settlementsState.error}

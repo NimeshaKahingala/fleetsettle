@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { LastEntryNote } from "../components/LastEntryNote.js";
 import { renderWithProviders } from "../test/renderWithProviders.js";
 import { ApiError, NoAnswerError } from "./api.js";
+import type { SameEntry } from "./entryTries.js";
 import { useEntryMutation } from "./useEntryMutation.js";
 
 /** GAP-280 (M-61). What every sheet built on the hook relies on. */
@@ -15,7 +16,7 @@ interface SheetProps {
   kind: string;
   send: Send;
   onSaved?: (request: string, onScreen: boolean) => void;
-  sameEntry?: true;
+  sameEntry?: SameEntry;
 }
 
 function Sheet({ kind, send, onSaved, ...options }: SheetProps) {
@@ -150,7 +151,7 @@ test.each([
   { name: "a lost answer", error: new NoAnswerError(undefined), says: /^About an earlier entry: / },
 ])("$name is told though the same opening had saved before it", async ({ error, says }) => {
   const send = vi.fn<Send>().mockResolvedValueOnce(1).mockRejectedValueOnce(error);
-  renderWithProviders(<Sheet kind="fuel" send={send} sameEntry />);
+  renderWithProviders(<Sheet kind="fuel" send={send} sameEntry="replaces" />);
   await save("fuel", "first");
   await waitFor(() => expect(screen.getByRole("button", { name: "save fuel" })).toBeEnabled());
   onlineManager.setOnline(false);
@@ -243,4 +244,65 @@ test("the note is about this kind of entry only", async () => {
   expect(screen.getAllByRole("status")).toHaveLength(1);
   await reopen("advance");
   expect(screen.getAllByRole("status")).toHaveLength(1);
+});
+
+const DOUBT = "The server didn't answer, so this may have been saved.";
+const HELD_DOUBT = `${DOUBT} It is waiting for a connection to be tried again. Keep the app open until then.`;
+const notes = () =>
+  screen.getAllByRole("status").flatMap((s) => [...s.children].map((p) => p.textContent));
+
+test("unanswered, held, then refused with the sheet closed: one entry, in doubt, in one line at every step", async () => {
+  const lost = new NoAnswerError(undefined);
+  let refuse: (() => void) | undefined;
+  const send = vi
+    .fn<Send>()
+    .mockRejectedValueOnce(lost)
+    .mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        refuse = () => reject(new ApiError(401, "INVALID_TOKEN", "Invalid token", "req-1"));
+      }),
+    );
+  renderWithProviders(<Sheet kind="fuel" send={send} sameEntry />);
+  await save("fuel", "first");
+  expect(await screen.findByText(/^own: /)).toBeInTheDocument();
+  onlineManager.setOnline(false);
+  await press("save fuel");
+  expect(notes()).toEqual([`About your last entry: ${HELD_DOUBT}`]);
+  // Read once and still not settled, so it is there again.
+  for (let opening = 0; opening < 2; opening += 1) {
+    await reopen("fuel");
+    expect(notes()).toEqual([`About an earlier entry: ${HELD_DOUBT}`]);
+  }
+
+  act(() => onlineManager.setOnline(true));
+  await waitFor(() =>
+    expect(notes()).toEqual([`About an earlier entry: ${DOUBT} It is being tried again.`]),
+  );
+  await press("toggle fuel");
+  act(() => refuse?.());
+  await press("toggle fuel");
+  await waitFor(() => expect(notes()).toEqual([`About an earlier entry: ${lost.message}`]));
+  await reopen("fuel");
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+test("two taps at once are one entry: one waiting, and one saved though the second is then refused", async () => {
+  const send = vi.fn<Send>().mockResolvedValueOnce(1).mockRejectedValueOnce(refused());
+  renderWithProviders(<Sheet kind="fuel" send={send} sameEntry />);
+  await user.type(screen.getByLabelText("fuel", { selector: "input" }), "first");
+  onlineManager.setOnline(false);
+  const button = screen.getByRole("button", { name: "save fuel" });
+  act(() => {
+    button.click();
+    button.click();
+  });
+  await reopen("fuel");
+  expect(notes()).toEqual([
+    "Your last entry is waiting for a connection. Keep the app open until it is sent.",
+  ]);
+  act(() => onlineManager.setOnline(true));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(notes()).toEqual(["Your last entry was saved."]));
+  await reopen("fuel");
+  expect(screen.queryByRole("status")).toBeNull();
 });

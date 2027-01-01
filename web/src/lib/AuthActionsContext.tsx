@@ -1,5 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { createContext, useContext } from "react";
+import { createContext, Fragment, useContext, useState } from "react";
+import { leaveScreen } from "./entryOnScreen.js";
+import { noteLostEntries } from "./heldEntries.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
 export interface AuthActions {
@@ -16,8 +18,13 @@ export interface AuthActions {
    * **Not** `AuthGate.tsx`: that fires on every unauthenticated render,
    * including a transient token refresh, and would wipe the selection out
    * from under a still-live session.
+   *
+   * GAP-347: clearing also discards the entries this page still holds.
+   * `entriesAgreed` says the person was shown the waiting ones and chose that.
+   * Without it, as when a lapsed session is signed in again, they are noted
+   * first, and the next sign-in says so.
    */
-  signOut: () => Promise<void>;
+  signOut: (options?: { entriesAgreed: boolean }) => Promise<void>;
 }
 
 const AuthActionsContext = createContext<AuthActions | null>(null);
@@ -37,12 +44,35 @@ export function AuthActionsProvider({
   rawSignOut: () => Promise<void>;
   children: React.ReactNode;
 }) {
-  const signOut = async () => {
+  const [visitor, setVisitor] = useState({ number: 0, leaving: false });
+  const signOut: AuthActions["signOut"] = async ({ entriesAgreed } = { entriesAgreed: false }) => {
+    // M-28: what one person typed, or a sheet kept open for it, is not for the
+    // next. The screen goes at once and, if the page is still here afterwards,
+    // starts again with nothing of theirs.
+    setVisitor(({ number }) => ({ number, leaving: true }));
+    // Nor does what they entered, or an answer of theirs still to come, count
+    // as the next one's: it would keep the figures up when that session ends.
+    leaveScreen();
+    noteLostEntries(queryClient, entriesAgreed);
     queryClient.clear();
     clearSelectedBusinessId();
-    await rawSignOut();
+    try {
+      await rawSignOut();
+    } finally {
+      setVisitor(({ number }) => ({ number: number + 1, leaving: false }));
+    }
   };
-  return <AuthActionsContext.Provider value={{ signOut }}>{children}</AuthActionsContext.Provider>;
+  return (
+    <AuthActionsContext.Provider value={{ signOut }}>
+      {visitor.leaving ? (
+        <p role="status" className="p-4 text-body-sm text-ink-muted">
+          One moment…
+        </p>
+      ) : (
+        <Fragment key={visitor.number}>{children}</Fragment>
+      )}
+    </AuthActionsContext.Provider>
+  );
 }
 
 export function useAuthActions(): AuthActions {

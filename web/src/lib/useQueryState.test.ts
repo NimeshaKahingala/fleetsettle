@@ -1,6 +1,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { ApiError } from "./api.js";
 import { combineQueryStates, useQueryState } from "./useQueryState.js";
 
 /** A minimal stand-in for `UseQueryResult` — only the fields `useQueryState` reads. */
@@ -47,6 +48,37 @@ test("a failed query resolves to error and carries a working retry", () => {
   expect(result.current.error).toBe(boom);
   result.current.retry();
   expect(refetch).toHaveBeenCalledOnce();
+});
+
+const refused = (status: number) => new ApiError(status, "NOT_FOUND", "no", "r");
+const reread = (error: unknown) => mockQuery({ isError: true, error, data: "held" });
+
+test.each([
+  ["a lost connection", new TypeError("Failed to fetch")],
+  ["a 500", refused(500)],
+  ["a 401", refused(401)],
+])("GAP-321: %s on a later read keeps the data it had", (_, error) => {
+  const { result } = renderHook(() => useQueryState(reread(error)));
+  expect(result.current).toEqual({ kind: "ready", data: "held" });
+});
+
+test.each([403, 404])("GAP-321: a %i is about the record itself, and replaces it", (status) => {
+  const { result } = renderHook(() => useQueryState(reread(refused(status))));
+  expect(result.current.kind).toBe("error");
+});
+
+test("GAP-321: where only the latest will do, a failed re-read is an error", () => {
+  const { result } = renderHook(() =>
+    useQueryState(reread(new TypeError("Failed to fetch")), { latestOnly: true }),
+  );
+  expect(result.current.kind).toBe("error");
+});
+
+test("a real nothing, kept through a failed read, is still ready", () => {
+  const { result } = renderHook(() =>
+    useQueryState(mockQuery({ isError: true, error: refused(500), data: null })),
+  );
+  expect(result.current).toEqual({ kind: "ready", data: null });
 });
 
 test("a resolved query carries its data, narrowed non-undefined", () => {

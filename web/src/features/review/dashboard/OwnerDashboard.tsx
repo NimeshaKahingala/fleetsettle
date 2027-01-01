@@ -14,7 +14,7 @@ import { useApi } from "../../../lib/ApiContext.js";
 import { cn } from "../../../lib/cn.js";
 import { formatShortDate } from "../../../lib/formatShortDate.js";
 import { rowButtonFocus } from "../../../lib/rowButtonFocus.js";
-import { useQueryState } from "../../../lib/useQueryState.js";
+import { stateOfQuery, useQueryState } from "../../../lib/useQueryState.js";
 import { LostDaysPanel } from "./LostDaysPanel.js";
 import { CashPanel, OverduePanel, TakeOutPanel, WhoOwesPanel } from "./TodayPanels.js";
 import { TrendPanel } from "./TrendPanel.js";
@@ -56,10 +56,9 @@ export interface OwnerDashboardProps {
 const CLOSED_MONTH_FRESH_MS = 5 * 60 * 1000;
 
 function toMonthRead(result: UseQueryResult<VehicleMonthResponse>): MonthRead {
-  if (result.isError) {
-    return { kind: "error", error: result.error, retry: () => void result.refetch() };
-  }
-  return result.isPending ? { kind: "pending" } : { kind: "ready", report: result.data };
+  const state = stateOfQuery(result);
+  if (state.kind === "ready") return { kind: "ready", report: state.data };
+  return state.kind === "error" ? state : { kind: "pending" };
 }
 
 /**

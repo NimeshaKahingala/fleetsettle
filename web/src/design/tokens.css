@@ -441,6 +441,11 @@
   line-height: 1.72;
 }
 
+/* Signed out (M-28): only the sheet that holds the entry is shown, not one it was opened over. */
+:root[data-only-top-sheet] [role="dialog"]:has(~ [role="dialog"]) {
+  visibility: hidden;
+}
+
 /* 5 — print (GAP-170/F-6.6). `AppShell` is `h-[100svh]` and `Screen`'s
    content region is `overflow-y-auto` (both viewport-locked, internally
    scrolling) — printing that as-is yields one clipped screenful. This
@@ -482,6 +487,12 @@
      anything that is neither the print area, inside it, nor an ancestor of
      it. `.print-area`'s own descendants are untouched. */
   body:has(.print-area) *:not(:has(.print-area), .print-area, .print-area *) {
+    display: none;
+  }
+
+  /* Signed out (M-28): the screen behind the words is hidden, and must not come
+     back on paper through the rules above. */
+  body .covered.covered {
     display: none;
   }
 

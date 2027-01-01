@@ -111,13 +111,14 @@ export function FuelFillSheet({
   }, [open]);
 
   useEffect(() => {
-    if (open && selectedVehicle === null && vehicles.length > 0) {
-      const first = vehicles[0];
-      if (first !== undefined) setSelectedVehicle({ id: first.id, label: first.registration });
-    }
+    const first = vehicles[0];
+    if (!open || selectedVehicle !== null || first === undefined) return;
     // U-3 pre-fill only — never overrides a manager's own choice once made.
+    // GAP-347: runs again once the choice from the last opening is cleared
+    // above, which is after the vehicles are already there.
+    setSelectedVehicle((chosen) => chosen ?? { id: first.id, label: first.registration });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pre-fill only, not a controlled sync
-  }, [open, vehicles.length]);
+  }, [open, selectedVehicle === null, vehicles.length]);
 
   const litres =
     litresText.trim() === ""
@@ -244,6 +245,7 @@ export function FuelFillSheet({
               </p>
               <button
                 type="button"
+                data-entry-choice
                 onClick={() => setBorneByUs((b) => !b)}
                 className="min-h-tap w-fit rounded-sm border border-transparent bg-surface-sunken px-3 text-body text-brand-ink"
               >

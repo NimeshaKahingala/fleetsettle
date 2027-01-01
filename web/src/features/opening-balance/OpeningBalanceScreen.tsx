@@ -28,6 +28,7 @@ import {
 } from "./AddOpeningBalanceEntrySheet.js";
 import { TriangleAlert } from "lucide-react";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
+import { sameBusiness } from "../../lib/savedUnder.js";
 import { useEntryMutation } from "../../lib/useEntryMutation.js";
 
 const KIND_LABEL: Record<OpeningBalanceEntryKind, string> = {
@@ -124,17 +125,18 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
   }
   const saveMutation = useEntryMutation(true, {
     entry: "opening-balance",
-    sameEntry: true,
+    sameEntry: "replaces",
     mutationFn: (batch: ReturnType<typeof wireBatch>) =>
       api.put<OpeningBalanceBatchResponse>("/api/opening-balance", batch),
     onSuccess: keepSaved,
   });
   const commitMutation = useEntryMutation(true, {
     entry: "opening-balance",
-    sameEntry: true,
+    sameEntry: "replaces",
     mutationFn: async (batch: ReturnType<typeof wireBatch>) => {
+      const again = sameBusiness();
       await api.put<OpeningBalanceBatchResponse>("/api/opening-balance", batch);
-      return api.post<OpeningBalanceBatchResponse>("/api/opening-balance/commit", {});
+      return again(() => api.post<OpeningBalanceBatchResponse>("/api/opening-balance/commit", {}));
     },
     onSuccess: (saved, _batch, onScreen) => {
       keepSaved(saved);
@@ -152,7 +154,8 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
     membersQuery.data !== undefined &&
     vehiclesQuery.data !== undefined;
 
-  const batchState = useQueryState(batchQuery);
+  // A save replaces the whole list, so one that may be old must not start it.
+  const batchState = useQueryState(batchQuery, { latestOnly: true });
   const driversLookupState = useQueryState(driversQuery);
   const customersLookupState = useQueryState(customersQuery);
   const membersLookupState = useQueryState(membersQuery);
@@ -306,6 +309,7 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
             earlier: saveMutation.earlier,
             isIdle: saveMutation.isIdle && commitMutation.isIdle,
             isPending: saveMutation.isPending || commitMutation.isPending,
+            retrying: saveMutation.retrying || commitMutation.retrying,
           }}
         />
         <p className="text-body-sm text-ink-secondary">
@@ -362,6 +366,7 @@ export function OpeningBalanceScreen({ today, onBack }: OpeningBalanceScreenProp
                       of the label truncating first. */}
                   <Button
                     type="button"
+                    data-entry-choice="kept"
                     variant="ghost"
                     size="icon"
                     className="shrink-0"

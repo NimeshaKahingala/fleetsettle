@@ -93,7 +93,8 @@ export const listVehiclesRoute = createRoute({
  * UC-95: "is the vehicle free on the 12th" — an indexed range scan over
  * `vehicle_day_allocation` (DM §2), and one over the vehicle's day records for
  * what happened on each day (`readVehicleCalendar`). An absent date in the
- * response is simply not scheduled.
+ * response is simply not scheduled. A day only on hold also says which daily
+ * lease still has it, for the warning a trip booked over it gives (F-5.1).
  */
 export const getVehicleCalendarRoute = createRoute({
   method: "get",

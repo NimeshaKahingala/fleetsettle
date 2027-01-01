@@ -14,7 +14,7 @@ import {
   Percent,
   UserRoundCog,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
 import { MoneyField } from "../../components/MoneyField.js";
@@ -37,6 +37,8 @@ import { useQueryState } from "../../lib/useQueryState.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
+import { useAtOpening } from "../../lib/useAtOpening.js";
 
 export interface PartnerSetupScreenProps {
   today: BusinessDate;
@@ -113,9 +115,10 @@ function OwnershipSharesSheet({
   const queryClient = useQueryClient();
   const [vehicleId, setVehicleId] = useState("");
   const [effectiveFrom, setEffectiveFrom] = useState<BusinessDate>(today);
-  const [shareInputs, setShareInputs] = useState<Record<string, string>>(
-    defaultShareInputs(partners),
-  );
+  // Only what has been typed: the partners behind this may be read again meanwhile.
+  const [typedShares, setTypedShares] = useState<Record<string, string>>({});
+  const shareInputs = { ...defaultShareInputs(partners), ...typedShares };
+  const sharesAtOpening = defaultShareInputs(useAtOpening(open, partners));
   const currentVehicleIds = useMemo(
     () => new Set(currentShares.map((share) => share.vehicleId)),
     [currentShares],
@@ -161,8 +164,8 @@ function OwnershipSharesSheet({
     if (!open) return;
     setVehicleId("");
     setEffectiveFrom(today);
-    setShareInputs(defaultShareInputs(partners));
-  }, [open, partners, today]);
+    setTypedShares({});
+  }, [open, today]);
 
   const canSave =
     vehicleId !== "" &&
@@ -172,7 +175,12 @@ function OwnershipSharesSheet({
     !mutation.isPending;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Set ownership shares">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Set ownership shares"
+      heldBy={[["business-member"]]}
+    >
       {partners.length === 0 || availableVehicles.length === 0 ? (
         <div className="flex flex-col gap-4">
           <Card>
@@ -182,7 +190,7 @@ function OwnershipSharesSheet({
                 : "Every active vehicle already has a current split."}
             </p>
           </Card>
-          <Button size="cta" onClick={() => onOpenChange(false)}>
+          <Button size="cta" saves={false} onClick={() => onOpenChange(false)}>
             Done
           </Button>
         </div>
@@ -223,25 +231,29 @@ function OwnershipSharesSheet({
                 ? "Use a percentage from 0.01 to 100."
                 : undefined;
             return (
-              <Field
-                key={partner.userId}
-                label={`${memberName(partner)} share`}
-                htmlFor={id}
-                error={error}
-              >
-                <Input
-                  id={id}
-                  inputMode="decimal"
-                  value={value}
-                  onChange={(e) =>
-                    setShareInputs((current) => ({
-                      ...current,
-                      [partner.userId]: e.target.value,
-                    }))
+              <Fragment key={partner.userId}>
+                <Field label={`${memberName(partner)} share`} htmlFor={id} error={error}>
+                  <Input
+                    id={id}
+                    inputMode="decimal"
+                    value={value}
+                    onChange={(e) =>
+                      setTypedShares((current) => ({
+                        ...current,
+                        [partner.userId]: e.target.value,
+                      }))
+                    }
+                    aria-invalid={error !== undefined}
+                  />
+                </Field>
+                <ChangedSince
+                  was={
+                    partner.userId in typedShares || sharesAtOpening[partner.userId] === value
+                      ? undefined
+                      : sharesAtOpening[partner.userId]
                   }
-                  aria-invalid={error !== undefined}
                 />
-              </Field>
+              </Fragment>
             );
           })}
           <Card className="flex items-center justify-between gap-3">
@@ -337,7 +349,7 @@ function ManagementAgreementSheet({
               {vehicles.length === 0 ? "No active vehicles." : "No manager members are active."}
             </p>
           </Card>
-          <Button size="cta" onClick={() => onOpenChange(false)}>
+          <Button size="cta" saves={false} onClick={() => onOpenChange(false)}>
             Done
           </Button>
         </div>
@@ -450,7 +462,6 @@ export function PartnerSetupScreen({ today, onBack }: PartnerSetupScreenProps) {
   const members = membersQuery.data ?? EMPTY_MEMBERS;
   const shares = sharesQuery.data ?? EMPTY_SHARES;
   const agreements = agreementsQuery.data ?? EMPTY_AGREEMENTS;
-  // The shares sheet fills itself in from this: a new list on every draw would empty it as it is typed in.
   const partners = useMemo(() => members.filter((member) => member.role !== "manager"), [members]);
   const managers = members.filter((member) => member.role === "manager");
   const vehiclesById = useMemo(

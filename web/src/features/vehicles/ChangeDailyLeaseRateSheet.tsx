@@ -1,5 +1,5 @@
 import type { BusinessDate, Minor } from "@fleetsettle/shared";
-import { addDays, asBusinessDate, toWire } from "@fleetsettle/shared";
+import { addDays, agreedAmounts, asBusinessDate, toWire } from "@fleetsettle/shared";
 import type {
   DailyLeaseRateResponse,
   VehicleDailyLeaseHistoryRow,
@@ -14,7 +14,6 @@ import { formatShortDate } from "../../lib/formatShortDate.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
-import { agreedAmounts } from "./dailyLeaseAmounts.js";
 import { DailyLeaseDateField, DailyLeaseField } from "./DailyLeaseField.js";
 import {
   READY,
@@ -115,7 +114,7 @@ export function ChangeDailyLeaseRateSheet({
         }}
       >
         <LastEntryNote mutation={mutation} />
-        <DailyLeaseField entry={entry} />
+        <DailyLeaseField entry={entry} vehicleId={vehicleId} />
         {entry.nothing ? null : (
           <>
             <MoneyField

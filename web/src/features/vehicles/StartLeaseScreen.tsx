@@ -1,4 +1,6 @@
 import {
+  format,
+  parse,
   toWire,
   type BusinessDate,
   type LeaseOverlapsDetails,
@@ -40,6 +42,7 @@ import { CreateCustomerForm } from "../people/CreateCustomerForm.js";
 import { TriangleAlert } from "lucide-react";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation } from "../../lib/useEntryMutation.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
 
 /** `StartLeaseRequest` (the schema's output type) is post-transform — `Minor`/`BusinessDate`. `z.input` is the wire shape this call actually sends, the same fix `OffsetSheet`'s own doc comment records. */
 type StartLeaseWireRequest = z.input<typeof startLeaseRequestSchema>;
@@ -72,6 +75,10 @@ const ODOMETER_SOURCE_LABEL: Record<OdometerSource, string> = {
   reported: "Reported",
   at_return: "At return",
 };
+
+/** What a package sets for the rental: both are sent with it. */
+const termsOf = ({ dailyLimitKm, excessRateMinorPerKm }: MileagePackageResponse): string =>
+  `${dailyLimitKm.toString()} km a day, Rs ${format(parse(excessRateMinorPerKm))} for each km over`;
 
 function dayOfMonth(date: BusinessDate): number {
   // eslint-disable-next-line no-restricted-syntax -- a day-of-month, not money
@@ -167,6 +174,9 @@ export function StartLeaseScreen({
 
   const activePackages = (mileagePackagesQuery.data ?? []).filter((p) => p.archivedAt === null);
   const selectedPackage = activePackages.find((p) => p.id === mileageChoice) ?? null;
+  // As it was when it was chosen.
+  const [chosenTerms, setChosenTerms] = useState<string>();
+  const terms = selectedPackage !== null ? termsOf(selectedPackage) : undefined;
   const hasMileageLimit = mileageChoice !== "none";
   const effectiveLimitKm =
     mileageChoice === "custom"
@@ -344,6 +354,12 @@ export function StartLeaseScreen({
       title={vehicleQuery.data?.registration ?? "Start a rental"}
       onBack={goBack}
       primaryAction={primaryAction}
+      // A package's limit and fee are sent as they were read.
+      heldBy={
+        step === STEP_LABELS.length - 1 && selectedPackage !== null
+          ? [["mileage-package"]]
+          : undefined
+      }
     >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
@@ -472,7 +488,10 @@ export function StartLeaseScreen({
                     key={pkg.id}
                     type="button"
                     aria-pressed={mileageChoice === pkg.id}
-                    onClick={() => setMileageChoice(pkg.id)}
+                    onClick={() => {
+                      setMileageChoice(pkg.id);
+                      setChosenTerms(termsOf(pkg));
+                    }}
                     className={chipClass(mileageChoice === pkg.id)}
                   >
                     {pkg.name}
@@ -602,6 +621,14 @@ export function StartLeaseScreen({
             <p className="text-body text-ink-secondary">
               Ready to start this rental for {customer?.label ?? "—"} from {startDate}.
             </p>
+            {selectedPackage !== null ? (
+              <div>
+                <p className="text-body text-ink-secondary">
+                  {selectedPackage.name}: {terms}
+                </p>
+                <ChangedSince was={terms === chosenTerms ? undefined : chosenTerms} />
+              </div>
+            ) : null}
             {refusal !== null ? (
               <p role="alert" className="text-body-sm text-critical-ink">
                 {refusal.message}

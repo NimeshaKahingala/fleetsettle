@@ -5,7 +5,7 @@ import type {
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Field } from "../../design/primitives/Field.js";
@@ -16,6 +16,8 @@ import { ARRANGEMENT_LABEL } from "../../lib/arrangementLabel.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
+import { usePrefill } from "../../lib/usePrefill.js";
 
 const ARRANGEMENT_CODES = ["A", "B", "C"] as const;
 
@@ -42,19 +44,15 @@ export function ChangeVehicleArrangementSheet({
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
   const queryClient = useQueryClient();
-  const initialArrangement = useMemo(
-    () => nextArrangement(currentArrangement),
-    [currentArrangement],
-  );
-  const [arrangement, setArrangement] =
-    useState<ChangeVehicleArrangementRequest["arrangement"]>(initialArrangement);
+  const [arrangement, setArrangement, was] = usePrefill<
+    ChangeVehicleArrangementRequest["arrangement"]
+  >(open, nextArrangement(currentArrangement));
   const [effectiveFrom, setEffectiveFrom] = useState<BusinessDate>(today);
 
   useEffect(() => {
     if (!open) return;
-    setArrangement(nextArrangement(currentArrangement));
     setEffectiveFrom(today);
-  }, [currentArrangement, open, today]);
+  }, [open, today]);
 
   const mutation = useEntryMutation(open, {
     entry: "change-arrangement",
@@ -72,7 +70,12 @@ export function ChangeVehicleArrangementSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Change arrangement">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Change arrangement"
+      heldBy={[["vehicle", vehicleId]]}
+    >
       <form
         className="flex flex-col gap-4"
         onSubmit={(event) => {
@@ -96,6 +99,7 @@ export function ChangeVehicleArrangementSheet({
             ))}
           </NativeSelect>
         </Field>
+        <ChangedSince was={was === undefined ? undefined : (ARRANGEMENT_LABEL[was] ?? was)} />
         <DateField
           label="Effective from"
           today={today}

@@ -328,6 +328,36 @@ test("once a claim exists, Submit insurance claim is no longer offered", async (
   expect(screen.queryByRole("button", { name: "Submit insurance claim" })).not.toBeInTheDocument();
 });
 
+test("GAP-393: once the insurer's recovery is voided, a claim can be submitted again", async () => {
+  const user = userEvent.setup();
+  // What the API answers then: the voided recovery in the history, and no live claim.
+  const voidedClaim: IncidentDetailResponse = {
+    ...openIncident,
+    insuranceClaim: null,
+    recoveries: [
+      {
+        id: "rec1",
+        incidentId: "inc1",
+        source: "insurer",
+        agreedAmountMinor: "6000000",
+        receivedAmountMinor: "0",
+        replacesId: null,
+        belongsToPeriodStart: null,
+        voidedAt: "2026-07-20T08:00:00Z",
+        voidedReason: "Claimed for the wrong amount",
+      },
+    ],
+  };
+  const get = baseGet({ "/api/incident/inc1": voidedClaim });
+  renderWithProviders(<IncidentScreen incidentId="inc1" today={today} onBack={() => {}} />, {
+    get,
+  });
+
+  await user.click(await screen.findByRole("button", { name: "Incident actions" }));
+  await user.click(screen.getByRole("button", { name: "Submit insurance claim" }));
+  expect(await screen.findByRole("button", { name: "Submit claim" })).toBeInTheDocument();
+});
+
 test("repair costs list hides a voided one by default, then shows it struck through (W-50/GAP-222)", async () => {
   const expenses: ExpenseListRow[] = [
     {

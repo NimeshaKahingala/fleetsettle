@@ -1,5 +1,5 @@
 import { asBusinessDate, type Minor } from "@fleetsettle/shared";
-import { onlineManager } from "@tanstack/react-query";
+import { onlineManager, type QueryClient } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactElement } from "react";
@@ -55,6 +55,7 @@ import { VoidLoanPaymentSheet } from "../features/vehicles/VoidLoanPaymentSheet.
 import { VoidVehicleUnavailabilitySheet } from "../features/vehicles/VoidVehicleUnavailabilitySheet.js";
 import { NoAnswerError } from "../lib/api.js";
 import { keepClosingSheets, tapAgain } from "./closingSheet.js";
+import { expectSavedRetrySettles } from "./lapsedSession.js";
 import { enterMoney, openLoan, payment } from "./loanFixtures.js";
 import { dailyLeaseRow } from "./dailyLeases.js";
 import { renderWithProviders } from "./renderWithProviders.js";
@@ -973,16 +974,17 @@ const expected = ({ sent, repeatKey }: Case, n: number): Sent => {
   return [path, repeatKey === true ? withRequestKey(body) : body];
 };
 
+let queryClient: QueryClient;
 function renderCase(
   { sheet, get = () => [], answer = { id: "saved" } }: Case,
   send = vi.fn((_path: string, _body: unknown) => Promise.resolve(answer as never)),
 ) {
-  renderWithProviders(<Screen sheet={sheet} />, {
+  ({ queryClient } = renderWithProviders(<Screen sheet={sheet} />, {
     get: vi.fn((path: string) => Promise.resolve(get(path) as never)),
     post: send,
     put: send,
     patch: send,
-  });
+  }));
   return send;
 }
 
@@ -1052,6 +1054,13 @@ describe.each(cases)("GAP-280: $name", (it) => {
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     await tapAgain(save);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  test("refused by a lapsed sign-in, then saved by a second tap, it is not told as unrecorded", async () => {
+    const user = userEvent.setup();
+    const send = renderCase(it);
+    await it.fill?.(user, 1);
+    await expectSavedRetrySettles(queryClient, send, () => press(user, it.save));
   });
 });
 

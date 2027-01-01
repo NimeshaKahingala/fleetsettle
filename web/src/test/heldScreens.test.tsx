@@ -22,6 +22,7 @@ import { VehicleOverviewScreen } from "../features/vehicles/VehicleOverviewScree
 import { ApiError, NoAnswerError } from "../lib/api.js";
 import { keepClosingSheets, tapAgain } from "./closingSheet.js";
 import { chooseAction } from "./entityActions.js";
+import { expectSavedRetrySettles } from "./lapsedSession.js";
 import { enterMoney } from "./loanFixtures.js";
 import { renderWithProviders } from "./renderWithProviders.js";
 import {
@@ -348,6 +349,13 @@ describe.each(sheets)("GAP-280: $name", ({ ui, reads, enter, save, repeatKey, ..
     await tapAgain(button);
     expect(send.mock.calls).toEqual([sent(1)]);
   });
+
+  test("refused by a lapsed sign-in, then saved by a second tap, it is not told as unrecorded", async () => {
+    const user = userEvent.setup();
+    const { send, queryClient } = renderScreen(ui, reads);
+    await enter(user, 1);
+    await expectSavedRetrySettles(queryClient, send, async () => void (await saveIt(user)));
+  });
 });
 
 describe.each(sheets.filter(({ repeatKey }) => repeatKey === true))(
@@ -592,6 +600,13 @@ describe.each(forms)("GAP-280: $name", ({ ui, reads, answer, enter, save, change
     await waitFor(() => expect(send.mock.calls).toEqual([sent]));
     expect(await screen.findByText("Your last entry was saved.")).toBeInTheDocument();
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  test("refused by a lapsed sign-in, then saved by a second tap, it is not told as unrecorded", async () => {
+    const user = userEvent.setup();
+    const { send, queryClient } = renderScreen(ui(noop), reads, answer);
+    await enter(user);
+    await expectSavedRetrySettles(queryClient, send, () => press(user, save));
   });
 });
 

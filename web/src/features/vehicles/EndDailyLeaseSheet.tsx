@@ -103,7 +103,7 @@ export function EndDailyLeaseSheet({
         }}
       >
         <LastEntryNote mutation={mutation} />
-        <DailyLeaseField entry={entry} />
+        <DailyLeaseField entry={entry} vehicleId={vehicleId} />
         {entry.nothing ? null : (
           <>
             <p className="text-body-sm text-ink-secondary">

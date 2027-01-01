@@ -1,5 +1,6 @@
+import { addDays, asBusinessDate } from "@fleetsettle/shared";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writer } from "../../src/db/client.js";
 import { dailyLease, dayRecord, driver } from "../../src/db/schema.js";
 import { listDayRecordsForLeaseOnDates } from "../../src/queries/day-record.js";
@@ -122,10 +123,24 @@ describe.concurrent("a card carries the daily lease amount in force on its own d
     ]);
     await ctx.cleanup();
   });
+});
 
-  it("the same in a month since closed: Confirm all and one day by itself record the same amount", async () => {
+// By itself, because the clock is set for the whole file while it runs. A set
+// day, because the days after the closed month have to be in one month: with
+// the real one they were not on the 2nd and 3rd of any month.
+describe("an amount change dated in a month since closed", SLOW, () => {
+  const day = (offset: number) => addDays(asBusinessDate("2027-01-04"), offset);
+  beforeEach(() => {
+    // Only the date is set: the database driver still needs its timers.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-04T09:00:00+05:30") });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("Confirm all and one day by itself record the same amount", async () => {
     const ctx = new TestContext(db);
-    const f = await fleet(db, ctx, CLOSED_LATE);
+    const f = await fleet(db, ctx, { periodStart: day(-15), periodEnd: day(-4) });
     const dailyLeaseId = await startLease(db, ctx, f, day(-7), day(0));
     const tripId = await bookTrip(ctx, f, day(-6), day(-5));
     await closeMonth(ctx, f);

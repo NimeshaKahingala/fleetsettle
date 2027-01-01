@@ -30,26 +30,22 @@ export interface AllocationPreviewProps {
   confirmDisabled?: boolean;
 }
 
-/**
- * §6.2 `AllocationPreview`: the oldest-first preview (M-8, UC §6.5).
- * Identical across F-4.5, F-4.6, F-6.2 and a rent payment across two
- * dues — this component only renders a `lines` array the caller has
- * already ordered oldest-first; it does no allocation logic itself.
- * Any amount left over is shown as "held as credit", never as an
- * unexplained overpayment.
- */
-export function AllocationPreview({
+/** What is over once the lines are paid. */
+const leftOver = (totalMinor: Minor, lines: readonly AllocationLine[]): Minor =>
+  subtract(
+    totalMinor,
+    lines.reduce((sum, line) => add(sum, line.amountMinor), ZERO),
+  );
+
+/** The lines themselves, the same before a payment is saved and after. */
+export function AllocationCard({
   totalMinor,
   partyLabel,
   lines,
-  onChangeAllocation,
-  onConfirm,
-  confirmPending = false,
-  confirmDisabled = false,
-}: AllocationPreviewProps) {
-  const allocatedMinor = lines.reduce((acc, line) => add(acc, line.amountMinor), ZERO);
-  const remainingMinor = subtract(totalMinor, allocatedMinor);
-
+  children,
+}: Pick<AllocationPreviewProps, "totalMinor" | "partyLabel" | "lines"> & {
+  children: React.ReactNode;
+}) {
   return (
     <Card className="flex flex-col gap-0 p-0">
       <div className="border-b border-line-hairline p-4">
@@ -84,36 +80,56 @@ export function AllocationPreview({
         ))}
       </ul>
 
-      <div className="flex flex-col gap-3 border-t border-line-hairline p-4">
-        <p className="text-body-sm text-ink-muted">
-          Allocated <Money value={allocatedMinor} />
-          {" · "}
-          {isZero(remainingMinor) ? (
-            "nothing left"
-          ) : (
-            <>
-              held as credit: <Money value={remainingMinor} />
-            </>
-          )}
-        </p>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            className="flex-1"
-            onClick={onChangeAllocation}
-            disabled={confirmPending}
-          >
-            Change allocation
-          </Button>
-          <Button
-            className="flex-1"
-            onClick={onConfirm}
-            disabled={confirmPending || confirmDisabled}
-          >
-            Confirm
-          </Button>
-        </div>
-      </div>
+      <div className="flex flex-col gap-3 border-t border-line-hairline p-4">{children}</div>
     </Card>
+  );
+}
+
+/**
+ * §6.2 `AllocationPreview`: the oldest-first preview (M-8, UC §6.5).
+ * Identical across F-4.5, F-4.6, F-6.2 and a rent payment across two
+ * dues — this component only renders a `lines` array the caller has
+ * already ordered oldest-first; it does no allocation logic itself.
+ * Any amount left over is shown as "held as credit", never as an
+ * unexplained overpayment.
+ */
+export function AllocationPreview({
+  totalMinor,
+  partyLabel,
+  lines,
+  onChangeAllocation,
+  onConfirm,
+  confirmPending = false,
+  confirmDisabled = false,
+}: AllocationPreviewProps) {
+  const remainingMinor = leftOver(totalMinor, lines);
+
+  return (
+    <AllocationCard totalMinor={totalMinor} partyLabel={partyLabel} lines={lines}>
+      <p className="text-body-sm text-ink-muted">
+        Allocated <Money value={subtract(totalMinor, remainingMinor)} />
+        {" · "}
+        {isZero(remainingMinor) ? (
+          "nothing left"
+        ) : (
+          <>
+            held as credit: <Money value={remainingMinor} />
+          </>
+        )}
+      </p>
+      <div className="flex gap-2">
+        <Button
+          variant="outline"
+          className="flex-1"
+          onClick={onChangeAllocation}
+          disabled={confirmPending}
+        >
+          Change allocation
+        </Button>
+        <Button className="flex-1" onClick={onConfirm} disabled={confirmPending || confirmDisabled}>
+          Confirm
+        </Button>
+      </div>
+    </AllocationCard>
   );
 }

@@ -37,11 +37,7 @@ import { useApi } from "../../lib/ApiContext.js";
 import { can } from "../../lib/capabilities.js";
 import { resolveSelectedMembership } from "../../lib/selectedMembership.js";
 import { useQueryState } from "../../lib/useQueryState.js";
-import {
-  OBLIGATION_KIND_LABEL,
-  OBLIGATION_STATUS_LABEL,
-  OPEN_OBLIGATION_STATUSES,
-} from "../../lib/obligationStatusLabel.js";
+import { OBLIGATION_KIND_LABEL, OBLIGATION_STATUS_LABEL } from "../../lib/obligationStatusLabel.js";
 import { AdjustmentsSheet } from "./AdjustmentsSheet.js";
 import { AdjustObligationSheet } from "./AdjustObligationSheet.js";
 import { CancelRentalSection } from "./CancelRentalSection.js";
@@ -49,6 +45,7 @@ import { CollectPaymentSheet } from "./CollectPaymentSheet.js";
 import { PostClosureChargeSheet } from "./PostClosureChargeSheet.js";
 import { ReadOdometerSheet } from "./ReadOdometerSheet.js";
 import { RenewLeaseSheet } from "./RenewLeaseSheet.js";
+import { isOwed, useDueBeingWrittenOff } from "./useDueBeingWrittenOff.js";
 import { useLeaseQuery } from "./useLeaseQuery.js";
 import { WriteOffObligationSheet } from "./WriteOffObligationSheet.js";
 
@@ -157,6 +154,14 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
     selectedRole !== undefined && can(selectedRole, "dailyOperations");
   const canWriteOff =
     selectedRole !== undefined && can(selectedRole, "writeOffOrWaiveAboveThreshold");
+
+  const writtenOff = useDueBeingWrittenOff(
+    writeOffOpen,
+    () => setWriteOffOpen(false),
+    selectedDue,
+    duesQuery.data,
+  );
+  const dueNow = writtenOff.due;
 
   function openDueActions(due: LeaseObligationRow): void {
     setSelectedDue(due);
@@ -319,12 +324,18 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
           {duesState.kind === "error" ? (
             <QueryStateFailure error={duesState.error} retry={duesState.retry} of="dues" />
           ) : null}
+          <p
+            role="status"
+            className={writtenOff.words !== null ? "text-body-sm text-ink-primary" : "sr-only"}
+          >
+            {writtenOff.words}
+          </p>
           {dues.length > 0 ? (
             <Section
               title="Dues"
               count={dues.length}
               items={dues.map((due) => {
-                const actionable = OPEN_OBLIGATION_STATUSES.has(due.status);
+                const actionable = isOwed(due);
                 const row = (
                   <Card className="flex items-center justify-between gap-4">
                     <div>
@@ -431,15 +442,15 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
               obligationId={selectedDue.id}
             />
           ) : null}
-          {selectedDue !== null ? (
+          {dueNow !== null ? (
             <WriteOffObligationSheet
               open={writeOffOpen}
               onOpenChange={setWriteOffOpen}
               leaseId={leaseId}
               customerId={lease.customerId}
               vehicleId={lease.vehicleId}
-              due={selectedDue}
-              outstandingMinor={stillOwedOnWire(selectedDue)}
+              due={dueNow}
+              outstandingMinor={stillOwedOnWire(dueNow)}
               today={today}
             />
           ) : null}

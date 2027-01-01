@@ -32,6 +32,7 @@ import {
 } from "../queries/scheduled.js";
 import { namedDays, planBulkConfirm } from "./bulk-confirm-plan.js";
 import { applyCreditForward } from "./credit-forward.js";
+import { whoHasEachDay } from "./day-holder.js";
 import { computeObligationStatus } from "./obligation-status.js";
 import type { LostReason } from "@fleetsettle/shared/schemas";
 
@@ -168,12 +169,13 @@ async function claimDayForLease(tx: Tx, input: ConfirmDayInput, hasCard: boolean
       },
     ]);
   }
-  const [holder] = await lockDayHolders(tx, input.vehicleId, [input.businessDate]);
+  const rows = await lockDayHolders(tx, input.vehicleId, [input.businessDate]);
+  const holder = whoHasEachDay(rows).get(input.businessDate);
   const conflicts = await readDayConflicts(tx, input);
   if (conflicts.ranUnderAnotherLease) throw new DayAlreadyRecordedError(input.businessDate);
   if (conflicts.outsideItsLease) throw new DayRecordVoidedError();
   if (conflicts.onARental) throw new DayHeldByBookingError(input.businessDate);
-  if (holder && !holder.isHold && holder.sourceId !== input.dailyLeaseId) {
+  if (holder && holder.sourceId !== input.dailyLeaseId) {
     // Another daily lease's day is not a booking, and must not be called one.
     if (holder.sourceType === "daily_lease") throw new DayRecordVoidedError();
     throw new DayHeldByBookingError(input.businessDate);

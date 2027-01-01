@@ -8,9 +8,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { TwoBalances } from "../../components/TwoBalances.js";
+import { NotRefreshedOnPaper } from "../../design/primitives/NotRefreshed.js";
 import { Screen } from "../../design/primitives/Screen.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { formatShortDate } from "../../lib/formatShortDate.js";
+import { mayHandOver, useNotRefreshed } from "../../lib/useNotRefreshed.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { ReportDateRangeFields } from "../reports/ReportDateRangeFields.js";
 import { DriverActivitySections } from "./DriverActivitySections.js";
@@ -75,6 +77,8 @@ export function DriverStatementScreen({ driverId, today, onBack }: DriverStateme
           ? historyState
           : null;
 
+  // M-51: as for a report.
+  const note = useNotRefreshed();
   const ready =
     driverQuery.data !== undefined &&
     balancesQuery.data !== undefined &&
@@ -84,7 +88,9 @@ export function DriverStatementScreen({ driverId, today, onBack }: DriverStateme
     <Screen
       title="Statement"
       onBack={onBack}
-      {...(ready ? { primaryAction: { label: "Print", onClick: () => window.print() } } : {})}
+      {...(ready && mayHandOver(note)
+        ? { primaryAction: { label: "Print", onClick: () => window.print() } }
+        : {})}
     >
       {failedState !== null ? (
         <QueryStateFailure
@@ -119,6 +125,7 @@ export function DriverStatementScreen({ driverId, today, onBack }: DriverStateme
                 bar), and doubling it inside the card would print the name
                 twice. */}
             <div>
+              <NotRefreshedOnPaper />
               <p className="text-title text-ink-primary">{driverQuery.data.name}</p>
               <p className="text-body-sm text-ink-secondary">Driver statement</p>
               <p className="text-body-sm text-ink-secondary">

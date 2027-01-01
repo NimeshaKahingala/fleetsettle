@@ -136,7 +136,12 @@ export function AdjustmentsSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Adjustments">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Adjustments"
+      showsFrom={[["adjustment", obligationId]]}
+    >
       {adjustmentsState.kind === "error" ? (
         <QueryStateFailure
           error={adjustmentsState.error}

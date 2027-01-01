@@ -209,6 +209,7 @@ export const getVehicleCalendarHandler: RouteHandler<typeof getVehicleCalendarRo
       sourceId: day.sourceId,
       isHold: day.isHold,
       dayRecordState: day.dayRecordState,
+      ...(day.heldDailyLeaseId !== undefined ? { heldDailyLeaseId: day.heldDailyLeaseId } : {}),
     })),
     200,
   );

@@ -176,3 +176,64 @@ test("F-5.1–F-5.4: booking, closing and recording a late charge on one trip st
       amountMinor: "50000",
     });
 });
+
+/**
+ * GAP-345: a hold on a daily lease's day used to leave the trip booked over it
+ * without the warning. On the smallest phone, where the sentence is longest.
+ */
+test("F-5.1: a trip over a day on hold still says what the daily lease loses", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await mockJson(page, "**/api/me", 200, ME_OPERATE);
+  await mockJson(page, "**/api/session", 200, SESSION_OPERATE);
+  await mockJson(page, "**/api/vehicle/v1", 200, {
+    id: "v1",
+    registration: "NC-1234",
+    vehicleType: "Bus",
+    lifecycle: "active",
+    serviceIntervalKm: null,
+    arrangement: "B",
+  });
+  await mockJson(page, "**/api/customer", 200, []);
+  await mockJson(page, "**/api/driver", 200, []);
+  await mockJson(page, "**/api/home/paperwork-warnings", 200, []);
+  await page.route("**/api/vehicle/v1/calendar**", async (route) => {
+    const businessDate = new URL(route.request().url()).searchParams.get("from");
+    await route.fulfill({
+      json: [
+        {
+          businessDate,
+          arrangement: "C",
+          sourceType: "trip",
+          sourceId: "t9",
+          isHold: true,
+          dayRecordState: null,
+          heldDailyLeaseId: "dl1",
+        },
+      ],
+    });
+  });
+  await mockJson(page, "**/api/vehicle/v1/daily-lease", 200, [
+    {
+      id: "dl1",
+      effectiveFrom: "2026-01-01",
+      effectiveTo: null,
+      dailyLeaseAmountMinor: "500000",
+      amounts: [
+        { dailyLeaseAmountMinor: "500000", effectiveFrom: "2026-01-01", effectiveTo: null },
+      ],
+      driverId: "d1",
+      driverName: "Sunil Perera",
+    },
+  ]);
+
+  await page.goto("/vehicles/v1/trip/new");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(
+    page.getByText(
+      "This pauses 1 day of the daily lease — its expected income (Rs 5,000) disappears.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Book trip" })).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});

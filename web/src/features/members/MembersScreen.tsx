@@ -24,6 +24,7 @@ import {
 import { can } from "../../lib/capabilities.js";
 import { useMe } from "../../lib/useMe.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
 
 export interface MembersScreenProps {
   onBack: () => void;
@@ -231,7 +232,7 @@ export function MembersScreen({ onBack }: MembersScreenProps) {
               <p className="break-all text-title text-ink-primary">{inviteResult.code}</p>
               <p className="text-caption text-ink-muted">Expires {inviteResult.expiresAt}</p>
             </Card>
-            <Button size="cta" onClick={() => setInviteOpen(false)}>
+            <Button size="cta" saves={false} onClick={() => setInviteOpen(false)}>
               Done
             </Button>
           </div>
@@ -256,6 +257,7 @@ export function MembersScreen({ onBack }: MembersScreenProps) {
           }}
         >
           <RolePicker value={newRole} onChange={setNewRole} />
+          <MayBeOld reads={[["business-member"]]} />
           {changeRoleMutation.isError ? (
             <p className="text-body-sm text-critical-ink">{changeRoleMutation.error.message}</p>
           ) : null}
