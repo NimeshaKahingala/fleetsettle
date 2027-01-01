@@ -38,11 +38,11 @@ import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CreateCustomerForm } from "../people/CreateCustomerForm.js";
 import { CreateDriverForm } from "../people/CreateDriverForm.js";
-import { agreedAmountOn } from "../vehicles/dailyLeaseAmounts.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 import { ChangedSince } from "../../components/ChangedSince.js";
 import { MayBeOld } from "../../components/MayBeOld.js";
+import { pausedByTrip } from "./pausedDays.js";
 
 const SOURCE_TYPE_LABEL: Record<VehicleDoubleBookedDetails["conflict"]["sourceType"], string> = {
   lease: "a monthly lease",
@@ -208,23 +208,10 @@ export function BookTripScreen({
     (row) => row.subjectType === "vehicle" && row.subjectId === vehicleId,
   );
 
-  // GAP-314: a recorded day keeps its record and its money, so it is not paused.
-  const pausedDays = (calendarQuery.data ?? []).filter(
-    (day) =>
-      day.arrangement === "B" && (day.dayRecordState === null || day.dayRecordState === "open"),
+  const { days: pausedDaysCount, incomeMinor: pausedIncomeMinor } = pausedByTrip(
+    calendarQuery.data ?? [],
+    dailyLeaseHistoryQuery.data ?? [],
   );
-  const pausedDaysCount = pausedDays.length;
-  // Each day at the amount its own daily lease asks for that day: a driver
-  // change, or an amount agreed from later on (GAP-315), can fall inside these
-  // dates. One that is not known leaves the whole sum unsaid (W-56).
-  const dailyLeasesById = new Map((dailyLeaseHistoryQuery.data ?? []).map((row) => [row.id, row]));
-  const pausedIncomeMinor = pausedDays.reduce<bigint | undefined>((sum, day) => {
-    const dailyLease = dailyLeasesById.get(day.sourceId);
-    const inForce = dailyLease && agreedAmountOn(dailyLease, day.businessDate);
-    return sum === undefined || inForce === undefined
-      ? undefined
-      : sum + BigInt(inForce.dailyLeaseAmountMinor);
-  }, 0n);
 
   const mutation = useEntryMutation(true, {
     entry: "book-trip",

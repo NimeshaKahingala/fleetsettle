@@ -289,6 +289,41 @@ describe("GAP-314: a day already recorded is not paused, and its income stays", 
     await openConfirmStep([row({ sourceId: "first" }), row({ businessDate: "2026-07-16" })]);
     expect(await screen.findByText(/pauses 2 days/)).toHaveTextContent("Rs 12,000");
   });
+
+  // GAP-345: the calendar shows such a day as held, and the hold names whose it is.
+  test("a day on hold is still the daily lease's, and a second hold on it is the same day", async () => {
+    const held = { ...hold, heldDailyLeaseId: "next" };
+    await openConfirmStep([
+      held,
+      { ...held, sourceId: "t10" },
+      { ...held, businessDate: "2026-07-16", heldDailyLeaseId: "first" },
+      row({ businessDate: "2026-07-17" }),
+    ]);
+    expect(await screen.findByText(/pauses 3 days of/)).toHaveTextContent("Rs 19,000");
+  });
+
+  test("a hold that names no daily lease: no warning", async () => {
+    await openConfirmStep([hold]);
+    await expect(screen.findByText(/pauses/)).rejects.toThrow();
+  });
+
+  test("a day with no card yet counts", async () => {
+    await openConfirmStep([row({ dayRecordState: null })]);
+    expect(await screen.findByText(/pauses 1 day of/)).toHaveTextContent("Rs 7,000");
+  });
+
+  test.each([
+    ["reserved", row({ sourceId: "unknown" })],
+    ["on hold", { ...hold, heldDailyLeaseId: "unknown" }],
+  ])(
+    "a day, %s, of a daily lease not in the list: the days are counted and no amount is said, never Rs 0 (W-56)",
+    async (_, day) => {
+      await openConfirmStep([day, row({ businessDate: "2026-07-16" })]);
+      const warning = await screen.findByText(/pauses 2 days of/);
+      expect(warning).not.toHaveTextContent("Rs");
+      expect(warning).not.toHaveTextContent("income");
+    },
+  );
 });
 
 describe("GAP-315: an amount agreed from a later date", () => {
