@@ -102,10 +102,7 @@ export const recordPaymentHandler: RouteHandler<typeof recordPaymentRoute, Env> 
       id: result.paymentId,
       amountMinor: toWire(body.amountMinor),
       occurredOn: body.occurredOn,
-      allocations: result.allocations.map((a) => ({
-        obligationId: a.obligationId,
-        amountMinor: toWire(a.amountMinor),
-      })),
+      allocations: result.allocations.map((a) => ({ ...a, amountMinor: toWire(a.amountMinor) })),
       unallocatedMinor: toWire(result.unallocatedMinor),
     },
     201,

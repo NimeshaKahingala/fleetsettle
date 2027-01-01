@@ -378,7 +378,9 @@ describe("what was already recorded keeps working", () => {
     expect(res.status).toBe(201);
     const body: { id: string; allocations: unknown[] } = await res.json();
     ctx.trackCreatedPayment(body.id);
-    expect(body.allocations).toEqual([{ obligationId, amountMinor: "70000" }]);
+    expect(body.allocations).toEqual([
+      { obligationId, amountMinor: "70000", kind: "rent", dueOn: "2026-07-15", status: "paid" },
+    ]);
     await ctx.cleanup();
   });
 
