@@ -124,7 +124,12 @@ describe("the preview of a payment agrees with what is saved (GAP-263)", () => {
       const rows: ListLeaseObligationsResponse = await listed.json();
       const preview = splitAcrossDues(
         amountMinor,
-        rows.map((row) => ({ id: row.id, ...parseDueAmounts(row) })),
+        rows.map((row) => ({
+          id: row.id,
+          kind: row.kind,
+          dueOn: row.dueOn,
+          ...parseDueAmounts(row),
+        })),
       );
 
       const res = await post("/api/payment", token, {
@@ -138,13 +143,19 @@ describe("the preview of a payment agrees with what is saved (GAP-263)", () => {
       ctx.trackCreatedPayment(saved.id);
 
       expect(
-        preview.shares.map((s) => ({ obligationId: s.due.id, amountMinor: toWire(s.takeMinor) })),
+        preview.shares.map((s) => ({
+          obligationId: s.due.id,
+          amountMinor: toWire(s.takeMinor),
+          kind: s.due.kind,
+          dueOn: s.due.dueOn,
+          status: s.status,
+        })),
       ).toEqual(saved.allocations);
       expect(toWire(preview.leftMinor)).toBe(saved.unallocatedMinor);
       // And both are right, not only the same.
-      expect(saved.allocations).toEqual(
-        expected.map(([i, amount]) => ({ obligationId: ids[i], amountMinor: amount })),
-      );
+      expect(
+        saved.allocations.map(({ obligationId, amountMinor: paid }) => [obligationId, paid]),
+      ).toEqual(expected.map(([i, amount]) => [ids[i], amount]));
       expect(saved.unallocatedMinor).toBe(left);
 
       // "settled" and "part paid" in the preview are what the dues then say.

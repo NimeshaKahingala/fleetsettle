@@ -24,7 +24,13 @@ async function listPayments(token: string, query = "") {
 
 interface PaymentResponseBody {
   id: string;
-  allocations: Array<{ obligationId: string; amountMinor: string }>;
+  allocations: Array<{
+    obligationId: string;
+    amountMinor: string;
+    kind: string;
+    dueOn: string;
+    status: string;
+  }>;
   unallocatedMinor: string;
 }
 
@@ -75,7 +81,9 @@ describe("record a payment (P5, F-2.2/UC-11)", () => {
     });
     expect(res.status).toBe(201);
     const body: PaymentResponseBody = await res.json();
-    expect(body.allocations).toEqual([{ obligationId, amountMinor: "70000" }]);
+    expect(body.allocations).toEqual([
+      { obligationId, amountMinor: "70000", kind: "other", dueOn: "2026-07-12", status: "paid" },
+    ]);
     expect(body.unallocatedMinor).toBe("0");
     ctx.trackCreatedPayment(body.id);
 
@@ -113,8 +121,20 @@ describe("record a payment (P5, F-2.2/UC-11)", () => {
     expect(res.status).toBe(201);
     const body: PaymentResponseBody = await res.json();
     expect(body.allocations).toEqual([
-      { obligationId: older, amountMinor: "70000" },
-      { obligationId: newer, amountMinor: "30000" },
+      {
+        obligationId: older,
+        amountMinor: "70000",
+        kind: "other",
+        dueOn: "2026-06-12",
+        status: "paid",
+      },
+      {
+        obligationId: newer,
+        amountMinor: "30000",
+        kind: "other",
+        dueOn: "2026-07-12",
+        status: "part_paid",
+      },
     ]);
     expect(body.unallocatedMinor).toBe("0");
     ctx.trackCreatedPayment(body.id);
@@ -144,7 +164,9 @@ describe("record a payment (P5, F-2.2/UC-11)", () => {
     });
     expect(res.status).toBe(201);
     const body: PaymentResponseBody = await res.json();
-    expect(body.allocations).toEqual([{ obligationId, amountMinor: "70000" }]);
+    expect(body.allocations).toEqual([
+      { obligationId, amountMinor: "70000", kind: "other", dueOn: "2026-07-12", status: "paid" },
+    ]);
     expect(body.unallocatedMinor).toBe("20000");
     ctx.trackCreatedPayment(body.id);
 
@@ -322,7 +344,15 @@ describe("record a payment (P5, F-2.2/UC-11)", () => {
     });
     expect(res.status).toBe(201);
     const body: PaymentResponseBody = await res.json();
-    expect(body.allocations).toEqual([{ obligationId: owedByUs, amountMinor: "90000" }]);
+    expect(body.allocations).toEqual([
+      {
+        obligationId: owedByUs,
+        amountMinor: "90000",
+        kind: "driver_fee",
+        dueOn: "2026-07-12",
+        status: "paid",
+      },
+    ]);
     expect(body.allocations.map((a) => a.obligationId)).not.toContain(owedToUs);
     expect(body.unallocatedMinor).toBe("0");
     ctx.trackCreatedPayment(body.id);

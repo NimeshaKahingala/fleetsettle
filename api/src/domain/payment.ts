@@ -1,4 +1,4 @@
-import { newId, type BusinessDate, type Minor } from "@fleetsettle/shared";
+import { newId, type BusinessDate, type DueStatus, type Minor } from "@fleetsettle/shared";
 import type { Tx, Writer } from "../db/client.js";
 import { isPeriodClosedViolation } from "../db/pg-error.js";
 import { PeriodClosedError, RequestKeyReusedError } from "../errors/app-error.js";
@@ -8,7 +8,7 @@ import {
   updateObligationSettled,
 } from "../queries/obligation.js";
 import {
-  findPaymentAllocationsForPayment,
+  findDuesPaidByPayment,
   findPaymentByRequestKey,
   insertPayment,
   insertPaymentAllocation,
@@ -38,6 +38,10 @@ export interface RecordPaymentInput {
 export interface PaymentAllocationResult {
   obligationId: string;
   amountMinor: Minor;
+  kind: string;
+  dueOn: string;
+  /** Of the due, once this payment is on it; for a repeat, as it is now. */
+  status: DueStatus;
 }
 
 export interface RecordedPayment {
@@ -149,10 +153,13 @@ async function findRecordedPayment(
     },
   );
 
-  // Read newest first; the first answer listed them oldest first (§6.5).
-  const allocations = (await findPaymentAllocationsForPayment(writer, existing.id))
-    .reverse()
-    .map((row) => ({ obligationId: row.obligationId, amountMinor: row.amountMinor as Minor }));
+  const allocations = (await findDuesPaidByPayment(writer, input.businessId, existing.id)).map(
+    (row) => ({
+      ...row,
+      amountMinor: row.amountMinor as Minor,
+      status: row.status as DueStatus,
+    }),
+  );
   const allocated = allocations.reduce((sum, a) => sum + a.amountMinor, 0n);
 
   return {
@@ -197,7 +204,13 @@ async function allocateAgainstOldest(
       allocatedOn: occurredOn,
     });
 
-    allocations.push({ obligationId: ob.id, amountMinor: take });
+    allocations.push({
+      obligationId: ob.id,
+      amountMinor: take,
+      kind: ob.kind,
+      dueOn: ob.dueOn,
+      status,
+    });
   }
 
   return { allocations, remaining: leftMinor };
