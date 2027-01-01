@@ -31,7 +31,7 @@ const ctx = new TestContext(db);
 afterAll(async () => {
   await ctx.cleanup();
   await db.$client.end();
-});
+}, 120_000);
 
 const DAY = "2026-07-10";
 const REASON = "claimed for the wrong amount";
