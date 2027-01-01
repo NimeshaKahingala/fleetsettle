@@ -29,6 +29,7 @@ import {
   findIncidentRecoveryBySource,
   findIncidentRecoveryForBusiness,
   findInsuranceClaimForBusiness,
+  findLiveInsuranceClaimForIncident,
   insertIncident,
   insertIncidentRecovery,
   insertInsuranceClaim,
@@ -431,9 +432,10 @@ export interface RecordedRecoveryReceived {
 }
 
 /**
- * F-3.4 steps 4/5, the money actually arriving — shared by a customer's
- * contribution and (indirectly, via `settleInsuranceClaim` below) the
- * insurer's. `received_period_id` is the period covering `receivedOn`,
+ * F-3.4 step 4, a customer's contribution actually arriving. An insurer's
+ * recovery is refused (GAP-393): the reports count its money on the claim, so
+ * only `settleInsuranceClaim` below, which writes both, may record it.
+ * `received_period_id` is the period covering `receivedOn`,
  * open or closed (W-35's `findPeriodForDate`) — it is not gated by
  * `assert_period_open()`, only `posted_period_id` is. Migration 0006 is
  * what makes this UPDATE legal once the original `posted_period_id` month
@@ -469,6 +471,11 @@ export async function recordRecoveryReceived(
   // still accept a receipt if this check were skipped.
   if (recovery.incidentId !== input.incidentId) {
     throw new NotFoundError("No such recovery in this business");
+  }
+  if (recovery.source === "insurer") {
+    throw new ValidationError(
+      "This money comes from the insurer. Settle the insurance claim to record it",
+    );
   }
 
   let customerId: string | undefined;
@@ -665,7 +672,9 @@ export interface VoidedIncidentRecovery {
  * correction (F-8.2/`recordRecoveryReceived`'s reverse-then-repost path
  * above), not by voiding the recovery it settled. Clear, this cascades only
  * `voidObligationBySource` — the obligation `recordCustomerContribution`
- * minted alongside this row, never entered separately (§2's exception).
+ * minted alongside this row, never entered separately (§2's exception). An
+ * insurer's claim goes with it in the same way, with nothing to write: a claim
+ * is live only while its recovery is (`CLAIM_IS_LIVE`, GAP-393).
  *
  * GAP-202/NM-4: the read and both checks now happen inside the transaction,
  * against a `FOR UPDATE` row — the same "lock the parent" shape
@@ -701,15 +710,27 @@ export async function voidIncidentRecovery(
       }
       if (recovery.voidedAt !== null) throw new IncidentRecoveryAlreadyVoidedError();
 
-      if (recovery.receivedAmountMinor > 0n) {
+      // GAP-393: an insurer's money is recorded on the claim too, and the
+      // reports count it there. Rows from before `recordRecoveryReceived`
+      // refused an insurer's can have the two disagree, so both are asked.
+      const claim =
+        recovery.source === "insurer"
+          ? await findLiveInsuranceClaimForIncident(tx, recovery.incidentId)
+          : undefined;
+      const received = [recovery.receivedAmountMinor, claim?.receivedAmountMinor].find(
+        (amount) => amount != null && amount > 0n,
+      );
+      if (received != null) {
         throw new VoidBlockedError(
-          `Cannot void — ${recovery.receivedAmountMinor.toString()} has already been received against ` +
-            "it. Correct the receipt itself first",
+          `Cannot void — ${received.toString()} has already been received against ` +
+            (recovery.source === "insurer"
+              ? "it. Settle the insurance claim again at 0 first"
+              : "it. Correct the receipt itself first"),
           [
             {
               kind: "receipt",
               id: input.recoveryId,
-              amountMinor: recovery.receivedAmountMinor.toString(),
+              amountMinor: received.toString(),
             },
           ],
         );
@@ -840,7 +861,7 @@ export interface SettleInsuranceClaimInput {
 
 export interface SettledInsuranceClaim {
   claim: InsuranceClaimRow;
-  recovery?: IncidentRecoveryRow;
+  recovery: IncidentRecoveryRow;
 }
 
 /**
@@ -848,7 +869,7 @@ export interface SettledInsuranceClaim {
  * `posted_period_id` month has closed (§7.2: claimed July, settled
  * September). Updates the claim and its paired recovery row together, in
  * one transaction, so "recovered" never means something different on the
- * two tables.
+ * two tables. A claim whose recovery was voided is refused (GAP-393).
  */
 export async function settleInsuranceClaim(
   writer: Writer,
@@ -866,6 +887,16 @@ export async function settleInsuranceClaim(
       throw new NotFoundError("No such insurance claim in this business");
     }
 
+    // GAP-393: the recovery is locked before the claim is judged, so a void at
+    // the same moment is either seen here or sees the money recorded here.
+    const recovery = await findIncidentRecoveryBySource(tx, claim.incidentId, "insurer", true);
+    const live = await findLiveInsuranceClaimForIncident(tx, claim.incidentId);
+    if (!recovery || live?.id !== claim.id) {
+      throw new IncidentRecoveryAlreadyVoidedError(
+        "This insurance claim has been voided, so it cannot be settled",
+      );
+    }
+
     const receivedPeriod = await findPeriodForDate(tx, input.businessId, input.receivedOn);
     const status = input.status ?? "settled";
 
@@ -876,13 +907,10 @@ export async function settleInsuranceClaim(
       ...(receivedPeriod ? { receivedPeriodId: receivedPeriod.id } : {}),
     });
 
-    const recovery = await findIncidentRecoveryBySource(tx, claim.incidentId, "insurer");
-    if (recovery) {
-      await recordIncidentRecoveryReceived(tx, recovery.id, {
-        receivedAmountMinor: input.receivedAmountMinor,
-        ...(receivedPeriod ? { receivedPeriodId: receivedPeriod.id } : {}),
-      });
-    }
+    await recordIncidentRecoveryReceived(tx, recovery.id, {
+      receivedAmountMinor: input.receivedAmountMinor,
+      ...(receivedPeriod ? { receivedPeriodId: receivedPeriod.id } : {}),
+    });
 
     return {
       claim: {
@@ -892,15 +920,11 @@ export async function settleInsuranceClaim(
         receivedOn: input.receivedOn,
         receivedPeriodId: receivedPeriod?.id ?? null,
       },
-      ...(recovery !== undefined
-        ? {
-            recovery: {
-              ...recovery,
-              receivedAmountMinor: input.receivedAmountMinor,
-              receivedPeriodId: receivedPeriod?.id ?? null,
-            },
-          }
-        : {}),
+      recovery: {
+        ...recovery,
+        receivedAmountMinor: input.receivedAmountMinor,
+        receivedPeriodId: receivedPeriod?.id ?? null,
+      },
     };
   });
 }
