@@ -11,8 +11,9 @@ import {
 
 /**
  * Collect payment when its answer is lost and it is tried again (GAP-317), and
- * when what is owed changes while it is open (GAP-319). Every case of each is
- * in `CollectPaymentAgain.test.tsx`; these are the ones a browser decides.
+ * when what is owed changes while it is open (GAP-319), and what those left
+ * (GAP-392). Every case of each is in `CollectPaymentAgain.test.tsx`; these are
+ * the ones a browser decides.
  */
 const LOST =
   "The server didn't answer, so this may have been saved. Check what is recorded before saving it again.";
@@ -34,8 +35,10 @@ const lease: LeaseResponse = {
   reminderDaysBefore: 3,
 };
 
-/** The lease screen, for a customer who owes Rs 7 for July and for August. */
-async function openLease(page: Page) {
+const JULY_AND_AUGUST = [dueOf("july", "2026-07-12"), dueOf("august", "2026-08-12")];
+
+/** The pad, from the lease screen, with the amount typed. They owe Rs 7 on each due. */
+async function openLease(page: Page, owed = JULY_AND_AUGUST, amount = "700") {
   await mockJson(page, "**/api/me", 200, ME_OPERATE);
   await mockJson(page, "**/api/session", 200, SESSION_OPERATE);
   await mockJson(page, "**/api/customer/c1", 200, {
@@ -50,7 +53,7 @@ async function openLease(page: Page) {
   });
   await mockJson(page, "**/api/lease/l1", 200, lease);
   await mockJson(page, "**/api/lease/l1/billing-period", 200, []);
-  const dues = paymentsServer([dueOf("july", "2026-07-12"), dueOf("august", "2026-08-12")]);
+  const dues = paymentsServer(owed);
   const state = { ...dues, sent: [] as PaymentBody[], loseNext: false, reads: 0, signedOut: false };
   const refused = {
     status: 401,
@@ -73,9 +76,19 @@ async function openLease(page: Page) {
   });
   await page.goto("/leases/l1");
   await page.getByRole("button", { name: "Collect payment" }).click();
-  for (const key of "700") await page.getByRole("button", { name: key, exact: true }).click();
+  for (const key of amount) await page.getByRole("button", { name: key, exact: true }).click();
+  return state;
+}
+
+/** Long enough that a tap on what has just appeared is taken for it (`useTapGuard`). */
+const beRead = (page: Page) => page.waitForTimeout(600);
+
+/** And its preview, read. */
+async function openPreview(page: Page, owed = JULY_AND_AUGUST, amount = "700") {
+  const state = await openLease(page, owed, amount);
   await page.getByRole("button", { name: "Save" }).click();
   await expect(confirm(page)).toBeEnabled();
+  await beRead(page);
   return state;
 }
 
@@ -90,7 +103,7 @@ const shot = (page: Page, name: string) =>
 test("GAP-317: saved, its answer lost, and confirmed again: July is never shown as August, and the sheet says what was settled", async ({
   page,
 }) => {
-  const api = await openLease(page);
+  const api = await openPreview(page);
   const before = await confirm(page).boundingBox();
   api.loseNext = true;
   await confirm(page).click();
@@ -118,7 +131,7 @@ test("GAP-317: saved, its answer lost, and confirmed again: July is never shown 
   expect(api.sent[1]).toEqual(api.sent[0]);
   expect(api.recorded()).toBe(1);
   await expectNoHorizontalScrollAt360And320(page);
-  await page.waitForTimeout(600);
+  await beRead(page);
   await done.click();
   await expect(sheet(page)).toBeHidden();
 });
@@ -126,7 +139,7 @@ test("GAP-317: saved, its answer lost, and confirmed again: July is never shown 
 test("GAP-319: back in the app after somebody else collected July: taps meant for Confirm save nothing", async ({
   page,
 }) => {
-  const api = await openLease(page);
+  const api = await openPreview(page);
   const box = await confirm(page).boundingBox();
   const at = [
     (box?.x ?? 0) + (box?.width ?? 0) / 2,
@@ -146,7 +159,7 @@ test("GAP-319: back in the app after somebody else collected July: taps meant fo
 test("GAP-319: back in the app with no connection, a payment can still be held, and what it settled is told", async ({
   page,
 }) => {
-  const api = await openLease(page);
+  const api = await openPreview(page);
   await goOffline(page);
   await comeBack(page);
   await expect(confirm(page)).toBeEnabled();
@@ -166,7 +179,7 @@ test("GAP-319: back in the app with no connection, a payment can still be held, 
 test("GAP-317: the session ends after the answer was lost: the payment stays as it was sent", async ({
   page,
 }) => {
-  const api = await openLease(page);
+  const api = await openPreview(page);
   api.loseNext = true;
   await confirm(page).click();
   await expect(sheet(page).getByText(LOST)).toBeVisible();
@@ -184,4 +197,111 @@ test("GAP-317: the session ends after the answer was lost: the payment stays as 
   await expect(sheet(page).getByText("Invalid token")).toBeVisible();
   await expect(sheet(page).getByRole("listitem")).toHaveText([JULY]);
   await shot(page, "signed-out");
+});
+
+for (const [side, x] of [
+  ["right", 260],
+  ["left", 100],
+] as const) {
+  test(`GAP-392: two quick taps on the ${side} of Save: the preview stays, and nothing is sent until it is tapped again`, async ({
+    page,
+  }) => {
+    const api = await openLease(page);
+    const save = await page.getByRole("button", { name: "Save" }).boundingBox();
+    const y = (save?.y ?? 0) + 8;
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(120);
+    await page.mouse.click(x, y);
+    await beRead(page);
+    await expect(sheet(page).getByRole("listitem")).toHaveText([JULY]);
+    expect(api.sent).toEqual([]);
+    await confirm(page).click();
+    await expect(sheet(page)).toBeHidden();
+    expect(api.recorded()).toBe(1);
+  });
+}
+
+for (const count of [1, 3, 4, 8]) {
+  test(`GAP-392: ${count.toString()} dues, and the answer lost: it is said right above Confirm, which has not moved`, async ({
+    page,
+  }) => {
+    const owed = Array.from({ length: count + 1 }, (_, i) =>
+      dueOf(`due ${i.toString()}`, `2026-0${(i + 1).toString()}-12`),
+    );
+    const api = await openPreview(page, owed, (count * 700).toString());
+    const before = await confirm(page).boundingBox();
+    await expect(confirm(page)).toBeInViewport({ ratio: 1 });
+    await expect(sheet(page).getByText(/^Received/)).toBeInViewport({ ratio: 1 });
+    await shot(page, "preview");
+
+    api.loseNext = true;
+    await confirm(page).click();
+    const lost = sheet(page).getByText(LOST);
+    await expect(lost).toBeInViewport({ ratio: 1 });
+    await expect(sheet(page).getByText(/^What is owed has changed since/)).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(sheet(page).getByRole("status").filter({ hasText: LOST })).toHaveCount(1);
+    await expect(confirm(page)).toBeEnabled();
+    expect(await confirm(page).boundingBox()).toEqual(before);
+    const said = await lost.boundingBox();
+    const gap = (before?.y ?? 0) - ((said?.y ?? 0) + (said?.height ?? 0));
+    expect(gap).toBeGreaterThanOrEqual(8);
+    expect(gap).toBeLessThanOrEqual(16);
+    await shot(page, "answer-lost");
+
+    // Every due can still be reached, with Confirm where it was.
+    const last = sheet(page).getByRole("listitem").last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    expect(await confirm(page).boundingBox()).toEqual(before);
+
+    await goOffline(page);
+    await confirm(page).click();
+    await expect(sheet(page).getByText(/^About your last entry/)).toBeInViewport({ ratio: 1 });
+    expect(await confirm(page).boundingBox()).toEqual(before);
+    await shot(page, "held");
+    await goOnline(page);
+
+    await expect(sheet(page).getByText("Saved. This is where the money went:")).toBeInViewport({
+      ratio: 1,
+    });
+    await expect(sheet(page).getByRole("button", { name: "Done" })).toBeInViewport({ ratio: 1 });
+    await shot(page, "saved");
+    expect(api.recorded()).toBe(1);
+    await expectNoHorizontalScrollAt360And320(page);
+  });
+}
+
+test("GAP-392: held, the sheet closed, and July collected meanwhile: the screen says where it went", async ({
+  page,
+}) => {
+  const api = await openPreview(page);
+  await goOffline(page);
+  await confirm(page).click();
+  await expect(sheet(page).getByText(/^Your last entry is waiting/)).toBeVisible();
+  await sheet(page).getByRole("button", { name: "Close" }).click();
+  await expect(sheet(page)).toBeHidden();
+  api.change((rows) => rows.slice(1));
+  const tabs = page.getByRole("navigation", { name: "Operate" });
+  const before = await tabs.boundingBox();
+  await goOnline(page);
+
+  const said = page.getByText("Rs 7 from Nimal Perera was saved, but what was owed had changed.");
+  await expect(said).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText("It went to: Rent · 12 Aug, Rs 7, settled.")).toBeInViewport({
+    ratio: 1,
+  });
+  expect(await tabs.boundingBox()).toEqual(before);
+  const dismiss = page.getByRole("button", { name: /^Dismiss/ });
+  const box = await dismiss.boundingBox();
+  expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+  await shot(page, "said-on-the-screen");
+  // It waits for somebody to look.
+  await page.waitForTimeout(6_000);
+  await expect(said).toBeVisible();
+  await expectNoHorizontalScrollAt360And320(page);
+  await dismiss.click();
+  await expect(said).toBeHidden();
+  expect(api.sent).toHaveLength(1);
 });

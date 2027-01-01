@@ -7,6 +7,7 @@ import type {
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
+import { byKey } from "../../test/byKey.js";
 import { ApiError } from "../../lib/api.js";
 import { duesServer, expectOneRequest } from "../../test/duesServer.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
@@ -209,7 +210,7 @@ test("GAP-144: collecting payment here invalidates Home's own receivables read, 
     expect(screen.getByRole("textbox", { name: "Amount received" })).toHaveTextContent("Rs 70,000"),
   );
   await user.click(screen.getByRole("button", { name: "Save" }));
-  await user.click(await screen.findByRole("button", { name: "Confirm" }));
+  await byKey(user).click(await screen.findByRole("button", { name: "Confirm" }));
 
   await vi.waitFor(() => expect(post).toHaveBeenCalled());
   expect(queryClient.getQueryState(["reports", "receivables"])?.isInvalidated).toBe(true);
