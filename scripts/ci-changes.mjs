@@ -28,7 +28,10 @@ const PROSE = [
   /^[^/]+\.md$/, // the root only: TRACKER.md, CLAUDE.md, DEPLOYMENT.md, ...
 ];
 
-/** Every entry was checked by following imports and by running the job's work without the path. */
+/**
+ * Every entry was checked by following imports and by running the job's work
+ * without the path. `ci-changes.test.mjs` holds the two sides apart since.
+ */
 const CANNOT_AFFECT = {
   // The API and its tests import `packages/shared` and nothing under `web/`.
   verify: [/^web\//, ...PROSE],
