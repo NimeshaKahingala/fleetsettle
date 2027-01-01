@@ -196,20 +196,39 @@ export async function findInsuranceClaimForBusiness(
 }
 
 /**
- * Web-P8a: the incident screen's own read of a claim it already submitted —
- * at most one per incident (app-checked, `InsuranceClaimAlreadyExistsError`),
- * so this is what lets the screen find "was one submitted, and what's its
- * own id to settle" across a reload, the same gap `findIncidentRecoveryBySource`
- * already solves for the recovery half of the same pair.
+ * GAP-393/INV-36: voiding the insurer's recovery takes the claim submitted
+ * with it, so that claim is not live: it is not shown, not settled and added
+ * up nowhere. Every read that shows or sums a claim asks this.
+ *
+ * `insurance_claim` has no void columns of its own; the recovery says it. The
+ * two are written together, and `incident_recovery_one_live_per_source` lets
+ * the next pair in only once the last recovery is voided. So the live claim is
+ * the newest one (UUIDv7 ids are time-ordered), while its recovery stands.
+ *
+ * Names its columns in full because drizzle drops the table name inside a
+ * one-table select.
  */
-export async function findInsuranceClaimForIncident(
+export const CLAIM_IS_LIVE = sql`(
+  NOT EXISTS (
+    SELECT 1 FROM insurance_claim later
+     WHERE later.incident_id = insurance_claim.incident_id AND later.id > insurance_claim.id)
+  AND EXISTS (
+    SELECT 1 FROM incident_recovery r
+     WHERE r.incident_id = insurance_claim.incident_id
+       AND r.source = 'insurer' AND r.voided_at IS NULL))`;
+
+/**
+ * The incident's live claim, of which there is at most one (`CLAIM_IS_LIVE`).
+ * None means a claim may be submitted, and the screen offers it on that.
+ */
+export async function findLiveInsuranceClaimForIncident(
   db: ReadDb,
   incidentId: string,
 ): Promise<InsuranceClaimRow | undefined> {
   const rows = await db
     .select(INSURANCE_CLAIM_COLUMNS)
     .from(insuranceClaim)
-    .where(eq(insuranceClaim.incidentId, incidentId))
+    .where(and(eq(insuranceClaim.incidentId, incidentId), CLAIM_IS_LIVE))
     .limit(1);
   return rows[0] as InsuranceClaimRow | undefined;
 }
@@ -341,13 +360,19 @@ export async function findIncidentRecoveryForBusiness(
   return rows[0] as IncidentRecoveryRow | undefined;
 }
 
-/** The insurer's own recovery row for this incident — at most one, paired 1:1 with the `insurance_claim` submitted alongside it. */
+/**
+ * The insurer's own live recovery row for this incident — at most one, paired
+ * 1:1 with the `insurance_claim` submitted alongside it. `forUpdate` is the
+ * lock `voidIncidentRecovery` takes, so a settlement and a void wait for each
+ * other.
+ */
 export async function findIncidentRecoveryBySource(
   db: ReadDb,
   incidentId: string,
   source: "customer" | "insurer",
+  forUpdate = false,
 ): Promise<IncidentRecoveryRow | undefined> {
-  const rows = await db
+  const query = db
     .select(INCIDENT_RECOVERY_COLUMNS)
     .from(incidentRecovery)
     .where(
@@ -358,6 +383,7 @@ export async function findIncidentRecoveryBySource(
       ),
     )
     .limit(1);
+  const rows = await (forUpdate ? query.for("update") : query);
   return rows[0] as IncidentRecoveryRow | undefined;
 }
 

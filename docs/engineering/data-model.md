@@ -1,6 +1,8 @@
 # Data Model
 
-**Status:** v1.1.45 — **§4.1: who has a day is read from all of its rows (GAP-390), 1 Jan 2027.** The index allows one live row that is not a hold, and any number of holds beside it. The confirm took the first row of the day and the card plan kept the last, with nothing ordering them, so a hold could hide a booked trip. Both now ask `domain/day-holder.ts`. No migration. **Declined: ordering the rows in the query instead** — each reader would still have to know which end to take, and one that took the other is how this began. **Declined: a constraint refusing a recorded day on a trip's day** ⚑ — a trip may be booked over a day already recorded (FL F-4.1), so the two rows together are not always wrong.
+**Status:** v1.1.46 — **§9.1, §15: a claim is live only while its recovery is (GAP-393), 1 Jan 2027.** `insurance_claim` has no void columns, and every read of it took every row, so a claim whose recovery had been voided was shown, settled and added to the income of the one that replaced it. §9.1 now says which claim is live and which lock keeps a settlement and a void apart; §15's earned query leaves the others out. No migration. A claim settled twice is now counted once. ⚑ **Money that sits only on a voided claim is no longer counted, so a figure of a closed month can move at release.** This is the change's one exception to a closed month standing as it is (FL INV-10, F-8.1); no row is written. Three kinds of old row do it: *both claims settled* — 80,000 becomes the right 40,000; *a claim voided, never replaced, then settled* — 60,000 received in June, and June closed, takes June, the year, utilisation and the export from 60,000 to 0, and a partner's all-time balance down by his share, below zero if it was paid out; *a claim replaced, with only the voided one settled* — for 40,000 the reports go to 0 while the incident still says 40,000. The repair is to settle the live claim, or to submit and settle a new one, with the date the money came; for a closed month that rests on GAP-259, which is open. The app has no way to make such rows; the owner has a read-only query to look for them before release. **Declined: a column joining the claim to its recovery, or void columns on the claim** — rows already stored would have to be filled in from the same order of ids the query reads, and with void columns the migration could fail on them, because `assert_period_open()` refuses to void a claim of a closed month.
+
+**v1.1.45** — **§4.1: who has a day is read from all of its rows (GAP-390), 1 Jan 2027.** The index allows one live row that is not a hold, and any number of holds beside it. The confirm took the first row of the day and the card plan kept the last, with nothing ordering them, so a hold could hide a booked trip. Both now ask `domain/day-holder.ts`. No migration. **Declined: ordering the rows in the query instead** — each reader would still have to know which end to take, and one that took the other is how this began. **Declined: a constraint refusing a recorded day on a trip's day** ⚑ — a trip may be booked over a day already recorded (FL F-4.1), so the two rows together are not always wrong.
 
 **v1.1.44** — **§4.1: a confirm locks the daily lease first, and a move and a daily lease being started share a lock (GAP-316), 31 Dec 2026.** A confirm took the day and read the lease without locking it, so on a day with neither a reservation nor a card nothing made it and a move, an end or a driver change wait for each other. And a daily lease being started shared no lock with a move of its vehicle. §4.1 has the new order. A single confirm now reads the amount it records after that lock too, where it had read it before its transaction and could write the one just replaced. ⚑ **The rows a move and a start share are the vehicle's arrangements, not the `vehicle` row GAP-316 suggested**; the reason is under "Declined". No migration. **Declined: `FOR NO KEY UPDATE` for the confirm** — cancelling a trip holds the day when it asks for the lease, and the two would deadlock. **Declined: the `vehicle` row for the second pair** ⚑ — every daily-lease write holds a lease or a day when an insert's archive guard asks for that row, so a move holding it first could deadlock with each of them. **Declined: refusing a daily lease on a vehicle not on arrangement B by a trigger** — a move also ends the lease, in an order a trigger would have to know.
 
@@ -1211,6 +1213,13 @@ CREATE TABLE incident_recovery (
 | **Pending recovery shown** | `SUM(agreed_amount_minor)` where `received_period_id IS NULL` |
 
 With a single period column the customer's 20,000 in August and the insurer's 60,000 in September collapse into whichever month the recovery was first written down, and the "pending" line — the one that makes a bad month visibly temporary — cannot be computed at all.
+
+**Which claim is live** *(GAP-393, 1 Jan 2027)*. A claim and the insurer's recovery are written in one transaction. The recovery carries the void columns and the claim has none, so the recovery says whether the claim stands. `incident_recovery_one_live_per_source` lets the next pair in only once the last recovery is voided, so **an incident's live claim is its newest one, while the incident has a live insurer's recovery**; every other claim is void. "Newest" is the highest `id`, a UUIDv7 (§2). Written once, `CLAIM_IS_LIVE` in `api/src/queries/incident.ts`, and every read that shows or sums a claim uses it.
+
+| Two at the same moment | What stops both |
+|---|---|
+| Two claims submitted | The same unique index, on the recovery. The second transaction is undone whole, its claim included |
+| A claim settled, its recovery voided | Both take the recovery row `FOR UPDATE` first, and only then look at what the other one writes |
 
 ---
 
@@ -2599,6 +2608,12 @@ SELECT COALESCE(SUM(amount_minor), 0) AS earned_minor
       JOIN incident i ON i.id = ic.incident_id
      WHERE i.vehicle_id = $1 AND ic.received_period_id = $2
        AND ic.received_amount_minor > 0
+       -- GAP-393: the live claim only (§9.1)
+       AND NOT EXISTS (SELECT 1 FROM insurance_claim later
+                        WHERE later.incident_id = ic.incident_id AND later.id > ic.id)
+       AND EXISTS (SELECT 1 FROM incident_recovery r
+                    WHERE r.incident_id = ic.incident_id
+                      AND r.source = 'insurer' AND r.voided_at IS NULL)
   ) e;
 ```
 
