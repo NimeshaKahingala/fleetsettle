@@ -7,14 +7,23 @@ const sources = import.meta.glob<string>(["../features/**/*.{ts,tsx}", "!**/*.te
   eager: true,
 });
 
-/** The kinds handed on through a hook or a prop, which the patterns below cannot see named. */
-const HANDED_ON = ["capital-contribution", "partner-payout", "loan-payment", "settle-vehicle-loan"];
+/** The kinds handed on through a hook, a prop or a constant, which the patterns below cannot see named. */
+const HANDED_ON = [
+  "capital-contribution",
+  "partner-payout",
+  "loan-payment",
+  "settle-vehicle-loan",
+  "write-off-due",
+];
 
 test("GAP-347: every kind of entry has a name to be told by", () => {
   const kinds = new Set(HANDED_ON);
   for (const source of Object.values(sources)) {
     for (const [, kind] of source.matchAll(/\bentry(?:: \[?|=)"([a-z-]+)"/g)) kinds.add(kind ?? "");
-    for (const [, kind] of source.matchAll(/mutationKey: \["([a-z-]+)"/g)) kinds.add(kind ?? "");
+    // `["entry", …]` is how one looks for entries already saved, by what every kind begins with.
+    for (const [, kind] of source.matchAll(/mutationKey: \["(?!entry")([a-z-]+)"/g)) {
+      kinds.add(kind ?? "");
+    }
     for (const kind of HANDED_ON) if (source.includes(`"${kind}"`)) kinds.add(kind);
     // A hook that takes the kind as an argument: the kinds on its call sites.
     for (const [, kind] of source.matchAll(
