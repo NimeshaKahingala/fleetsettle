@@ -12,7 +12,7 @@
  * - **A count of everything.** The test is about the whole table.
  *
  * `vitest.config.ts` runs each of these alone, first, and then all the others.
- * `run-alone.test.ts` fails when a file that belongs here is missing.
+ * `run-alone.test.ts` fails when a file that plainly belongs here is missing.
  */
 export const RUN_ALONE: readonly { file: string; why: string }[] = [
   {
@@ -52,3 +52,28 @@ export const RUN_ALONE: readonly { file: string; why: string }[] = [
     why: "a count of everything: INV-40, the last platform admin; session.test.ts makes one too",
   },
 ];
+
+/** Vitest sorts group numbers as text, where 10 comes before 2. Four digits each, and both orders agree. */
+const FIRST_GROUP = 1000;
+
+/**
+ * The integration suite as Vitest projects: each file in `alone` in a group of
+ * its own, in this order, then one group with all the others. Groups run one
+ * after another, and a failed test does not stop the next.
+ */
+export function inGroups(all: string, alone: readonly string[]) {
+  return [
+    ...alone.map((file, i) => ({
+      name: `integration-alone-${String(i + 1)}`,
+      include: [file],
+      exclude: [] as string[],
+      sequence: { groupOrder: FIRST_GROUP + i },
+    })),
+    {
+      name: "integration-together",
+      include: [all],
+      exclude: [...alone],
+      sequence: { groupOrder: FIRST_GROUP + alone.length },
+    },
+  ];
+}

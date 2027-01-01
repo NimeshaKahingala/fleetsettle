@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config";
-import { RUN_ALONE } from "./tests/support/run-alone.js";
+import { inGroups, RUN_ALONE } from "./tests/support/run-alone.js";
 
 // IG §8.1's "two Vitest projects": unit needs no database and belongs in the
 // plain `npm run check` gate; integration drives the real Hono app against a
@@ -57,30 +57,11 @@ export default defineConfig({
       },
       // One file at a time needs no order, so it stays one project. Four at a
       // time puts each file that needs the database to itself in a group of
-      // its own: groups run one after another, in this order, and a failed
-      // test does not stop the next. They go first, while the database is
-      // empty: the nightly job's tests work through every business in it.
-      // The two lists are one list, so no file can fall between them.
+      // its own. They go first, while the database is empty: the nightly
+      // job's tests work through every business in it. The others are "all but
+      // those", so no file can fall between the two.
       ...(parallel
-        ? [
-            ...alone.map((file, i) => ({
-              test: {
-                ...integration,
-                name: `integration-alone-${String(i + 1)}`,
-                include: [file],
-                sequence: { groupOrder: i },
-              },
-            })),
-            {
-              test: {
-                ...integration,
-                name: "integration-together",
-                include: [ALL],
-                exclude: alone,
-                sequence: { groupOrder: alone.length },
-              },
-            },
-          ]
+        ? inGroups(ALL, alone).map((group) => ({ test: { ...integration, ...group } }))
         : [{ test: { ...integration, name: "integration", include: [ALL] } }]),
     ],
   },
