@@ -75,6 +75,12 @@ export type CancelledTripResponse = z.infer<typeof cancelledTripResponseSchema>;
  * arrangement B (Web-P5's calendar screen, UI §7.6, needs "ran" vs "lost,"
  * which occupancy alone can't tell apart) — `null` for arrangement A/C, and
  * for a B day the 90-day generation horizon hasn't reached yet.
+ *
+ * `heldDailyLeaseId` is only ever there on a hold, and then only when a daily
+ * lease has the day and nothing is recorded on it: a hold leaves the day with
+ * the daily lease (ST-5), and a trip booked over it takes the day away (F-5.1,
+ * GAP-345). What the day is worth is that daily lease's amount for the date,
+ * in `amounts` of the vehicle's list of daily leases.
  */
 export const vehicleCalendarDaySchema = z.object({
   businessDate: z.string(),
@@ -83,6 +89,7 @@ export const vehicleCalendarDaySchema = z.object({
   sourceId: z.string().uuid(),
   isHold: z.boolean(),
   dayRecordState: dayRecordStateSchema.nullable(),
+  heldDailyLeaseId: z.string().uuid().optional(),
 });
 export type VehicleCalendarDay = z.infer<typeof vehicleCalendarDaySchema>;
 

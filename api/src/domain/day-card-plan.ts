@@ -1,5 +1,6 @@
 import { addDays, inclusiveDays, weekdayOf, type BusinessDate } from "@fleetsettle/shared";
 import type { ActiveDailyLeaseForCalendar, LeaseDayFacts } from "../queries/scheduled.js";
+import { daysLeftToLease } from "./day-holder.js";
 
 /**
  * GAP-276: which days a daily lease operates on, and which of them still need
@@ -74,11 +75,9 @@ export function planLeaseDays(
   from: BusinessDate,
   to: BusinessDate,
 ): LeaseDayPlan {
-  const holderOn = new Map(
-    facts.holders
-      .filter((h) => h.vehicleId === dailyLease.vehicleId)
-      .map((h) => [h.businessDate, h]),
-  );
+  const rows = facts.holders.filter((h) => h.vehicleId === dailyLease.vehicleId);
+  const onCalendar = new Set(rows.map((h) => h.businessDate));
+  const leftToIt = daysLeftToLease(rows, dailyLease.id);
   const skipped = new Set(
     facts.skipped.filter((s) => s.dailyLeaseId === dailyLease.id).map((s) => s.businessDate),
   );
@@ -97,9 +96,8 @@ export function planLeaseDays(
   const plan: LeaseDayPlan = { toReserve: [], needsCard: [], voidedCardOnly: [] };
   for (let date = from; date <= to; date = addDays(date, 1)) {
     if (!isPatternDay(date, dailyLease) || skipped.has(date) || onRental(date)) continue;
-    const holder = holderOn.get(date);
-    if (holder === undefined) plan.toReserve.push(date);
-    else if (!holder.isHold && holder.sourceId !== dailyLease.id) continue;
+    if (!onCalendar.has(date)) plan.toReserve.push(date);
+    else if (!leftToIt.has(date)) continue;
 
     if (liveCard.has(date)) continue;
     (ownVoidedCard.has(date) ? plan.voidedCardOnly : plan.needsCard).push(date);
