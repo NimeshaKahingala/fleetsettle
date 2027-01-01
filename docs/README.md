@@ -68,7 +68,7 @@ Three rules that have already earned their place:
 | user-flows | v1.1.73 | 1 Jan 2027 |
 | data-model | v1.1.46 | 1 Jan 2027 |
 | tech-stack | v1.9 | 1 Jan 2027 |
-| implementation-guidelines | v1.13 | 1 Jan 2027 |
+| implementation-guidelines | v1.14 | 1 Jan 2027 |
 | ui-ux-guidelines | v1.37 | 1 Jan 2027 |
 | brand-guidelines | v1.1.2 | 13 Sept 2026 |
 

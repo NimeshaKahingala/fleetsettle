@@ -1,6 +1,8 @@
 # Implementation Guidelines
 
-**Status:** v1.13 — **§9.3 and §16.3: a pull request to `develop` runs the database check and the browser suite only when it can affect them, and the database check runs four files at once (GAP-363, 1 Jan 2027).** From most GitHub runners the database check could no longer finish inside its 75 minutes: seven of its last eight runs were cancelled with no test failing, and pull requests that touched no API code waited on it too. §8.1 says which files still run alone; §13 records what was not taken.
+**Status:** v1.14 — **§9.3: a test holds `api/` and `web/` apart, 1 Jan 2027 (GAP-345, GAP-363).** Skipping a slow job rests on neither directory reading the other, and nothing checked that. The day it merged, an API test was written that imported a file of the client's, so a change to that file alone would have skipped the test. What both need goes in `packages/shared`.
+
+**v1.13** — **§9.3 and §16.3: a pull request to `develop` runs the database check and the browser suite only when it can affect them, and the database check runs four files at once (GAP-363, 1 Jan 2027).** From most GitHub runners the database check could no longer finish inside its 75 minutes: seven of its last eight runs were cancelled with no test failing, and pull requests that touched no API code waited on it too. §8.1 says which files still run alone; §13 records what was not taken.
 
 **v1.12** — **§4.3: a constraint is not enough for `generate-billing-periods` (GAP-350, 30 Dec 2026).** It said a duplicate run hits one and stops. For that job a second run asked for the next period instead, and got it.
 
@@ -461,9 +463,10 @@ One reusable `checks.yml` called by every deploy workflow, so QA and production 
 | Pull request to `main` | always | always | always |
 | Deploy to QA or production | always | not part of a deploy | always |
 
-Prose is `docs/`, `articles/`, `.claude/`, `.agents/` and the Markdown files in the root. The rule lives in `scripts/ci-changes.mjs` alone, with its tests beside it, and each run's summary names the files that decided it. Skipping is safe for four reasons, and each has to stay true:
+Prose is `docs/`, `articles/`, `.claude/`, `.agents/` and the Markdown files in the root. The rule lives in `scripts/ci-changes.mjs` alone, with its tests beside it, and each run's summary names the files that decided it. Skipping is safe for five reasons, and each has to stay true:
 
 - **Deny by default.** The script lists what cannot affect a job, never what can. A path nobody thought about runs both: `packages/shared`, the lockfile, every `package.json`, `scripts/` and everything under `.github/`.
+- **Neither side reads the other.** No file under `api/` names a path or a package under `web/`, none under `web/` names one under `api/`, and none under `packages/` names either. `scripts/ci-changes.test.mjs` fails on the first that does, in every pull request. What both sides need goes in `packages/shared`, which runs both jobs. The test sees a path that is written down, in an import or a string; one put together from variables it does not.
 - **It fails open.** A skipped job satisfies a required check, so a broken detector must never look like "nothing changed". Only the exact answer `false` skips. A failure, a timeout, a missing commit or an empty list of files runs the job.
 - **The condition is on the job, never `paths:` on the workflow.** A workflow that did not start reports nothing, and a required check then waits for ever.
 - **Everything runs before production.** The pull request into `main` is the deploy decision (§9.1), so nothing is skipped on it, and the deploy workflows cannot ask for a skip.
