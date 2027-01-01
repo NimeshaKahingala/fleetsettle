@@ -169,6 +169,9 @@ export function useEntryMutation<TData, TRequest>(
   );
   const entries = groupTries(cache.findAll({ mutationKey }));
   const mine = entries.find((tries) => tries.some(({ state }) => state.variables === variables));
+  const lost = (mine ?? [])
+    .filter((one) => lostAnswer([one]) !== undefined)
+    .map(({ state }) => (state.variables as Held<TRequest>).request);
   const earlier = entries.flatMap((tries): EarlierEntry[] => {
     const untold = tries.filter(({ mutationId }) => opening.untold.includes(mutationId));
     if (untold.length === 0) return [];
@@ -204,6 +207,8 @@ export function useEntryMutation<TData, TRequest>(
     request: own.variables?.request,
     earlier,
     /** This opening's own save is another try of one that got no answer. */
-    retrying: own.isPending && mine !== undefined && lostAnswer(mine) !== undefined,
+    retrying: own.isPending && lost.length > 0,
+    /** What this opening sent and got no answer to, in the order sent: each may have been saved. */
+    lost,
   };
 }

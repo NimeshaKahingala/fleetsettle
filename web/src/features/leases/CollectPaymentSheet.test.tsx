@@ -66,7 +66,13 @@ test("allocates oldest-first before writing, and shows any remainder as held cre
     id: "p1",
     amountMinor: "900000",
     occurredOn: today,
-    allocations: [],
+    allocations: dues.map(({ id, kind, dueOn, amountMinor }) => ({
+      obligationId: id,
+      kind,
+      dueOn,
+      amountMinor,
+      status: "paid",
+    })),
     unallocatedMinor: "100000",
   });
   const onOpenChange = vi.fn();
