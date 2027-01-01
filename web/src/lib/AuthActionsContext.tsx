@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createContext, Fragment, useContext, useState } from "react";
+import { leaveScreen } from "./entryOnScreen.js";
 import { noteLostEntries } from "./heldEntries.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
@@ -49,6 +50,9 @@ export function AuthActionsProvider({
     // next. The screen goes at once and, if the page is still here afterwards,
     // starts again with nothing of theirs.
     setVisitor(({ number }) => ({ number, leaving: true }));
+    // Nor does what they entered, or an answer of theirs still to come, count
+    // as the next one's: it would keep the figures up when that session ends.
+    leaveScreen();
     noteLostEntries(queryClient, entriesAgreed);
     queryClient.clear();
     clearSelectedBusinessId();

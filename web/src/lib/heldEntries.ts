@@ -8,6 +8,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { ApiError } from "./api.js";
 import { groupTries, lostAnswer, unsettled } from "./entryTries.js";
 import { isHeldBack, savedUnder, savedUnderOf, type SavedUnder } from "./savedUnder.js";
 import { isTold } from "./useEntryMutation.js";
@@ -54,6 +55,21 @@ function dayIsRecorded(queryClient: QueryClient, key: MutationKey | undefined): 
   return day != null && day.state !== "open";
 }
 
+const isSignedOut = (error: unknown): boolean => error instanceof ApiError && error.status === 401;
+
+/**
+ * Refused because the sign-in had run out, and nobody has signed in since. The
+ * refusal may have been on screen, but only until the screen was put away
+ * (M-28), and signing in again empties the form it was about.
+ */
+const refusedWithSignIn = (queryClient: QueryClient, { state }: Mutation): boolean =>
+  isSignedOut(state.error) &&
+  (queryClient.getQueryState(["session"])?.dataUpdatedAt ?? 0) <= state.submittedAt &&
+  queryClient
+    .getQueryCache()
+    .getAll()
+    .some((query) => isSignedOut(query.state.error));
+
 /** What has become of one entry, from its tries. `null`: it is saved, or the person knows. */
 function standing(queryClient: QueryClient, all: Mutation[]): Entry | null {
   const tries = unsettled(all);
@@ -79,7 +95,12 @@ function standing(queryClient: QueryClient, all: Mutation[]): Entry | null {
   if (pending.length > 0) return as(lost ? "retrying" : "waiting");
   // A refused day is on Home as it was, still to be confirmed.
   if (key?.[0] !== "entry") return lost ? as("lost") : null;
-  if (tries.every(({ state }) => isTold(state.variables as object))) return null;
+  if (
+    tries.every(({ state }) => isTold(state.variables as object)) &&
+    !refusedWithSignIn(queryClient, last)
+  ) {
+    return null;
+  }
   return as(lost ? "lost" : "refused");
 }
 

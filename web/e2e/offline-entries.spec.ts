@@ -318,7 +318,7 @@ const FIELD_ENTRIES: FieldEntry[] = [
     open: openWork,
     fill: async (page) => {
       await add(/^Fuel/)(page);
-      // Filled in by itself at the first opening and not at the second: chosen here at both.
+      // Filled in by itself (GAP-347), once the list is there: chosen here at both openings.
       await inSheet(page, /^(Choose vehicle|Vehicle: .*)$/).click();
       await page
         .getByRole("dialog", { name: "Vehicle", exact: true })

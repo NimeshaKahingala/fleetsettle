@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+import { goOffline, goOnline } from "./support/connection.js";
 import { lease, openHomeWith } from "./support/homeWorkload.js";
 import { SESSION_OPERATE, expectNoHorizontalScrollAt360And320, mockJson } from "./support/mocks.js";
 
@@ -404,4 +405,141 @@ test("one business, a second created while an entry is unanswered: staying stays
   await expect(list.getByRole("button", { name: /Second Fleet/ })).toBeVisible();
   await list.getByRole("button", { name: /Test Fleet/ }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+/**
+ * With GAP-343 (M-28): the session ends while entries are held. Every request
+ * is refused from now on, and the page hears of it when the person comes back to
+ * the tab. Returns how the sign-in is made good, for the same person or another.
+ */
+async function endSession(page: Page) {
+  const refuse = (route: Route) =>
+    route.fulfill({
+      status: 401,
+      json: { code: "INVALID_TOKEN", error: "Invalid token", requestId: "r1" },
+    });
+  await page.route("**/api/**", refuse);
+  return async (userId = SESSION_OPERATE.userId) => {
+    await page.unroute("**/api/**", refuse);
+    await mockJson(page, "**/api/session", 200, { ...SESSION_OPERATE, userId });
+  };
+}
+const comeBack = (page: Page) =>
+  page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+/** Not by its role: behind a sheet it has none. */
+const signedOut = (page: Page) =>
+  page.locator('[role="alert"]:not([aria-label])', { hasText: "You've been signed out." });
+
+/** A tap as the button appears is not taken: it was meant for what was there before. */
+async function signIn(page: Page) {
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+test("the session ends while 'Sign out?' is open: it stays over the words, shows no figure, and can be answered", async ({
+  page,
+}) => {
+  await openHome(page);
+  let tries = 0;
+  await page.route("**/api/expense", () => {
+    tries += 1;
+    return new Promise<void>(() => undefined);
+  });
+  await openFuel(page);
+  await enterFive(page);
+  await fuel(page).getByRole("button", { name: "Log fuel fill" }).click();
+  await closeSheet(page);
+  const sheet = await openSignOut(page);
+  const restore = await endSession(page);
+  await comeBack(page);
+  await expect(signedOut(page)).toBeVisible();
+  await expect(page.getByText("Opening balances")).toBeHidden();
+  await expect(sheet).toContainText("1 entry has been sent and not answered yet:");
+  await expect(sheet).not.toContainText("Rs");
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: test.info().outputPath("question-over-cover.png") });
+  await expectNoHorizontalScrollAt360And320(page);
+  await sheet.getByRole("button", { name: "Stay signed in" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(signedOut(page)).toBeVisible();
+  await expect(page.getByText("Opening balances")).toBeHidden();
+
+  await restore();
+  await signIn(page);
+  const notice = page.getByRole("dialog", { name: "1 entry may not have been saved" });
+  await expect(notice.getByRole("listitem")).toHaveText(["Fuel fill"]);
+  await settle(page);
+  expect(tries).toBe(1);
+});
+
+for (const next of [SESSION_OPERATE.userId, "somebody-else"]) {
+  const same = next === SESSION_OPERATE.userId;
+  test(`the connection returns to an ended session, with the sheet open again: ${same ? "told at the sign-in" : "the next person is told nothing and sends nothing"}`, async ({
+    page,
+  }) => {
+    await openHome(page);
+    await openFuel(page);
+    await enterFive(page);
+    await goOffline(page);
+    await fuel(page).getByRole("button", { name: "Log fuel fill" }).click();
+    await closeSheet(page);
+    await openFuel(page);
+    await expect(fuel(page).getByText(/^Your last entry is waiting/)).toBeVisible();
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/expense")) sent.push(request.method());
+    });
+    const restore = await endSession(page);
+    await goOnline(page);
+    // Nothing was put in this time, so the sheet goes with the figures.
+    await expect(signedOut(page)).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByText("Paid in full")).toBeHidden();
+
+    await restore(next);
+    await signIn(page);
+    await expect(page.getByText("Paid in full")).toBeVisible();
+    await settle(page);
+    const notice = page.getByRole("dialog");
+    if (same) {
+      await expect(notice).toContainText("1 entry was not saved");
+      await expect(notice.getByRole("listitem")).toHaveText(["Fuel fill"]);
+      await notice.getByRole("button", { name: "I've read this" }).click();
+    }
+    await expect(notice).toHaveCount(0);
+    await openFuel(page);
+    await expect(fuel(page).getByRole("button", { name: /^Enter amount/ })).toBeVisible();
+    await expect(fuel(page).getByRole("status")).toHaveCount(0);
+    expect(sent).toEqual(["POST"]);
+  });
+}
+
+test("the session ends while the lost entries are being read: put away with Home, and back with the sign-in", async ({
+  page,
+}) => {
+  await openHome(page);
+  await page.evaluate(
+    (value) => localStorage.setItem("fleetsettle.lostEntries", value),
+    JSON.stringify([
+      {
+        id: "n",
+        userId: SESSION_OPERATE.userId,
+        businessName: "Test Fleet",
+        notSaved: ["fuel"],
+        inDoubt: [],
+      },
+    ]),
+  );
+  await page.reload();
+  const notice = page.getByRole("dialog", { name: "1 entry was not saved" });
+  await expect(notice).toBeVisible();
+  const restore = await endSession(page);
+  await comeBack(page);
+  await expect(signedOut(page)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await restore();
+  await signIn(page);
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "I've read this" }).click();
+  await expect(notice).toBeHidden();
 });
