@@ -22,6 +22,7 @@ import { can } from "../../lib/capabilities.js";
 import { PARTY_TYPE_LABEL } from "../../lib/partyTypeLabel.js";
 import { PAYMENT_STATUS_LABEL } from "../../lib/paymentStatusLabel.js";
 import { useMe } from "../../lib/useMe.js";
+import { asItIsNow } from "../../lib/asItIsNow.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { CorrectPaymentSheet } from "./CorrectPaymentSheet.js";
 
@@ -75,7 +76,7 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
   // the information.
   const canCorrect = can(me.role, "reverseReceipt");
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [correctingPayment, setCorrectingPayment] = useState<PaymentListRow | null>(null);
+  const [correctingTapped, setCorrectingPayment] = useState<PaymentListRow | null>(null);
 
   const checklistQuery = useQuery({
     queryKey: ["accounting-period", "checklist"],
@@ -85,6 +86,7 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
     queryKey: ["payment"],
     queryFn: () => api.get<PaymentListRow[]>("/api/payment"),
   });
+  const correctingPayment = asItIsNow(correctingTapped, paymentsQuery.data, "id");
   const checklistState = useQueryState(checklistQuery);
   const paymentsState = useQueryState(paymentsQuery);
 
@@ -115,7 +117,7 @@ export function CloseMonthScreen({ today, onBack }: CloseMonthScreenProps) {
       : null);
 
   return (
-    <Screen title="Close the month" onBack={onBack}>
+    <Screen title="Close the month" onBack={onBack} heldBy={[["accounting-period", "checklist"]]}>
       <div className="flex flex-col gap-4">
         {closedResult !== null ? (
           <Card className="flex flex-col gap-1 border-l-4 border-brand">

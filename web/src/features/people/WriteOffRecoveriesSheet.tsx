@@ -126,7 +126,12 @@ export function WriteOffRecoveriesSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Recoveries">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Recoveries"
+      showsFrom={[["write-off", writeOffId, "recovery"]]}
+    >
       {recoveriesState.kind === "error" ? (
         <QueryStateFailure
           error={recoveriesState.error}

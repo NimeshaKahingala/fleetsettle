@@ -178,7 +178,7 @@ export function CloseTripSheet({
         title="An advance is still open"
         {...(mutation.error?.message !== undefined ? { description: mutation.error.message } : {})}
         footer={
-          <Button size="cta" onClick={() => mutation.reset()}>
+          <Button size="cta" saves={false} onClick={() => mutation.reset()}>
             OK
           </Button>
         }

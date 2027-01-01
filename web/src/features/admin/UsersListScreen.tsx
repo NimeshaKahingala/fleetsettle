@@ -16,7 +16,9 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { adminIdentityLabel } from "../../lib/adminIdentityLabel.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
+import { usePrefill } from "../../lib/usePrefill.js";
 import { useQueryState } from "../../lib/useQueryState.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
 
 /**
  * Fixes a review finding on PR #75 (gitar-bot): `Number("")` is `0`, an
@@ -57,7 +59,6 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
   const [selected, setSelected] = useState<AdminUser | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [allowanceOpen, setAllowanceOpen] = useState(false);
-  const [allowanceValue, setAllowanceValue] = useState("");
   const [grantOpen, setGrantOpen] = useState(false);
 
   const usersQuery = useQuery({
@@ -66,6 +67,10 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
   });
   const usersState = useQueryState(usersQuery);
   const users = usersQuery.data ?? [];
+  const [allowanceValue, setAllowanceValue, allowanceWas] = usePrefill(
+    allowanceOpen,
+    String(users.find(({ id }) => id === selected?.id)?.businessAllowance ?? ""),
+  );
 
   const allowanceMutation = useMutation({
     mutationFn: ({ id, input }: { id: string; input: SetBusinessAllowanceInput }) =>
@@ -97,7 +102,6 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
             icon: SlidersHorizontal,
             onSelect: () => {
               allowanceMutation.reset();
-              setAllowanceValue(String(selected.businessAllowance));
               setAllowanceOpen(true);
             },
           },
@@ -166,7 +170,12 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
         actions={userActions}
       />
 
-      <Sheet open={allowanceOpen} onOpenChange={setAllowanceOpen} title="Business allowance">
+      <Sheet
+        open={allowanceOpen}
+        heldBy={[["admin", "users"]]}
+        onOpenChange={setAllowanceOpen}
+        title="Business allowance"
+      >
         {(() => {
           const validated = validateAllowance(allowanceValue);
           const allowanceError = "error" in validated ? validated.error : undefined;
@@ -198,6 +207,7 @@ export function UsersListScreen({ onBack }: UsersListScreenProps) {
                   aria-describedby={fieldErrorId("allowance")}
                 />
               </Field>
+              <ChangedSince was={allowanceWas} />
               {allowanceMutation.isError ? (
                 <p className="text-body-sm text-critical-ink">{allowanceMutation.error.message}</p>
               ) : null}

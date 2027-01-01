@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { createContext, useContext } from "react";
+import { createContext, Fragment, useContext, useState } from "react";
 import { noteLostEntries } from "./heldEntries.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
@@ -43,13 +43,32 @@ export function AuthActionsProvider({
   rawSignOut: () => Promise<void>;
   children: React.ReactNode;
 }) {
+  const [visitor, setVisitor] = useState({ number: 0, leaving: false });
   const signOut: AuthActions["signOut"] = async ({ entriesAgreed } = { entriesAgreed: false }) => {
+    // M-28: what one person typed, or a sheet kept open for it, is not for the
+    // next. The screen goes at once and, if the page is still here afterwards,
+    // starts again with nothing of theirs.
+    setVisitor(({ number }) => ({ number, leaving: true }));
     noteLostEntries(queryClient, entriesAgreed);
     queryClient.clear();
     clearSelectedBusinessId();
-    await rawSignOut();
+    try {
+      await rawSignOut();
+    } finally {
+      setVisitor(({ number }) => ({ number: number + 1, leaving: false }));
+    }
   };
-  return <AuthActionsContext.Provider value={{ signOut }}>{children}</AuthActionsContext.Provider>;
+  return (
+    <AuthActionsContext.Provider value={{ signOut }}>
+      {visitor.leaving ? (
+        <p role="status" className="p-4 text-body-sm text-ink-muted">
+          One moment…
+        </p>
+      ) : (
+        <Fragment key={visitor.number}>{children}</Fragment>
+      )}
+    </AuthActionsContext.Provider>
+  );
 }
 
 export function useAuthActions(): AuthActions {

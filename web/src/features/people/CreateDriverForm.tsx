@@ -12,6 +12,7 @@ import { NativeSelect } from "../../design/primitives/NativeSelect.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
+import { noteChosen } from "../../lib/entryOnScreen.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { blankToUndefined } from "../../lib/optionalTextField.js";
 
@@ -108,6 +109,7 @@ export function CreateDriverForm({ onCreated }: CreateDriverFormProps) {
       } satisfies CreateDriverWireRequest),
     onSuccess: (driver) => {
       void queryClient.invalidateQueries({ queryKey: ["drivers"] });
+      noteChosen();
       onCreated(driver);
     },
   });

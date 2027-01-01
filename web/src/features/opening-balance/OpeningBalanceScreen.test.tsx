@@ -317,6 +317,42 @@ test("GAP-101: a saved batch with real entries that fails to hydrate blocks Save
   expect(screen.getByRole("button", { name: "Confirm and go live" })).toBeDisabled();
 });
 
+test("GAP-321: a saved list that cannot be read again holds Save and Confirm, and what was entered stays", async () => {
+  const user = userEvent.setup();
+  const get = baseGet({
+    "/api/opening-balance": {
+      id: "b1",
+      goLiveDate: "2026-08-01",
+      status: "draft",
+      committedAt: null,
+      entries: [
+        {
+          id: "e1",
+          kind: "driver_arrears",
+          partyDriverId: "d1",
+          amountMinor: "120000",
+          vehicleId: null,
+          originalDueDate: null,
+        },
+      ],
+    } satisfies OpeningBalanceBatchResponse,
+  });
+  const { queryClient } = renderWithProviders(
+    <OpeningBalanceScreen today={today} onBack={() => {}} />,
+    { get },
+  );
+  await screen.findByText("Sunil Perera");
+  const save = screen.getByRole("button", { name: "Save as draft" });
+  expect(save).toBeEnabled();
+  get.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await act(() => queryClient.refetchQueries({ queryKey: ["opening-balance"] }));
+  await waitFor(() => expect(save).toBeDisabled());
+  expect(screen.getByRole("button", { name: "Confirm and go live" })).toBeDisabled();
+  expect(screen.getByText("Sunil Perera")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(save).toBeEnabled());
+});
+
 test("GAP-101: the driver list failing inside 'Add a starting figure' shows a failure notice in place of an empty picker", async () => {
   const user = userEvent.setup();
   const get = baseGet({

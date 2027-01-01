@@ -65,6 +65,7 @@ import { useAtOpening } from "../../lib/useAtOpening.js";
 import { useBusinessToday, useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { asItIsNow } from "../../lib/asItIsNow.js";
 
 export interface DriverDetailScreenProps {
   driverId: string;
@@ -516,7 +517,7 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
               <p className="text-caption text-ink-muted">Expires {linkInvite.expiresAt}</p>
             </Card>
           ) : null}
-          <Button size="cta" onClick={() => setLinkInviteOpen(false)}>
+          <Button size="cta" saves={false} onClick={() => setLinkInviteOpen(false)}>
             Done
           </Button>
         </div>
@@ -640,7 +641,10 @@ export function DriverDetailScreen({ driverId, onBack, onViewStatement }: Driver
         onOpenChange={setDepositMovementOpen}
         party={{ type: "driver", id: driverId }}
         depositId={depositMovementView?.deposit?.id ?? null}
-        obligations={depositMovementView?.owedToUsObligations ?? []}
+        obligations={(depositMovementView?.owedToUsObligations ?? []).map(
+          (due) => asItIsNow(due, historyQuery.data?.owedToUsObligations, "id") ?? due,
+        )}
+        obligationsFrom={["driver", driverId, "view", from, today]}
         today={depositMovementDate}
       />
       <VoidDepositMovementSheet

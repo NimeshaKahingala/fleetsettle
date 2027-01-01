@@ -1,8 +1,16 @@
 import type { BusinessDate } from "@fleetsettle/shared";
 import type { VehicleDailyLeaseHistoryRow } from "@fleetsettle/shared/schemas";
-import type { QueryClient, QueryKey, UseQueryResult } from "@tanstack/react-query";
+import {
+  useMutationState,
+  type QueryClient,
+  type QueryKey,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { formatShortDate } from "../../lib/formatShortDate.js";
+import type { HeldRequest } from "../../lib/useEntryMutation.js";
+import { useKeptWhile } from "../../lib/useKeptWhile.js";
+import { agreedAmounts } from "./dailyLeaseAmounts.js";
 
 /**
  * GAP-293: a vehicle's daily leases whose last day has not passed, first to
@@ -24,7 +32,8 @@ export const canBeEnded = (row: VehicleDailyLeaseHistoryRow, today: BusinessDate
 
 /** "Running since 1 Dec 2026, last day 5 Jan 2027"; "Starts 6 Jan 2027, no last day agreed". */
 export function dailyLeaseDates(row: VehicleDailyLeaseHistoryRow, today: BusinessDate): string {
-  const start = row.effectiveFrom > today ? "Starts" : "Running since";
+  const hasEnded = row.effectiveTo !== null && row.effectiveTo < today;
+  const start = row.effectiveFrom > today ? "Starts" : hasEnded ? "Ran from" : "Running since";
   const lastDay =
     row.effectiveTo === null
       ? "no last day agreed"
@@ -151,6 +160,56 @@ function problemWith(days: SavableDays, date: BusinessDate): DateProblem | null 
   return days.taken?.includes(date) === true ? "taken" : null;
 }
 
+/** M-28: what the newest list says of the daily lease named that the sheet did not say when it opened. */
+export interface ChangedSinceOpening {
+  /** It is not in the list any more. */
+  gone: boolean;
+  /** What its driver and dates were. */
+  driver?: string;
+  dates?: string;
+  /** The newest amount agreed for it, when the amounts are not the same. */
+  amount?: { minor: string; from: string };
+  /** Another daily lease that has the date shown, where this one has not. */
+  other?: VehicleDailyLeaseHistoryRow;
+}
+
+const amountsOf = (row: VehicleDailyLeaseHistoryRow) =>
+  agreedAmounts(row)
+    .map(({ dailyLeaseAmountMinor, effectiveFrom }) => ({
+      minor: dailyLeaseAmountMinor,
+      from: effectiveFrom,
+    }))
+    .sort((a, b) => (a.from < b.from ? 1 : -1));
+
+function changedSince(
+  was: VehicleDailyLeaseHistoryRow,
+  now: VehicleDailyLeaseHistoryRow | undefined,
+  dailyLeases: VehicleDailyLeaseHistoryRow[],
+  date: BusinessDate,
+  today: BusinessDate,
+): ChangedSinceOpening | null {
+  const has = (row: VehicleDailyLeaseHistoryRow) =>
+    row.effectiveFrom <= date && (row.effectiveTo === null || row.effectiveTo >= date);
+  const [dates, amounts] = [dailyLeaseDates(was, today), amountsOf(was)];
+  const [amount] = now === undefined ? [] : amountsOf(now);
+  const changed: ChangedSinceOpening = {
+    gone: now === undefined,
+    ...(now !== undefined && now.driverName !== was.driverName ? { driver: was.driverName } : {}),
+    ...(now !== undefined && dailyLeaseDates(now, today) !== dates ? { dates } : {}),
+    ...(now !== undefined &&
+    amount !== undefined &&
+    JSON.stringify(amountsOf(now)) !== JSON.stringify(amounts)
+      ? { amount }
+      : {}),
+  };
+  if (!changed.gone && Object.keys(changed).length === 1) return null;
+  const other =
+    now !== undefined && has(now)
+      ? undefined
+      : dailyLeases.find((row) => row.id !== was.id && has(row));
+  return other === undefined ? changed : { ...changed, other };
+}
+
 export interface DailyLeaseEntry {
   reading: Reading;
   options: VehicleDailyLeaseHistoryRow[];
@@ -158,6 +217,8 @@ export interface DailyLeaseEntry {
   nothing: boolean;
   /** The one the sheet acts on; undefined while the list is read, and until one is chosen when none is taken by itself. */
   dailyLease: VehicleDailyLeaseHistoryRow | undefined;
+  /** Null when the newest list says of it what the sheet did when it opened. */
+  changed: ChangedSinceOpening | null;
   /** One is running, so it was taken without asking. */
   running: boolean;
   /** Chosen or taken, and not begun yet. */
@@ -221,22 +282,54 @@ export function useDailyLeaseEntry<TList extends { dailyLeases: VehicleDailyLeas
       : unendedDailyLeases(held.dailyLeases, today).filter((row) => offers(row, today));
   const [first] = options;
   const running = first !== undefined && first.effectiveFrom <= today;
-  const dailyLease =
+  const chosen =
     options.find((row) => row.id === chosenId) ??
     (running || options.length === 1 ? first : undefined);
-  const days =
-    held !== undefined && dailyLease !== undefined ? daysOf(dailyLease, held) : undefined;
+
+  // The choice is made from the list the sheet opened with, and does not move.
+  // What is said of the one chosen is what the newest list says (M-28), except
+  // while the save made in this very sheet is on its way or the sheet slides away.
+  const unanswered = useMutationState({
+    filters: { mutationKey: ["entry"], status: "pending" },
+    select: ({ mutationId, state: { variables } }) => ({
+      id: mutationId,
+      path: (variables as { request?: HeldRequest } | undefined)?.request?.path,
+    }),
+  });
+  // One sent before this sheet opened is another sheet's, or an earlier entry's.
+  const [atOpening, setAtOpening] = useState({ open, unanswered });
+  if (atOpening.open !== open) setAtOpening({ open, unanswered });
+  const saving = unanswered.some(
+    ({ id, path }) =>
+      chosen !== undefined &&
+      path?.startsWith(`/api/daily-lease/${chosen.id}/`) === true &&
+      !atOpening.unanswered.some((one) => one.id === id),
+  );
+  const newest = useKeptWhile(!open || saving, list);
+  const now = (row: VehicleDailyLeaseHistoryRow) =>
+    newest.dailyLeases.find(({ id }) => id === row.id);
+  const dailyLease = chosen && (now(chosen) ?? chosen);
+
+  const wasDays = held !== undefined && chosen !== undefined ? daysOf(chosen, held) : undefined;
   const notBegun = dailyLease !== undefined && dailyLease.effectiveFrom > today;
-  const offered = notBegun ? (days?.offered ?? days?.first ?? today) : today;
+  const offered =
+    chosen !== undefined && chosen.effectiveFrom > today
+      ? (wasDays?.offered ?? wasDays?.first ?? today)
+      : today;
   const date = pickedDate ?? offered;
   const dateUnset = askForDate && pickedDate === null && (dailyLease === undefined || notBegun);
-  const problem = days === undefined ? null : problemWith(days, date);
+  const problem = dailyLease === undefined ? null : problemWith(daysOf(dailyLease, newest), date);
+  const changed =
+    chosen === undefined
+      ? null
+      : changedSince(chosen, now(chosen), newest.dailyLeases, date, today);
 
   return {
     reading: held === undefined ? reading : READY,
-    options,
+    options: options.map((row) => now(row) ?? row),
     nothing: held !== undefined && options.length === 0,
     dailyLease,
+    changed,
     running,
     notBegun,
     choose: (id) => {
@@ -252,7 +345,7 @@ export function useDailyLeaseEntry<TList extends { dailyLeases: VehicleDailyLeas
     dateUnset,
     setDate: setPickedDate,
     problem,
-    ready: dailyLease !== undefined && problem === null && !dateUnset,
+    ready: dailyLease !== undefined && changed?.gone !== true && problem === null && !dateUnset,
     today,
   };
 }

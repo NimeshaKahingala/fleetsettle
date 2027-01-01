@@ -1,3 +1,4 @@
+import type { QueryKey } from "@tanstack/react-query";
 import { format, fromInput, type Minor } from "@fleetsettle/shared";
 import { useEffect, useId, useState } from "react";
 import { Input } from "../design/primitives/Input.js";
@@ -11,6 +12,8 @@ export interface MoneyFieldProps {
   valueMinor: Minor | null;
   onChange: (value: Minor) => void;
   expectedMinor?: Minor;
+  /** The reads the expected amount comes from: it says so if they are old (M-28). */
+  expectedFrom?: readonly QueryKey[];
   /** "Where a native keyboard is genuinely better (a long expense form already using the keyboard)" (§6.2) — degrades to a plain text input instead of opening `AmountPad`. */
   degrade?: boolean;
 }
@@ -27,6 +30,7 @@ export function MoneyField({
   valueMinor,
   onChange,
   expectedMinor,
+  expectedFrom,
   degrade = false,
 }: MoneyFieldProps) {
   const [open, setOpen] = useState(false);
@@ -82,6 +86,7 @@ export function MoneyField({
           title={label}
           {...(valueMinor !== null ? { initialValueMinor: valueMinor } : {})}
           {...(expectedMinor !== undefined ? { expectedMinor } : {})}
+          {...(expectedFrom !== undefined ? { expectedFrom } : {})}
           onSave={(value) => {
             onChange(value);
             setOpen(false);

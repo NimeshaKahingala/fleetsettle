@@ -47,6 +47,7 @@ export function ReasonPicker({
             <li key={reason.key}>
               <button
                 type="button"
+                data-entry-choice="kept"
                 onClick={() => {
                   onOpenChange(false);
                   onSelect(reason);

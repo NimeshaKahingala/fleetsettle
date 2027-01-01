@@ -178,6 +178,7 @@ export function ExpenseCostRow({
             {...(expense.tripId !== null ? { tripId: expense.tripId } : {})}
             {...(expense.incidentId !== null ? { incidentId: expense.incidentId } : {})}
             editing={expense}
+            {...(invalidateKeys[0] !== undefined ? { editingFrom: invalidateKeys[0] } : {})}
             onRecorded={() => setEditOpen(false)}
           />
           <VoidExpenseSheet

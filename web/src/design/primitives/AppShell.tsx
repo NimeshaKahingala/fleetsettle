@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useIsWide } from "../../lib/useIsWide.js";
+import { NotRefreshed, SignedOutCover, useSignedOutCover } from "./NotRefreshed.js";
 import { ToastViewport } from "./Toast.js";
 import { UpdatePrompt } from "./UpdatePrompt.js";
 
@@ -257,6 +258,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const wide = useIsWide();
+  const covered = useSignedOutCover() !== "none";
   const { columnRef, host } = useNavHost(wide);
   const tabs = shell === "operate" ? OPERATE_TABS : shell === "review" ? REVIEW_TABS : null;
   const nav =
@@ -328,9 +330,11 @@ export function AppShell({
             </div>
           )
         ) : null}
-        <div className="min-h-0 flex-1">
+        {covered ? <SignedOutCover /> : null}
+        <div className={cn("min-h-0 flex-1", covered && "covered hidden")}>
           <AppBarMergeContext.Provider value={topLevel}>{children}</AppBarMergeContext.Provider>
         </div>
+        {covered ? null : <NotRefreshed place="shell" lowest={wide || nav === null} />}
         <UpdatePrompt lowest={wide || nav === null} />
         {/* Inside the content column here: as a sibling of a row it would be a third column. */}
         {wide ? <ToastViewport /> : null}

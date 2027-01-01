@@ -6,7 +6,7 @@ import type {
   OdometerSource,
   VehicleResponse,
 } from "@fleetsettle/shared/schemas";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { DateField } from "../../components/DateField.js";
 import { EntityPicker, type EntityOption } from "../../components/EntityPicker.js";
@@ -71,6 +71,8 @@ export interface RecordExpenseSheetProps {
    * already happened; see it through its own replacement instead.
    */
   editing?: ExpenseListRow;
+  /** The read that expense comes from: it is all sent again, so while that is old it is not saved (M-28). */
+  editingFrom?: QueryKey;
 }
 
 /**
@@ -112,6 +114,7 @@ export function RecordExpenseSheet({
   incidentId,
   onRecorded,
   editing,
+  editingFrom,
 }: RecordExpenseSheetProps) {
   const today = useDateAtOpening(open, todayNow);
   const api = useApi();
@@ -402,6 +405,7 @@ export function RecordExpenseSheet({
 
   return (
     <Sheet
+      {...(editing !== undefined && editingFrom !== undefined ? { heldBy: [editingFrom] } : {})}
       open={open}
       onOpenChange={onOpenChange}
       title={editing !== undefined ? "Edit expense" : "Record expense"}

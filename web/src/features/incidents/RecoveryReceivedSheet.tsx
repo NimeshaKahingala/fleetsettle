@@ -11,6 +11,8 @@ import { useApi } from "../../lib/ApiContext.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { usePrefill } from "../../lib/usePrefill.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
 
 export interface RecoveryReceivedSheetProps {
   open: boolean;
@@ -45,12 +47,11 @@ export function RecoveryReceivedSheet({
   const api = useApi();
   const queryClient = useQueryClient();
   const initialMinor = receivedAmountMinor > 0n ? receivedAmountMinor : agreedAmountMinor;
-  const [amountMinor, setAmountMinor] = useState<Minor>(initialMinor);
+  const [amountMinor, setAmountMinor, was] = usePrefill<Minor>(open, initialMinor);
   const [receivedOn, setReceivedOn] = useState<BusinessDate>(today);
 
   useEffect(() => {
     if (open) {
-      setAmountMinor(initialMinor);
       setReceivedOn(today);
     }
     // Sync on open, not close — the same reason `CloseTripSheet` does.
@@ -75,18 +76,30 @@ export function RecoveryReceivedSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Mark received">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Mark received"
+      heldBy={[["incident", incidentId]]}
+    >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
         <p className="text-body-sm text-ink-muted">
           Agreed <Money value={agreedAmountMinor} />
         </p>
+        {receivedAmountMinor > 0n ? (
+          <p className="text-body-sm text-ink-muted">
+            Recorded as received <Money value={receivedAmountMinor} />
+          </p>
+        ) : null}
         <MoneyField
           label="Received so far"
           valueMinor={amountMinor}
           onChange={setAmountMinor}
           expectedMinor={agreedAmountMinor}
+          expectedFrom={[["incident", incidentId]]}
         />
+        <ChangedSince was={was} />
         <DateField label="Received on" value={receivedOn} today={today} onChange={setReceivedOn} />
 
         {mutation.isError ? (

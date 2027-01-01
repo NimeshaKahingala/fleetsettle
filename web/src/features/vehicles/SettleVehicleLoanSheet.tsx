@@ -18,6 +18,7 @@ import { LoanClosedNotice } from "./LoanClosedNotice.js";
 import { useDateAtOpening, useTodayNow } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useLoanEntry } from "./useLoanEntry.js";
+import { vehicleLoansKey } from "./loanQueries.js";
 
 export interface SettleVehicleLoanSheetProps {
   open: boolean;
@@ -102,6 +103,7 @@ export function SettleVehicleLoanSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={fullyPaid ? "Close the loan" : "Settle and close"}
+      heldBy={[vehicleLoansKey(vehicleId)]}
     >
       {alreadyClosed ? (
         <LoanClosedNotice

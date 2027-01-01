@@ -330,7 +330,10 @@ test("GAP-271: a lost answer leaves Home's cards on screen while the connection 
   await aMinutePasses(page);
   await expect(page.getByText(WORDS)).toBeVisible();
   await expect(paid).toHaveCount(3);
-  await expect(page.getByRole("button", { name: /try again/i })).toHaveCount(0);
+  // No card has given way to an error; one row says that they are old (GAP-321).
+  await expect(page.getByRole("alert", { name: /^Couldn't load/ })).toHaveCount(0);
+  await expect(page.getByText(/^Couldn't refresh\. What is shown was read on/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /try again/i })).toHaveCount(1);
 
   line.up = true;
   line.reads = [];

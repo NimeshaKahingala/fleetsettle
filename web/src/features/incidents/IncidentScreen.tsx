@@ -19,6 +19,7 @@ import { Screen } from "../../design/primitives/Screen.js";
 import { Section } from "../../design/primitives/Section.js";
 import { StatTile } from "../../design/primitives/StatTile.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { asItIsNow } from "../../lib/asItIsNow.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { ExpenseCostSection } from "../costs/ExpenseCostSection.js";
 import { RecordExpenseSheet } from "../costs/RecordExpenseSheet.js";
@@ -128,7 +129,7 @@ export function IncidentScreen({ incidentId, today, onBack }: IncidentScreenProp
   const [offRoadOpen, setOffRoadOpen] = useState(false);
   const [contributionOpen, setContributionOpen] = useState(false);
   const [claimOpen, setClaimOpen] = useState(false);
-  const [receiveTarget, setReceiveTarget] = useState<IncidentRecoveryResponse | null>(null);
+  const [receiveTapped, setReceiveTarget] = useState<IncidentRecoveryResponse | null>(null);
   const [voidRecoveryTarget, setVoidRecoveryTarget] = useState<IncidentRecoveryResponse | null>(
     null,
   );
@@ -149,6 +150,7 @@ export function IncidentScreen({ incidentId, today, onBack }: IncidentScreenProp
   const incident = incidentQuery.data;
   const expenses = expensesQuery.data ?? [];
   const customerRecoveries = (incident?.recoveries ?? []).filter((r) => r.source === "customer");
+  const receiveTarget = asItIsNow(receiveTapped, incident?.recoveries, "id");
   const claim = incident?.insuranceClaim ?? null;
   const claimSettleable =
     claim !== null && (claim.status === "submitted" || claim.status === "in_progress");

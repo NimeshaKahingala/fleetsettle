@@ -11,6 +11,7 @@ import { Disclosure } from "../../design/primitives/Disclosure.js";
 import { Field } from "../../design/primitives/Field.js";
 import { Input } from "../../design/primitives/Input.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { noteChosen } from "../../lib/entryOnScreen.js";
 import { fieldErrorId } from "../../lib/fieldErrorId.js";
 import { blankToUndefined } from "../../lib/optionalTextField.js";
 
@@ -46,6 +47,7 @@ export function CreateCustomerForm({ onCreated }: CreateCustomerFormProps) {
       api.post<CustomerResponse>("/api/customer", input),
     onSuccess: (customer) => {
       void queryClient.invalidateQueries({ queryKey: ["customers"] });
+      noteChosen();
       onCreated(customer);
     },
   });

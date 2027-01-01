@@ -56,7 +56,8 @@ import {
   INCIDENT_STATUS_BADGE_VARIANT,
   INCIDENT_STATUS_LABEL,
 } from "../../lib/incidentStatusLabel.js";
-import { useQueryState } from "../../lib/useQueryState.js";
+import { asItIsNow } from "../../lib/asItIsNow.js";
+import { stateOfQuery, useQueryState } from "../../lib/useQueryState.js";
 import { VEHICLE_DOC_TYPE_LABEL } from "../../lib/vehicleDocumentLabel.js";
 import { VEHICLE_LIFECYCLE_LABEL, VEHICLE_LIFECYCLE_VARIANT } from "../../lib/vehicleLifecycle.js";
 import { ChangeVehicleArrangementSheet } from "./ChangeVehicleArrangementSheet.js";
@@ -212,7 +213,7 @@ export function VehicleOverviewScreen({
   // GAP-239/F-1.12: `dailyOperations`, the gate on both reads the history
   // sheet makes (`GET /api/audit-log/…` and `GET /api/business-member`).
   const canViewHistory = selectedRole !== undefined && can(selectedRole, "dailyOperations");
-  const [selectedDocument, setSelectedDocument] = useState<VehicleDocumentResponse | null>(null);
+  const [documentTapped, setSelectedDocument] = useState<VehicleDocumentResponse | null>(null);
   const [selectedLeaseDayException, setSelectedLeaseDayException] =
     useState<LeaseDayExceptionResponse | null>(null);
   const vehicleQuery = useQuery({
@@ -280,6 +281,7 @@ export function VehicleOverviewScreen({
   const incidentsState = useQueryState(incidentsQuery);
 
   const documents = documentsQuery.data ?? [];
+  const selectedDocument = asItIsNow(documentTapped, documents, "docType");
   const expenses = expensesQuery.data ?? [];
   const incidents = incidentsQuery.data ?? [];
   // A driver change copies the skipped days it carries (GAP-312), so a day can
@@ -676,11 +678,12 @@ export function VehicleOverviewScreen({
 
           {leaseDayExceptionQueries.map((query, i) => {
             const row = currentDailyLeases[i];
-            return query.isError && row !== undefined ? (
+            const state = stateOfQuery(query);
+            return state.kind === "error" && row !== undefined ? (
               <QueryStateFailure
                 key={row.id}
-                error={query.error}
-                retry={() => void query.refetch()}
+                error={state.error}
+                retry={state.retry}
                 of={`the skipped days of ${row.driverName}'s daily lease from ${formatShortDate(row.effectiveFrom)}`}
               />
             ) : null;

@@ -41,6 +41,8 @@ import { CreateDriverForm } from "../people/CreateDriverForm.js";
 import { agreedAmountOn } from "../vehicles/dailyLeaseAmounts.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
 
 const SOURCE_TYPE_LABEL: Record<VehicleDoubleBookedDetails["conflict"]["sourceType"], string> = {
   lease: "a monthly lease",
@@ -144,6 +146,25 @@ export function BookTripScreen({
   const [addDriverOpen, setAddDriverOpen] = useState(false);
   const [driverFeeMinor, setDriverFeeMinor] = useState<Minor | null>(null);
   const [driverFeeTouched, setDriverFeeTouched] = useState(false);
+
+  // The fee is the driver's own until another is typed, as the record has it now.
+  const recordedFee = driversQuery.data?.find((d) => d.id === driver?.id)?.driverTripFeeMinor;
+  const feeIsHis = !driverFeeTouched && typeof recordedFee === "string";
+  // As it was when he was chosen.
+  const [feeChosen, setFeeChosen] = useState<string | null>();
+  const feeWas =
+    driverFeeTouched || recordedFee === undefined || feeChosen === recordedFee
+      ? undefined
+      : typeof feeChosen === "string"
+        ? BigInt(feeChosen)
+        : feeChosen;
+  const [feeFollowed, setFeeFollowed] = useState(recordedFee);
+  if (feeFollowed !== recordedFee) {
+    setFeeFollowed(recordedFee);
+    if (!driverFeeTouched && recordedFee !== undefined) {
+      setDriverFeeMinor(recordedFee === null ? null : (BigInt(recordedFee) as Minor));
+    }
+  }
 
   // Step 2 — confirm: what these dates cost (F-5.1 step 3), read from the
   // vehicle's own calendar rather than guessed — a daily-lease day in range
@@ -290,6 +311,8 @@ export function BookTripScreen({
       title={vehicleQuery.data?.registration ?? "Book a trip"}
       onBack={goBack}
       primaryAction={primaryAction}
+      // The driver trip fee of his that was filled in is sent; the rest is typed.
+      heldBy={step === STEP_LABELS.length - 1 && feeIsHis ? [["driver"]] : undefined}
     >
       <div className="flex flex-col gap-4">
         <LastEntryNote mutation={mutation} />
@@ -370,8 +393,9 @@ export function BookTripScreen({
               value={driver}
               onChange={(option) => {
                 setDriver(option);
+                const row = (driversQuery.data ?? []).find((d) => d.id === option.id);
+                setFeeChosen(row?.driverTripFeeMinor);
                 if (!driverFeeTouched) {
-                  const row = (driversQuery.data ?? []).find((d) => d.id === option.id);
                   setDriverFeeMinor(
                     row?.driverTripFeeMinor !== null && row?.driverTripFeeMinor !== undefined
                       ? (BigInt(row.driverTripFeeMinor) as Minor)
@@ -390,6 +414,7 @@ export function BookTripScreen({
                 setDriverFeeMinor(value);
               }}
             />
+            <ChangedSince was={feeWas} />
           </div>
         ) : null}
 
@@ -415,6 +440,12 @@ export function BookTripScreen({
                   </>
                 ) : null}
                 .
+                <MayBeOld
+                  reads={[
+                    ["vehicle", vehicleId, "calendar", startDate, endDate],
+                    ["vehicle", vehicleId, "daily-lease"],
+                  ]}
+                />
               </AlertStrip>
             ) : null}
             {paperworkState.kind === "error" ? (
@@ -435,12 +466,21 @@ export function BookTripScreen({
               {customer !== null ? ` · ${customer.label}` : ""}
               {destination.trim() !== "" ? ` · ${destination.trim()}` : ""}
             </p>
+            {feeIsHis && driverFeeMinor !== null ? (
+              <div>
+                <p className="text-body text-ink-secondary">
+                  Driver trip fee <Money value={driverFeeMinor} />
+                </p>
+                <ChangedSince was={feeWas} />
+              </div>
+            ) : null}
             {mutation.isError && doubleBooked === null ? (
               <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>
             ) : null}
             <Button
               type="button"
               variant="outline"
+              saves
               onClick={() => save(true)}
               disabled={mutation.isPending}
             >
@@ -461,6 +501,7 @@ export function BookTripScreen({
           <CreateDriverForm
             onCreated={(created) => {
               setDriver({ id: created.id, label: created.name });
+              setFeeChosen(created.driverTripFeeMinor);
               if (!driverFeeTouched) {
                 setDriverFeeMinor(
                   created.driverTripFeeMinor !== null
@@ -489,11 +530,12 @@ export function BookTripScreen({
             doubleBooked?.nextFreeFrom !== null && doubleBooked?.nextFreeFrom !== undefined ? (
               <DialogConfirmFooter
                 confirmLabel={`Use ${formatShortDate(doubleBooked.nextFreeFrom)}`}
+                saves={false}
                 onConfirm={() => applySuggestedDate(doubleBooked.nextFreeFrom as BusinessDate)}
                 onCancel={() => mutation.reset()}
               />
             ) : (
-              <Button size="cta" onClick={() => mutation.reset()}>
+              <Button size="cta" saves={false} onClick={() => mutation.reset()}>
                 OK
               </Button>
             )
