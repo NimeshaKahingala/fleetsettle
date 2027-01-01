@@ -23,6 +23,7 @@ import {
 } from "../queries/scheduled.js";
 import type { NewAllocationDay } from "../queries/trip.js";
 import { planLeaseDays } from "./day-card-plan.js";
+import { daysLeftToLease } from "./day-holder.js";
 import { rentalDays } from "./lease-days-plan.js";
 
 /**
@@ -183,9 +184,8 @@ export async function materializeDailyLeaseHorizon(
     // The plan was read without a lock. A trip booked since then has the day
     // now, and these are the days that are still this lease's.
     const holders = await lockDayHolders(tx, dailyLease.vehicleId, [...cardRates.keys()]);
-    const dayRecords = holders
-      .filter((h) => h.isHold || h.sourceId === dailyLease.id)
-      .flatMap(({ businessDate }): NewDayRecordForCron[] => {
+    const dayRecords = [...daysLeftToLease(holders, dailyLease.id)].flatMap(
+      (businessDate): NewDayRecordForCron[] => {
         const expectedMinor = cardRates.get(businessDate as BusinessDate);
         if (openPeriod === null || expectedMinor === undefined) return [];
         return [
@@ -200,7 +200,8 @@ export async function materializeDailyLeaseHorizon(
             postedPeriodId: openPeriod.id,
           },
         ];
-      });
+      },
+    );
     await insertDayRecordsIdempotent(tx, dayRecords);
 
     return {

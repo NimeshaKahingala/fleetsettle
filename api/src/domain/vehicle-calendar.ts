@@ -10,6 +10,7 @@ import {
 import { readLeaseDayFacts } from "../queries/scheduled.js";
 import { listOccupiedDaysForVehicle, type VehicleOccupiedDayRow } from "../queries/vehicle.js";
 import { planLeaseDays } from "./day-card-plan.js";
+import { whoHasEachDay } from "./day-holder.js";
 
 export interface VehicleCalendarDay extends VehicleOccupiedDayRow {
   /** What the day's card says. `null` for a rental's or a trip's day, and for a daily lease's day with no card yet. */
@@ -48,7 +49,7 @@ export function planVehicleCalendar(
     cardsOn.set(card.businessDate, [...(cardsOn.get(card.businessDate) ?? []), card]);
   }
 
-  const reserved = reservedDates(occupied);
+  const reserved = whoHasEachDay(occupied);
   const days = occupied.map((day): VehicleCalendarDay => {
     if (!reserved.has(day.businessDate)) {
       const here = cardsOn.get(day.businessDate) ?? [];
@@ -88,10 +89,6 @@ export function planVehicleCalendar(
 }
 
 const isOpen = (card: VehicleCardRow): boolean => card.state === "open";
-
-/** The days somebody has. A hold only asks for one, so a day with no more than that is not among them. */
-const reservedDates = (occupied: readonly VehicleOccupiedDayRow[]): Set<string> =>
-  new Set(occupied.filter((day) => !day.isHold).map((day) => day.businessDate));
 
 /**
  * GAP-345: of the days on hold alone, those a daily lease has with no card yet,
@@ -135,7 +132,7 @@ export async function readVehicleCalendar(
     listOccupiedDaysForVehicle(reader, businessId, vehicleId, from, to),
     listLiveCardsForVehicle(reader, businessId, vehicleId, from, to),
   ]);
-  const reserved = reservedDates(occupied);
+  const reserved = whoHasEachDay(occupied);
   const openOn = new Set(cards.filter(isOpen).map((card) => card.businessDate));
   const withoutCard = await findLeasesWithoutCard(
     reader,
