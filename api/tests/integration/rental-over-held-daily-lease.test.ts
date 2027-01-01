@@ -1,8 +1,8 @@
 import { weekdayOf, type Minor } from "@fleetsettle/shared";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
-import { lease, obligation } from "../../src/db/schema.js";
+import { dayRecord, lease, obligation } from "../../src/db/schema.js";
 import { startDailyLease } from "../../src/domain/dailyLease.js";
 import { post } from "../support/client.js";
 import {
@@ -103,6 +103,12 @@ async function paid(f: Setup, dailyLeaseId: string, on: number) {
   ctx.trackCreatedDayRecord(await idOf(res));
 }
 
+async function notRun(f: Setup, dailyLeaseId: string, on: number) {
+  const res = await didNotRun(f, dailyLeaseId, day(on));
+  if (res.status !== 201) throw new Error(`the day was refused: ${await res.text()}`);
+  ctx.trackCreatedDayRecord(await idOf(res));
+}
+
 const stored = async (id: string) =>
   (
     await db
@@ -193,12 +199,44 @@ describe("closing a rental late over a daily lease that is on hold", SLOW, () =>
     const id = await rental(f);
     for (const on of [-3, -2]) {
       expect((await refused(await close(f, id, 0))).error).toContain(`Choose ${day(on)} or`);
-      const res = await didNotRun(f, dailyLeaseId, day(on));
-      expect(res.status).toBe(201);
-      ctx.trackCreatedDayRecord(await idOf(res));
+      await notRun(f, dailyLeaseId, on);
     }
     expect((await close(f, id, 0)).status).toBe(200);
     expect((await dues(f)).map(([source]) => source)).toEqual(["billing_period"]);
+  });
+
+  it("is refused again once the hold is gone, though the days are recorded as not run", async () => {
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -3, -2);
+    const held = await hold(f, -3, -2);
+    for (const on of [-3, -2]) await notRun(f, dailyLeaseId, on);
+    await moveToRentals(f, 0);
+    const id = await rental(f);
+    expect((await post(`/api/trip/${held}/cancel`, f.token, {})).status).toBe(200);
+    await closesNoLaterThan(f, id, -3);
+  });
+
+  it("offers the next driver's first day on hold, when the days of the one before are not run", async () => {
+    const f = await setUp();
+    const before = await daily(f, -4, -4);
+    const kamal = await ctx.createDriver(f.businessId, { name: "Kamal Dias" });
+    await daily({ ...f, driverId: kamal }, -3, -1);
+    await hold(f, -4, -3);
+    await notRun(f, before, -4);
+    await moveToRentals(f, 0);
+    await closesNoLaterThan(f, await rental(f), -3, "Kamal Dias");
+  });
+
+  it("is refused over a day on hold that only the driver before did not run", async () => {
+    const f = await setUp();
+    const before = await daily(f, -3, 0);
+    await notRun(f, before, -2);
+    const next = await changeDriver(ctx, f, before, day(-2));
+    await hold(f, -2, -1);
+    await skipDay(f, before, day(-3));
+    await skipDay(f, next, day(-1));
+    await moveToRentals(f, 1);
+    await closesNoLaterThan(f, await rental(f), -2, "Next Driver");
   });
 
   it("names the daily lease whose day comes first, of two", async () => {
@@ -296,7 +334,10 @@ describe("closing a rental late over a daily lease that is on hold", SLOW, () =>
   });
 
   // No hold here. The next driver's every-second-day pattern misses the day, so the calendar has nothing for it.
-  it("is refused over a day recorded for the driver before, which the calendar does not show", async () => {
+  it.each([
+    ["is refused over a recorded day the calendar does not show", false],
+    ["is accepted when that record has been voided", true],
+  ])("%s", async (_n, voided) => {
     const f = await setUp();
     const first = await startDaily(db, ctx, f, day(-6), day(0), day(0), "alternate");
     await paid(f, first, -2);
@@ -305,7 +346,26 @@ describe("closing a rental late over a daily lease that is on hold", SLOW, () =>
     for (const on of [-6, -4]) await skipDay(f, first, day(on));
     expect(await holderOn(f, day(-2))).toEqual([]);
     await moveToRentals(f, 1);
-    await closesNoLaterThan(f, await rental(f), -2);
+    const id = await rental(f);
+    if (!voided) return closesNoLaterThan(f, id, -2);
+    // Nothing in the app voids a recorded day, so by hand.
+    await db
+      .update(dayRecord)
+      .set({
+        voidedAt: sql`now()`,
+        voidedReason: "Entered twice",
+        voidedBy: f.userId,
+      })
+      .where(and(eq(dayRecord.dailyLeaseId, first), eq(dayRecord.businessDate, day(-2))));
+    expect((await close(f, id, 0)).status).toBe(200);
+  });
+
+  it("goes by the days it adds, not by those a driver ran before the rental", async () => {
+    const f = await setUp();
+    await paid(f, await daily(f, -14, -12), -12);
+    await moveToRentals(f, -11);
+    const id = await rental(f);
+    expect((await close(f, id, 0)).status).toBe(200);
   });
 });
 
