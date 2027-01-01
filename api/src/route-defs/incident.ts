@@ -139,6 +139,10 @@ export const recordRecoveryReceivedRoute = createRoute({
       content: { "application/json": { schema: incidentRecoveryResponseSchema } },
       description: "The recovery row, now (partly or fully) received",
     },
+    400: {
+      description:
+        "The request body failed validation, or the recovery is the insurer's — settle its claim instead (GAP-393)",
+    },
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot record a recovery as received" },
     404: { description: "No such recovery in this business" },

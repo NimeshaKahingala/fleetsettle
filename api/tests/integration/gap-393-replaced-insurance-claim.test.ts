@@ -48,7 +48,16 @@ async function setup() {
     .values({ id: shareId, vehicleId, userId, shareBp: 10_000, effectiveFrom: "2026-01-01" });
   ctx.trackCreatedOwnershipShares([shareId]);
   const token = await signAccessToken(asgardeoSub);
-  const opened = await post("/api/incident", token, { vehicleId, occurredOn: "2026-07-08" });
+  const leaseId = await ctx.createLease(
+    businessId,
+    vehicleId,
+    await ctx.createCustomer(businessId),
+  );
+  const opened = await post("/api/incident", token, {
+    vehicleId,
+    leaseId,
+    occurredOn: "2026-07-08",
+  });
   expect(opened.status).toBe(201);
   const { id: incidentId }: { id: string } = await opened.json();
   ctx.trackCreatedIncident(incidentId);
@@ -81,10 +90,45 @@ async function liveRecoveryId(f: Setup): Promise<string> {
   const rows = await db
     .select({ id: incidentRecovery.id })
     .from(incidentRecovery)
-    .where(and(eq(incidentRecovery.incidentId, f.incidentId), isNull(incidentRecovery.voidedAt)));
+    .where(
+      and(
+        eq(incidentRecovery.incidentId, f.incidentId),
+        eq(incidentRecovery.source, "insurer"),
+        isNull(incidentRecovery.voidedAt),
+      ),
+    );
   if (rows.length !== 1 || rows[0] === undefined) throw new Error("expected one live recovery");
   return rows[0].id;
 }
+
+/** Rs 200 agreed with the customer, which is income of July whether or not it has been paid. */
+async function contributionOf(f: Setup): Promise<string> {
+  const res = await post(`/api/incident/${f.incidentId}/customer-contribution`, f.token, {
+    agreedAmountMinor: "20000",
+    agreedOn: DAY,
+  });
+  expect(res.status).toBe(201);
+  const { id }: { id: string } = await res.json();
+  return id;
+}
+
+/** What settling a claim that is not live used to write, and old rows can still hold. */
+const putMoneyOn = (f: Setup, claimId: string, receivedAmountMinor: bigint) =>
+  db
+    .update(insuranceClaim)
+    .set({
+      status: "settled",
+      receivedAmountMinor,
+      receivedOn: DAY,
+      receivedPeriodId: f.periodId,
+    })
+    .where(eq(insuranceClaim.id, claimId));
+
+const receive = (f: Setup, recoveryId: string, receivedAmountMinor: string) =>
+  post(`/api/incident/${f.incidentId}/recovery/${recoveryId}/receive`, f.token, {
+    receivedAmountMinor,
+    receivedOn: DAY,
+  });
 
 const voidRecovery = (f: Setup, recoveryId: string) =>
   post(`/api/incident/${f.incidentId}/recovery/${recoveryId}/void`, f.token, { reason: REASON });
@@ -186,16 +230,7 @@ describe("a claim whose recovery was voided is not live (GAP-393)", () => {
     await voidLiveRecovery(f);
     const right = await claimOf(f, "40000", "0");
     expect((await settle(f, right, "40000")).status).toBe(200);
-    // What settling the voided claim used to write.
-    await db
-      .update(insuranceClaim)
-      .set({
-        status: "settled",
-        receivedAmountMinor: 40_000n,
-        receivedOn: DAY,
-        receivedPeriodId: f.periodId,
-      })
-      .where(eq(insuranceClaim.id, wrong));
+    await putMoneyOn(f, wrong, 40_000n);
 
     expect(await incomeEverywhere(f)).toEqual({
       month: ["40000"],
@@ -205,6 +240,18 @@ describe("a claim whose recovery was voided is not live (GAP-393)", () => {
       partnerAllTime: "40000",
       exported: [`${DAY},CLM-393,Insurance settlement,In,400.00,`],
     });
+  });
+
+  it("a live customer contribution does not keep a voided claim alive", async () => {
+    const f = await setup();
+    const wrong = await claimOf(f, "75000", "15000");
+    await contributionOf(f);
+    await voidLiveRecovery(f);
+    await putMoneyOn(f, wrong, 60_000n);
+
+    expect((await incidentOf(f)).insuranceClaim).toBeNull();
+    // The contribution alone.
+    expect((await incomeEverywhere(f)).month).toEqual(["20000"]);
   });
 
   it("the newest of three is the live one", async () => {
@@ -237,14 +284,17 @@ describe("what a void does once the claim has been settled (INV-36)", () => {
     const claimId = await claimOf(f, "75000", "15000");
     const recoveryId = await liveRecoveryId(f);
     expect((await settle(f, claimId, "60000")).status).toBe(200);
-    const path = `/api/incident/${f.incidentId}/recovery/${recoveryId}/receive`;
-    const reset = await post(path, f.token, { receivedAmountMinor: "0", receivedOn: DAY });
-    expect(reset.status).toBe(200);
+    // Written directly: the API no longer makes the two disagree, but old rows can.
+    await db
+      .update(incidentRecovery)
+      .set({ receivedAmountMinor: 0n })
+      .where(eq(incidentRecovery.id, recoveryId));
 
     const res = await voidRecovery(f, recoveryId);
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({
       code: "VOID_BLOCKED",
+      error: expect.stringContaining("Settle the insurance claim again at 0 first") as string,
       details: { blocking: [{ kind: "receipt", id: recoveryId, amountMinor: "60000" }] },
     });
     expect((await incomeEverywhere(f)).month).toEqual(["60000"]);
@@ -252,6 +302,16 @@ describe("what a void does once the claim has been settled (INV-36)", () => {
     expect((await settle(f, claimId, "0")).status).toBe(200);
     expect((await voidRecovery(f, recoveryId)).status).toBe(200);
     expect((await incomeEverywhere(f)).month).toEqual(["0"]);
+  });
+
+  it("a customer's contribution is voided whatever the insurer has paid", async () => {
+    const f = await setup();
+    const claimId = await claimOf(f, "75000", "15000");
+    const contributionId = await contributionOf(f);
+    expect((await settle(f, claimId, "60000")).status).toBe(200);
+    expect((await voidRecovery(f, contributionId)).status).toBe(200);
+    expect((await incidentOf(f)).insuranceClaim).toMatchObject({ id: claimId, status: "settled" });
+    expect((await incomeEverywhere(f)).month).toEqual(["60000"]);
   });
 
   it("is allowed for a claim the insurer paid nothing on, which then makes room for another", async () => {
@@ -271,6 +331,32 @@ describe("what a void does once the claim has been settled (INV-36)", () => {
     expect((await settle(f, claimId, "60000")).status).toBe(200);
     expect((await settle(f, claimId, "55000")).status).toBe(200);
     expect((await incomeEverywhere(f)).month).toEqual(["55000"]);
+  });
+});
+
+describe("an insurer's money is recorded by settling the claim, and only there", () => {
+  it("400 — receiving it on the recovery, which the reports never read", async () => {
+    const f = await setup();
+    const claimId = await claimOf(f, "75000", "15000");
+    const recoveryId = await liveRecoveryId(f);
+    const res = await receive(f, recoveryId, "60000");
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      code: "VALIDATION_ERROR",
+      error: "This money comes from the insurer. Settle the insurance claim to record it",
+    });
+    expect((await incidentOf(f)).bottomLine).toMatchObject({
+      totalRecoveredMinor: "0",
+      pendingRecoveryMinor: "60000",
+    });
+
+    expect((await settle(f, claimId, "60000")).status).toBe(200);
+    expect((await incidentOf(f)).bottomLine).toMatchObject({ totalRecoveredMinor: "60000" });
+    expect((await incomeEverywhere(f)).month).toEqual(["60000"]);
+
+    // Still absent, not refused, for another business.
+    const theirs = await setup();
+    expect((await receive({ ...f, token: theirs.token }, recoveryId, "60000")).status).toBe(404);
   });
 });
 

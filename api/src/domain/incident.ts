@@ -432,9 +432,10 @@ export interface RecordedRecoveryReceived {
 }
 
 /**
- * F-3.4 steps 4/5, the money actually arriving — shared by a customer's
- * contribution and (indirectly, via `settleInsuranceClaim` below) the
- * insurer's. `received_period_id` is the period covering `receivedOn`,
+ * F-3.4 step 4, a customer's contribution actually arriving. An insurer's
+ * recovery is refused (GAP-393): the reports count its money on the claim, so
+ * only `settleInsuranceClaim` below, which writes both, may record it.
+ * `received_period_id` is the period covering `receivedOn`,
  * open or closed (W-35's `findPeriodForDate`) — it is not gated by
  * `assert_period_open()`, only `posted_period_id` is. Migration 0006 is
  * what makes this UPDATE legal once the original `posted_period_id` month
@@ -470,6 +471,11 @@ export async function recordRecoveryReceived(
   // still accept a receipt if this check were skipped.
   if (recovery.incidentId !== input.incidentId) {
     throw new NotFoundError("No such recovery in this business");
+  }
+  if (recovery.source === "insurer") {
+    throw new ValidationError(
+      "This money comes from the insurer. Settle the insurance claim to record it",
+    );
   }
 
   let customerId: string | undefined;
@@ -705,8 +711,8 @@ export async function voidIncidentRecovery(
       if (recovery.voidedAt !== null) throw new IncidentRecoveryAlreadyVoidedError();
 
       // GAP-393: an insurer's money is recorded on the claim too, and the
-      // reports count it there. `recordRecoveryReceived` can set the recovery
-      // back to nothing without the claim, so both are asked.
+      // reports count it there. Rows from before `recordRecoveryReceived`
+      // refused an insurer's can have the two disagree, so both are asked.
       const claim =
         recovery.source === "insurer"
           ? await findLiveInsuranceClaimForIncident(tx, recovery.incidentId)
@@ -717,7 +723,9 @@ export async function voidIncidentRecovery(
       if (received != null) {
         throw new VoidBlockedError(
           `Cannot void — ${received.toString()} has already been received against ` +
-            "it. Correct the receipt itself first",
+            (recovery.source === "insurer"
+              ? "it. Settle the insurance claim again at 0 first"
+              : "it. Correct the receipt itself first"),
           [
             {
               kind: "receipt",
