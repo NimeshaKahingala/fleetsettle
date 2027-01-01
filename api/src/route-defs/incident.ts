@@ -214,6 +214,10 @@ export const settleInsuranceClaimRoute = createRoute({
     401: { description: "Missing or invalid access token" },
     403: { description: "This role cannot settle an insurance claim" },
     404: { description: "No such insurance claim in this business" },
+    409: {
+      description:
+        "INCIDENT_RECOVERY_ALREADY_VOIDED — the claim's recovery was voided, and the claim with it (GAP-393)",
+    },
   },
 });
 

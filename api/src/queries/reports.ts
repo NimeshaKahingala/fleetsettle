@@ -25,6 +25,7 @@ import {
   writeOff,
 } from "../db/schema.js";
 import { sumDepositMovementsBulk } from "./driver-money.js";
+import { CLAIM_IS_LIVE } from "./incident.js";
 import { RENTAL_NEVER_RAN } from "./lease.js";
 
 type ReadDb = Reader | Writer | Tx;
@@ -135,6 +136,9 @@ export const COST_OBLIGATION_KINDS = ["driver_fee", "management_fee"] as const;
  * `listInsuranceSettlementTransactionsForDateRange`'s own comment already
  * justifies (a claim is money *expected* until it lands). `insurance_claim`
  * carries no `vehicle_id` of its own; the incident it belongs to does.
+ *
+ * GAP-393: a claim whose recovery was voided is left out (`CLAIM_IS_LIVE`),
+ * here and in every read of a settlement below.
  */
 async function sumInsuranceSettlementForPeriodBulk(
   db: ReadDb,
@@ -154,6 +158,7 @@ async function sumInsuranceSettlementForPeriodBulk(
         inArray(incident.vehicleId, vehicleIds),
         eq(insuranceClaim.receivedPeriodId, periodId),
         sql`${insuranceClaim.receivedAmountMinor} > 0`,
+        CLAIM_IS_LIVE,
       ),
     )
     .groupBy(incident.vehicleId);
@@ -180,6 +185,7 @@ async function sumInsuranceSettlementForDateRangeBulk(
         gte(insuranceClaim.receivedOn, from),
         lte(insuranceClaim.receivedOn, to),
         sql`${insuranceClaim.receivedAmountMinor} > 0`,
+        CLAIM_IS_LIVE,
       ),
     )
     .groupBy(incident.vehicleId);
@@ -252,6 +258,7 @@ async function sumInsuranceSettlementForPeriodsBulk(
         inArray(incident.vehicleId, vehicleIds),
         inArray(insuranceClaim.receivedPeriodId, periodIds),
         sql`${insuranceClaim.receivedAmountMinor} > 0`,
+        CLAIM_IS_LIVE,
       ),
     )
     .groupBy(incident.vehicleId, insuranceClaim.receivedPeriodId);
@@ -590,6 +597,7 @@ export async function sumVehicleEarnedForDateRange(
           gte(insuranceClaim.receivedOn, from),
           lte(insuranceClaim.receivedOn, to),
           sql`${insuranceClaim.receivedAmountMinor} > 0`,
+          CLAIM_IS_LIVE,
         ),
       ),
   ]);
@@ -2298,9 +2306,9 @@ async function listCostExpenseTransactionsForDateRange(
  * partial settlement left `in_progress` has still moved real money.
  *
  * `insurance_claim` carries no `vehicle_id` (the incident owns it) and no
- * `voided_at` — a settlement is corrected by re-recording it, which
- * `settleInsuranceClaim` does by overwriting the same row, so there is no
- * voided-row class here to filter out.
+ * `voided_at`. What was received is corrected by re-recording it, which
+ * `settleInsuranceClaim` does by overwriting the same row; a claim is voided
+ * through its recovery, and `CLAIM_IS_LIVE` leaves it out (GAP-393).
  */
 async function listInsuranceSettlementTransactionsForDateRange(
   db: ReadDb,
@@ -2329,6 +2337,7 @@ async function listInsuranceSettlementTransactionsForDateRange(
         gte(insuranceClaim.receivedOn, from),
         lte(insuranceClaim.receivedOn, to),
         sql`${insuranceClaim.receivedAmountMinor} > 0`,
+        CLAIM_IS_LIVE,
       ),
     );
   return rows
