@@ -24,7 +24,7 @@ import { listExpensesForIncident } from "../queries/expense.js";
 import {
   findIncidentForBusiness,
   findIncidentRecoveryForBusiness,
-  findInsuranceClaimForIncident,
+  findLiveInsuranceClaimForIncident,
   listIncidentRecoveryHistory,
   type IncidentRecoveryRow,
   type IncidentRow,
@@ -77,7 +77,7 @@ async function incidentDetailToResponse(reader: Reader, row: IncidentRow) {
   const [bottomLine, recoveries, claim] = await Promise.all([
     computeIncidentBottomLine(reader, row.id),
     listIncidentRecoveryHistory(reader, row.id),
-    findInsuranceClaimForIncident(reader, row.id),
+    findLiveInsuranceClaimForIncident(reader, row.id),
   ]);
   return {
     ...incidentToResponse(row),
@@ -412,7 +412,7 @@ export const settleInsuranceClaimHandler: RouteHandler<
   return c.json(
     {
       claim: claimToResponse(result.claim),
-      ...(result.recovery !== undefined ? { recovery: recoveryToResponse(result.recovery) } : {}),
+      recovery: recoveryToResponse(result.recovery),
     },
     200,
   );
