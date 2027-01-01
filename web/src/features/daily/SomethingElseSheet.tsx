@@ -1,4 +1,5 @@
 import { isZero, type Minor } from "@fleetsettle/shared";
+import type { QueryKey } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "../../design/primitives/Button.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
@@ -8,6 +9,8 @@ export interface SomethingElseSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   expectedMinor: Minor;
+  /** The reads it comes from. It is only shown: what is saved is what is typed. */
+  expectedFrom?: readonly QueryKey[];
   onSave: (earnedMinor: Minor, receivedMinor: Minor) => void;
 }
 
@@ -23,6 +26,7 @@ export function SomethingElseSheet({
   open,
   onOpenChange,
   expectedMinor,
+  expectedFrom,
   onSave,
 }: SomethingElseSheetProps) {
   const [earnedMinor, setEarnedMinor] = useState<Minor | null>(null);
@@ -50,6 +54,7 @@ export function SomethingElseSheet({
           valueMinor={earnedMinor}
           onChange={setEarnedMinor}
           expectedMinor={expectedMinor}
+          {...(expectedFrom !== undefined ? { expectedFrom } : {})}
         />
         <MoneyField
           label="Received today"

@@ -1,9 +1,11 @@
+import type { QueryKey } from "@tanstack/react-query";
 import { ChevronLeft } from "lucide-react";
 import { useContext } from "react";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { AppBarMergeContext } from "./AppShell.js";
 import { Button } from "./Button.js";
+import { HoldsSaves, WhyNotSaved } from "./HoldsSaves.js";
 import { usePane } from "./ListDetail.js";
 
 export interface ScreenAction {
@@ -61,6 +63,12 @@ export interface ScreenProps {
   offlineBanner?: React.ReactNode;
   /** §14/M-31: top-level routes can opt into a wider canvas for a route-owned two-pane layout; ordinary forms/lists stay at the readable default. */
   contentWidth?: "default" | "wide";
+  /**
+   * M-28: for a screen that is itself a form, the reads that what it sends comes
+   * from. What saves in it waits while one of them is old. For a form in steps,
+   * only on the step that saves.
+   */
+  heldBy?: readonly QueryKey[] | undefined;
   children: React.ReactNode;
 }
 
@@ -84,7 +92,15 @@ export interface ScreenProps {
  * pane's width — its own app bar, its own scroll region, and the action row
  * still a sibling below that region.
  */
-export function Screen({
+export function Screen({ heldBy, ...frame }: ScreenProps) {
+  return (
+    <HoldsSaves heldBy={heldBy}>
+      <Frame {...frame} />
+    </HoldsSaves>
+  );
+}
+
+function Frame({
   title,
   onBack,
   action,
@@ -92,7 +108,7 @@ export function Screen({
   offlineBanner,
   contentWidth = "default",
   children,
-}: ScreenProps) {
+}: Omit<ScreenProps, "heldBy">) {
   const ActionIcon = action?.icon;
   const merged = useContext(AppBarMergeContext);
   const showBack = usePane() !== "detail";
@@ -156,6 +172,7 @@ export function Screen({
       >
         {children}
       </div>
+      <WhyNotSaved />
       {primaryAction !== undefined ? (
         <div
           className={cn(

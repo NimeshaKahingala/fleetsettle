@@ -1,9 +1,13 @@
+import type { QueryKey } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { Drawer } from "vaul";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
+import { useIsCovered } from "../../lib/signedOutCover.js";
 import { useCloseWatcherDismiss } from "../../lib/useCloseWatcherDismiss.js";
+import { HoldsSaves } from "./HoldsSaves.js";
+import { NotRefreshed } from "./NotRefreshed.js";
 
 export interface SheetProps {
   open: boolean;
@@ -12,6 +16,16 @@ export interface SheetProps {
   description?: string;
   children: React.ReactNode;
   className?: string;
+  /**
+   * M-28: the reads that what it sends comes from, filled in or unseen. While
+   * one is old its Save waits, and it says why under its title, because the
+   * screen's own row is behind it. Not for a figure it only shows: that says
+   * so itself (`MayBeOld`). What each sheet names is listed in
+   * `sheetsOnOldFigures.test.ts`.
+   */
+  heldBy?: readonly QueryKey[];
+  /** For a sheet that is a list to look at: the reads it shows. It says when they are old, and nothing waits. */
+  showsFrom?: readonly QueryKey[];
 }
 
 /**
@@ -42,7 +56,19 @@ export interface SheetProps {
  * On closing, focus goes back to the opener, or to the nearest thing to it
  * that is still there (GAP-252): `returnFocus` has the order.
  */
-export function Sheet({ open, onOpenChange, title, description, children, className }: SheetProps) {
+export function Sheet({
+  open: isOpen,
+  onOpenChange,
+  title,
+  description,
+  children,
+  className,
+  heldBy,
+  showsFrom,
+}: SheetProps) {
+  // Signed out, what it shows goes with the screen's figures (M-28).
+  const open = useIsCovered() ? false : isOpen;
+  const reads = heldBy ?? showsFrom;
   useCloseWatcherDismiss(open, onOpenChange);
 
   return (
@@ -86,9 +112,12 @@ export function Sheet({ open, onOpenChange, title, description, children, classN
               <X className="size-5" aria-hidden />
             </Drawer.Close>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
-            {children}
-          </div>
+          <HoldsSaves heldBy={heldBy}>
+            {reads !== undefined ? <NotRefreshed place="sheet" reads={reads} /> : null}
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
+              {children}
+            </div>
+          </HoldsSaves>
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>

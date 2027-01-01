@@ -14,10 +14,13 @@ import type { ApiClient } from "../lib/api.js";
  * memory history makes possible that a rendered-in-isolation screen test
  * cannot show.
  */
-export function renderWithRouter(initialPath: string, api: Partial<ApiClient> = {}) {
-  const queryClient = new QueryClient({
+export function renderWithRouter(
+  initialPath: string,
+  api: Partial<ApiClient> = {},
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+  }),
+) {
   const history = createMemoryHistory({ initialEntries: [initialPath] });
   const router = createAppRouteTree(history);
 

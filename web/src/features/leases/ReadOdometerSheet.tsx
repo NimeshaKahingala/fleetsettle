@@ -170,7 +170,7 @@ export function ReadOdometerSheet({
               Below the auto-waive threshold — recorded as waived automatically.
             </p>
           ) : null}
-          <Button size="cta" onClick={() => onOpenChange(false)}>
+          <Button size="cta" saves={false} onClick={() => onOpenChange(false)}>
             Done
           </Button>
         </div>

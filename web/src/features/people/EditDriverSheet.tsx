@@ -17,6 +17,10 @@ import { invalidateIdentityReads } from "../../lib/invalidateIdentityReads.js";
 import { useDateAtOpening } from "../../lib/useBusinessToday.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { useFollowRecord } from "../../lib/useFollowRecord.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
+import { formatShortDate } from "../../lib/formatShortDate.js";
 
 export interface EditDriverSheetProps {
   open: boolean;
@@ -92,7 +96,13 @@ function RemovableFee({
     <div className="flex flex-col gap-2">
       <MoneyField label={label} valueMinor={value} onChange={onChange} />
       {value !== null ? (
-        <Button type="button" variant="ghost" className="self-start" onClick={() => onChange(null)}>
+        <Button
+          type="button"
+          data-entry-choice="kept"
+          variant="ghost"
+          className="self-start"
+          onClick={() => onChange(null)}
+        >
           Remove {label.toLowerCase()}
         </Button>
       ) : null}
@@ -119,16 +129,13 @@ export function EditDriverSheet({
   const api = useApi();
   const queryClient = useQueryClient();
   const [nothingChanged, setNothingChanged] = useState(false);
-  const {
-    register,
-    control,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = useForm<EditDriverFormValues>({
-    resolver: zodResolver(editDriverFormSchema),
-    defaultValues: defaultsFor(driver),
-  });
+  const { register, control, handleSubmit, reset, watch, getValues, formState } =
+    useForm<EditDriverFormValues>({
+      resolver: zodResolver(editDriverFormSchema),
+      defaultValues: defaultsFor(driver),
+    });
+
+  const { errors } = formState;
 
   const mutation = useEntryMutation(open, {
     entry: "edit-driver",
@@ -152,6 +159,7 @@ export function EditDriverSheet({
     // Re-seed from the record each time the sheet opens; while open, edits stay local.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
   }, [open]);
+  const was = useFollowRecord({ reset, watch, getValues }, open, defaultsFor(driver));
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title="Edit driver details">
@@ -170,6 +178,7 @@ export function EditDriverSheet({
         }
       >
         <LastEntryNote mutation={mutation} />
+        <MayBeOld reads={[["driver", driver.id]]} />
         <Field label="Name" htmlFor="edit-driver-name" error={errors.name?.message}>
           <Input
             id="edit-driver-name"
@@ -179,6 +188,7 @@ export function EditDriverSheet({
             {...register("name")}
           />
         </Field>
+        <ChangedSince was={was.name} />
         <Field label="Mobile" htmlFor="edit-driver-mobile" optional error={errors.mobile?.message}>
           <Input
             id="edit-driver-mobile"
@@ -189,13 +199,19 @@ export function EditDriverSheet({
             {...register("mobile")}
           />
         </Field>
+        <ChangedSince was={was.mobile} />
 
         <Controller
           control={control}
           name="licenceExpiry"
           render={({ field }) =>
             field.value === null ? (
-              <Button type="button" variant="outline" onClick={() => field.onChange(today)}>
+              <Button
+                type="button"
+                data-entry-choice="kept"
+                variant="outline"
+                onClick={() => field.onChange(today)}
+              >
                 Add licence expiry
               </Button>
             ) : (
@@ -208,6 +224,7 @@ export function EditDriverSheet({
                 />
                 <Button
                   type="button"
+                  data-entry-choice="kept"
                   variant="ghost"
                   className="self-start"
                   onClick={() => field.onChange(null)}
@@ -219,6 +236,8 @@ export function EditDriverSheet({
           }
         />
 
+        <ChangedSince was={was.licenceExpiry && formatShortDate(was.licenceExpiry)} />
+
         <Controller
           control={control}
           name="driverDayFeeMinor"
@@ -226,6 +245,7 @@ export function EditDriverSheet({
             <RemovableFee label="Driver day fee" value={field.value} onChange={field.onChange} />
           )}
         />
+        <ChangedSince was={was.driverDayFeeMinor} />
         <Controller
           control={control}
           name="driverTripFeeMinor"
@@ -233,6 +253,7 @@ export function EditDriverSheet({
             <RemovableFee label="Driver trip fee" value={field.value} onChange={field.onChange} />
           )}
         />
+        <ChangedSince was={was.driverTripFeeMinor} />
         <p className="text-body-sm text-ink-secondary">
           The driver trip fee fills in his fee on trips you book from now on. The driver day fee is
           kept on his record for reference. Changing either never changes anything already recorded.

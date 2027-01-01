@@ -54,7 +54,12 @@ export function EntityHistorySheet({
   const auditState = useQueryState(auditQuery);
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Change history">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Change history"
+      showsFrom={[["audit-log", table, recordId]]}
+    >
       <div className="flex flex-col gap-4 pb-2">
         {auditState.kind === "error" ? (
           <QueryStateFailure

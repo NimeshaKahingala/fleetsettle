@@ -118,7 +118,7 @@ export function SkipDailyLeaseDaySheet({
         }}
       >
         <LastEntryNote mutation={mutation} />
-        <DailyLeaseField entry={entry} />
+        <DailyLeaseField entry={entry} vehicleId={vehicleId} />
         {entry.nothing ? null : (
           <>
             <DailyLeaseDateField label="Skipped date" entry={entry} says={says} />

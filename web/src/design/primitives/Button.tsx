@@ -1,7 +1,8 @@
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
-import { forwardRef } from "react";
+import { forwardRef, useEffect } from "react";
 import { cn } from "../../lib/cn.js";
+import { useSavesHeld } from "../../lib/savesHeld.js";
 
 /**
  * UI §4.3 / §5.3: 44px is the floor for every variant; `cta` is the 56px,
@@ -39,13 +40,28 @@ const buttonVariants = cva(
 export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
   asChild?: boolean;
+  /**
+   * M-28: whether it saves, and so waits while what it would save from is old.
+   * A `cta` is taken to, unless it says not ("Done"); any other has to say so.
+   */
+  saves?: boolean;
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
+  (
+    { className, variant, size, asChild = false, saves = size === "cta", disabled, ...props },
+    ref,
+  ) => {
     const Comp = asChild ? Slot : "button";
+    const { old, join } = useSavesHeld();
+    useEffect(() => (saves ? join() : undefined), [saves, join]);
     return (
-      <Comp className={cn(buttonVariants({ variant, size }), className)} ref={ref} {...props} />
+      <Comp
+        className={cn(buttonVariants({ variant, size }), className)}
+        ref={ref}
+        disabled={(saves && old !== null) || disabled}
+        {...props}
+      />
     );
   },
 );

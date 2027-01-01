@@ -1,10 +1,61 @@
+import { parse, type BusinessDate } from "@fleetsettle/shared";
 import type { VehicleDailyLeaseHistoryRow } from "@fleetsettle/shared/schemas";
+import { ChangedSince } from "../../components/ChangedSince.js";
 import { DateField } from "../../components/DateField.js";
 import { EntityPicker } from "../../components/EntityPicker.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Button } from "../../design/primitives/Button.js";
 import { formatShortDate } from "../../lib/formatShortDate.js";
-import { dailyLeaseDates, type DailyLeaseEntry, type DateProblem } from "./dailyLeaseChoice.js";
+import { Money } from "../../components/Money.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
+import {
+  dailyLeaseDates,
+  dailyLeasesKey,
+  type DailyLeaseEntry,
+  type ChangedSinceOpening,
+  type DateProblem,
+} from "./dailyLeaseChoice.js";
+
+/** M-28: what the newest list says that the sheet did not when it opened. */
+function DailyLeaseChanged({
+  changed: { gone, driver, dates, amount, other },
+  date,
+}: {
+  changed: ChangedSinceOpening;
+  date: BusinessDate;
+}) {
+  const was = [driver, dates && inSentence(dates).replace(/^starts/, "to start")]
+    .filter((one) => one !== undefined)
+    .join(", ");
+  return (
+    <>
+      {was !== "" ? <ChangedSince was={was} /> : null}
+      <div role="status" className="text-body-sm text-ink-primary">
+        {amount !== undefined ? (
+          <p>
+            The daily lease amount has changed since you opened this. The newest is{" "}
+            <Money value={parse(amount.minor)} />, from {formatShortDate(amount.from)}.
+          </p>
+        ) : null}
+        {gone ? (
+          <p>
+            This daily lease is not on the vehicle any more, so nothing can be saved for it. Close
+            this and open it again.
+          </p>
+        ) : null}
+        {other !== undefined ? (
+          <p>
+            On {formatShortDate(date)} the vehicle is on {other.driverName}&apos;s daily lease. To
+            change that one, close this and open it again.
+          </p>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+/** "Running since 1 Dec 2026" within a sentence. */
+const inSentence = (dates: string) => dates.charAt(0).toLowerCase() + dates.slice(1);
 
 /**
  * GAP-323: names the daily lease a sheet is about to change, by its driver and
@@ -12,9 +63,11 @@ import { dailyLeaseDates, type DailyLeaseEntry, type DateProblem } from "./daily
  * with none running and more than one ahead, it asks.
  */
 export function DailyLeaseField({
-  entry: { reading, options, dailyLease, running, choose, today },
+  entry: { reading, options, dailyLease, changed, running, choose, date, today },
+  vehicleId,
 }: {
   entry: DailyLeaseEntry;
+  vehicleId: string;
 }) {
   if (reading.kind === "error") {
     return (
@@ -43,7 +96,13 @@ export function DailyLeaseField({
 
   const dates = dailyLease !== undefined ? dailyLeaseDates(dailyLease, today) : "";
   // The driver alone does not tell two of the same driver's apart.
-  const spoken = dates.charAt(0).toLowerCase() + dates.slice(1);
+  const old = (
+    <>
+      <MayBeOld reads={[dailyLeasesKey(vehicleId)]} />
+      {changed !== null ? <DailyLeaseChanged changed={changed} date={date} /> : null}
+    </>
+  );
+  const spoken = inSentence(dates);
   const picker = {
     label: "Daily lease",
     options: options.map((row) => ({
@@ -62,6 +121,7 @@ export function DailyLeaseField({
           <p className="text-label font-medium text-ink-secondary">Daily lease</p>
           <p className="break-words text-body text-ink-primary">{dailyLease.driverName}</p>
           <p className="text-body-sm text-ink-secondary">{dates}</p>
+          {old}
         </div>
         {options.length > 1 ? (
           <EntityPicker
@@ -70,6 +130,7 @@ export function DailyLeaseField({
               <Button
                 type="button"
                 variant="outline"
+                data-entry-field
                 aria-label={`Change. Daily lease: ${dailyLease.driverName}, ${spoken}`}
                 onClick={openPicker}
               >
@@ -90,6 +151,7 @@ export function DailyLeaseField({
           ? dates
           : `This vehicle has ${options.length.toString()} daily leases agreed and none running. Choose which one.`}
       </p>
+      {old}
     </div>
   );
 }

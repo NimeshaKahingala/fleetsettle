@@ -115,7 +115,7 @@ export function ChangeDailyLeaseRateSheet({
         }}
       >
         <LastEntryNote mutation={mutation} />
-        <DailyLeaseField entry={entry} />
+        <DailyLeaseField entry={entry} vehicleId={vehicleId} />
         {entry.nothing ? null : (
           <>
             <MoneyField

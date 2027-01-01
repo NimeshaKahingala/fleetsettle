@@ -1,6 +1,5 @@
 import type { VehicleResponse } from "@fleetsettle/shared/schemas";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
 import { Button } from "../../design/primitives/Button.js";
 import { Field } from "../../design/primitives/Field.js";
 import { Input } from "../../design/primitives/Input.js";
@@ -8,6 +7,8 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
+import { usePrefill } from "../../lib/usePrefill.js";
+import { ChangedSince } from "../../components/ChangedSince.js";
 
 export interface SetServiceIntervalSheetProps {
   open: boolean;
@@ -30,14 +31,7 @@ export function SetServiceIntervalSheet({
 }: SetServiceIntervalSheetProps) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const [text, setText] = useState(currentServiceIntervalKm?.toString() ?? "");
-
-  useEffect(() => {
-    if (!open) return;
-    setText(currentServiceIntervalKm?.toString() ?? "");
-    // Sync when the sheet opens; while open, user edits should stay local.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open-time reset only
-  }, [open]);
+  const [text, setText, was] = usePrefill(open, currentServiceIntervalKm?.toString() ?? "");
 
   const mutation = useEntryMutation(open, {
     entry: "service-interval",
@@ -65,7 +59,12 @@ export function SetServiceIntervalSheet({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Service interval">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Service interval"
+      heldBy={[["vehicle", vehicleId]]}
+    >
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {
@@ -91,6 +90,7 @@ export function SetServiceIntervalSheet({
             onChange={(e) => setText(e.target.value)}
           />
         </Field>
+        <ChangedSince was={was} />
 
         {mutation.isError ? (
           <p className="text-body-sm text-critical-ink">{mutation.error.message}</p>

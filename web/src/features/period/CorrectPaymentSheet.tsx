@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import type { z } from "zod";
 import { DateField } from "../../components/DateField.js";
 import { Money } from "../../components/Money.js";
+import { MayBeOld } from "../../components/MayBeOld.js";
 import { MoneyField } from "../../components/MoneyField.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Timeline } from "../../components/Timeline.js";
@@ -143,7 +144,12 @@ export function CorrectPaymentSheet({
   );
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Correct this payment">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Correct this payment"
+      heldBy={[["payment"]]}
+    >
       {payment !== null ? (
         <div className="flex flex-col gap-4 pb-2">
           <LastEntryNote mutation={mutation} />
@@ -202,6 +208,7 @@ export function CorrectPaymentSheet({
           ) : timelineEntries.length > 0 ? (
             <div className="flex flex-col gap-3 border-t border-line-hairline pt-4">
               <Label>History</Label>
+              <MayBeOld reads={[["audit-log", "payment", payment.id]]} />
               <Timeline entries={timelineEntries} />
             </div>
           ) : auditState.kind === "pending" || auditState.kind === "idle" ? (

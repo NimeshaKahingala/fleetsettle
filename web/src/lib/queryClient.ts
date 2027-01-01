@@ -1,8 +1,9 @@
 import { MutationCache, QueryCache, QueryClient, type Query } from "@tanstack/react-query";
 import { ApiError, isFromApi, NoAnswerError } from "./api.js";
 import { checkForUpdate } from "./appUpdate.js";
-import { currentVisit, isDialogOpen, noteSave, whenNoDialog } from "./entryOnScreen.js";
+import { currentVisit, isDialogOpen, noteDoubt, noteSave, whenNoDialog } from "./entryOnScreen.js";
 import { shouldRetryQuery } from "./queryRetry.js";
+import { oldReads, SLOW_READ_MS } from "./oldReads.js";
 import { clearSelectedBusinessId } from "./storage.js";
 
 /**
@@ -36,33 +37,43 @@ const ASK_TIMEOUT_MS = 10_000;
  * before it is in doubt. Which reads it would have changed is known only to
  * each sheet's `onSuccess`, so all of them are read again.
  *
- * Not at once. The connection has just failed, and a screen whose read fails
- * puts an error in place of its content: the form that was filled in, or the
- * message that this may have been saved. So the server is first asked, quietly
- * and with one small request at a time, until it answers: soon, then less and
- * less often, and whenever the browser says the connection or the person is
- * back. Only then is anything on screen read.
+ * Not at once: the connection has just failed. So the server is first asked,
+ * quietly and with one small request at a time, until it answers: soon, then
+ * less and less often, and whenever the browser says the connection or the
+ * person is back. Only then is anything on screen read. The library's own
+ * re-read at those two moments is held back meanwhile (GAP-343).
  *
  * Nor behind an open sheet, whose choices may come from those reads: there it
  * starts when the sheet has closed.
  *
- * If the connection goes again meanwhile, or the sign-in runs out, a screen
- * keeps what it was showing and the asking starts over.
+ * Until then a screen keeps what it was showing, and says that it is old and
+ * since when (`NotRefreshed`, M-28). If the connection goes again during the
+ * reading, or the sign-in runs out, the asking starts over. A read that never
+ * comes ends it: the server has answered, that read is called old where it is
+ * shown, and coming back to the tab reads everything again as usual.
  */
-function rereadWhenAnswered(queryClient: QueryClient, ask: () => Promise<unknown>): () => void {
+function rereadWhenAnswered(queryClient: QueryClient, ask: () => Promise<unknown>) {
   let running = false;
   /** A write was lost since the last time everything was read again. */
   let inDoubt = false;
 
   /**
-   * The API's own 500 is an answer: that read shows its error, as it would
-   * have without a lost save, rather than an old figure with nothing to say so.
-   *
-   * A 401 is not. Every read would get one, and "You've been signed out" would
-   * take the place of the entry and of the message that it may have been saved.
-   * The token may yet be renewed; if not, the next thing the person opens says so.
+   * The API's own 500 is an answer: asking again and again would not change
+   * it. A 401 is not: the token may yet be renewed, and until it is every read
+   * would get one.
    */
   const saidNo = (err: unknown) => isFromApi(err) && err.status !== 401;
+
+  const isShown = (query: Query) =>
+    notSession(query) && query.isActive() && query.state.data !== undefined;
+
+  /** What is on screen could not be read again, which is said there as for a read that failed. */
+  const sayOld = (error: Error) => {
+    if (isDialogOpen()) return;
+    for (const query of queryClient.getQueryCache().findAll({ predicate: isShown })) {
+      if (query.state.fetchStatus === "idle") query.setState({ status: "error", error });
+    }
+  };
 
   const answered = async (): Promise<boolean> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -73,7 +84,9 @@ function rereadWhenAnswered(queryClient: QueryClient, ask: () => Promise<unknown
       await Promise.race([ask(), tooLong]);
       return true;
     } catch (err) {
-      return saidNo(err);
+      if (saidNo(err)) return true;
+      sayOld(err as Error);
+      return false;
     } finally {
       clearTimeout(timer);
     }
@@ -95,28 +108,33 @@ function rereadWhenAnswered(queryClient: QueryClient, ask: () => Promise<unknown
     });
   const noDialog = () => new Promise<void>((resolve) => whenNoDialog(resolve));
 
-  /** False if a read of it got no answer, and what was on screen before was put back. */
+  /** False if a read of something on screen got no answer. */
   const reread = async (): Promise<boolean> => {
     const cache = queryClient.getQueryCache();
-    const shown = new Set<unknown>(
-      cache
-        .findAll({ type: "active", predicate: notSession })
-        .filter((query) => query.state.status === "success"),
-    );
+    const shown = new Set<unknown>(cache.findAll({ predicate: isShown }));
     let complete = true;
     const stop = cache.subscribe((event) => {
       if (event.type !== "updated" || event.action.type !== "error") return;
-      if (!shown.has(event.query) || saidNo(event.action.error)) return;
-      complete = false;
-      event.query.setState({ status: "success", error: null, isInvalidated: true });
+      if (shown.has(event.query) && !saidNo(event.action.error)) complete = false;
     });
-    await Promise.all([
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const longEnough = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SLOW_READ_MS);
+    });
+    const everything = Promise.all([
       queryClient.invalidateQueries({
         predicate: (query) => notSession(query) && query.queryKey[0] !== "reports",
       }),
       markReportsStale(queryClient),
     ]);
+    await Promise.race([everything, longEnough]);
+    clearTimeout(timer);
     stop();
+    // Still being tried, but its first try got no answer.
+    const failing = cache
+      .findAll({ predicate: isShown })
+      .some(({ state }) => state.fetchFailureCount > 0 && !saidNo(state.fetchFailureReason));
+    if (failing) complete = false;
     return complete;
   };
 
@@ -135,13 +153,16 @@ function rereadWhenAnswered(queryClient: QueryClient, ask: () => Promise<unknown
     running = false;
   };
 
-  return () => {
-    // For a screen opened before then: it reads for itself.
-    void queryClient.invalidateQueries({ predicate: notSession, refetchType: "none" });
-    inDoubt = true;
-    if (running) return;
-    running = true;
-    void run();
+  return {
+    start: () => {
+      // For a screen opened before then: it reads for itself.
+      void queryClient.invalidateQueries({ predicate: notSession, refetchType: "none" });
+      inDoubt = true;
+      if (running) return;
+      running = true;
+      void run();
+    },
+    isRunning: () => running,
   };
 }
 
@@ -171,7 +192,10 @@ export function createAppQueryClient(ask: () => Promise<unknown>): QueryClient {
         noteSave(false, sentOn.get(mutation));
       },
       onError: (err, _variables, _result, mutation) => {
-        if (err instanceof NoAnswerError) rereadInDoubt();
+        if (err instanceof NoAnswerError) {
+          noteDoubt(sentOn.get(mutation));
+          rereadInDoubt.start();
+        }
         if (!(err instanceof ApiError)) return;
         // GAP-274: this refusal sends the person to look at what was recorded,
         // and everything read since is missing it.
@@ -207,8 +231,16 @@ export function createAppQueryClient(ask: () => Promise<unknown>): QueryClient {
     // GAP-101/UI §9.5: a 4xx is a decided answer, not a hiccup — without this,
     // QueryState's error branch sits behind ~7s of the default 3-attempt
     // backoff before isError ever turns true, on every read in the client.
-    defaultOptions: { queries: { retry: shouldRetryQuery } },
+    defaultOptions: {
+      queries: {
+        retry: shouldRetryQuery,
+        refetchOnWindowFocus: () => !rereadInDoubt.isRunning(),
+        refetchOnReconnect: () => !rereadInDoubt.isRunning(),
+      },
+    },
   });
+  // From the start: what is old before anything asks would otherwise be missed.
+  oldReads(queryClient.getQueryCache());
   const rereadInDoubt = rereadWhenAnswered(queryClient, ask);
   return queryClient;
 }
