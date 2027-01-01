@@ -6,6 +6,15 @@ name: checks
 
 on:
   workflow_call:
+    inputs:
+      # Only pr.yml sends this (GAP-363). The deploy workflows do not, so they
+      # always run everything. Text and not a boolean: a missing answer has to
+      # stay different from `false`, and as a boolean it would become `false`.
+      browser:
+        description: "'false' skips the browser suite; anything else runs it"
+        type: string
+        required: false
+        default: "true"
 
 jobs:
   gate:
@@ -79,6 +88,9 @@ jobs:
   # builds the client with VITE_AUTH_MODE=stub and serves it on localhost,
   # and every API response is a `page.route()` mock.
   browser:
+    # On the job, not on the workflow's trigger: a skipped job still reports,
+    # so a required check is answered instead of pending for ever.
+    if: ${{ inputs.browser != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

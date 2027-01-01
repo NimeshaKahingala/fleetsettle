@@ -26,15 +26,53 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # GAP-363: does this pull request need the database at all? The rule, and why
+  # it may skip, are in scripts/ci-changes.mjs and IG §9.3.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      verify: ${{ steps.decide.outputs.verify }}
+    steps:
+      # The whole history, to find where the branch left its base, without the
+      # contents of old files, which a list of names does not need.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      # No setup-node or install: the script needs only the runner's own Node.
+      # The values go through `env`, never into the command's text, where a
+      # branch name could carry a command of its own.
+      - name: Does the database check need to run?
+        id: decide
+        timeout-minutes: 2
+        run: node scripts/ci-changes.mjs verify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
   verify:
+    needs: changes
+    # Skipped only on an explicit "false". GitHub counts a skipped required
+    # check as passed, so a detector that failed, timed out or said nothing has
+    # to run this job, and `!cancelled()` is what stops its failure skipping it.
+    # Not `always()`, which a newer push could not cancel.
+    if: ${{ !cancelled() && needs.changes.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
     # The suite's time is dominated by round trips to a Neon branch in
-    # us-west-2, and which Azure region the runner lands in is not ours to
-    # choose. Measured 25 Dec 2026, same suite: 10 minutes from westus2 (PR
-    # #203), 35 from centralus (#204), 40 from northcentralus (#205). From
-    # eastus/eastus2 (#206, #207) the old 45-minute limit cancelled it three
-    # times with nothing failing, about 89% through; that projects to ~51
-    # minutes for the whole job. 75 is that plus room for the suite to grow.
+    # us-west-2, and which region the runner lands in is not ours to choose.
+    # Measured 31 Dec 2026, one file at a time: 6 to 8 minutes from a runner
+    # beside the database, 27 to 65 from Azure's western regions, 61 to 73 from
+    # the central ones. Seven of the last eight runs were cancelled here, with
+    # nothing failing; those in the east had 769 to 928 of 1,834 tests done,
+    # which projects to 150 to 180 minutes. So the answer is four files at once
+    # (below) and not a higher limit. To be lowered once there are figures for
+    # that.
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
@@ -76,10 +114,15 @@ jobs:
       # TEST_DATABASE_URL only — DATABASE_URL is deliberately unset here.
       # support/env.ts's safety rail (IG §8.3) requires the two to differ,
       # and there is no "real" branch in this job to point DATABASE_URL at.
+      #
+      # TEST_PARALLEL: four files at once. Allowed here because the branch was
+      # made for this run and nothing else uses it. The files that cannot share
+      # it run by themselves first: api/tests/support/run-alone.ts.
       - name: Integration tests
         run: npm run test:integration -w @fleetsettle/api
         env:
           TEST_DATABASE_URL: ${{ steps.branch.outputs.db_url_pooled }}
+          TEST_PARALLEL: "1"
 
       - name: Delete ephemeral branch
         if: always()

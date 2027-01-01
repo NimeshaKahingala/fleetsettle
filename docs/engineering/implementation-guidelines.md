@@ -1,6 +1,8 @@
 # Implementation Guidelines
 
-**Status:** v1.12 — **§4.3: a constraint is not enough for `generate-billing-periods` (GAP-350, 30 Dec 2026).** It said a duplicate run hits one and stops. For that job a second run asked for the next period instead, and got it.
+**Status:** v1.13 — **§9.3 and §16.3: a pull request to `develop` runs the database check and the browser suite only when it can affect them, and the database check runs four files at once (GAP-363, 1 Jan 2027).** From most GitHub runners the database check could no longer finish inside its 75 minutes: seven of its last eight runs were cancelled with no test failing, and pull requests that touched no API code waited on it too. §8.1 says which files still run alone; §13 records what was not taken.
+
+**v1.12** — **§4.3: a constraint is not enough for `generate-billing-periods` (GAP-350, 30 Dec 2026).** It said a duplicate run hits one and stops. For that job a second run asked for the next period instead, and got it.
 
 **v1.11** — **§9.3 and §16 say the browser tests run in CI (GAP-254, 25 Dec 2026).** Until now no workflow ran any Playwright spec, so the 261 of them — including the only proof that a shell never mounts another shell's screen (W-49) — protected nobody's pull request, and five had sat red on `develop` unnoticed. `checks.yml` gains a `browser` job; §16.1 gains three rows for what only that job can see.
 
@@ -12,7 +14,7 @@
 
 **v1.7** — **§7.5/§7.6 added: the five-step multi-business header rule and the platform tier's structural boundary.** Two new `check-forbidden.mjs` rows in §16.1 — a header-read pattern distinct from the existing body/query one, and a new directory-scoped guard for `queries/platform/`. Mechanises `PLATFORM-ADMIN-AND-MULTI-BUSINESS-DESIGN-2026-08-17.md` §7.2/§7.3/§7.7 (decisions 18, 23). Decided 18 Aug 2026.
 **v1.6.1** — merges two same-day changes: §10 item 10, R2 objects served through the Worker, re-authorised per request, not a presigned URL — reversed by A7/GAP-16 (UI §6.3's M-29, renumbered from a same-day M-28 collision with GAP-101) — and §16.1 gaining a row: a `useQuery(` with no error state is now guard-script-caught (UI §6.4/M-28, GAP-101)
-**Date:** 30 December 2026
+**Date:** 1 January 2027
 **Companions:** `tech-stack.md` (the stack) · `data-model.md` (the schema) · `ui-ux-guidelines.md` (the client) · `user-flows.md` (the behaviour)
 
 **This document is downstream of `tech-stack.md`.** That document decides *what* the stack is; this one decides *how* to build on it — layering, error shape, transactions, testing, CI. Where the two disagree, `tech-stack.md` wins and this document is wrong.
@@ -388,7 +390,7 @@ Once an identity may hold more than one membership, §7.1's chain gains a step: 
 ### 8.1 Two Vitest projects
 
 - **Unit** — pure functions only. The money codec, the business-date helper, allocation ordering, period arithmetic. No DB, no network.
-- **Integration** — the real Hono app via `app.request()` against a **real Neon test branch**. Never mock the database; this schema's correctness is largely its constraints, and a mock has none of them.
+- **Integration** — the real Hono app via `app.request()` against a **real Neon test branch**. Never mock the database; this schema's correctness is largely its constraints, and a mock has none of them. One file at a time, unless `TEST_PARALLEL=1`: then four, which is only safe on a branch nobody else is using. CI's branch is made for one run, so CI sets it. **Some files must have the database to themselves even then**: those that run the nightly job, which works on every business there is; those that take a schema rule off and put it back; and the one about the last platform admin. They are listed, with the reason for each, in `api/tests/support/run-alone.ts`, and run first, one by one, in the same command. A new test that does any of these has to be added there, and a unit test fails until it is.
 
 ### 8.2 The golden fixtures are the regression suite
 
@@ -450,6 +452,23 @@ The Custom Domain is not cosmetic: a `/*` route requires a DNS record to already
 ### 9.3 The gate
 
 One reusable `checks.yml` called by every deploy workflow, so QA and production clear a bit-identical bar: `guard`, `lint`, `lint:css`, `format:check`, `typecheck`, unit and component tests, build. Integration tests run separately, against an ephemeral Neon branch per PR (`integration.yml`).
+
+**Two jobs are slow, and a pull request to `develop` runs each only if it can affect it** (GAP-363):
+
+| | `gate` | `verify` (database) | `browser` |
+|---|---|---|---|
+| Pull request to `develop` | always | unless every changed file is under `web/`, or is prose | unless every changed file is under `api/`, or is prose |
+| Pull request to `main` | always | always | always |
+| Deploy to QA or production | always | not part of a deploy | always |
+
+Prose is `docs/`, `articles/`, `.claude/`, `.agents/` and the Markdown files in the root. The rule lives in `scripts/ci-changes.mjs` alone, with its tests beside it, and each run's summary names the files that decided it. Skipping is safe for four reasons, and each has to stay true:
+
+- **Deny by default.** The script lists what cannot affect a job, never what can. A path nobody thought about runs both: `packages/shared`, the lockfile, every `package.json`, `scripts/` and everything under `.github/`.
+- **It fails open.** A skipped job satisfies a required check, so a broken detector must never look like "nothing changed". Only the exact answer `false` skips. A failure, a timeout, a missing commit or an empty list of files runs the job.
+- **The condition is on the job, never `paths:` on the workflow.** A workflow that did not start reports nothing, and a required check then waits for ever.
+- **Everything runs before production.** The pull request into `main` is the deploy decision (§9.1), so nothing is skipped on it, and the deploy workflows cannot ask for a skip.
+
+**What is given up:** two API pull requests, each green alone and broken together, used to be caught by the next pull request of any kind. Now that is the next one touching the API, or at the latest the one into `main`. **And one gap:** changing the base of an open pull request from `develop` to `main` starts no new run, so its skipped checks stay skipped. Push to it, or close and reopen it, before merging.
 
 The gate carries `NODE_OPTIONS: --max-old-space-size=4096`. Node's default old-space heap is roughly 2 GB and `eslint .` across this workspace exceeds it — type-aware `typescript-eslint` rules hold the whole program graph in memory, so the ceiling rises with the project. It surfaces as **exit 134**, which is SIGABRT and reads like a crashed runner rather than a lint failure. 4 GB and not more: a private repository's runner has 7 GB total.
 
@@ -543,6 +562,12 @@ Each is cheap now and expensive to retrofit.
 - **A reply inbox for WhatsApp.** W-45 put it out of scope deliberately; the number carries an auto-reply pointing at a phone.
 - **Anything that reads a money column into a `number`** (§4.4).
 
+**Considered for the slow database check and not taken (GAP-363, 1 Jan 2027):**
+
+- **Splitting `verify` into parallel jobs, each on its own Neon branch.** The free plan stops at 10 branches (§9.2) and the project keeps four. Three or four branches for each pull request would leave room for one or two pull requests at a time.
+- **Pull requests against Postgres inside the runner, or the in-memory harness, with real Neon nightly and before a release.** It would be quick from any region. It also changes what "verified" means on a pull request, from the database the business runs on to one like it. That is the owner's decision, and it has not been made.
+- **Only raising the time limit.** A runner in the eastern United States would need 150 to 180 minutes, for every push.
+
 ---
 
 ## 14. Version floors
@@ -633,7 +658,7 @@ The aim is not to make the pattern impossible. It is to make every occurrence de
 
 ### 16.3 What runs where
 
-`npm run check` is the whole of the `gate` job (`.github/workflows/checks.yml`, called by every deploy workflow per §9.3), plus a build. **It does not run the browser tests**: those are the `browser` job, and locally `npm run test:e2e -w @fleetsettle/web`. Set `E2E_PORT` when a second checkout may already be serving on 4173, or the run silently tests that one's build. The guard runs first because it is the fastest and catches the highest-consequence errors.
+`npm run check` is the whole of the `gate` job (`.github/workflows/checks.yml`, called by every deploy workflow per §9.3), plus a build. **It does not run the browser tests**: those are the `browser` job, and locally `npm run test:e2e -w @fleetsettle/web`. Nor the integration suite: that is `integration.yml`'s `verify`, and locally `npm run test:integration -w @fleetsettle/api`. On a pull request to `develop` both of those run only when the change can affect them, and CI runs the integration suite four files at once (§9.3, §8.1). Set `E2E_PORT` when a second checkout may already be serving on 4173, or the run silently tests that one's build. The guard runs first because it is the fastest and catches the highest-consequence errors.
 
 A `PostToolUse` hook (`.claude/hooks/guard.mjs`) runs the guard against each file as an agent writes it and **blocks with the reason** on a violation, so a money or timezone mistake is corrected while the reasoning is still in context rather than twenty minutes later in CI. Writing a migration additionally surfaces the money-table checklist — including the `assert_period_open()` array, which has already been missed once.
 
