@@ -1,9 +1,7 @@
-import type { BusinessDate } from "@fleetsettle/shared";
+import { pausedByTrip, type BusinessDate } from "@fleetsettle/shared";
 import type { VehicleCalendarDay, VehicleDailyLeaseHistoryRow } from "@fleetsettle/shared/schemas";
 import { and, eq, gte, isNull, lte } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
-// The rule the screen itself uses, so that these two can not come apart.
-import { pausedByTrip } from "../../../web/src/features/trips/pausedDays.js";
 import { writer } from "../../src/db/client.js";
 import { accountingPeriod, dayRecord, trip } from "../../src/db/schema.js";
 import { fillDayCardsForBusiness } from "../../src/domain/day-card-generation.js";
@@ -33,10 +31,11 @@ import { TestContext } from "../support/factories.js";
  * lease and what they are worth. A hold on a day leaves the day with the daily
  * lease (ST-5), and the calendar showed the hold alone, so nothing was said.
  *
- * The warning is held against what booking does. Every case is set up on two
- * vehicles and the trip is booked on one of them. The month is then closed on
- * both, which makes the next month's cards. What the other vehicle can still
- * record on those days, and this one can not, is what the trip took.
+ * The warning is held against what booking does: `pausedByTrip` is the function
+ * the screen warns with. Every case is set up on two vehicles and the trip is
+ * booked on one of them. The month is then closed on both, which makes the next
+ * month's cards. What the other vehicle can still record on those days, and
+ * this one can not, is what the trip took.
  */
 const db = writer(TEST_DATABASE_URL);
 afterAll(async () => {

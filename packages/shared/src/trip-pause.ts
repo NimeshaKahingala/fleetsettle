@@ -1,11 +1,14 @@
-import type { VehicleCalendarDay, VehicleDailyLeaseHistoryRow } from "@fleetsettle/shared/schemas";
-import { agreedAmountOn } from "../vehicles/dailyLeaseAmounts.js";
+/**
+ * F-5.1 step 3: what a trip over these days takes from the daily lease. The
+ * screen warns with it before booking, and the API's tests hold it against what
+ * booking then does (`trip-warning-over-hold.test.ts`). It is here because both
+ * read it: a change to it has to run both of their checks (IG §9.3).
+ */
+import { agreedAmountOn } from "./daily-lease-amounts.js";
+import { add, parse, ZERO, type Minor } from "./money.js";
+import type { VehicleCalendarDay, VehicleDailyLeaseHistoryRow } from "./schemas/index.js";
 
 /**
- * F-5.1 step 3: what a trip over these days takes from the daily lease. On its
- * own so that the API's tests can hold it against what booking then does
- * (api/tests/integration/trip-warning-over-hold.test.ts).
- *
  * - GAP-314: a recorded day keeps its record and its money, so it is not paused.
  * - GAP-345: a day only on hold is still the daily lease's (ST-5), and the hold
  *   says whose. Two holds can share a day, which is one day all the same.
@@ -16,7 +19,7 @@ import { agreedAmountOn } from "../vehicles/dailyLeaseAmounts.js";
 export function pausedByTrip(
   calendar: readonly VehicleCalendarDay[],
   dailyLeases: readonly VehicleDailyLeaseHistoryRow[],
-): { days: number; incomeMinor: bigint | undefined } {
+): { days: number; incomeMinor: Minor | undefined } {
   const takenFrom = new Map<string, string>();
   for (const day of calendar) {
     const unrecorded = day.dayRecordState === null || day.dayRecordState === "open";
@@ -26,12 +29,12 @@ export function pausedByTrip(
   }
 
   const byId = new Map(dailyLeases.map((row) => [row.id, row]));
-  let incomeMinor: bigint | undefined = 0n;
+  let incomeMinor = ZERO;
   for (const [businessDate, dailyLeaseId] of takenFrom) {
     const dailyLease = byId.get(dailyLeaseId);
     const inForce = dailyLease && agreedAmountOn(dailyLease, businessDate);
     if (inForce === undefined) return { days: takenFrom.size, incomeMinor: undefined };
-    incomeMinor += BigInt(inForce.dailyLeaseAmountMinor);
+    incomeMinor = add(incomeMinor, parse(inForce.dailyLeaseAmountMinor));
   }
   return { days: takenFrom.size, incomeMinor };
 }

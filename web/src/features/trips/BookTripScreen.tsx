@@ -1,6 +1,7 @@
 import {
   addDays,
   inclusiveDays,
+  pausedByTrip,
   toWire,
   type BusinessDate,
   type Minor,
@@ -42,7 +43,6 @@ import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { useEntryMutation, type HeldRequest } from "../../lib/useEntryMutation.js";
 import { ChangedSince } from "../../components/ChangedSince.js";
 import { MayBeOld } from "../../components/MayBeOld.js";
-import { pausedByTrip } from "./pausedDays.js";
 
 const SOURCE_TYPE_LABEL: Record<VehicleDoubleBookedDetails["conflict"]["sourceType"], string> = {
   lease: "a monthly lease",
@@ -423,7 +423,7 @@ export function BookTripScreen({
                   <>
                     {" "}
                     — its expected income (
-                    <Money value={pausedIncomeMinor as Minor} />) disappears
+                    <Money value={pausedIncomeMinor} />) disappears
                   </>
                 ) : null}
                 .
