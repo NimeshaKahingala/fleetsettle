@@ -38,10 +38,12 @@ export async function findFirstDayTaken(
     dailyLeaseDay(await findFirstDayRan(db, vehicleId, from, to)),
   ];
   // On a day two of them name, the earlier of this list stands: a booked trip has its day.
-  return found.reduce((first, next) =>
-    first === undefined || (next !== undefined && next.businessDate < first.businessDate)
-      ? next
-      : first,
+  return found.reduce<BookingOnDates | undefined>(
+    (first, next) =>
+      first === undefined || (next !== undefined && next.businessDate < first.businessDate)
+        ? next
+        : first,
+    undefined,
   );
 }
 
