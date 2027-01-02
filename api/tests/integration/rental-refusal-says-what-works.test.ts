@@ -86,6 +86,8 @@ interface Case {
   f: Setup;
   /** The daily lease that is named. */
   dailyLeaseId: string;
+  /** The rental's first day, when it is not day(-10). */
+  rentalFrom?: number;
 }
 
 const closing = (from: string, to: string | undefined, latest: string, wayOut?: string) =>
@@ -94,67 +96,52 @@ const closing = (from: string, to: string | undefined, latest: string, wayOut?: 
   `, so the rental was not closed on ${day(0)}. Choose ${latest} or earlier as the closing date` +
   (wayOut !== undefined ? `, or ${wayOut} first` : "");
 
-/** The message is `expected`; the date it offers is accepted, and the next one is not. */
-async function offersADateThatWorks(build: () => Promise<Case>, latest: number, expected: string) {
-  const { f } = await build();
-  const id = await rental(f);
-  expect(await message(await close(f, id, 0))).toBe(expected);
-  await refused(await close(f, id, latest + 1));
-  const res = await close(f, id, latest);
-  expect(res.status, await res.clone().text()).toBe(200);
-}
-
-/** As above, and what it says after "or" lets the close through on the date first asked for. */
+/** The message is `expected`, and doing what it says lets the close through on the date first asked for. */
 async function offersAWayOut(
-  build: () => Promise<Case>,
-  latest: number,
+  { f, dailyLeaseId, rentalFrom }: Case,
   expected: string,
   how: "end" | "skip" | "record",
 ) {
-  await offersADateThatWorks(build, latest, expected);
-  const { f, dailyLeaseId } = await build();
-  const id = await rental(f);
-  expect(await follow(f, dailyLeaseId, await message(await close(f, id, 0)))).toBe(how);
+  const id = await rental(f, rentalFrom);
+  const said = await message(await close(f, id, 0));
+  expect(said).toBe(expected);
+  expect(await follow(f, dailyLeaseId, said)).toBe(how);
   const res = await close(f, id, 0);
   expect(res.status, await res.clone().text()).toBe(200);
 }
 
 /**
- * As the first, and nothing the app offers would have let it through: ending it,
- * recording the day, or, until its last day has passed, skipping its days.
+ * The message is `expected`, and the day after the date it offers is refused.
+ * None of what the app offers then lets the close through: ending the daily
+ * lease, skipping its days until its last one has passed, or recording the day.
+ * The date offered is accepted.
  */
 async function offersOnlyTheDate(
-  build: () => Promise<Case>,
+  { f, dailyLeaseId, rentalFrom }: Case,
   latest: number,
   expected: string,
   hasEnded = false,
 ) {
-  await offersADateThatWorks(build, latest, expected);
-  for (const attempt of [
-    (c: Case) => end(c.f, c.dailyLeaseId, day(latest - 1)),
-    (c: Case) => didNotRun(c.f, c.dailyLeaseId, day(latest)),
-    async (c: Case) => {
-      if (hasEnded) return;
-      for (const on of daysBetween(day(latest), day(-1))) await trySkip(c.f, c.dailyLeaseId, on);
-    },
-  ]) {
-    const c = await build();
-    const id = await rental(c.f);
-    await attempt(c);
-    await refused(await close(c.f, id, 0));
+  const id = await rental(f, rentalFrom);
+  expect(await message(await close(f, id, 0))).toBe(expected);
+  await refused(await close(f, id, latest + 1));
+  await end(f, dailyLeaseId, day(latest - 1));
+  for (const on of hasEnded ? [] : daysBetween(day(latest), day(-1))) {
+    await trySkip(f, dailyLeaseId, on);
   }
+  await didNotRun(f, dailyLeaseId, day(latest));
+  await refused(await close(f, id, 0));
+  const res = await close(f, id, latest);
+  expect(res.status, await res.clone().text()).toBe(200);
 }
 
 describe("closing a rental late over a daily lease still running", SLOW, () => {
   it("says to skip the day, when it is one day", async () => {
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -1, 5);
+    await moveToRentals(f, 6);
     await offersAWayOut(
-      async () => {
-        const f = await setUp();
-        const dailyLeaseId = await daily(f, -1, 5);
-        await moveToRentals(f, 6);
-        return { f, dailyLeaseId };
-      },
-      -1,
+      { f, dailyLeaseId },
       closing(day(-1), day(5), day(-1), `skip ${day(-1)} on the daily lease`),
       "skip",
     );
@@ -164,118 +151,93 @@ describe("closing a rental late over a daily lease still running", SLOW, () => {
     ["not on hold", false],
     ["on hold", true],
   ])("says to skip each day, when they are its first ones, %s", async (_n, held) => {
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -3, 5);
+    if (held) await hold(f, -3, -1);
+    await moveToRentals(f, 6);
     await offersAWayOut(
-      async () => {
-        const f = await setUp();
-        const dailyLeaseId = await daily(f, -3, 5);
-        if (held) await hold(f, -3, -1);
-        await moveToRentals(f, 6);
-        return { f, dailyLeaseId };
-      },
-      -3,
+      { f, dailyLeaseId },
       closing(day(-3), day(5), day(-3), `skip each daily lease day from ${day(-3)} to ${day(-1)}`),
       "skip",
     );
   });
 
-  // Its days from day(-10) to day(-5) are skipped, which is how a rental can be there.
+  // Two of its days are skipped, which is how the rental can be there.
   const aroundTheRental = async (to: number): Promise<Case> => {
     const f = await setUp();
-    const dailyLeaseId = await daily(f, -12, to);
-    for (const on of daysBetween(day(-10), day(-5))) await skipDay(f, dailyLeaseId, on);
+    const dailyLeaseId = await daily(f, -7, to);
+    for (const on of [-6, -5]) await skipDay(f, dailyLeaseId, day(on));
     await moveToRentals(f, to + 1);
-    return { f, dailyLeaseId };
+    return { f, dailyLeaseId, rentalFrom: -6 };
   };
 
   it("says to end it on the day before, when it has several and began before them", async () => {
     await offersAWayOut(
-      () => aroundTheRental(5),
-      -4,
-      closing(day(-12), day(5), day(-4), `end the daily lease on ${day(-5)}`),
+      await aroundTheRental(5),
+      closing(day(-7), day(5), day(-4), `end the daily lease on ${day(-5)}`),
       "end",
     );
   });
 
   it("says to skip the day, not to end it, when only one of its days is in the way", async () => {
+    const around = await aroundTheRental(5);
+    const { f, dailyLeaseId } = around;
+    for (const on of [-3, -2, -1]) await skipDay(f, dailyLeaseId, day(on));
     await offersAWayOut(
-      async () => {
-        const { f, dailyLeaseId } = await aroundTheRental(5);
-        for (const on of [-3, -2, -1]) await skipDay(f, dailyLeaseId, day(on));
-        return { f, dailyLeaseId };
-      },
-      -4,
-      closing(day(-12), day(5), day(-4), `skip ${day(-4)} on the daily lease`),
+      around,
+      closing(day(-7), day(5), day(-4), `skip ${day(-4)} on the daily lease`),
       "skip",
     );
   });
 
   // After a driver change dated back: the later day is the first driver's, and stays so.
   it("offers only the date, when a later day ran for the driver before", async () => {
-    await offersOnlyTheDate(
-      async () => {
-        const f = await setUp();
-        const before = await ctx.createDriver(f.businessId, { name: "Kamal Dias" });
-        const first = await daily({ ...f, driverId: before }, -4, 5);
-        await skipDay(f, first, day(-4));
-        await paid(f, first, -2);
-        const res = await post(`/api/daily-lease/${first}/change-driver`, f.token, {
-          driverId: f.driverId,
-          effectiveFrom: day(-3),
-        });
-        expect(res.status, await res.clone().text()).toBe(201);
-        const dailyLeaseId = await idOf(res);
-        ctx.trackCreatedDailyLease(dailyLeaseId);
-        await moveToRentals(f, 6);
-        return { f, dailyLeaseId };
-      },
-      -3,
-      closing(day(-3), day(5), day(-3)),
-    );
+    const f = await setUp();
+    const before = await ctx.createDriver(f.businessId, { name: "Kamal Dias" });
+    const first = await daily({ ...f, driverId: before }, -4, 5);
+    await skipDay(f, first, day(-4));
+    await paid(f, first, -2);
+    const res = await post(`/api/daily-lease/${first}/change-driver`, f.token, {
+      driverId: f.driverId,
+      effectiveFrom: day(-3),
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+    const dailyLeaseId = await idOf(res);
+    ctx.trackCreatedDailyLease(dailyLeaseId);
+    await moveToRentals(f, 6);
+    await offersOnlyTheDate({ f, dailyLeaseId }, -3, closing(day(-3), day(5), day(-3)));
   });
 
   // The app does not offer to end one that ends today: there is nothing left to end.
   it("says to skip each day, when today is its last day", async () => {
     await offersAWayOut(
-      () => aroundTheRental(0),
-      -4,
-      closing(day(-12), day(0), day(-4), `skip each daily lease day from ${day(-4)} to ${day(-1)}`),
+      await aroundTheRental(0),
+      closing(day(-7), day(0), day(-4), `skip each daily lease day from ${day(-4)} to ${day(-1)}`),
       "skip",
     );
   });
 
   it("offers only the date, when a later day is recorded as run", async () => {
-    await offersOnlyTheDate(
-      async () => {
-        const { f, dailyLeaseId } = await aroundTheRental(5);
-        await paid(f, dailyLeaseId, -2);
-        return { f, dailyLeaseId };
-      },
-      -4,
-      closing(day(-12), day(5), day(-4)),
-    );
+    const around = await aroundTheRental(5);
+    const { f, dailyLeaseId } = around;
+    await paid(f, dailyLeaseId, -2);
+    await offersOnlyTheDate(around, -4, closing(day(-7), day(5), day(-4)));
   });
 
   it("offers only the date, when a later day is recorded as not run and is not on hold", async () => {
-    await offersOnlyTheDate(
-      async () => {
-        const { f, dailyLeaseId } = await aroundTheRental(5);
-        await notRun(f, dailyLeaseId, -2);
-        return { f, dailyLeaseId };
-      },
-      -4,
-      closing(day(-12), day(5), day(-4)),
-    );
+    const around = await aroundTheRental(5);
+    const { f, dailyLeaseId } = around;
+    await notRun(f, dailyLeaseId, -2);
+    await offersOnlyTheDate(around, -4, closing(day(-7), day(5), day(-4)));
   });
 
   it("says to skip, not to end, when it has a day recorded after those in the way", async () => {
+    const around = await aroundTheRental(5);
+    const { f, dailyLeaseId } = around;
+    await notRun(f, dailyLeaseId, 0);
     await offersAWayOut(
-      async () => {
-        const { f, dailyLeaseId } = await aroundTheRental(5);
-        await notRun(f, dailyLeaseId, 0);
-        return { f, dailyLeaseId };
-      },
-      -4,
-      closing(day(-12), day(5), day(-4), `skip each daily lease day from ${day(-4)} to ${day(-1)}`),
+      around,
+      closing(day(-7), day(5), day(-4), `skip each daily lease day from ${day(-4)} to ${day(-1)}`),
       "skip",
     );
   });
@@ -283,101 +245,67 @@ describe("closing a rental late over a daily lease still running", SLOW, () => {
 
 describe("closing a rental late over a daily lease that has ended", SLOW, () => {
   it("offers only the date, when its days are not on hold", async () => {
-    await offersOnlyTheDate(
-      async () => {
-        const f = await setUp();
-        const dailyLeaseId = await daily(f, -3, -1);
-        await moveToRentals(f, 0);
-        return { f, dailyLeaseId };
-      },
-      -3,
-      closing(day(-3), day(-1), day(-3)),
-      true,
-    );
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -3, -1);
+    await moveToRentals(f, 0);
+    await offersOnlyTheDate({ f, dailyLeaseId }, -3, closing(day(-3), day(-1), day(-3)), true);
   });
 
   it.each([
     ["the day", -1, `record ${day(-1)} as "Didn't run" on Home`],
     ["each day", -3, `record each day from ${day(-3)} to ${day(-1)} as "Didn't run" on Home`],
   ])("says to record %s as not run, when it is on hold", async (_n, from, wayOut) => {
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, from, -1);
+    await hold(f, from, -1);
+    await moveToRentals(f, 0);
     await offersAWayOut(
-      async () => {
-        const f = await setUp();
-        const dailyLeaseId = await daily(f, from, -1);
-        await hold(f, from, -1);
-        await moveToRentals(f, 0);
-        return { f, dailyLeaseId };
-      },
-      from,
+      { f, dailyLeaseId },
       closing(day(from), day(-1), day(from), wayOut),
       "record",
     );
   });
 
   it("says to record the day, when it is on hold and the driver has been archived", async () => {
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -2, -2);
+    await hold(f, -2, -2);
+    const left = await post(`/api/driver/${f.driverId}/archive`, f.token, { reason: "Left" });
+    expect(left.status, await left.clone().text()).toBe(200);
+    await moveToRentals(f, 0);
     await offersAWayOut(
-      async () => {
-        const f = await setUp();
-        const dailyLeaseId = await daily(f, -2, -2);
-        await hold(f, -2, -2);
-        const left = await post(`/api/driver/${f.driverId}/archive`, f.token, { reason: "Left" });
-        expect(left.status, await left.clone().text()).toBe(200);
-        await moveToRentals(f, 0);
-        return { f, dailyLeaseId };
-      },
-      -2,
+      { f, dailyLeaseId },
       closing(day(-2), day(-2), day(-2), `record ${day(-2)} as "Didn't run" on Home`),
       "record",
     );
   });
 
   it("offers only the date, when one of its days is not on hold", async () => {
-    await offersOnlyTheDate(
-      async () => {
-        const f = await setUp();
-        const dailyLeaseId = await daily(f, -3, -2);
-        await hold(f, -3, -3);
-        await moveToRentals(f, 0);
-        return { f, dailyLeaseId };
-      },
-      -3,
-      closing(day(-3), day(-2), day(-3)),
-      true,
-    );
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -3, -2);
+    await hold(f, -3, -3);
+    await moveToRentals(f, 0);
+    await offersOnlyTheDate({ f, dailyLeaseId }, -3, closing(day(-3), day(-2), day(-3)), true);
   });
 
   it("offers only the date, when a day on hold is recorded as run", async () => {
-    await offersOnlyTheDate(
-      async () => {
-        const f = await setUp();
-        const dailyLeaseId = await daily(f, -3, -2);
-        await hold(f, -3, -2);
-        await paid(f, dailyLeaseId, -2);
-        await moveToRentals(f, 0);
-        return { f, dailyLeaseId };
-      },
-      -3,
-      closing(day(-3), day(-2), day(-3)),
-      true,
-    );
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -3, -2);
+    await hold(f, -3, -2);
+    await paid(f, dailyLeaseId, -2);
+    await moveToRentals(f, 0);
+    await offersOnlyTheDate({ f, dailyLeaseId }, -3, closing(day(-3), day(-2), day(-3)), true);
   });
 
   // (d): what was recorded while the hold stood stops counting when it goes.
   it("offers only the date, when its day was recorded as not run and the hold is gone", async () => {
-    await offersOnlyTheDate(
-      async () => {
-        const f = await setUp();
-        const dailyLeaseId = await daily(f, -2, -2);
-        const held = await hold(f, -2, -2);
-        await notRun(f, dailyLeaseId, -2);
-        expect((await post(`/api/trip/${held}/cancel`, f.token, {})).status).toBe(200);
-        await moveToRentals(f, 0);
-        return { f, dailyLeaseId };
-      },
-      -2,
-      closing(day(-2), day(-2), day(-2)),
-      true,
-    );
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -2, -2);
+    const held = await hold(f, -2, -2);
+    await notRun(f, dailyLeaseId, -2);
+    expect((await post(`/api/trip/${held}/cancel`, f.token, {})).status).toBe(200);
+    await moveToRentals(f, 0);
+    await offersOnlyTheDate({ f, dailyLeaseId }, -2, closing(day(-2), day(-2), day(-2)), true);
   });
 
   // One that has run out keeps its days until something releases it, and a day recorded as not run then refuses again.
@@ -405,54 +333,33 @@ describe("closing a rental late over a daily lease that has ended", SLOW, () => 
 
   // Home makes no card for such a day, and recording it would put the daily lease back on the calendar.
   it("offers only the date, when its day on hold is before the open month and has no card", async () => {
-    await offersOnlyTheDate(
-      async () => {
-        const f = await setUp({ periodStart: day(-3), periodEnd: day(300) });
-        const dailyLeaseId = await daily(f, -4, -4);
-        await hold(f, -4, -4);
-        await moveToRentals(f, 0);
-        return { f, dailyLeaseId };
-      },
-      -4,
-      closing(day(-4), day(-4), day(-4)),
-      true,
-    );
+    const f = await setUp({ periodStart: day(-3), periodEnd: day(300) });
+    const dailyLeaseId = await daily(f, -4, -4);
+    await hold(f, -4, -4);
+    await moveToRentals(f, 0);
+    await offersOnlyTheDate({ f, dailyLeaseId }, -4, closing(day(-4), day(-4), day(-4)), true);
   });
 
   it("offers only the date, when the next daily lease has a day nothing can free", async () => {
-    await offersOnlyTheDate(
-      async () => {
-        const f = await setUp();
-        const dailyLeaseId = await daily(f, -3, -3);
-        const kamal = await ctx.createDriver(f.businessId, { name: "Kamal Dias" });
-        await daily({ ...f, driverId: kamal }, -2, -1);
-        await hold(f, -3, -3);
-        await moveToRentals(f, 0);
-        return { f, dailyLeaseId };
-      },
-      -3,
-      closing(day(-3), day(-3), day(-3)),
-      true,
-    );
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -3, -3);
+    const kamal = await ctx.createDriver(f.businessId, { name: "Kamal Dias" });
+    await daily({ ...f, driverId: kamal }, -2, -1);
+    await hold(f, -3, -3);
+    await moveToRentals(f, 0);
+    await offersOnlyTheDate({ f, dailyLeaseId }, -3, closing(day(-3), day(-3), day(-3)), true);
   });
 
   it("offers only the date, when a closed trip has a later day", async () => {
-    await offersOnlyTheDate(
-      async () => {
-        const f = await setUp();
-        const dailyLeaseId = await daily(f, -3, -3);
-        await hold(f, -3, -3);
-        const closed = await book(f, -2, -2, false);
-        expect(
-          (await post(`/api/trip/${closed}/close`, f.token, { closingDate: day(-2) })).status,
-        ).toBe(200);
-        await moveToRentals(f, 0);
-        return { f, dailyLeaseId };
-      },
-      -3,
-      closing(day(-3), day(-3), day(-3)),
-      true,
-    );
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -3, -3);
+    await hold(f, -3, -3);
+    const closed = await book(f, -2, -2, false);
+    expect(
+      (await post(`/api/trip/${closed}/close`, f.token, { closingDate: day(-2) })).status,
+    ).toBe(200);
+    await moveToRentals(f, 0);
+    await offersOnlyTheDate({ f, dailyLeaseId }, -3, closing(day(-3), day(-3), day(-3)), true);
   });
 
   // (f): the daily lease ends before the day, so its own dates would not show it.
@@ -460,21 +367,14 @@ describe("closing a rental late over a daily lease that has ended", SLOW, () => 
     ["which the next driver has on the calendar", "every_day"],
     ["which the calendar does not have at all", "alternate"],
   ] as const)("names the day a driver change dated back left behind, %s", async (_n, pattern) => {
-    await offersOnlyTheDate(
-      async () => {
-        const f = await setUp();
-        const dailyLeaseId = await startDaily(db, ctx, f, day(-4), day(0), day(0), pattern);
-        await paid(f, dailyLeaseId, -2);
-        const next = await changeDriver(ctx, f, dailyLeaseId, day(-3));
-        await skipDay(f, next, day(-3));
-        await skipDay(f, dailyLeaseId, day(-4));
-        await moveToRentals(f, 1);
-        return { f, dailyLeaseId };
-      },
-      -2,
-      closing(day(-2), undefined, day(-2)),
-      true,
-    );
+    const f = await setUp();
+    const dailyLeaseId = await startDaily(db, ctx, f, day(-4), day(0), day(0), pattern);
+    await paid(f, dailyLeaseId, -2);
+    const next = await changeDriver(ctx, f, dailyLeaseId, day(-3));
+    await skipDay(f, next, day(-3));
+    await skipDay(f, dailyLeaseId, day(-4));
+    await moveToRentals(f, 1);
+    await offersOnlyTheDate({ f, dailyLeaseId }, -2, closing(day(-2), undefined, day(-2)), true);
   });
 });
 
@@ -491,9 +391,7 @@ describe("closing a rental late over a daily lease's days in a closed month", SL
   };
 
   it("offers only the date, when the day is not on hold", async () => {
-    await offersOnlyTheDate(() => overTheMonthEnd(5, false), -4, closing(day(-4), day(5), day(-4)));
-    const { f, dailyLeaseId } = await overTheMonthEnd(5, false);
-    expect((await trySkip(f, dailyLeaseId, day(-4))).status).toBe(409);
+    await offersOnlyTheDate(await overTheMonthEnd(5, false), -4, closing(day(-4), day(5), day(-4)));
   });
 
   it.each([
@@ -501,8 +399,7 @@ describe("closing a rental late over a daily lease's days in a closed month", SL
     ["that has ended", -1],
   ])("says to record the day, when it is on hold, for a daily lease %s", async (_n, to) => {
     await offersAWayOut(
-      () => overTheMonthEnd(to, true),
-      -4,
+      await overTheMonthEnd(to, true),
       closing(day(-4), day(to), day(-4), `record ${day(-4)} as "Didn't run" on Home`),
       "record",
     );

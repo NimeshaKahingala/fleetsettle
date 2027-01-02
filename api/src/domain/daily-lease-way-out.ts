@@ -117,10 +117,9 @@ export async function findWayOut(
 
   const ways = new Map<string, WayOut>();
   for (const lease of leases) {
-    const days = inTheWay
-      .filter((day) => day.sourceId === lease.id)
-      .map((day) => day.businessDate as BusinessDate)
-      .sort();
+    // Once each: a day can be both on the calendar and on hold.
+    const its = inTheWay.filter((day) => day.sourceId === lease.id);
+    const days = [...new Set(its.map((day) => day.businessDate as BusinessDate))].sort();
     // Past the calendar `findBookingOnDates` goes by the daily lease's own dates.
     const goesPastTheCalendar =
       (to === null || (to > horizonEnd && to >= lease.effectiveFrom)) &&
