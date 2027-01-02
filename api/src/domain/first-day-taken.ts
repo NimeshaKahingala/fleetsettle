@@ -95,16 +95,16 @@ export async function listDailyLeaseDaysOnHold(
     const days = new Set(
       planLeaseDays(lease, { ...facts, holders: [], rentals }, first, last).toReserve,
     );
-    for (const card of didNotRun) {
-      if (card.dailyLeaseId === lease.id) days.delete(card.businessDate as BusinessDate);
-    }
-    const its = held.filter((date) => days.has(date as BusinessDate));
+    const notRun = new Set(
+      didNotRun.filter((card) => card.dailyLeaseId === lease.id).map((card) => card.businessDate),
+    );
+    const its = held.filter((date) => days.has(date as BusinessDate) && !notRun.has(date));
     if (its.length === 0) continue;
     // A driver who has been archived gets back the days gone, not today's or
     // later ones (`restoreDailyLeaseOccupancy`), so those are free.
     const driver = await findDriverForBusiness(db, businessId, lease.driverId);
-    for (const businessDate of its) {
-      if (driver?.voidedAt && businessDate >= today) break;
+    const stillIts = driver?.voidedAt ? its.filter((date) => date < today) : its;
+    for (const businessDate of stillIts) {
       found.push({ sourceType: "daily_lease", sourceId: lease.id, businessDate });
     }
   }

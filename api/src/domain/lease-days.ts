@@ -163,21 +163,21 @@ type WhatNow = (wayOut: string | null, taken?: string) => string;
 
 const isTaken = (day: string | undefined) => (day !== undefined ? `${day} is taken. ` : "");
 
+const orFirst = (wayOut: string | null) => (wayOut !== null ? `, or ${wayOut} first` : "");
+
 const notStarted: WhatNow = (wayOut, taken) =>
-  `the rental was not started. ${isTaken(taken)}Choose other dates${wayOut !== null ? `, or ${wayOut} first` : ""}`;
+  `the rental was not started. ${isTaken(taken)}Choose other dates${orFirst(wayOut)}`;
 
 /** `latest` is the day in the way, the first that somebody else has: the handover may be on it (W-46), and no day before it is anybody's. */
 const notClosedOn =
   (closingDate: string, latest: string): WhatNow =>
   (wayOut) =>
-    `the rental was not closed on ${closingDate}. Choose ${latest} or earlier as the closing date` +
-    (wayOut !== null ? `, or ${wayOut} first` : "");
+    `the rental was not closed on ${closingDate}. Choose ${latest} or earlier as the closing date${orFirst(wayOut)}`;
 
 const notExtendedTo =
   (endDate: string): WhatNow =>
   (wayOut, taken) =>
-    `the rental was not extended to ${endDate} and nothing was recorded. ${isTaken(taken)}Credit the days instead` +
-    (wayOut !== null ? `, or ${wayOut} first` : "");
+    `the rental was not extended to ${endDate} and nothing was recorded. ${isTaken(taken)}Credit the days instead${orFirst(wayOut)}`;
 
 /** What the rental asked for: its days up to `to`, which is null when it has no last day. */
 interface Asked {
@@ -186,60 +186,76 @@ interface Asked {
   today: BusinessDate;
 }
 
-/** Names what has the day, in words the person can act on. */
-async function bookedError(
+/** A trip has the day. */
+async function tripError(
+  db: Tx | Writer,
+  businessId: string,
+  booking: BookingOnDates,
+  whatNow: WhatNow,
+): Promise<VehicleDoubleBookedError> {
+  const trip = await findTripForBusiness(db, businessId, booking.sourceId);
+  if (trip === undefined) return new VehicleDoubleBookedError();
+  const customer =
+    trip.customerId !== null
+      ? await findCustomerForBusiness(db, businessId, trip.customerId)
+      : undefined;
+  const conflict: VehicleDoubleBookedConflict = {
+    sourceType: "trip",
+    from: trip.startDate,
+    to: trip.endDate,
+    holderLabel: customer?.name ?? "no customer on file",
+    destination: trip.destination,
+  };
+  const forWhom = customer !== undefined ? ` for ${customer.name}` : "";
+  const message =
+    `This vehicle has a trip from ${trip.startDate} ${until(trip.endDate)}${forWhom}, so ` +
+    whatNow(trip.status === "closed" ? null : "cancel the trip");
+  return new VehicleDoubleBookedError(message, { conflict, nextFreeFrom: null });
+}
+
+/** A daily lease has the day. */
+async function dailyLeaseError(
   db: Tx | Writer,
   { rental, to, today }: Asked,
   booking: BookingOnDates,
   whatNow: WhatNow,
 ): Promise<VehicleDoubleBookedError> {
   const { businessId } = rental;
-  let conflict: VehicleDoubleBookedConflict;
-  let message: string;
-  if (booking.sourceType === "trip") {
-    const trip = await findTripForBusiness(db, businessId, booking.sourceId);
-    if (trip === undefined) return new VehicleDoubleBookedError();
-    const customer =
-      trip.customerId !== null
-        ? await findCustomerForBusiness(db, businessId, trip.customerId)
-        : undefined;
-    conflict = {
-      sourceType: "trip",
-      from: trip.startDate,
-      to: trip.endDate,
-      holderLabel: customer?.name ?? "no customer on file",
-      destination: trip.destination,
-    };
-    message =
-      `This vehicle has a trip from ${trip.startDate} ${until(trip.endDate)}` +
-      `${customer !== undefined ? ` for ${customer.name}` : ""}, so ` +
-      whatNow(trip.status === "closed" ? null : "cancel the trip");
-  } else {
-    const dailyLease = await findDailyLeaseForBusiness(db, businessId, booking.sourceId);
-    if (dailyLease === undefined) return new VehicleDoubleBookedError();
-    const driver = await findDriverForBusiness(db, businessId, dailyLease.driverId);
-    const holderLabel = driver?.name ?? "an unnamed driver";
-    conflict = {
-      sourceType: "daily_lease",
-      from: dailyLease.effectiveFrom,
-      to: dailyLease.effectiveTo,
-      holderLabel,
-      destination: null,
-    };
-    // A driver change dated back can leave a day that ran outside its daily
-    // lease (F-4.7), and its dates would then hide the day instead of naming it.
-    const day = booking.businessDate as BusinessDate;
-    const { effectiveFrom, effectiveTo } = dailyLease;
-    const hasTheDay = day >= effectiveFrom && (effectiveTo === null || day <= effectiveTo);
-    const way = await findWayOut(db, rental, booking, to, today);
-    message =
-      `This vehicle is on a daily lease with ${holderLabel} ` +
-      (hasTheDay ? `from ${effectiveFrom} ${until(effectiveTo)}` : `on ${day}`) +
-      // Past the calendar the day is only where the two meet, and may be no day of its pattern.
-      `, so ${whatNow(way && sayWayOut(way), isPatternDay(day, dailyLease) ? day : undefined)}`;
-  }
+  const dailyLease = await findDailyLeaseForBusiness(db, businessId, booking.sourceId);
+  if (dailyLease === undefined) return new VehicleDoubleBookedError();
+  const driver = await findDriverForBusiness(db, businessId, dailyLease.driverId);
+  const { effectiveFrom, effectiveTo } = dailyLease;
+  const conflict: VehicleDoubleBookedConflict = {
+    sourceType: "daily_lease",
+    from: effectiveFrom,
+    to: effectiveTo,
+    holderLabel: driver?.name ?? "an unnamed driver",
+    destination: null,
+  };
+  // A driver change dated back can leave a day that ran outside its daily
+  // lease (F-4.7), and its dates would then hide the day instead of naming it.
+  const day = booking.businessDate as BusinessDate;
+  const hasTheDay = day >= effectiveFrom && (effectiveTo === null || day <= effectiveTo);
+  const when = hasTheDay ? `from ${effectiveFrom} ${until(effectiveTo)}` : `on ${day}`;
+  // Past the calendar the day is only where the two meet, and may be no day of its pattern.
+  const taken = isPatternDay(day, dailyLease) ? day : undefined;
+  const way = await findWayOut(db, rental, booking, to, today);
+  const message =
+    `This vehicle is on a daily lease with ${conflict.holderLabel} ${when}, so ` +
+    whatNow(way && sayWayOut(way), taken);
   return new VehicleDoubleBookedError(message, { conflict, nextFreeFrom: null });
 }
+
+/** Names what has the day, in words the person can act on. */
+const bookedError = (
+  db: Tx | Writer,
+  asked: Asked,
+  booking: BookingOnDates,
+  whatNow: WhatNow,
+): Promise<VehicleDoubleBookedError> =>
+  booking.sourceType === "trip"
+    ? tripError(db, asked.rental.businessId, booking, whatNow)
+    : dailyLeaseError(db, asked, booking, whatNow);
 
 /**
  * A second press of Start after an answer that never came meets the rental the

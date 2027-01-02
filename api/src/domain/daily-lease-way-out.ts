@@ -20,7 +20,7 @@ export type WayOut =
 export interface DailyLeaseInTheWay extends Pick<DailyLeaseRow, "effectiveFrom" | "effectiveTo"> {
   /** Its days that refuse the rental, in order. Never empty. */
   days: readonly [BusinessDate, ...BusinessDate[]];
-  /** The rental and the daily lease both go on past the days the calendar holds. */
+  /** `goPastTheCalendar`. */
   goesPastTheCalendar: boolean;
   /** Its live cards from the first of `days` on. */
   cards: readonly Pick<LeaseCardRow, "businessDate" | "state" | "inClosedMonth">[];
@@ -84,6 +84,23 @@ export function sayWayOut(way: WayOut): string {
     : `record each day from ${way.first} to ${way.last} as "Didn't run" on Home`;
 }
 
+/** The rental and the daily lease both go on past the days the calendar holds, where `findBookingOnDates` goes by the daily lease's own dates. */
+function goPastTheCalendar(
+  lease: Pick<DailyLeaseRow, "effectiveFrom" | "effectiveTo">,
+  to: BusinessDate | null,
+  horizonEnd: BusinessDate,
+): boolean {
+  const rentalReachesIt = to === null || (to > horizonEnd && to >= lease.effectiveFrom);
+  return rentalReachesIt && (lease.effectiveTo === null || lease.effectiveTo > horizonEnd);
+}
+
+/** The daily lease's days among these, once each: a day can be both on the calendar and on hold. */
+function daysOf(dailyLeaseId: string, inTheWay: readonly BookingOnDates[]): BusinessDate[] {
+  const its = inTheWay.filter((day) => day.sourceId === dailyLeaseId);
+  const days = new Set(its.map((day) => day.businessDate as BusinessDate));
+  return [...days].sort((a, b) => (a < b ? -1 : 1));
+}
+
 /**
  * What would free the rest of the days a rental asked for, when `taken` is the
  * first that a daily lease has. Null when something on them cannot be freed at
@@ -117,24 +134,19 @@ export async function findWayOut(
 
   const ways = new Map<string, WayOut>();
   for (const lease of leases) {
-    // Once each: a day can be both on the calendar and on hold.
-    const its = inTheWay.filter((day) => day.sourceId === lease.id);
-    const days = [...new Set(its.map((day) => day.businessDate as BusinessDate))].sort();
-    // Past the calendar `findBookingOnDates` goes by the daily lease's own dates.
-    const goesPastTheCalendar =
-      (to === null || (to > horizonEnd && to >= lease.effectiveFrom)) &&
-      (lease.effectiveTo === null || lease.effectiveTo > horizonEnd);
-    const first =
-      days[0] ??
-      (goesPastTheCalendar
-        ? ((lease.effectiveFrom > from ? lease.effectiveFrom : from) as BusinessDate)
-        : undefined);
+    const days = daysOf(lease.id, inTheWay);
+    const goesPastTheCalendar = goPastTheCalendar(lease, to, horizonEnd);
+    if (days.length === 0 && goesPastTheCalendar) {
+      const startsLater = lease.effectiveFrom > from;
+      days.push(startsLater ? (lease.effectiveFrom as BusinessDate) : from);
+    }
+    const [first, ...others] = days;
     if (first === undefined) continue;
     const way = chooseWayOut(
       {
         effectiveFrom: lease.effectiveFrom,
         effectiveTo: lease.effectiveTo,
-        days: [first, ...days.slice(1)],
+        days: [first, ...others],
         goesPastTheCalendar,
         cards: cards.filter((card) => card.dailyLeaseId === lease.id),
         held,

@@ -14,6 +14,21 @@ import { rentals, type RentalSetup } from "./rentals.js";
 
 export type Setup = Fleet & RentalSetup;
 
+/** The month the tests are in, open since before any of their days. */
+const OPEN_MONTH = { periodStart: day(-20), periodEnd: day(300) };
+
+/** From the day after its last daily lease ends, the vehicle is for rentals. */
+export async function moveToRentals(f: Setup, from: number) {
+  const res = await post(`/api/vehicle/${f.vehicleId}/arrangement`, f.token, {
+    arrangement: "A",
+    effectiveFrom: day(from),
+  });
+  if (!res.ok) throw new Error(`the move was refused: ${await res.text()}`);
+}
+
+export const close = (f: Setup, id: string, on: number) =>
+  post(`/api/lease/${id}/close`, f.token, { closingDate: day(on), finalPeriodMode: "days_used" });
+
 /**
  * What the GAP-396 test files share: a vehicle with both a daily lease and a
  * rental, which it has when the one ends before the vehicle moves to the other.
@@ -21,7 +36,7 @@ export type Setup = Fleet & RentalSetup;
 export function rentalOverDailyLease(db: Writer, ctx: TestContext) {
   const { rentalOf } = rentals(db, ctx);
 
-  async function setUp(openMonth = { periodStart: day(-20), periodEnd: day(300) }): Promise<Setup> {
+  async function setUp(openMonth = OPEN_MONTH): Promise<Setup> {
     const f = await fleet(db, ctx, openMonth);
     ctx.trackCreatedVehicle(f.vehicleId);
     const nimal = await ctx.createCustomer(f.businessId, { name: "Nimal Perera" });
@@ -50,15 +65,6 @@ export function rentalOverDailyLease(db: Writer, ctx: TestContext) {
   }
   const hold = (f: Setup, from: number, to: number) => book(f, from, to, true);
 
-  /** From the day after its last daily lease ends, the vehicle is for rentals. */
-  async function moveToRentals(f: Setup, from: number) {
-    const res = await post(`/api/vehicle/${f.vehicleId}/arrangement`, f.token, {
-      arrangement: "A",
-      effectiveFrom: day(from),
-    });
-    if (!res.ok) throw new Error(`the move was refused: ${await res.text()}`);
-  }
-
   const tryRental = (f: Setup, from: number, to?: number) =>
     post("/api/lease", f.token, {
       ...rentalOf(f, f.nimal, to === undefined ? [day(from)] : [day(from), day(to)]),
@@ -73,9 +79,6 @@ export function rentalOverDailyLease(db: Writer, ctx: TestContext) {
     return id;
   }
 
-  const close = (f: Setup, id: string, on: number) =>
-    post(`/api/lease/${id}/close`, f.token, { closingDate: day(on), finalPeriodMode: "days_used" });
-
   async function paid(f: Setup, dailyLeaseId: string, on: number) {
     const res = await confirmPaid(f, dailyLeaseId, day(on));
     if (res.status !== 201) throw new Error(`the day was refused: ${await res.text()}`);
@@ -88,5 +91,5 @@ export function rentalOverDailyLease(db: Writer, ctx: TestContext) {
     ctx.trackCreatedDayRecord(await idOf(res));
   }
 
-  return { setUp, daily, book, hold, moveToRentals, tryRental, rental, close, paid, notRun };
+  return { setUp, daily, book, hold, tryRental, rental, paid, notRun };
 }

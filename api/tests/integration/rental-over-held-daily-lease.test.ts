@@ -17,7 +17,12 @@ import {
 } from "../support/day-cards.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
 import { TestContext } from "../support/factories.js";
-import { rentalOverDailyLease, type Setup } from "../support/rental-over-daily-lease.js";
+import {
+  close,
+  moveToRentals,
+  rentalOverDailyLease,
+  type Setup,
+} from "../support/rental-over-daily-lease.js";
 import { rentals } from "../support/rentals.js";
 
 /**
@@ -37,8 +42,7 @@ afterAll(async () => {
 }, 120_000);
 
 const { daysOf, refused, holderOn } = rentals(db, ctx);
-const { setUp, daily, book, hold, moveToRentals, tryRental, rental, close, paid, notRun } =
-  rentalOverDailyLease(db, ctx);
+const { setUp, daily, book, hold, tryRental, rental, paid, notRun } = rentalOverDailyLease(db, ctx);
 
 const stored = async (id: string) =>
   (

@@ -19,7 +19,12 @@ import {
 } from "../support/day-cards.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
 import { TestContext } from "../support/factories.js";
-import { rentalOverDailyLease, type Setup } from "../support/rental-over-daily-lease.js";
+import {
+  close,
+  moveToRentals,
+  rentalOverDailyLease,
+  type Setup,
+} from "../support/rental-over-daily-lease.js";
 import { rentals } from "../support/rentals.js";
 
 /**
@@ -40,8 +45,7 @@ afterAll(async () => {
 }, 120_000);
 
 const { refused } = rentals(db, ctx);
-const { setUp, daily, book, hold, moveToRentals, tryRental, rental, close, paid, notRun } =
-  rentalOverDailyLease(db, ctx);
+const { setUp, daily, book, hold, tryRental, rental, paid, notRun } = rentalOverDailyLease(db, ctx);
 
 const message = async (res: Response) => {
   const body = await refused(res);
@@ -135,6 +139,68 @@ async function offersOnlyTheDate(
   expect(res.status, await res.clone().text()).toBe(200);
 }
 
+/** A daily lease from day(-7). Two of its days are skipped, which is how the rental can be there. */
+const aroundTheRental = async (to: number): Promise<Case> => {
+  const f = await setUp();
+  const dailyLeaseId = await daily(f, -7, to);
+  for (const on of [-6, -5]) await skipDay(f, dailyLeaseId, day(on));
+  await moveToRentals(f, to + 1);
+  return { f, dailyLeaseId, rentalFrom: -6 };
+};
+
+/** The month ends on day(-4) with a card nobody recorded on that day, and is closed. */
+const overTheMonthEnd = async (to: number, held: boolean): Promise<Case> => {
+  const f = await setUp({ periodStart: day(-20), periodEnd: day(-4) });
+  const dailyLeaseId = await daily(f, -4, to);
+  for (const on of daysBetween(day(-3), day(-1))) await skipDay(f, dailyLeaseId, on);
+  if (held) await hold(f, -4, -4);
+  await closeMonth(ctx, f);
+  await moveToRentals(f, to + 1);
+  return { f, dailyLeaseId };
+};
+
+/** A rental to day(1), and its extension by some days. */
+async function extending({ f }: Case) {
+  const id = await rental(f, -10, 1);
+  const incident = await idOf(
+    await post("/api/incident", f.token, {
+      vehicleId: f.vehicleId,
+      leaseId: id,
+      occurredOn: day(-4),
+    }),
+  );
+  ctx.trackCreatedIncident(incident);
+  return (days: number) =>
+    post(`/api/incident/${incident}/off-road`, f.token, {
+      offRoadFrom: day(-4),
+      offRoadTo: day(-5 + days),
+      rentTreatment: "extend",
+    });
+}
+
+const starting = (from: string, to: string, taken: string | null, wayOut?: string) =>
+  `This vehicle is on a daily lease with Sunil Fernando from ${from} to ${to}, so the rental ` +
+  "was not started. " +
+  (taken !== null ? `${taken} is taken. ` : "") +
+  "Choose other dates" +
+  (wayOut !== undefined ? `, or ${wayOut} first` : "");
+
+/** Started from one day to another is refused with this message; done what it says, it starts. */
+async function startsOnceFreed(
+  { f, dailyLeaseId }: Case,
+  [from, to]: [from: number, to: number | undefined],
+  expected: string,
+  how: string | null,
+) {
+  const said = await message(await tryRental(f, from, to));
+  expect(said).toBe(expected);
+  expect(await follow(f, dailyLeaseId, said)).toBe(how);
+  if (how === null) return;
+  const res = await tryRental(f, from, to);
+  expect(res.status, await res.clone().text()).toBe(201);
+  ctx.trackCreatedLease(await idOf(res));
+}
+
 describe("closing a rental late over a daily lease still running", SLOW, () => {
   it("says to skip the day, when it is one day", async () => {
     const f = await setUp();
@@ -161,15 +227,6 @@ describe("closing a rental late over a daily lease still running", SLOW, () => {
       "skip",
     );
   });
-
-  // Two of its days are skipped, which is how the rental can be there.
-  const aroundTheRental = async (to: number): Promise<Case> => {
-    const f = await setUp();
-    const dailyLeaseId = await daily(f, -7, to);
-    for (const on of [-6, -5]) await skipDay(f, dailyLeaseId, day(on));
-    await moveToRentals(f, to + 1);
-    return { f, dailyLeaseId, rentalFrom: -6 };
-  };
 
   it("says to end it on the day before, when it has several and began before them", async () => {
     await offersAWayOut(
@@ -379,17 +436,6 @@ describe("closing a rental late over a daily lease that has ended", SLOW, () => 
 });
 
 describe("closing a rental late over a daily lease's days in a closed month", SLOW, () => {
-  /** The month ends on day(-4) with a card nobody recorded on that day, and is closed. */
-  const overTheMonthEnd = async (to: number, held: boolean): Promise<Case> => {
-    const f = await setUp({ periodStart: day(-20), periodEnd: day(-4) });
-    const dailyLeaseId = await daily(f, -4, to);
-    for (const on of daysBetween(day(-3), day(-1))) await skipDay(f, dailyLeaseId, on);
-    if (held) await hold(f, -4, -4);
-    await closeMonth(ctx, f);
-    await moveToRentals(f, to + 1);
-    return { f, dailyLeaseId };
-  };
-
   it("offers only the date, when the day is not on hold", async () => {
     await offersOnlyTheDate(await overTheMonthEnd(5, false), -4, closing(day(-4), day(5), day(-4)));
   });
@@ -407,25 +453,6 @@ describe("closing a rental late over a daily lease's days in a closed month", SL
 });
 
 describe("extending a rental over a daily lease that has not started", SLOW, () => {
-  /** A rental to day(1), and its extension by some days. */
-  async function extending({ f }: Case) {
-    const id = await rental(f, -10, 1);
-    const incident = await idOf(
-      await post("/api/incident", f.token, {
-        vehicleId: f.vehicleId,
-        leaseId: id,
-        occurredOn: day(-4),
-      }),
-    );
-    ctx.trackCreatedIncident(incident);
-    return (days: number) =>
-      post(`/api/incident/${incident}/off-road`, f.token, {
-        offRoadFrom: day(-4),
-        offRoadTo: day(-5 + days),
-        rentTreatment: "extend",
-      });
-  }
-
   it.each([
     ["its first day", false, 2, day(3), `skip ${day(3)} on the daily lease`, "skip"],
     [
@@ -456,27 +483,6 @@ describe("extending a rental over a daily lease that has not started", SLOW, () 
 });
 
 describe("starting a rental over a daily lease", SLOW, () => {
-  const starting = (from: string, to: string, taken: string | null, wayOut?: string) =>
-    `This vehicle is on a daily lease with Sunil Fernando from ${from} to ${to}, so the rental ` +
-    `was not started. ${taken !== null ? `${taken} is taken. ` : ""}Choose other dates` +
-    (wayOut !== undefined ? `, or ${wayOut} first` : "");
-
-  /** Started from one day to another is refused with this message; done what it says, it starts. */
-  async function startsOnceFreed(
-    { f, dailyLeaseId }: Case,
-    [from, to]: [from: number, to: number | undefined],
-    expected: string,
-    how: string | null,
-  ) {
-    const said = await message(await tryRental(f, from, to));
-    expect(said).toBe(expected);
-    expect(await follow(f, dailyLeaseId, said)).toBe(how);
-    if (how === null) return;
-    const res = await tryRental(f, from, to);
-    expect(res.status, await res.clone().text()).toBe(201);
-    ctx.trackCreatedLease(await idOf(res));
-  }
-
   it.each([
     ["that is running, from its first day on", -2, 3, -2, 1, "skip", -2],
     ["that is running, from a later day", -2, 3, 1, 3, "end", 1],
