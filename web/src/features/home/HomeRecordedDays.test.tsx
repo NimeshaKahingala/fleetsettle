@@ -109,6 +109,14 @@ function leaveAndReturn(rerender: ReturnType<typeof openHome>["rerender"]) {
   rerender(home());
 }
 
+/** Every card with a day to record. A day's comes once it is read, so that the last is there does not mean the first is. */
+const allShown = (count: number) =>
+  waitFor(() => {
+    expect(screen.getAllByRole("button", { name: /^Paid in full|^Confirm all/ })).toHaveLength(
+      count,
+    );
+  });
+
 /** What each card under "Earlier days" says, in order. */
 const cards = () => {
   const section = screen.getByRole("heading", { name: /^Earlier days/ }).closest("section");
@@ -126,7 +134,7 @@ afterEach(() => {
 test("one day of two drivers: the recorded card stays first after a refetch, with no button on it", async () => {
   const user = userEvent.setup();
   const { queryClient } = openHome(server([waiting("A", 2), waiting("B", 1)]));
-  await screen.findByText("Expected from Driver B");
+  await allShown(2);
   await user.click(screen.getAllByRole("button", { name: "Paid in full" })[0] as HTMLElement);
 
   expect(await screen.findByText("Earlier days · 1")).toBeInTheDocument();
@@ -337,7 +345,7 @@ test("a list read before the write but answered after it does not put the day ba
   const user = userEvent.setup();
   const worker = server([waiting("A", 1), waiting("B", 1)]);
   const { queryClient } = openHome(worker);
-  await screen.findByText("Expected from Driver B");
+  await allShown(2);
 
   const before = worker.state.waiting;
   let answer: (rows: UnconfirmedDayRecordRow[]) => void = () => {};
@@ -442,7 +450,7 @@ test.each(LEAVE)(
         }),
     );
     const { rerender, queryClient } = openHome(worker);
-    await screen.findByText("Expected from Driver B");
+    await allShown(2);
     await user.click(screen.getAllByRole("button", { name: button })[0] as HTMLElement);
     await screen.findByText("Not yet saved");
 
@@ -522,7 +530,7 @@ test("the first tap after midnight, on a Home left open since before it, keeps i
         { ...waiting("C", 1), businessDate: "2026-12-24" },
       ]),
     );
-    await screen.findByText("Expected from Driver C");
+    await allShown(3);
     await user.click(screen.getAllByRole("button", { name: "Paid in full" })[0] as HTMLElement);
     await screen.findByText("Earlier days · 2");
 
@@ -545,7 +553,7 @@ test("a new business date ends it", async () => {
       { ...waiting("B", 1), businessDate: "2026-12-24" },
     ]);
     const { queryClient } = openHome(worker);
-    await screen.findByText("Expected from Driver B");
+    await allShown(2);
     await user.click(screen.getAllByRole("button", { name: "Paid in full" })[0] as HTMLElement);
     await screen.findByText("Earlier days · 1");
     expect(cards()).toHaveLength(2);
