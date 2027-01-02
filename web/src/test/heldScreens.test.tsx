@@ -526,6 +526,35 @@ const forms: FormCase[] = [
     sent: ["/api/lease/l1/close", { closingDate: day, finalPeriodMode: "days_used" }],
   },
   {
+    name: "stop the clock with a closing reading",
+    ui: closeLease,
+    reads: {
+      ...closeReads,
+      "/api/lease/l1": { ...lease, mileageDailyLimitKm: 100, mileageExcessRateMinor: "5000" },
+    },
+    answer: { finalPeriod },
+    enter: async (user) => {
+      await user.click(await screen.findByLabelText("Read the closing odometer now"));
+      await type(user, "Closing odometer (km)", "4400");
+      await press(user, "At return");
+    },
+    save: "Stop the clock",
+    change: async (user) => {
+      await type(user, "Closing odometer (km)", "9999");
+      await press(user, "Photo");
+      await press(user, "Charge the full period");
+    },
+    sent: [
+      "/api/lease/l1/close",
+      {
+        closingDate: day,
+        finalPeriodMode: "days_used",
+        closingOdometerKm: 4400,
+        odometerSource: "at_return",
+      },
+    ],
+  },
+  {
     name: "settle a rental's deposit",
     ui: closeLease,
     reads: { ...closeReads, "/api/lease/l1": { ...lease, status: "closing" } },

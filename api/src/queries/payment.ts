@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import { obligation, payment, paymentAllocation } from "../db/schema.js";
 
@@ -253,7 +253,11 @@ export interface PaidDueRow {
   status: string;
 }
 
-/** GAP-317: what a payment went to, in the order it was split, and how each due stands now. */
+/**
+ * GAP-317: what a payment went to, in the order it was split, and how each due
+ * stands now. By due and not by entry: a close can write a new entry on an
+ * older due (GAP-310).
+ */
 export async function findDuesPaidByPayment(
   db: ReadDb,
   businessId: string,
@@ -276,7 +280,7 @@ export async function findDuesPaidByPayment(
         isNull(paymentAllocation.voidedAt),
       ),
     )
-    .orderBy(asc(paymentAllocation.id));
+    .orderBy(asc(obligation.dueOn), asc(obligation.id));
 }
 
 /** Partially unwinding an allocation — `amount_minor > 0` is a CHECK constraint, so this is only ever called with `newAmountMinor > 0n`; a full unwind uses `voidPaymentAllocation` instead. */
@@ -324,6 +328,7 @@ export interface PaymentAllocationWithPaymentRow {
   paymentId: string;
   obligationId: string;
   amountMinor: bigint;
+  paymentStatus: "active" | "corrected" | "reversed";
 }
 
 export async function findPaymentAllocationsForObligation(
@@ -336,11 +341,61 @@ export async function findPaymentAllocationsForObligation(
       paymentId: paymentAllocation.paymentId,
       obligationId: paymentAllocation.obligationId,
       amountMinor: paymentAllocation.amountMinor,
+      paymentStatus: payment.status,
     })
     .from(paymentAllocation)
+    .innerJoin(payment, eq(payment.id, paymentAllocation.paymentId))
     .where(
       and(eq(paymentAllocation.obligationId, obligationId), isNull(paymentAllocation.voidedAt)),
     )
     .orderBy(desc(paymentAllocation.id));
-  return rows;
+  return rows as PaymentAllocationWithPaymentRow[];
+}
+
+/** The payments these dues were settled from, locked in the order `applyCreditForward` locks them. */
+export async function lockPaymentsOnObligations(
+  db: Tx,
+  businessId: string,
+  obligationIds: string[],
+): Promise<void> {
+  if (obligationIds.length === 0) return;
+  await db
+    .select({ id: payment.id })
+    .from(payment)
+    .where(
+      and(
+        eq(payment.businessId, businessId),
+        inArray(
+          payment.id,
+          db
+            .select({ id: paymentAllocation.paymentId })
+            .from(paymentAllocation)
+            .where(
+              and(
+                inArray(paymentAllocation.obligationId, obligationIds),
+                isNull(paymentAllocation.voidedAt),
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(asc(payment.occurredOn), asc(payment.id))
+    .for("update");
+}
+
+/** What these payments hold beyond what they have settled: the credit `applyCreditForward` would draw on (DM §10.2). */
+export async function sumCreditOnPayments(db: ReadDb, paymentIds: string[]): Promise<bigint> {
+  if (paymentIds.length === 0) return 0n;
+  // `payment.id` is written out: a select from one table names its columns bare,
+  // and inside the subquery a bare `id` is the allocation's.
+  const [row] = await db
+    .select({
+      credit: sql<string>`COALESCE(SUM(GREATEST(${payment.amountMinor} - COALESCE((
+        SELECT SUM(a.amount_minor) FROM payment_allocation a
+         WHERE a.payment_id = payment.id AND a.voided_at IS NULL), 0), 0)), 0)`,
+    })
+    .from(payment)
+    .where(and(inArray(payment.id, paymentIds), ne(payment.status, "reversed")));
+  if (row === undefined) throw new Error("A sum with no GROUP BY always answers one row");
+  return BigInt(row.credit);
 }

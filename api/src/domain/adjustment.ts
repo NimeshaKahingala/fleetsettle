@@ -29,7 +29,7 @@ import {
   reverseAdjustmentOnObligation,
   type ObligationForAdjustment,
 } from "../queries/obligation.js";
-import { assertNotRentOfCancelledRental } from "./cancelled-rental.js";
+import { assertRentCanStillChange } from "./cancelled-rental.js";
 import { computeObligationStatus } from "./obligation-status.js";
 import { assertSameEntry, saveOnce } from "./request-key.js";
 
@@ -79,7 +79,13 @@ export async function applyAdjustmentTx(
 ): Promise<AppliedAdjustment> {
   const ob = await findObligationForBusiness(tx, input.businessId, input.obligationId, true);
   if (!ob || ob.voidedAt !== null) throw new NotFoundError("No such obligation in this business");
-  await assertNotRentOfCancelledRental(tx, input.businessId, input.obligationId);
+  const isWaiver = WAIVER_TYPES.includes(input.adjustmentType);
+  await assertRentCanStillChange(
+    tx,
+    input.businessId,
+    ob.id,
+    isWaiver || input.sign < 0 ? "lowers what is owed" : "anything else",
+  );
 
   if (input.replacesId !== undefined) {
     const target = await findAdjustmentForBusiness(tx, input.businessId, input.replacesId);
@@ -93,7 +99,6 @@ export async function applyAdjustmentTx(
     }
   }
 
-  const isWaiver = WAIVER_TYPES.includes(input.adjustmentType);
   const newAmountMinor = isWaiver
     ? ob.amountMinor
     : ob.amountMinor + BigInt(input.sign) * input.amountMinor;
@@ -249,9 +254,9 @@ export async function voidAdjustment(
 
       const ob = await findObligationForBusiness(tx, input.businessId, adj.obligationId, true);
       if (!ob) throw new NotFoundError("No such obligation in this business");
-      // Any entry, not only the cancellation's: taking back an earlier waiver
-      // would leave the customer owing for a rental that never ran.
-      await assertNotRentOfCancelledRental(tx, input.businessId, adj.obligationId);
+      // Any entry, not only the one that took the rent off: taking back an
+      // earlier waiver would leave the customer owing for days he never had.
+      await assertRentCanStillChange(tx, input.businessId, ob.id, "anything else");
 
       const isWaiver = WAIVER_TYPES.includes(adj.adjustmentType as AdjustmentType);
       const newAmountMinor = isWaiver
@@ -264,12 +269,11 @@ export async function voidAdjustment(
       // see applyAdjustmentTx's identical comment.
       const excess = newSettledMinor + newWaivedMinor + ob.writtenOffMinor - newAmountMinor;
       if (excess > 0n) {
-        const unwound = await unwindObligationAllocations(
+        const unwound = await unwindAllocations(
           tx,
-          adj.obligationId,
+          await findPaymentAllocationsForObligation(tx, adj.obligationId),
           excess,
-          input.adjustmentId,
-          input.reason,
+          `Adjustment ${input.adjustmentId} voided: ${input.reason}`,
           input.userId,
         );
         if (unwound < excess) {
@@ -322,23 +326,23 @@ export async function voidAdjustment(
 }
 
 /**
- * Newest-first (`findPaymentAllocationsForObligation`'s own order), same
- * shape as `payment-correction.ts`'s `unwindAllocations` — voids a live
- * allocation entirely or reduces it, whichever the remaining excess needs.
+ * In the order given (newest first, as `findPaymentAllocationsForObligation`
+ * reads them), same shape as `payment-correction.ts`'s `unwindAllocations` —
+ * voids a live allocation entirely or reduces it, whichever the remaining
+ * excess needs. The money stays on its payment as unallocated credit.
  * Returns how much it actually managed to unwind, which may be less than
  * `excessMinor` if this obligation's settlement is not fully backed by
  * live payment allocations (some of it settled through an offset instead).
+ * The caller lowers the obligation's own settled figure.
  */
-async function unwindObligationAllocations(
+export async function unwindAllocations(
   tx: Tx,
-  obligationId: string,
+  allocations: { id: string; amountMinor: bigint }[],
   excessMinor: bigint,
-  adjustmentId: string,
-  managerReason: string,
+  voidedReason: string,
   userId: string,
 ): Promise<bigint> {
   let remaining = excessMinor;
-  const allocations = await findPaymentAllocationsForObligation(tx, obligationId);
 
   for (const alloc of allocations) {
     if (remaining <= 0n) break;
@@ -346,7 +350,7 @@ async function unwindObligationAllocations(
 
     if (take === alloc.amountMinor) {
       await voidPaymentAllocation(tx, alloc.id, {
-        voidedReason: `Adjustment ${adjustmentId} voided: ${managerReason}`,
+        voidedReason,
         voidedBy: userId,
       });
     } else {

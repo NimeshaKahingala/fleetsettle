@@ -260,7 +260,7 @@ export const closeLeaseHandler: RouteHandler<typeof closeLeaseRoute, Env> = asyn
 
   assertNotFutureBusinessDate(c, body.closingDate, "closingDate");
 
-  const { finalPeriod } = await closeLease(c.get("writer"), {
+  const closed = await closeLease(c.get("writer"), {
     businessId,
     leaseId: id,
     closingDate: body.closingDate,
@@ -273,6 +273,7 @@ export const closeLeaseHandler: RouteHandler<typeof closeLeaseRoute, Env> = asyn
     today: businessToday(requireBusinessTimezone(c)),
   });
 
+  const { finalPeriod, laterRent } = closed;
   return c.json(
     {
       finalPeriod: {
@@ -283,6 +284,25 @@ export const closeLeaseHandler: RouteHandler<typeof closeLeaseRoute, Env> = asyn
         allowanceKm: finalPeriod.allowanceKm,
         amountMinor: toWire(finalPeriod.amountMinor),
       },
+      ...(laterRent.periodCount > 0
+        ? {
+            laterRentNotOwed: {
+              periodCount: laterRent.periodCount,
+              amountMinor: toWire(laterRent.amountMinor),
+            },
+          }
+        : {}),
+      ...(closed.creditMinor > 0n ? { keptAsCreditMinor: toWire(closed.creditMinor) } : {}),
+      ...(closed.creditUsedMinor > 0n ? { creditUsedMinor: toWire(closed.creditUsedMinor) } : {}),
+      ...(closed.depositPutBackMinor > 0n
+        ? { depositPutBackMinor: toWire(closed.depositPutBackMinor) }
+        : {}),
+      ...(closed.laterRentWrittenOffMinor > 0n
+        ? { laterRentWrittenOffMinor: toWire(closed.laterRentWrittenOffMinor) }
+        : {}),
+      ...(closed.laterRentLostMinor > 0n
+        ? { laterRentLostMinor: toWire(closed.laterRentLostMinor) }
+        : {}),
     },
     200,
   );

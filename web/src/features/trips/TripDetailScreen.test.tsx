@@ -9,6 +9,7 @@ import type {
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import { byKey } from "../../test/byKey.js";
 import { ApiError } from "../../lib/api.js";
 import { BusinessClock } from "../../lib/useBusinessToday.js";
 import { duesServer, expectOneRequest } from "../../test/duesServer.js";
@@ -343,7 +344,7 @@ test("GAP-144: collecting payment here invalidates Home's own receivables read t
     await user.click(screen.getByRole("button", { name: digit }));
   }
   await user.click(screen.getByRole("button", { name: "Save" }));
-  await user.click(await screen.findByRole("button", { name: "Confirm" }));
+  await byKey(user).click(await screen.findByRole("button", { name: "Confirm" }));
 
   await vi.waitFor(() => expect(post).toHaveBeenCalled());
   expect(queryClient.getQueryState(["reports", "receivables"])?.isInvalidated).toBe(true);
@@ -489,7 +490,7 @@ test("GAP-7/ST-5: Confirm posts to /confirm and the trip re-reads as booked", as
     post,
   });
 
-  await user.click(await screen.findByRole("button", { name: "Confirm" }));
+  await byKey(user).click(await screen.findByRole("button", { name: "Confirm" }));
 
   await vi.waitFor(() => expect(post).toHaveBeenCalledWith("/api/trip/t1/confirm", {}));
   expect(await screen.findByRole("button", { name: "Close trip" })).toBeInTheDocument();

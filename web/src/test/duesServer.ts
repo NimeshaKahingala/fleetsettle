@@ -2,6 +2,7 @@ import type { LeaseObligationRow } from "@fleetsettle/shared/schemas";
 import { screen, waitFor } from "@testing-library/react";
 import type userEvent from "@testing-library/user-event";
 import { expect, vi } from "vitest";
+import { byKey } from "./byKey.js";
 
 const july: LeaseObligationRow = {
   id: "july",
@@ -67,7 +68,7 @@ export async function expectOneRequest(
   const confirm = () => screen.queryByRole("button", { name: "Confirm" });
   const tapConfirm = async () => {
     const button = confirm();
-    if (button !== null) await user.click(button);
+    if (button !== null) await byKey(user).click(button);
   };
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect((await screen.findAllByRole("listitem")).at(-1)).toHaveTextContent("12 Jul");
