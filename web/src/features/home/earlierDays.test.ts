@@ -50,6 +50,7 @@ const held = (
   status,
   record: null,
   problem: null,
+  inDoubt: false,
   after: [],
   bulk:
     status === "recorded" && days.length > 1

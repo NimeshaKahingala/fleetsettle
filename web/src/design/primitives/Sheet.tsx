@@ -26,6 +26,13 @@ export interface SheetProps {
   heldBy?: readonly QueryKey[];
   /** For a sheet that is a list to look at: the reads it shows. It says when they are old, and nothing waits. */
   showsFrom?: readonly QueryKey[];
+  /**
+   * What must stay where it is, at the foot of the sheet: buttons that record
+   * money, under a list that changes by itself. The rest, with the row that
+   * says it is old, scrolls in what the foot leaves. All of that gives way
+   * first, so nothing in it can move the foot (M-50).
+   */
+  foot?: React.ReactNode;
 }
 
 /**
@@ -65,6 +72,7 @@ export function Sheet({
   className,
   heldBy,
   showsFrom,
+  foot,
 }: SheetProps) {
   // Signed out, what it shows goes with the screen's figures (M-28).
   const open = useIsCovered() ? false : isOpen;
@@ -113,10 +121,29 @@ export function Sheet({
             </Drawer.Close>
           </div>
           <HoldsSaves heldBy={heldBy}>
-            {reads !== undefined ? <NotRefreshed place="sheet" reads={reads} /> : null}
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
-              {children}
-            </div>
+            {foot === undefined ? (
+              <>
+                {reads !== undefined ? <NotRefreshed place="sheet" reads={reads} /> : null}
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
+                  {children}
+                </div>
+              </>
+            ) : (
+              // All of it scrolls only when even the least of the upper part does not fit.
+              // That part is then at its least with the row and without, so nothing moves either.
+              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [overflow-anchor:none] pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
+                <div className="min-h-24 overflow-y-auto">
+                  {reads !== undefined ? (
+                    // In sight however far the rest is scrolled, if the screen is tall enough for both.
+                    <div className="z-10 bg-surface [@media(min-height:37.5rem)]:sticky [@media(min-height:37.5rem)]:top-0">
+                      <NotRefreshed place="sheet" reads={reads} />
+                    </div>
+                  ) : null}
+                  <div className="px-4">{children}</div>
+                </div>
+                <div className="shrink-0 px-4">{foot}</div>
+              </div>
+            )}
           </HoldsSaves>
         </Drawer.Content>
       </Drawer.Portal>

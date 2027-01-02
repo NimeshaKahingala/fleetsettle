@@ -1,5 +1,6 @@
 import { addDays, businessToday } from "@fleetsettle/shared";
 import { expect, test, type Page } from "@playwright/test";
+import { goOffline, goOnline } from "./support/connection.js";
 import { earlierDay, openRecordableHome, type HomeWork } from "./support/homeWorkload.js";
 
 /**
@@ -143,6 +144,107 @@ test("nine days: no money button until a day is chosen, a double tap records not
     await expect(sheet(page)).toBeVisible();
     expect(home.writes).toEqual([`dl1 ${ago(8)} paid_in_full`]);
   }
+});
+
+/** Leaving the app and coming back: Home reads its lists again. */
+const comeBack = (page: Page) =>
+  page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+const tops = (page: Page, name: string | RegExp) =>
+  page
+    .getByRole("button", { name })
+    .evaluateAll((all) => all.map((button) => button.getBoundingClientRect().y));
+const refusal = (status: number) => ({
+  status,
+  json: { code: "REFUSED", error: "That month is already closed.", requestId: "r1" },
+});
+
+test("the chosen day's buttons stay where they are when the list is old, whatever it says, or the day is refused", async ({
+  page,
+}) => {
+  const where = () => tops(page, /^(Paid in full|Something else|Didn't run)$/);
+  await page.clock.install();
+  for (const { width, height } of [
+    { width: 320, height: 568 },
+    { width: 360, height: 640 },
+    { width: 1280, height: 800 },
+  ]) {
+    await page.setViewportSize({ width, height });
+    await openRecordableHome(page, waitingFor(9));
+    await opener(page).click();
+    await rows(page).nth(0).click();
+    await expect(sheet(page).getByRole("button", { name: "Paid in full" })).toBeInViewport();
+    // Opened and come to rest.
+    await expect.poll(async () => (await where())[0]).toBeLessThan(height);
+    await page.waitForTimeout(600);
+    const before = await where();
+    expect(before).toHaveLength(3);
+
+    await goOffline(page);
+    await comeBack(page);
+    await expect(sheet(page).getByText(/^No connection\. What/)).toBeVisible();
+    expect(await where()).toEqual(before);
+    await goOnline(page);
+
+    await page.route(/\/api\/day-record/, (route) =>
+      route.fulfill(refusal(route.request().method() === "GET" ? 500 : 409)),
+    );
+    await comeBack(page);
+    // Past the three tries a read has.
+    for (const ms of [2_000, 3_000, 5_000]) {
+      await page.waitForTimeout(100);
+      await page.clock.fastForward(ms);
+    }
+    await expect(sheet(page).getByText(/^Couldn't refresh\. What/)).toBeVisible();
+    expect(await where()).toEqual(before);
+
+    await sheet(page).getByRole("button", { name: "Paid in full" }).click();
+    await expect(sheet(page).getByRole("alert")).toHaveText("That month is already closed.");
+    await expect(sheet(page).getByRole("alert")).toBeInViewport({ ratio: 1 });
+    expect(await where()).toEqual(before);
+  }
+});
+
+test("at 320px no button of Home or of an open sheet moves when the list changes by itself, or a day is refused", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const two = (n: number, driver: string) => [earlierDay(n, 3, driver), earlierDay(n, 2, driver)];
+  const earlier = [...two(1, "Nimal Silva"), ...two(2, "Kamal Fernando"), ...two(3, "Sunil Jay")];
+  await openRecordableHome(page, { earlier });
+  let list = earlier;
+  await page.route("**/api/day-record", (route) => route.fulfill({ json: list }));
+  // From the heading, since reaching the third card scrolls the page.
+  const onHome = async (name: string | RegExp) => {
+    const heading = await page.getByRole("heading", { name: /^Earlier days/ }).boundingBox();
+    return (await tops(page, name)).map((y) => y - (heading?.y ?? 0));
+  };
+  await expect(page.getByText("Earlier days · 6")).toBeVisible();
+  const before = [await onHome(OPEN), await onHome(/^Confirm/)];
+  expect(before.flat()).toHaveLength(6);
+
+  // The first driver's older day, recorded on another phone.
+  list = earlier.slice(1);
+  await comeBack(page);
+  await expect(page.getByText("Earlier days · 5")).toBeVisible();
+  expect([await onHome(OPEN), await onHome(/^Confirm/)]).toEqual(before);
+
+  await page.getByRole("button", { name: OPEN }).nth(2).click();
+  await rows(page).nth(0).click();
+  await expect(sheet(page).getByRole("button", { name: "Paid in full" })).toBeVisible();
+  await page.waitForTimeout(600);
+  const inSheet = await tops(page, "Paid in full");
+  list = [earlierDay(4, 9, "Ravi Perera"), ...list];
+  await comeBack(page);
+  await expect(page.getByText("Earlier days · 6")).toBeAttached();
+  expect(await tops(page, "Paid in full")).toEqual(inSheet);
+
+  await page.route("**/api/day-record/confirm", (route) => route.fulfill(refusal(409)));
+  await sheet(page).getByRole("button", { name: "Paid in full" }).click();
+  await expect(sheet(page).getByRole("alert")).toBeVisible();
+  await sheet(page).getByRole("button", { name: "Close" }).click();
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(page.getByText(/was not saved\. Open it to see why\.$/)).toBeVisible();
+  expect((await onHome(OPEN)).slice(0, 3)).toEqual(before[0]);
 });
 
 test("by keyboard: a day chosen and answered, the focus never lost, and given back to the card", async ({

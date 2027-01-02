@@ -52,6 +52,8 @@ export interface HeldCard {
   record: DayRecordResponse | null;
   /** Why it was not saved. */
   problem: string | null;
+  /** No answer came, so it may have been (M-58). */
+  inDoubt: boolean;
   /** "Confirm all": the days of its group answered by themselves before it, which its card speaks for too. */
   after: string[];
   /** The card's height when it was tapped, in CSS px. */
@@ -66,6 +68,7 @@ export interface AnsweredDay {
   status: HeldCard["status"] | "gone";
   record: DayRecordResponse | null;
   problem: string | null;
+  inDoubt: boolean;
 }
 
 /** The sheet that lists the days of one group, while it is open: which lease, and the days it opened with. */
@@ -121,11 +124,13 @@ function groupCard(
   waiting: ReadonlySet<string>,
   opened: UnconfirmedDayRecordRow[] = [],
 ): GroupCard {
-  const answered = held.flatMap(({ days: [day], status, record, problem }): AnsweredDay[] => {
-    if (day === undefined) return [];
-    const gone = status === "failed" && !waiting.has(dayKey(day));
-    return [{ day, status: gone ? "gone" : status, record, problem }];
-  });
+  const answered = held.flatMap(
+    ({ days: [day], status, record, problem, inDoubt }): AnsweredDay[] => {
+      if (day === undefined) return [];
+      const gone = status === "failed" && !waiting.has(dayKey(day));
+      return [{ day, status: gone ? "gone" : status, record, problem, inDoubt }];
+    },
+  );
   const listed = new Map(
     [...opened, ...days, ...answered.map(({ day }) => day)].map((day) => [dayKey(day), day]),
   );
@@ -146,13 +151,15 @@ function groupCard(
  * oldest-first) list, so the cards come out oldest first with no separate sort.
  *
  * GAP-398: it stays that one card, however few days are left on it, once one
- * of them has been answered from it or while its sheet is open. A day card in
- * its place would put another day's "Paid in full" there.
+ * of them has been answered from it or while its sheet is open, and once it
+ * has been on screen at all. A day card in its place would put a day's "Paid in
+ * full" where the group's buttons were.
  */
 function waitingCards(
   rows: UnconfirmedDayRecordRow[],
   answered: HeldCard[],
   open: OpenGroup | null,
+  shownAsGroup: readonly string[],
   waiting: ReadonlySet<string>,
 ): EarlierCard[] {
   const byLease = new Map<string, UnconfirmedDayRecordRow[]>();
@@ -164,10 +171,10 @@ function waitingCards(
   const groups = new Set(answered.flatMap((h) => h.days.map((day) => day.dailyLeaseId)));
   if (open !== null) groups.add(open.dailyLeaseId);
   for (const leaseId of groups) if (!byLease.has(leaseId)) byLease.set(leaseId, []);
+  const isGroup = (leaseId: string) => groups.has(leaseId) || shownAsGroup.includes(leaseId);
   return [...byLease].map(([leaseId, days]) => {
     const [only] = days;
-    if (only !== undefined && days.length === 1 && !groups.has(leaseId))
-      return dayCard(only, false);
+    if (only !== undefined && days.length === 1 && !isGroup(leaseId)) return dayCard(only, false);
     return groupCard(
       leaseId,
       days,
@@ -220,6 +227,7 @@ export function earlierCards(
   held: HeldCard[],
   order: string[],
   open: OpenGroup | null = null,
+  shownAsGroup: readonly string[] = [],
 ): EarlierCard[] {
   const kept = releaseWaitingAgain(held, rows);
   const waiting = new Set(rows.map(dayKey));
@@ -240,6 +248,8 @@ export function earlierCards(
       rows.filter((row) => !ownCard.has(dayKey(row)) && !sentLeases.has(row.dailyLeaseId)),
       inGroups.filter((h) => !spoken.has(h)),
       open,
+      // A lease whose "Confirm all" is over has its card. A later day is a new one.
+      shownAsGroup.filter((leaseId) => !all.some((h) => h.days[0]?.dailyLeaseId === leaseId)),
       waiting,
     ).map((card) =>
       card.kind === "group"
@@ -276,6 +286,23 @@ function unsavedDays(held: HeldCard[], waiting: ReadonlySet<string>): Map<string
     }
   }
   return unsaved;
+}
+
+/**
+ * The leases that have had a group's card on screen, which they keep while
+ * they wait. Once it has become the recorded card, a later day starts afresh.
+ * Returns the same array when there is no change.
+ */
+export function leasesShownAsGroup(
+  was: readonly string[],
+  cards: EarlierCard[],
+): readonly string[] {
+  const over = new Set(
+    cards.flatMap((card) => (card.kind === "recorded-group" ? [card.days[0]?.dailyLeaseId] : [])),
+  );
+  const now = cards.flatMap((card) => (card.kind === "group" ? [card.key] : []));
+  const next = [...new Set([...was.filter((leaseId) => !over.has(leaseId)), ...now])];
+  return next.length === was.length && next.every((leaseId) => was.includes(leaseId)) ? was : next;
 }
 
 /** Cards with nothing left to do on them. "Earlier days" shows this many more, so they use up no room for work. */

@@ -45,11 +45,10 @@ export interface ConfirmDayCardProps {
   /**
    * GAP-398: the day as the caller last had it, for a card opened later than
    * the list it is on, perhaps with no connection since. It is read again all
-   * the same. `at` is when the caller's was read.
+   * the same. `at` is when the caller's was read. The caller also says why a
+   * tap was not saved: there, a card that grew would move its buttons.
    */
   known?: { record: DayRecordResponse; at: number };
-  /** Why an earlier tap was not saved, when the card it was made on has gone. */
-  problem?: string | null;
   /** Draw a blank card while this day is being read. The caller gives it the height of the one before it. */
   keepsPlace?: boolean;
 }
@@ -77,7 +76,6 @@ export function ConfirmDayCard({
   onFailed,
   onRecorded,
   known,
-  problem = null,
   keepsPlace = false,
 }: ConfirmDayCardProps) {
   const api = useApi();
@@ -231,9 +229,9 @@ export function ConfirmDayCard({
         amountMinor={expectedMinor}
         elevated={elevated}
         errorMessage={
-          confirmMutation.error !== null
+          confirmMutation.error !== null && known === undefined
             ? writeErrorMessage(confirmMutation.error)
-            : (problem ?? undefined)
+            : undefined
         }
         cardRef={cardRef}
         onPaidInFull={() => {

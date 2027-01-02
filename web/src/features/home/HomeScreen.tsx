@@ -734,7 +734,11 @@ export function HomeScreen({
                   <Section
                     title="Earlier days"
                     count={earlier.waiting}
-                    maxVisible={3 + settledCount(earlier.cards)}
+                    // Never less than the card whose sheet is open: it would go with it.
+                    maxVisible={Math.max(
+                      3 + settledCount(earlier.cards),
+                      earlier.cards.findIndex((card) => card.key === earlier.open) + 1,
+                    )}
                     items={earlier.cards.map((card) => (
                       <EarlierDaysCard key={card.key} card={card} earlier={earlier} />
                     ))}

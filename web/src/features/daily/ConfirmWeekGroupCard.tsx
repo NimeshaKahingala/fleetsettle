@@ -11,9 +11,10 @@ import { SyncChip } from "../../components/SyncChip.js";
 import { Button } from "../../design/primitives/Button.js";
 import { Card } from "../../design/primitives/Card.js";
 import { useApi } from "../../lib/ApiContext.js";
+import { cn } from "../../lib/cn.js";
 import { useKeptMutation } from "../../lib/useKeptMutation.js";
 import { writeErrorMessage } from "../../lib/writeErrorMessage.js";
-import { dayKey, isSettled, type GroupCard } from "../home/earlierDays.js";
+import { isSettled, type AnsweredDay, type GroupCard } from "../home/earlierDays.js";
 import { RecordedDaysCard } from "./RecordedDaysCard.js";
 import { RecordOneDaySheet } from "./RecordOneDaySheet.js";
 
@@ -55,13 +56,17 @@ function formatShortDate(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
-function waitingWords(days: UnconfirmedDayRecordRow[]): string {
+/** Two lines whatever it says: a card a line shorter for one day less would move its buttons (M-50). */
+function WaitingWords({ days }: Readonly<{ days: UnconfirmedDayRecordRow[] }>) {
   const [oldest] = days;
-  if (oldest === undefined) return "No other days waiting";
-  const date = formatShortDate(oldest.businessDate);
-  return days.length === 1
-    ? `1 day waiting, ${date}`
-    : `${days.length.toString()} days waiting, oldest ${date}`;
+  const date = oldest === undefined ? "" : formatShortDate(oldest.businessDate);
+  const count = days.length === 1 ? "1 day waiting, " : `${days.length.toString()} days waiting, `;
+  return (
+    <p className="text-body-sm text-ink-muted">
+      <span className="block">{oldest === undefined ? "No other days waiting" : count}</span>
+      <span className="block min-h-[1lh]">{days.length > 1 ? `oldest ${date}` : date}</span>
+    </p>
+  );
 }
 
 function confirmWords(days: UnconfirmedDayRecordRow[]): string {
@@ -71,20 +76,40 @@ function confirmWords(days: UnconfirmedDayRecordRow[]): string {
     : `Confirm all ${days.length.toString()} at expected amount`;
 }
 
+/** What holds back "Confirm all". Two lines at most at 320px: why a day was not saved is in the sheet, which has room for it. */
+function waitWords(date: string, answer: AnsweredDay | undefined, others: boolean): string {
+  const day = formatShortDate(date);
+  if (answer?.status === "failed") {
+    return answer.inDoubt
+      ? `${day} may have been saved. Open it to check.`
+      : `${day} was not saved. Open it to see why.`;
+  }
+  return others ? `${day} has to be saved first` : `${day} is still to be saved`;
+}
+
 /**
  * In place of "Confirm all" while a day answered by itself is not saved. Over
  * an unseen copy of the button's words, which can take two lines: the card
- * must be no shorter without the button.
+ * must be no shorter without the button, and no taller when the day is refused.
  */
-function WaitsForOneDay({ date, label, others }: { date: string; label: string; others: boolean }) {
-  const day = formatShortDate(date);
+function WaitsForOneDay({
+  words,
+  label,
+  isProblem,
+}: Readonly<{ words: string; label: string; isProblem: boolean }>) {
   return (
-    <div className="grid min-h-tap items-center">
+    <div className="grid min-h-12 items-center">
       <span className="invisible col-start-1 row-start-1 px-4 text-body font-medium" aria-hidden>
         {label}
       </span>
-      <p className="col-start-1 row-start-1 text-body-sm text-ink-secondary">
-        {others ? `${day} has to be saved first` : `${day} is still to be saved`}
+      <p
+        {...(isProblem ? { role: "alert" } : {})}
+        className={cn(
+          "col-start-1 row-start-1 text-body-sm",
+          isProblem ? "text-critical-ink" : "text-ink-secondary",
+        )}
+      >
+        {words}
       </p>
     </div>
   );
@@ -108,7 +133,7 @@ export function ConfirmWeekGroupCard({
   onSending,
   onFailed,
   onRecorded,
-}: ConfirmWeekGroupCardProps) {
+}: Readonly<ConfirmWeekGroupCardProps>) {
   const api = useApi();
   const queryClient = useQueryClient();
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -169,20 +194,22 @@ export function ConfirmWeekGroupCard({
 
   const totalExpected = days.reduce((sum, d) => add(sum, parse(d.expectedMinor)), ZERO);
   const label = confirmWords(days);
+  const held = answered.find(({ day }) => day.businessDate === waitsFor);
   const isSent = mutation.isPending || mutation.isSuccess;
   const minHeight = Math.max(keptHeight, isSent ? (mutation.context?.height ?? 0) : 0);
 
   return (
     <>
       <Card ref={cardRef} className="flex flex-col gap-3" style={{ minHeight }}>
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p id={whose} className="text-body text-ink-primary">
-              {vehicleLabel} · {driverLabel}
-            </p>
-            <p className="text-body-sm text-ink-muted">{waitingWords(days)}</p>
+        {/* The name has its own line, so that a shorter amount cannot change how it wraps. */}
+        <div>
+          <p id={whose} className="text-body text-ink-primary">
+            {vehicleLabel} · {driverLabel}
+          </p>
+          <div className="flex items-center justify-between gap-4">
+            <WaitingWords days={days} />
+            {days.length > 0 ? <Money value={totalExpected} className="text-title" /> : null}
           </div>
-          {days.length > 0 ? <Money value={totalExpected} className="text-title" /> : null}
         </div>
         {isSent ? (
           // M-12: sent, or queued while offline, and not recorded until the server answers.
@@ -194,13 +221,19 @@ export function ConfirmWeekGroupCard({
             {waitsFor === null ? (
               <Button
                 size="default"
+                // Two lines tall with one line too: at 375px "10" takes one more than "9".
+                className="min-h-12"
                 aria-describedby={whose}
                 onClick={() => mutation.mutate(days.map((day) => day.businessDate))}
               >
                 {label}
               </Button>
             ) : (
-              <WaitsForOneDay date={waitsFor} label={label} others={days.length > 0} />
+              <WaitsForOneDay
+                words={waitWords(waitsFor, held, days.length > 0)}
+                label={label}
+                isProblem={held?.status === "failed"}
+              />
             )}
             <Button
               variant="outline"
@@ -218,13 +251,6 @@ export function ConfirmWeekGroupCard({
             {writeErrorMessage(mutation.error)}
           </p>
         ) : null}
-        {answered.map(({ day, status, problem }) =>
-          status === "failed" && problem !== null ? (
-            <p key={dayKey(day)} role="alert" className="text-body-sm text-critical-ink">
-              {formatShortDate(day.businessDate)}: {problem}
-            </p>
-          ) : null,
-        )}
       </Card>
       {sheet}
     </>

@@ -6,12 +6,14 @@ import type {
 } from "@fleetsettle/shared/schemas";
 import { useQueryClient, type Mutation, type MutationCache } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { NoAnswerError } from "../../lib/api.js";
 import { writeErrorMessage } from "../../lib/writeErrorMessage.js";
 import {
   dayKey,
   daysWaitingAgain,
   daysOn,
   earlierCards,
+  leasesShownAsGroup,
   openRecord,
   releaseWaitingAgain,
   type EarlierCard,
@@ -66,6 +68,7 @@ const recordedAs = (from: HeldCard["from"], answer: Answer): Partial<HeldCard> =
 const failedFor = (error: Error): Partial<HeldCard> => ({
   status: "failed",
   problem: writeErrorMessage(error),
+  inDoubt: error instanceof NoAnswerError,
 });
 
 /**
@@ -131,8 +134,11 @@ export function useEarlierDays(
       open: null,
     };
   });
+  const [groups, setGroups] = useState<readonly string[]>([]);
   const held = heldOn(today, stored);
-  const cards = earlierCards(rows ?? [], held.cards, held.order, held.open);
+  const cards = earlierCards(rows ?? [], held.cards, held.order, held.open, groups);
+  const nowGroups = leasesShownAsGroup(groups, cards);
+  if (nowGroups !== groups) setGroups(nowGroups);
 
   // The callbacks of a write sent by an earlier visit end in that visit's
   // state. Its answer reaches this one through the mutation itself.
@@ -194,6 +200,7 @@ export function useEarlierDays(
         bulk: null,
         record: null,
         problem: null,
+        inDoubt: false,
         after: group?.kind === "group" ? group.answered.map(({ day }) => dayKey(day)) : [],
         height,
         ofToday: card.ofToday ?? false,
@@ -219,10 +226,16 @@ export function useEarlierDays(
       setStored(change(card.key, failedFor(error)));
     },
     open: held.open?.dailyLeaseId ?? null,
-    // As at a tap: on a Home left open past midnight nothing goes at this moment.
+    // As at a tap: the cards keep the order they have, so that an older day
+    // arriving cannot put this one behind "Show all", its sheet with it; and on
+    // a Home left open past midnight nothing goes at this moment.
     onOpen: (group) => {
       const on = businessToday();
-      setStored((was) => ({ ...turnedTo(on, heldOn(today, was)), open: group }));
+      setStored((was) => ({
+        ...turnedTo(on, heldOn(today, was)),
+        open: group,
+        order: cards.flatMap((shown) => daysOn(shown).map(dayKey)),
+      }));
     },
     onRecorded: async (card, answer) => {
       // One of today's days is not on the list until midnight.

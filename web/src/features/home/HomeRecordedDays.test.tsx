@@ -9,7 +9,7 @@ import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { ApiError } from "../../lib/api.js";
+import { ApiError, NoAnswerError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { HomeScreen } from "./HomeScreen.js";
 
@@ -845,7 +845,7 @@ test('GAP-398: offline, a day is answered with nothing read for it, "Confirm all
   expect(worker.post).toHaveBeenCalledOnce();
 });
 
-test("GAP-398: refused after the sheet was closed: Home says which day and why, the sheet says it again, and a second try settles it", async () => {
+test("GAP-398: refused after the sheet was closed: Home says which day, the sheet says why, and a second try settles it", async () => {
   const user = userEvent.setup();
   const worker = server(threeDays());
   let refuse = () => {};
@@ -863,7 +863,7 @@ test("GAP-398: refused after the sheet was closed: Home says which day and why, 
   await closeSheet(user);
   refuse();
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    /^\d+ \w+: That month is already closed\.$/,
+    /^\d+ \w+ was not saved\. Open it to see why\.$/,
   );
   expect(screen.queryByRole("button", { name: /^Confirm/ })).not.toBeInTheDocument();
   expect(screen.getByText("2 days waiting", { exact: false })).toBeInTheDocument();
@@ -874,6 +874,11 @@ test("GAP-398: refused after the sheet was closed: Home says which day and why, 
   expect(await within(sheet()).findByRole("alert")).toHaveTextContent(
     "That month is already closed.",
   );
+  // The reason is that day's: another day's card does not have it.
+  await user.click(dayRow(1));
+  expect(await within(sheet()).findByRole("button", { name: "Paid in full" })).toBeInTheDocument();
+  expect(within(sheet()).queryByRole("alert")).not.toBeInTheDocument();
+  await user.click(dayRow(2));
   await user.click(within(sheet()).getByRole("button", { name: "Paid in full" }));
   await waitFor(() => {
     expect(dayRow(2)).toHaveTextContent("Paid in full");
@@ -1018,4 +1023,120 @@ test('GAP-398: "Confirm all" refused, then each day answered by itself: one card
   await closeSheet(user);
   expect(cards()).toHaveLength(1);
   expect(cards()[0]).toMatch(/2 days recorded/);
+});
+
+test("GAP-398: a day whose answer was lost may have been saved, on its row, on Home and in the sheet alike", async () => {
+  const user = userEvent.setup();
+  const worker = server(threeDays());
+  worker.post.mockRejectedValueOnce(new NoAnswerError(new TypeError("Failed to fetch")));
+  openHome(worker);
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  await user.click(dayRow(0));
+  await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+  expect(await within(sheet()).findByRole("alert")).toHaveTextContent(/may have been saved/);
+  expect(dayRow(0)).toHaveTextContent("May have been saved");
+  expect(dayRow(0)).not.toHaveTextContent("Not saved");
+  await closeSheet(user);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    /^\d+ \w+ may have been saved\. Open it to check\.$/,
+  );
+});
+
+test("GAP-398: a day on its way does not show on the card of the next one chosen", async () => {
+  const user = userEvent.setup();
+  const worker = server(threeDays());
+  worker.post.mockReturnValueOnce(new Promise(() => undefined));
+  openHome(worker);
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  await user.click(dayRow(0));
+  await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+  await user.click(dayRow(1));
+  await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+  expect(worker.post).toHaveBeenCalledTimes(2);
+  expect(worker.post).toHaveBeenLastCalledWith(
+    CONFIRM_ONE,
+    expect.objectContaining({ businessDate: dateOf(2) }),
+  );
+});
+
+test("GAP-398: both buttons of a group's card say whose days they are for", async () => {
+  openHome(server([...threeDays(), waiting("B", 2), waiting("B", 1)]));
+  await screen.findAllByRole("button", { name: OPEN });
+  for (const name of [OPEN, /^Confirm all/]) {
+    const [first, second] = screen.getAllByRole("button", { name });
+    expect(first).toHaveAccessibleDescription("CAB-A · Driver A");
+    expect(second).toHaveAccessibleDescription("CAB-B · Driver B");
+  }
+});
+
+test("GAP-398: once on screen as a group, a refresh that leaves one day does not make it a day card, until Home is left", async () => {
+  const worker = server([waiting("A", 2), waiting("A", 1)]);
+  const { queryClient, rerender } = openHome(worker);
+  await screen.findByRole("button", { name: /^Confirm all 2/ });
+  worker.state.waiting = [waiting("A", 1)];
+  await refetch(queryClient);
+  expect(await screen.findByText("Earlier days · 1")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: OPEN })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Confirm \d+ \w+ at/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Paid in full" })).not.toBeInTheDocument();
+
+  rerender(<p>Vehicles</p>);
+  rerender(home());
+  expect(await screen.findByRole("button", { name: "Paid in full" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: OPEN })).not.toBeInTheDocument();
+});
+
+test('GAP-398: an older day arriving takes neither the open sheet nor its card, and "Show all" opens nothing', async () => {
+  const user = userEvent.setup();
+  const two = (n: string) => [waiting(n, 3), waiting(n, 2)];
+  const worker = server([...two("A"), ...two("B"), ...two("C")]);
+  const { queryClient } = openHome(worker);
+  await user.click((await screen.findAllByRole("button", { name: OPEN }))[2] as HTMLElement);
+  await user.click(dayRow(0));
+  worker.state.waiting = [waiting("D", 9), ...worker.state.waiting];
+  await refetch(queryClient);
+  expect(within(sheet()).getByText("CAB-C · Driver C")).toBeInTheDocument();
+  expect(dayRow(0)).toHaveAttribute("aria-pressed", "true");
+  await closeSheet(user);
+  expect(cards()).toHaveLength(3);
+  expect(cards()[2]).toMatch(/^CAB-C/);
+  await user.click(screen.getByRole("button", { name: /^Show all/ }));
+  expect(cards()).toHaveLength(4);
+  expect(cards()[3]).toMatch(/^CAB-D/);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+test("GAP-398: the sheet of a fourth card stays when a recorded day waits again and leaves room for three", async () => {
+  const user = userEvent.setup();
+  const two = (n: string) => [waiting(n, 3), waiting(n, 2)];
+  const all = [waiting("A", 4), ...two("B"), ...two("C"), ...two("D")];
+  const worker = server(all);
+  const { queryClient } = openHome(worker);
+  await user.click(await screen.findByRole("button", { name: "Paid in full" }));
+  await waitFor(() => {
+    expect(cards()).toHaveLength(4);
+  });
+  await user.click(screen.getAllByRole("button", { name: OPEN })[2] as HTMLElement);
+  worker.state.waiting = all;
+  await refetch(queryClient);
+  expect(await screen.findByText("Earlier days · 7")).toBeInTheDocument();
+  expect(within(sheet()).getByText("CAB-D · Driver D")).toBeInTheDocument();
+});
+
+test("GAP-398: a group with every day answered keeps its place when the next card is recorded", async () => {
+  const user = userEvent.setup();
+  openHome(server([waiting("A", 3), waiting("A", 2), waiting("B", 1)]));
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  for (const nth of [0, 1]) {
+    await user.click(dayRow(nth));
+    await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+    await waitFor(() => {
+      expect(dayRow(nth)).toHaveTextContent("Paid in full");
+    });
+  }
+  await closeSheet(user);
+  await user.click(screen.getByRole("button", { name: "Paid in full" }));
+  expect(await screen.findByText("Earlier days · 0")).toBeInTheDocument();
+  expect(cards()[0]).toMatch(/^CAB-A/);
+  expect(cards()[1]).toMatch(/^CAB-B/);
 });
