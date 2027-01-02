@@ -1,13 +1,13 @@
 import type { QueryKey } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { useCallback, useRef } from "react";
 import { Drawer } from "vaul";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
 import { useIsCovered } from "../../lib/signedOutCover.js";
 import { useCloseWatcherDismiss } from "../../lib/useCloseWatcherDismiss.js";
-import { useNotRefreshed } from "../../lib/useNotRefreshed.js";
+import { useMovedGuard } from "../../lib/useTapGuard.js";
 import { HoldsSaves } from "./HoldsSaves.js";
 import { NotRefreshed } from "./NotRefreshed.js";
 
@@ -40,21 +40,34 @@ export interface SheetProps {
 /**
  * What scrolls above a sheet's `foot`. Nothing in it is `sticky`: on a small
  * screen the row would cover the list it is about. The row comes in at the
- * top, so that is scrolled to when it does.
+ * top, so that is scrolled to when it does. Right after anything there has
+ * moved the rest, a tap is let go.
  */
 function AboveFoot({
   reads,
   children,
 }: Readonly<{ reads: readonly QueryKey[] | undefined; children: React.ReactNode }>) {
   const part = useRef<HTMLDivElement>(null);
-  const isOld = useNotRefreshed(reads) !== null && reads !== undefined;
-  useLayoutEffect(() => {
-    if (isOld && part.current !== null) part.current.scrollTop = 0;
-  }, [isOld]);
+  const content = useRef<HTMLDivElement>(null);
+  const isMeant = useMovedGuard(content);
+  const showRow = useCallback(() => {
+    if (part.current !== null) part.current.scrollTop = 0;
+  }, []);
   return (
-    <div ref={part} data-above-foot className="min-h-24 overflow-y-auto">
-      {reads !== undefined ? <NotRefreshed place="sheet" reads={reads} /> : null}
-      <div className="px-4">{children}</div>
+    <div
+      ref={part}
+      data-above-foot
+      className="min-h-24 overflow-y-auto"
+      onClickCapture={(event) => {
+        if (!isMeant(event)) event.stopPropagation();
+      }}
+    >
+      <div ref={content}>
+        {reads !== undefined ? (
+          <NotRefreshed place="sheet" reads={reads} onComes={showRow} />
+        ) : null}
+        <div className="px-4">{children}</div>
+      </div>
     </div>
   );
 }

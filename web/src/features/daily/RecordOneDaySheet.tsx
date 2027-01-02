@@ -150,6 +150,7 @@ export function RecordOneDaySheet({
       <ul aria-label="Days" data-view-fields className="flex flex-col gap-2 p-0.5">
         {listed.map((day) => {
           const isChosen = day === chosen;
+          const problem = answerOf(day)?.problem;
           return (
             <li key={dayKey(day)}>
               <button
@@ -180,14 +181,15 @@ export function RecordOneDaySheet({
                   answer={answerOf(day)}
                 />
               </button>
-              {isChosen && chosenAnswer?.problem != null ? (
+              {problem != null ? (
                 // Here and not on the card, which it would make taller: its buttons would move.
+                // Chosen or not: a tap on one day must not move the others.
                 <p
                   ref={showReason}
                   role="alert"
                   className="px-3 pt-1 text-body-sm text-critical-ink"
                 >
-                  {chosenAnswer.problem}
+                  {formatDayDate(day.businessDate)}: {problem}
                 </p>
               ) : null}
             </li>
@@ -200,7 +202,8 @@ export function RecordOneDaySheet({
 
 const noTap = () => undefined;
 
-/** The day with its reason under it, which can be out of sight when the answer comes. */
+/** As the answer comes: the chosen day with its reason under it, which can be out of sight. */
 function showReason(reason: HTMLElement | null) {
-  if (reason?.parentElement) scrollAboveFoot(reason.parentElement);
+  const day = reason?.parentElement;
+  if (day?.querySelector("[aria-pressed=true]")) scrollAboveFoot(day);
 }

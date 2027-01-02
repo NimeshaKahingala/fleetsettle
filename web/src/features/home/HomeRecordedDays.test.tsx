@@ -886,10 +886,11 @@ test("GAP-398: refused after the sheet was closed: Home says which day, the shee
   expect(await within(sheet()).findByRole("alert")).toHaveTextContent(
     "That month is already closed.",
   );
-  // The reason is that day's: another day's card does not have it.
+  // Under that day, by its date, whichever is chosen: if it went, the days below would move.
   await user.click(dayRow(1));
   expect(await within(sheet()).findByRole("button", { name: "Paid in full" })).toBeInTheDocument();
-  expect(within(sheet()).queryByRole("alert")).not.toBeInTheDocument();
+  const day = dayRow(2).closest("li") as HTMLElement;
+  expect(within(day).getByRole("alert")).toHaveTextContent(/^\w+,? \d+ \w+: That month is/);
   await user.click(dayRow(2));
   await user.click(within(sheet()).getByRole("button", { name: "Paid in full" }));
   await waitFor(() => {

@@ -199,7 +199,7 @@ for (const { width, height } of [
     // On the smallest the card does not fit, and the whole sheet scrolls: part of the way.
     await paid.evaluate((button) => {
       const all = button.closest(".overflow-y-auto");
-      if (all !== null) all.scrollTop = 30;
+      if (all !== null) all.scrollTop = 10;
     });
     const before = await where();
     expect(before).toHaveLength(3);
@@ -237,6 +237,16 @@ for (const { width, height } of [
   });
 }
 
+/** In the page, so that it is within the half second whatever the machine is doing. */
+const tapSecondDayAsReasonComes = (page: Page) =>
+  sheet(page).evaluate(async (dialog) => {
+    const frame = () => new Promise(requestAnimationFrame);
+    while (dialog.querySelector("[role=alert]") === null) await frame();
+    await frame();
+    const day = dialog.querySelectorAll("li button")[1];
+    day?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+  });
+
 test("at 320px no button of Home or of an open sheet moves when the list changes by itself, or a day is refused", async ({
   page,
 }) => {
@@ -272,8 +282,20 @@ test("at 320px no button of Home or of an open sheet moves when the list changes
   expect(await tops(page, "Paid in full")).toEqual(inSheet);
 
   await page.route("**/api/day-record/confirm", (route) => route.fulfill(refusal(409)));
+  const tapped = tapSecondDayAsReasonComes(page);
   await sheet(page).getByRole("button", { name: "Paid in full" }).click();
+  await tapped;
   await expect(sheet(page).getByRole("alert")).toBeVisible();
+  await expect(rows(page).nth(1)).toHaveAttribute("aria-pressed", "false");
+  // Choosing another day moves none, so that a second tap is on the same one.
+  const days = () => rows(page).evaluateAll((all) => all.map((el) => el.getBoundingClientRect().y));
+  await rows(page).nth(1).scrollIntoViewIfNeeded();
+  const daysWere = await days();
+  await expect(async () => {
+    await rows(page).nth(1).dblclick();
+    await expect(rows(page).nth(1)).toHaveAttribute("aria-pressed", "true", { timeout: 100 });
+  }).toPass();
+  expect(await days()).toEqual(daysWere);
   await sheet(page).getByRole("button", { name: "Close" }).click();
   await expect(sheet(page)).toHaveCount(0);
   await expect(page.getByText(/was not saved\. Open it to see why\.$/)).toBeVisible();
