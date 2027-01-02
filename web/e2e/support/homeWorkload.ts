@@ -180,18 +180,23 @@ export async function openRecordableHome(
   let waiting = work.earlier ?? [];
   const writes: string[] = [];
   const recorded = new Map<string, unknown>();
-  const record = (dailyLeaseId: string, businessDate: string, ran = true) => {
-    const amount = ran ? DAILY_LEASE_AMOUNT : "0";
+  const record = (
+    dailyLeaseId: string,
+    businessDate: string,
+    earned = DAILY_LEASE_AMOUNT,
+    received = earned,
+  ) => {
+    const ran = received === earned ? "ran_paid_full" : "ran_paid_short";
     const day = {
       id: `dr-${dailyLeaseId}-${businessDate}`,
       dailyLeaseId,
       vehicleId: "v1",
       driverId: "d1",
       businessDate,
-      state: ran ? "ran_paid_full" : "did_not_run",
-      earnedMinor: amount,
+      state: earned === "0" ? "did_not_run" : ran,
+      earnedMinor: earned,
       expectedMinor: DAILY_LEASE_AMOUNT,
-      receivedMinor: amount,
+      receivedMinor: received,
       lostReason: null,
       note: null,
     };
@@ -220,14 +225,18 @@ export async function openRecordableHome(
       await (day === undefined ? route.fallback() : route.fulfill({ json: day }));
     });
     await page.route("**/api/day-record/confirm", async (route) => {
-      const { dailyLeaseId, businessDate, action } = route.request().postDataJSON() as {
+      const body = route.request().postDataJSON() as {
         dailyLeaseId: string;
         businessDate: string;
         action: string;
+        earnedMinor?: string;
+        receivedMinor?: string;
       };
+      const { dailyLeaseId, businessDate, action } = body;
       writes.push(`${dailyLeaseId} ${businessDate} ${action}`);
       await mayWrite();
-      const day = record(dailyLeaseId, businessDate, action !== "did_not_run");
+      const earned = action === "did_not_run" ? "0" : body.earnedMinor;
+      const day = record(dailyLeaseId, businessDate, earned, body.receivedMinor);
       await route.fulfill({ json: day });
     });
   });

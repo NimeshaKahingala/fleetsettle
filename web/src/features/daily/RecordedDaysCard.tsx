@@ -13,6 +13,7 @@ export interface RecordedDaysCardProps {
   confirmed: DayRecordResponse[];
   /** The height of the `ConfirmWeekGroupCard` this stands in for, in CSS px. */
   minHeight: number;
+  cardRef?: React.Ref<HTMLDivElement>;
 }
 
 /**
@@ -28,11 +29,12 @@ export function RecordedDaysCard({
   driverLabel,
   confirmed,
   minHeight,
+  cardRef,
 }: RecordedDaysCardProps) {
   // The server also answers for a day a trip had already paused. It was not recorded here.
   const recorded = confirmed.filter((day) => day.state !== "paused_for_trip");
   return (
-    <Card className="flex flex-col gap-3" style={{ minHeight }}>
+    <Card ref={cardRef} className="flex flex-col gap-3" style={{ minHeight }}>
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-body text-ink-primary">
@@ -71,9 +73,12 @@ export function RecordedDaysCard({
   );
 }
 
-/** One state: which days. More than one, which only a change on another device can cause: how many of each. */
+/**
+ * One state: which days. More than one, because a day was answered by itself
+ * (GAP-398) or changed on another device: how many of each.
+ */
 function describeDays(days: DayRecordResponse[]): string {
-  const labels = days.map((day) => stateWords(day.state));
+  const labels = days.map((day) => recordedStateLabel(day.state));
   const [first = "", ...others] = new Set(labels);
   if (others.length === 0)
     return `${first} · ${describeDates(days.map((day) => day.businessDate))}`;
@@ -82,6 +87,6 @@ function describeDays(days: DayRecordResponse[]): string {
     .join(" · ");
 }
 
-/** "Paid in full" is the button's own name for the state a single day's card calls "Confirmed". */
-const stateWords = (state: DayRecordResponse["state"]): string =>
+/** In a list of days. "Paid in full" is the button's own name for the state a single day's card calls "Confirmed". */
+export const recordedStateLabel = (state: DayRecordResponse["state"]): string =>
   state === "ran_paid_full" ? "Paid in full" : dayStateLabel(state);

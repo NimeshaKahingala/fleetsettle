@@ -30,6 +30,10 @@ const held = (leaseId: string, businessDate: string): HeldCard => ({
   ],
   status: "sending",
   bulk: null,
+  from: "day",
+  record: null,
+  problem: null,
+  after: [],
   height: 264,
   ofToday: true,
 });

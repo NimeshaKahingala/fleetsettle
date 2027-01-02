@@ -1,4 +1,5 @@
 import type { Minor } from "@fleetsettle/shared";
+import { useId } from "react";
 import { Card } from "../design/primitives/Card.js";
 import { Button } from "../design/primitives/Button.js";
 import { Money } from "./Money.js";
@@ -41,9 +42,11 @@ export function DayCard({
   errorMessage,
   cardRef,
 }: DayCardProps) {
+  // Two cards on a screen have the same three buttons: each says whose day it is.
+  const whose = useId();
   return (
     <Card ref={cardRef} elevated={elevated} className="flex flex-col gap-4">
-      <div>
+      <div id={whose}>
         <p className="text-body-sm text-ink-muted">
           {vehicleLabel} · {dateLabel}
         </p>
@@ -53,14 +56,24 @@ export function DayCard({
       <Money value={amountMinor} className="text-hero font-semibold" />
 
       <div className="flex flex-col gap-2">
-        <Button size="cta" onClick={onPaidInFull}>
+        <Button size="cta" aria-describedby={whose} onClick={onPaidInFull}>
           Paid in full
         </Button>
-        <div className="flex gap-2">
-          <Button variant="outline" className="flex-1" onClick={onSomethingElse}>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            className="flex-1"
+            aria-describedby={whose}
+            onClick={onSomethingElse}
+          >
             Something else
           </Button>
-          <Button variant="outline" className="flex-1" onClick={onDidntRun}>
+          <Button
+            variant="outline"
+            className="flex-1"
+            aria-describedby={whose}
+            onClick={onDidntRun}
+          >
             Didn&apos;t run
           </Button>
         </div>
