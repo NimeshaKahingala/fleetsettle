@@ -26,23 +26,28 @@ export function useTapGuard(): (event: MouseEvent) => boolean {
  * that soon after was aimed at what was there before.
  */
 export function useMovedGuard(list: RefObject<HTMLElement | null>): (event: MouseEvent) => boolean {
-  const movedAt = useRef(Number.NEGATIVE_INFINITY);
+  const last = useRef({ height: 0, movedAt: Number.NEGATIVE_INFINITY });
+  const look = useCallback(() => {
+    const height = list.current?.offsetHeight ?? 0;
+    if (height !== last.current.height) {
+      last.current = { height, movedAt: new Event("moved").timeStamp };
+    }
+  }, [list]);
   useEffect(() => {
-    const element = list.current;
-    if (element === null) return;
-    let height = element.offsetHeight;
-    const observer = new ResizeObserver(() => {
-      if (element.offsetHeight === height) return;
-      height = element.offsetHeight;
-      movedAt.current = new Event("moved").timeStamp;
-    });
-    observer.observe(element);
+    if (list.current === null) return;
+    last.current.height = list.current.offsetHeight;
+    const observer = new ResizeObserver(look);
+    observer.observe(list.current);
     return () => {
       observer.disconnect();
     };
-  }, [list]);
+  }, [list, look]);
   return useCallback(
-    (event) => event.detail === 0 || event.timeStamp - movedAt.current >= TAP_GUARD_MS,
-    [],
+    (event) => {
+      // A tap can come before the observer has been told.
+      look();
+      return event.detail === 0 || event.timeStamp - last.current.movedAt >= TAP_GUARD_MS;
+    },
+    [look],
   );
 }

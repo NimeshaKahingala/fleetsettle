@@ -101,6 +101,9 @@ export function RecordOneDaySheet({
       title="Record a day by itself"
       description={`${vehicleLabel} · ${driverLabel}`}
       showsFrom={[listKey, ["day-record", dailyLeaseId, chosen?.businessDate ?? null]]}
+      onLetGo={() => {
+        setChosenKey(null);
+      }}
       foot={
         <div className="grid grid-cols-1">
           {/* Every day's card, unseen: room for the tallest, whichever is chosen. */}

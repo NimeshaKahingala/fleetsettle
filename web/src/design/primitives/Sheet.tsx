@@ -35,6 +35,12 @@ export interface SheetProps {
    * first, so nothing in it can move the foot (M-50).
    */
   foot?: React.ReactNode;
+  /**
+   * With `foot`: a tap above it was let go, because the list had just moved.
+   * What was chosen before must go too: the next tap, on the foot, is meant
+   * for what the person believes they have just chosen.
+   */
+  onLetGo?: () => void;
 }
 
 /**
@@ -45,8 +51,13 @@ export interface SheetProps {
  */
 function AboveFoot({
   reads,
+  onLetGo,
   children,
-}: Readonly<{ reads: readonly QueryKey[] | undefined; children: React.ReactNode }>) {
+}: Readonly<{
+  reads: readonly QueryKey[] | undefined;
+  onLetGo: (() => void) | undefined;
+  children: React.ReactNode;
+}>) {
   const part = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const isMeant = useMovedGuard(content);
@@ -59,7 +70,9 @@ function AboveFoot({
       data-above-foot
       className="min-h-24 overflow-y-auto"
       onClickCapture={(event) => {
-        if (!isMeant(event)) event.stopPropagation();
+        if (isMeant(event)) return;
+        event.stopPropagation();
+        onLetGo?.();
       }}
     >
       <div ref={content}>
@@ -110,6 +123,7 @@ export function Sheet({
   heldBy,
   showsFrom,
   foot,
+  onLetGo,
 }: SheetProps) {
   // Signed out, what it shows goes with the screen's figures (M-28).
   const open = useIsCovered() ? false : isOpen;
@@ -169,7 +183,9 @@ export function Sheet({
               // All of it scrolls only when even the least of the upper part does not fit.
               // That part is then at its least with the row and without, so nothing moves either.
               <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [overflow-anchor:none] pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
-                <AboveFoot reads={reads}>{children}</AboveFoot>
+                <AboveFoot reads={reads} onLetGo={onLetGo}>
+                  {children}
+                </AboveFoot>
                 <div className="shrink-0 px-4">{foot}</div>
               </div>
             )}

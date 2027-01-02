@@ -237,14 +237,26 @@ for (const { width, height } of [
   });
 }
 
-/** In the page, so that it is within the half second whatever the machine is doing. */
-const tapSecondDayAsReasonComes = (page: Page) =>
+/**
+ * As the first day's reason comes, a tap on the second and then on "Paid in
+ * full". In the page, so that the first is within the half second whatever the
+ * machine is doing. True if there was a "Paid in full" to tap.
+ */
+const answerSecondDayAsReasonComes = (page: Page) =>
   sheet(page).evaluate(async (dialog) => {
     const frame = () => new Promise(requestAnimationFrame);
+    const tap = (button: Element | undefined) =>
+      button?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
     while (dialog.querySelector("[role=alert]") === null) await frame();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    tap(dialog.querySelectorAll("li button")[1]);
     await frame();
-    const day = dialog.querySelectorAll("li button")[1];
-    day?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    const buttons = [...dialog.querySelectorAll("button")];
+    const paid = buttons.find(
+      // Not the unseen cards that keep the room.
+      (button) => button.textContent === "Paid in full" && button.closest("[aria-hidden]") === null,
+    );
+    return tap(paid) ?? false;
   });
 
 test("at 320px no button of Home or of an open sheet moves when the list changes by itself, or a day is refused", async ({
@@ -281,20 +293,28 @@ test("at 320px no button of Home or of an open sheet moves when the list changes
   await expect(page.getByText("Earlier days · 6")).toBeAttached();
   expect(await tops(page, "Paid in full")).toEqual(inSheet);
 
-  await page.route("**/api/day-record/confirm", (route) => route.fulfill(refusal(409)));
-  const tapped = tapSecondDayAsReasonComes(page);
+  const sent: unknown[] = [];
+  await page.route("**/api/day-record/confirm", (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill(refusal(409));
+  });
+  const answered = answerSecondDayAsReasonComes(page);
   await sheet(page).getByRole("button", { name: "Paid in full" }).click();
-  await tapped;
-  await expect(sheet(page).getByRole("alert")).toBeVisible();
-  await expect(rows(page).nth(1)).toHaveAttribute("aria-pressed", "false");
+  // Never the first day again: the second, or none and nothing to tap.
+  expect(await answered).toBe(false);
+  await expect(sheet(page).getByText("Choose a day from the list.")).toBeVisible();
+  expect(sent).toEqual([expect.objectContaining({ businessDate: ago(3) })]);
   // Choosing another day moves none, so that a second tap is on the same one.
   const days = () => rows(page).evaluateAll((all) => all.map((el) => el.getBoundingClientRect().y));
+  const choose = (nth: number) =>
+    expect(async () => {
+      await rows(page).nth(nth).dblclick();
+      await expect(rows(page).nth(nth)).toHaveAttribute("aria-pressed", "true", { timeout: 100 });
+    }).toPass();
+  await choose(0);
   await rows(page).nth(1).scrollIntoViewIfNeeded();
   const daysWere = await days();
-  await expect(async () => {
-    await rows(page).nth(1).dblclick();
-    await expect(rows(page).nth(1)).toHaveAttribute("aria-pressed", "true", { timeout: 100 });
-  }).toPass();
+  await choose(1);
   expect(await days()).toEqual(daysWere);
   await sheet(page).getByRole("button", { name: "Close" }).click();
   await expect(sheet(page)).toHaveCount(0);
