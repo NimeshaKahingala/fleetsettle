@@ -154,6 +154,8 @@ function settle(): void {
 /**
  * Called when one screen has replaced another. Focus goes to its heading, so a
  * screen reader says the screen's name and the next Tab is the screen's own.
+ * Also when a toast is put away: it belongs to no control on the screen, so
+ * there is none to go back to.
  */
 export function focusNewScreen(): void {
   if (!hasActed) return;

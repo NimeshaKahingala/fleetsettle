@@ -481,6 +481,8 @@ export interface BookingOnDates {
  * far off. A trip reserves all its days when it is booked, so the calendar
  * answers for it at any distance. A daily lease reserves only as far as
  * `horizonEnd`; past that its own dates answer. A hold is not a booking (ST-5).
+ *
+ * What the calendar does not say, `domain/first-day-taken.ts` adds. Ask there.
  */
 export async function findBookingOnDates(
   db: ReadDb,
@@ -533,4 +535,69 @@ export async function findBookingOnDates(
     sourceId: id,
     businessDate: effectiveFrom > from ? effectiveFrom : from,
   };
+}
+
+/**
+ * GAP-396: every day of these dates a trip or a daily lease has on the calendar,
+ * in order. `findBookingOnDates` gives the first; a refusal that says what to do
+ * needs them all.
+ */
+export async function listBookedDays(
+  db: ReadDb,
+  vehicleId: string,
+  from: string,
+  to: string | null,
+): Promise<BookingOnDates[]> {
+  const rows = await db
+    .select({
+      sourceType: vehicleDayAllocation.sourceType,
+      sourceId: vehicleDayAllocation.sourceId,
+      businessDate: vehicleDayAllocation.businessDate,
+    })
+    .from(vehicleDayAllocation)
+    .where(
+      and(
+        eq(vehicleDayAllocation.vehicleId, vehicleId),
+        ne(vehicleDayAllocation.sourceType, "lease"),
+        eq(vehicleDayAllocation.isHold, false),
+        isNull(vehicleDayAllocation.voidedAt),
+        gte(vehicleDayAllocation.businessDate, from),
+        to !== null ? lte(vehicleDayAllocation.businessDate, to) : undefined,
+      ),
+    )
+    .orderBy(asc(vehicleDayAllocation.businessDate));
+  return rows as BookingOnDates[];
+}
+
+/**
+ * GAP-396: the days of these dates that have a hold on them, each once and in
+ * order, whatever else they have. With `goodOn`, only for a hold that has not
+ * run out by that date: one that has may still have its days, until the next
+ * booking or the nightly job releases them (ST-5).
+ */
+export async function listDaysWithAHold(
+  db: ReadDb,
+  vehicleId: string,
+  from: string,
+  to: string | null,
+  goodOn?: string,
+): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ businessDate: vehicleDayAllocation.businessDate })
+    .from(vehicleDayAllocation)
+    .where(
+      and(
+        eq(vehicleDayAllocation.vehicleId, vehicleId),
+        eq(vehicleDayAllocation.isHold, true),
+        isNull(vehicleDayAllocation.voidedAt),
+        gte(vehicleDayAllocation.businessDate, from),
+        to !== null ? lte(vehicleDayAllocation.businessDate, to) : undefined,
+        goodOn !== undefined
+          ? sql`NOT EXISTS (SELECT 1 FROM trip t
+              WHERE t.id = ${vehicleDayAllocation.sourceId} AND t.hold_expires_on < ${goodOn}::date)`
+          : undefined,
+      ),
+    )
+    .orderBy(asc(vehicleDayAllocation.businessDate));
+  return rows.map((r) => r.businessDate);
 }

@@ -12,6 +12,11 @@ import {
   payment,
   vehicle,
 } from "../../src/db/schema.js";
+import {
+  findDuesPaidByPayment,
+  findPaymentAllocationsForPayment,
+  voidPaymentAllocation,
+} from "../../src/queries/payment.js";
 import { mintUser, signAccessToken } from "../support/auth.js";
 import { request } from "../support/client.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
@@ -66,6 +71,7 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
       businessId,
       periodId,
       customerId,
+      userId: owner.userId,
       token: await signAccessToken(owner.asgardeoSub),
     };
   }
@@ -458,6 +464,85 @@ describe("a repeated money write is recorded once (GAP-274, migration 0043)", ()
         },
       ],
       unallocatedMinor: "0",
+    });
+  });
+
+  describe("what a repeated payment says it settled (GAP-392)", () => {
+    /** Rs 1,000 over a rent of Rs 700 due 12 June and one due 12 July. */
+    async function paid(ctx: TestContext) {
+      const s = await setup(ctx);
+      const due = (dueOn: string) =>
+        ctx.createObligation(s.businessId, s.periodId, {
+          partyType: "customer",
+          customerId: s.customerId,
+          amountMinor: 70_000n,
+          kind: "rent",
+          dueOn,
+        });
+      const dues = { june: await due("2026-06-12"), july: await due("2026-07-12") };
+      const sent = {
+        partyType: "customer",
+        partyId: s.customerId,
+        amountMinor: "100000",
+        occurredOn: "2026-07-15",
+        requestKey: newId(),
+      };
+      const { id } = await created(await post("/api/payment", s.token, sent));
+      ctx.trackCreatedPayment(id);
+      const again = async (): Promise<unknown> =>
+        (await post("/api/payment", s.token, sent)).json();
+      return { ...s, ...dues, id, again };
+    }
+
+    it("leaves out a share that was voided since, and holds that money as credit", async () => {
+      const ctx = new TestContext(db);
+      const p = await paid(ctx);
+      const [ofJune, ofJuly] = (await findPaymentAllocationsForPayment(db, p.id)).reverse();
+      await voidPaymentAllocation(db, ofJune?.id ?? "", {
+        voidedReason: "the due was voided",
+        voidedBy: p.userId,
+      });
+      const repeat = await p.again();
+      await ctx.cleanup();
+
+      expect([ofJune?.obligationId, ofJuly?.obligationId]).toEqual([p.june, p.july]);
+      expect(repeat).toMatchObject({
+        id: p.id,
+        allocations: [{ obligationId: p.july, amountMinor: "30000" }],
+        unallocatedMinor: "70000",
+      });
+    });
+
+    it("gives each due its own date, not the day it counts as late from, and how it stands by then", async () => {
+      const ctx = new TestContext(db);
+      const p = await paid(ctx);
+      await db
+        .update(obligation)
+        .set({ effectiveDueOn: "2026-07-20", waivedMinor: 40_000n, status: "waived" })
+        .where(eq(obligation.id, p.july));
+      const repeat = await p.again();
+      await ctx.cleanup();
+
+      expect(repeat).toMatchObject({
+        allocations: [
+          { obligationId: p.june, dueOn: "2026-06-12", status: "paid" },
+          { obligationId: p.july, dueOn: "2026-07-12", status: "waived" },
+        ],
+      });
+    });
+
+    it("cannot name another business's dues, even given that business's payment", async () => {
+      const ctx = new TestContext(db);
+      const theirs = await paid(ctx);
+      const ours = await setup(ctx);
+      const [asked, own] = [
+        await findDuesPaidByPayment(db, ours.businessId, theirs.id),
+        await findDuesPaidByPayment(db, theirs.businessId, theirs.id),
+      ];
+      await ctx.cleanup();
+
+      expect(asked).toEqual([]);
+      expect(own).toHaveLength(2);
     });
   });
 

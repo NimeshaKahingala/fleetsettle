@@ -1,9 +1,11 @@
 import { asBusinessDate } from "@fleetsettle/shared";
 import type { LeaseObligationRow } from "@fleetsettle/shared/schemas";
 import { onlineManager } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { ToastViewport } from "../../design/primitives/Toast.js";
+import { byKey } from "../../test/byKey.js";
 import { ApiError, MAY_HAVE_BEEN_SAVED, NoAnswerError } from "../../lib/api.js";
 import { paymentsServer, dueOf, type PaymentBody } from "../../test/paymentsServer.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
@@ -12,7 +14,7 @@ import { CollectPaymentSheet } from "./CollectPaymentSheet.js";
 
 /**
  * GAP-317: a payment whose answer was lost, tried again. GAP-319: what is owed
- * changing while the sheet is open.
+ * changing while the sheet is open. GAP-392: what those two left.
  */
 const today = asBusinessDate("2026-07-15");
 const REUSED = "This was already saved, with different details.";
@@ -70,27 +72,39 @@ function server(owed: LeaseObligationRow[]) {
 
 function renderCollect(owed: LeaseObligationRow[] = [july, august], initialDueId?: string) {
   const api = server(owed);
-  renderWithProviders(
-    <ReopenableSheet>
-      {(open, setOpen) => (
-        <CollectPaymentSheet
-          open={open}
-          onOpenChange={setOpen}
-          customerId="c1"
-          customerName="Acme Traders"
-          today={today}
-          onCollected={() => {}}
-          {...(initialDueId !== undefined ? { initialDueId } : {})}
-        />
-      )}
-    </ReopenableSheet>,
-    { get: api.get as never, post: api.post as never },
+  const ui = (customerId: string, customerName: string) => (
+    <>
+      <ReopenableSheet>
+        {(open, setOpen) => (
+          <CollectPaymentSheet
+            open={open}
+            onOpenChange={setOpen}
+            customerId={customerId}
+            customerName={customerName}
+            today={today}
+            onCollected={() => {}}
+            {...(initialDueId !== undefined ? { initialDueId } : {})}
+          />
+        )}
+      </ReopenableSheet>
+      <ToastViewport />
+    </>
   );
-  return api;
+  const { rerender } = renderWithProviders(ui("c1", "Acme Traders"), {
+    get: api.get as never,
+    post: api.post as never,
+  });
+  return {
+    ...api,
+    /** The screen goes on to another customer. */
+    showCustomer: (id: string, name: string) => rerender(ui(id, name)),
+  };
 }
 
 const user = userEvent.setup();
 const tap = (name: string) => user.click(screen.getByRole("button", { name }));
+const changeAmount = () =>
+  byKey(user).click(screen.getByRole("button", { name: "Change allocation" }));
 const confirm = () => screen.getByRole("button", { name: "Confirm" });
 const amount = () => screen.getByRole("textbox", { name: "Amount received" });
 const lines = () => screen.queryAllByRole("listitem").map((item) => item.textContent);
@@ -110,7 +124,7 @@ async function preview(digits: string) {
 async function loseAnswer(api: ReturnType<typeof renderCollect>, fate: Fate, digits = "700") {
   await preview(digits);
   api.state.fates = [fate];
-  await user.click(confirm());
+  await byKey(user).click(confirm());
   expect(await screen.findByText(MAY_HAVE_BEEN_SAVED)).toBeInTheDocument();
   await settle();
 }
@@ -136,7 +150,7 @@ describe("GAP-317: the answer was lost", () => {
     [
       "back to the amount, and Save with nothing changed",
       async () => {
-        await tap("Change allocation");
+        await changeAmount();
         expect(amount()).toHaveTextContent(/^Rs 7$/);
         expect(screen.queryByText(MOVED)).toBeNull();
         await tap("Save");
@@ -153,7 +167,7 @@ describe("GAP-317: the answer was lost", () => {
       expect(lines()).toEqual([JULY]);
       expect(screen.getByText(MAY_HAVE_BEEN_SAVED)).toBeInTheDocument();
 
-      await user.click(confirm());
+      await byKey(user).click(confirm());
       expect(await screen.findByText(SAVED)).toHaveFocus();
       expect(lines()).toEqual([JULY]);
       expect(api.state.sent).toHaveLength(2);
@@ -174,7 +188,7 @@ describe("GAP-317: the answer was lost", () => {
     await loseAnswer(api, "never arrived");
     expect(lines()).toEqual([JULY]);
     expect(screen.queryByText(MOVED_SINCE)).toBeNull();
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     await screen.findByText(SAVED);
     expect(lines()).toEqual([JULY]);
     expect([api.recorded(), keys(api)]).toEqual([1, 1]);
@@ -185,10 +199,10 @@ describe("GAP-317: the answer was lost", () => {
     await preview("700");
     api.state.fates = ["never arrived"];
     api.change((rows) => rows.slice(1));
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     expect(await screen.findByText(MOVED_SINCE)).toBeInTheDocument();
     expect(lines()).toEqual([JULY]);
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     await screen.findByText(SAVED_ELSEWHERE);
     expect(lines()).toEqual([AUGUST]);
   });
@@ -207,23 +221,23 @@ describe("GAP-317: the answer was lost", () => {
     async (_, change) => {
       const api = renderCollect();
       await loseAnswer(api, "answer lost");
-      await tap("Change allocation");
+      await changeAmount();
       await change();
       await tap("Save");
       // Previewed on what is owed now: if it is a payment at all, it is a new one.
       await waitFor(() => expect(confirm()).toBeEnabled());
       expect(lines()[0]).toMatch(/12 Aug/);
       expect(screen.getByText(MAY_HAVE_BEEN_SAVED)).toBeInTheDocument();
-      await user.click(confirm());
+      await byKey(user).click(confirm());
       expect(await screen.findByText(REUSED)).toBeInTheDocument();
       expect([api.recorded(), keys(api)]).toEqual([1, 1]);
 
-      await tap("Change allocation");
+      await changeAmount();
       fireEvent.change(screen.getByLabelText("Date"), { target: { value: today } });
       while (amount().textContent !== "Rs 7") await tap("Backspace");
       await tap("Save");
       expect(lines()).toEqual([JULY]);
-      await user.click(confirm());
+      await byKey(user).click(confirm());
       await screen.findByText(SAVED);
       expect(lines()).toEqual([JULY]);
     },
@@ -232,11 +246,11 @@ describe("GAP-317: the answer was lost", () => {
   test("changed, and the first had not been saved: the changed one is saved, once, and told", async () => {
     const api = renderCollect();
     await loseAnswer(api, "never arrived");
-    await tap("Change allocation");
+    await changeAmount();
     for (const key of ["Backspace", "Backspace", "Backspace", "3", "0", "0"]) await tap(key);
     await tap("Save");
     await waitFor(() => expect(confirm()).toBeEnabled());
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     await screen.findByText(SAVED);
     expect(lines()).toEqual(["Rent · 12 JulRs 3part paid"]);
     expect([api.recorded(), keys(api)]).toEqual([1, 1]);
@@ -249,9 +263,9 @@ describe("GAP-317: the answer was lost", () => {
     api.state.fates = ["never arrived"];
     api.change((rows) => rows.slice(1));
     api.state.wait = new Promise((resolve) => (release = resolve));
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     await screen.findByText(MAY_HAVE_BEEN_SAVED);
-    await tap("Change allocation");
+    await changeAmount();
     fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-07-14" } });
     await tap("Save");
     expect(lines()).toEqual([]);
@@ -265,7 +279,7 @@ describe("GAP-317: the answer was lost", () => {
     const fare = dueOf("fare", "2026-07-20", { kind: "trip_fare", amountMinor: "300" });
     const api = renderCollect([july, fare]);
     await loseAnswer(api, "answer lost", "1500");
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     await screen.findByText(SAVED);
     expect(lines()).toEqual([JULY, "Trip fare · 20 JulRs 3settled"]);
     expect(screen.getByText(/held as credit/)).toHaveTextContent("held as credit: Rs 5");
@@ -279,7 +293,7 @@ describe("GAP-317: the answer was lost", () => {
     await preview("700");
     api.state.fates = ["never arrived"];
     Object.assign(api.state, fault);
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     await screen.findByText(MAY_HAVE_BEEN_SAVED);
     await settle();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -287,7 +301,7 @@ describe("GAP-317: the answer was lost", () => {
     expect(lines()).toEqual([JULY]);
     expect(confirm()).toBeEnabled();
     // A changed one is previewed on the dues, so it waits for them.
-    await tap("Change allocation");
+    await changeAmount();
     await tap("5");
     await tap("Save");
     expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
@@ -298,7 +312,7 @@ describe("GAP-317: the answer was lost", () => {
     await loseAnswer(api, "answer lost");
     act(() => onlineManager.setOnline(false));
     comeBack();
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     expect(
       await screen.findByText(/^About your last entry: .*waiting for a connection/),
     ).toBeInTheDocument();
@@ -313,7 +327,7 @@ describe("GAP-317: the answer was lost", () => {
     const api = renderCollect();
     await loseAnswer(api, "answer lost");
     api.state.isOlder = true;
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.recorded()).toBe(1);
   });
@@ -477,7 +491,7 @@ describe("GAP-319: coming back to a sheet left open", () => {
   test("another amount after a preview is previewed, and is no change in what is owed", async () => {
     renderCollect();
     await preview("700");
-    await tap("Change allocation");
+    await changeAmount();
     await tap("5");
     await tap("Save");
     await waitFor(() => expect(confirm()).toBeEnabled());
@@ -488,7 +502,7 @@ describe("GAP-319: coming back to a sheet left open", () => {
   test("back at the amount after a preview, a change in the dues is said there", async () => {
     const api = renderCollect();
     await preview("700");
-    await tap("Change allocation");
+    await changeAmount();
     api.change(without);
     comeBack();
     expect(await screen.findByText(MOVED)).toBeInTheDocument();
@@ -511,7 +525,7 @@ describe("GAP-319: coming back to a sheet left open", () => {
     await preview("700");
     let release: () => void = () => undefined;
     api.state.wait = new Promise((resolve) => (release = resolve));
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     await waitFor(() => expect(api.recorded()).toBe(1));
     // Read after it was saved, and before it is answered.
     api.state.wait = null;
@@ -529,7 +543,7 @@ describe("GAP-319: coming back to a sheet left open", () => {
     await preview("700");
     api.state.fates = [new ApiError(409, "PERIOD_CLOSED", "July is closed", "req-2")];
     api.change(without);
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     expect(await screen.findByText(MOVED)).toBeInTheDocument();
     expect(screen.getByText("July is closed")).toBeInTheDocument();
     expect(amount()).toHaveTextContent(/^Rs 7$/);
@@ -539,7 +553,7 @@ describe("GAP-319: coming back to a sheet left open", () => {
     const api = renderCollect();
     await preview("700");
     api.change(without);
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     await screen.findByText(SAVED_ELSEWHERE);
     expect(lines()).toEqual([AUGUST]);
     // Where Confirm was a moment ago: a tap this soon was meant for that.
@@ -548,5 +562,171 @@ describe("GAP-319: coming back to a sheet left open", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
     await tap("Done");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("GAP-392: sent only once it could be read, and then told truly", () => {
+  const PART = "Rent · 12 JulRs 3";
+  const ofJuly = (over: Partial<LeaseObligationRow>) => (rows: LeaseObligationRow[]) =>
+    rows.map((row) => (row.id === "july" ? { ...row, ...over } : row));
+  const atLeast = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+
+  test("a tap on Confirm as the preview appears was meant for the pad's Save: nothing is sent", async () => {
+    const api = renderCollect();
+    await preview("700");
+    await user.click(confirm());
+    await tap("Change allocation");
+    expect(lines()).toEqual([JULY]);
+    await atLeast(600);
+    expect(api.state.sent).toEqual([]);
+    await user.click(confirm());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.recorded()).toBe(1);
+  });
+
+  test("that it may have been saved is said in a region that was there to be read out", async () => {
+    const api = renderCollect();
+    await preview("700");
+    const region = screen.getByRole("status");
+    expect(region).toBeEmptyDOMElement();
+    api.state.fates = ["never arrived"];
+    await byKey(user).click(confirm());
+    await waitFor(() => expect(region).toHaveTextContent(MAY_HAVE_BEEN_SAVED));
+  });
+
+  test.each([
+    ["the rest waived", { waivedMinor: "400", status: "waived" }, "rest waived"],
+    ["the rest written off", { writtenOffMinor: "400", status: "written_off" }, "rest written off"],
+    ["the rest paid", { settledMinor: "700", status: "paid" }, "settled"],
+  ] as const)(
+    "%s since: it says so, and not that what was owed had changed",
+    async (_, over, word) => {
+      const api = renderCollect();
+      await loseAnswer(api, "answer lost", "300");
+      expect(lines()).toEqual([`${PART}part paid`]);
+      api.change(ofJuly(over));
+      await byKey(user).click(confirm());
+      await screen.findByText(SAVED);
+      expect(lines()).toEqual([`${PART}${word}`]);
+      // The tick is for what was paid, and only for that.
+      const mark = within(screen.getByRole("listitem")).getByText(word);
+      const isPaid = word === "settled";
+      expect(mark.querySelector("svg")).toHaveClass(
+        isPaid ? "lucide-check" : "lucide-circle-slash",
+      );
+      expect(mark.classList.contains("text-good-ink")).toBe(isPaid);
+    },
+  );
+
+  test.each([
+    ["waived", { waivedMinor: "300", status: "part_paid" }],
+    ["written off", { writtenOffMinor: "300", status: "part_paid" }],
+  ] as const)(
+    "part of it was %s before: paying the rest is as previewed, and the sheet closes",
+    async (_, over) => {
+      const api = renderCollect([{ ...july, ...over }, august]);
+      await preview("400");
+      expect(lines()).toEqual(["Rent · 12 JulRs 4settled"]);
+      await byKey(user).click(confirm());
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(api.recorded()).toBe(1);
+    },
+  );
+
+  test("its answer lost, another amount's lost too, then the first amount again: still July", async () => {
+    const api = renderCollect();
+    await loseAnswer(api, "answer lost");
+    await changeAmount();
+    await tap("5");
+    await tap("Save");
+    await waitFor(() => expect(confirm()).toBeEnabled());
+    expect(lines()[0]).toMatch(/12 Aug/);
+    api.state.fates = ["never arrived"];
+    await byKey(user).click(confirm());
+    await waitFor(() => expect(api.state.sent).toHaveLength(2));
+    await waitFor(() => expect(confirm()).toBeEnabled());
+
+    await changeAmount();
+    await tap("Backspace");
+    await tap("Save");
+    expect(lines()).toEqual([JULY]);
+    await byKey(user).click(confirm());
+    await screen.findByText(SAVED);
+    expect(lines()).toEqual([JULY]);
+    expect([api.recorded(), keys(api)]).toEqual([1, 1]);
+  });
+
+  /** Confirmed with no connection, and the sheet closed. Without digits, what is on its preview by now. */
+  async function holdAndClose(
+    api: ReturnType<typeof renderCollect>,
+    digits: string | null = "700",
+  ) {
+    if (digits !== null) await preview(digits);
+    act(() => onlineManager.setOnline(false));
+    await byKey(user).click(confirm());
+    await screen.findByText(/waiting for a connection/);
+    fireEvent.click(screen.getByText("toggle"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    return api;
+  }
+
+  test("held, the sheet closed, and July collected meanwhile: the screen says where it went, until that is put away", async () => {
+    const api = await holdAndClose(renderCollect([july, { ...august, amountMinor: "300" }]));
+    api.change((rows) => rows.slice(1));
+    act(() => onlineManager.setOnline(true));
+    const said = await screen.findByText(
+      "Rs 7 from Acme Traders was saved, but what was owed had changed.",
+    );
+    expect(
+      screen.getByText("It went to: Rent · 12 Aug, Rs 3, settled; Rs 4 held as credit."),
+    ).toBeInTheDocument();
+    const dismiss = screen.getByRole("button", { name: /^Dismiss/ });
+    // It came by itself, so a tap this soon was for what it moved.
+    await user.click(dismiss);
+    expect(said).toBeInTheDocument();
+    await atLeast(600);
+    await user.click(dismiss);
+    expect(said).not.toBeInTheDocument();
+  });
+
+  test("held, the sheet closed, and saved as it was previewed: nothing more is said", async () => {
+    const api = await holdAndClose(renderCollect());
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(api.recorded()).toBe(1));
+    await settle();
+    expect(screen.queryByText(/was saved/)).toBeNull();
+  });
+
+  test("its answer lost, held on the second try, the sheet closed, and saved as previewed: that is still told", async () => {
+    const api = renderCollect();
+    await loseAnswer(api, "answer lost");
+    await holdAndClose(api, null);
+    act(() => onlineManager.setOnline(true));
+    expect(await screen.findByText("Rs 7 from Acme Traders was saved.")).toBeInTheDocument();
+    expect(screen.getByText("It went to: Rent · 12 Jul, Rs 7, settled.")).toBeInTheDocument();
+    expect([api.recorded(), keys(api)]).toEqual([1, 1]);
+  });
+
+  test.each([
+    ["another customer's screen is open", "c2", "Nimal Perera"],
+    ["they have been renamed", "c1", "Acme Holdings"],
+  ])("it names who paid, as the preview did, though %s by then", async (_, id, name) => {
+    const api = await holdAndClose(renderCollect());
+    api.change((rows) => rows.slice(1));
+    api.showCustomer(id, name);
+    act(() => onlineManager.setOnline(true));
+    expect(await screen.findByText(/^Rs 7 from Acme Traders was saved/)).toBeInTheDocument();
+  });
+
+  test("the heading says how many dues a payment is for, because the list may be cut", async () => {
+    renderCollect();
+    await preview("700");
+    expect(screen.getByText(/^Received/)).toHaveTextContent(/^Received Rs 7 from Acme Traders$/);
+    await changeAmount();
+    for (const digit of ["Backspace", "Backspace", "Backspace", "1", "4", "0", "0"])
+      await tap(digit);
+    await tap("Save");
+    await waitFor(() => expect(lines()).toHaveLength(2));
+    expect(screen.getByText(/^Received/)).toHaveTextContent("from Acme Traders, for 2 dues");
   });
 });

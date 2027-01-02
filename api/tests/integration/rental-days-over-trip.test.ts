@@ -33,7 +33,7 @@ const ctx = new TestContext(db);
 afterAll(async () => {
   await ctx.cleanup();
   await db.$client.end();
-}, 120_000);
+});
 
 const { bookTrip, daysOf, holderOn, refused, rentalOf, setup, start } = rentals(db, ctx);
 const RENT = 7_000_000n;
@@ -313,7 +313,9 @@ describe("closing a rental after its agreed last day", SLOW, () => {
     await ctx.createVehicleDayAllocation(f.businessId, f.vehicleId, day(-3), "B", daily);
     const body = await refused(await close(f, id, day(-1)));
     expect(body.details).toMatchObject({ conflict: { holderLabel: "Sunil Fernando" } });
-    expect(body.error).toContain(`Choose ${day(-3)} or earlier as the closing date, or end the`);
+    expect(body.error).toContain(
+      `Choose ${day(-3)} or earlier as the closing date, or skip ${day(-3)} on the daily lease first`,
+    );
     expect((await close(f, id, day(-3))).status).toBe(200);
   });
 

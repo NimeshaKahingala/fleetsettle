@@ -63,9 +63,7 @@ export async function mintUser(
 
   const memberId = newId();
   await db.insert(businessMember).values({ id: memberId, businessId, userId, role });
-  ctx.track(async () => {
-    await db.delete(businessMember).where(eq(businessMember.id, memberId));
-  });
+  ctx.trackUndo(db.delete(businessMember).where(eq(businessMember.id, memberId)));
 
   return { userId, asgardeoSub };
 }
@@ -87,9 +85,7 @@ export async function addBusinessMembership(
 ): Promise<{ memberId: string }> {
   const memberId = newId();
   await db.insert(businessMember).values({ id: memberId, businessId, userId, role });
-  ctx.track(async () => {
-    await db.delete(businessMember).where(eq(businessMember.id, memberId));
-  });
+  ctx.trackUndo(db.delete(businessMember).where(eq(businessMember.id, memberId)));
 
   return { memberId };
 }
@@ -104,9 +100,7 @@ export async function addBusinessMembership(
  * has a home for.
  */
 export function trackBusinessMemberRow(db: Writer, ctx: TestContext, memberId: string): void {
-  ctx.track(async () => {
-    await db.delete(businessMember).where(eq(businessMember.id, memberId));
-  });
+  ctx.trackUndo(db.delete(businessMember).where(eq(businessMember.id, memberId)));
 }
 
 /**
@@ -125,9 +119,9 @@ export async function mintLinkedDriver(
   await db.insert(appUser).values({ id: userId, asgardeoSub, displayName: "Test Linked Driver" });
 
   await db.update(driverTable).set({ linkedUserId: userId }).where(eq(driverTable.id, driverId));
-  ctx.track(async () => {
-    await db.update(driverTable).set({ linkedUserId: null }).where(eq(driverTable.id, driverId));
-  });
+  ctx.trackUndo(
+    db.update(driverTable).set({ linkedUserId: null }).where(eq(driverTable.id, driverId)),
+  );
 
   return { userId, asgardeoSub };
 }
@@ -146,9 +140,9 @@ export async function linkExistingUserAsDriver(
   driverId: string,
 ): Promise<void> {
   await db.update(driverTable).set({ linkedUserId: userId }).where(eq(driverTable.id, driverId));
-  ctx.track(async () => {
-    await db.update(driverTable).set({ linkedUserId: null }).where(eq(driverTable.id, driverId));
-  });
+  ctx.trackUndo(
+    db.update(driverTable).set({ linkedUserId: null }).where(eq(driverTable.id, driverId)),
+  );
 }
 
 /**
@@ -177,9 +171,7 @@ export async function mintPlatformAdmin(
     await tx.execute(sql`SELECT set_config('fleetsettle.actor_id', ${userId}, true)`);
     await tx.insert(platformAdmin).values({ userId, grantedBy: null });
   });
-  ctx.track(async () => {
-    await db.delete(platformAdmin).where(eq(platformAdmin.userId, userId));
-  });
+  ctx.trackUndo(db.delete(platformAdmin).where(eq(platformAdmin.userId, userId)));
 
   return { userId, asgardeoSub };
 }

@@ -65,11 +65,11 @@ Three rules that have already earned their place:
 | Document | Version | Date |
 |---|---|---|
 | use-cases | v1.2.24 | 30 Dec 2026 |
-| user-flows | v1.1.73 | 1 Jan 2027 |
-| data-model | v1.1.46 | 1 Jan 2027 |
+| user-flows | v1.1.75 | 2 Jan 2027 |
+| data-model | v1.1.47 | 1 Jan 2027 |
 | tech-stack | v1.9 | 1 Jan 2027 |
-| implementation-guidelines | v1.14 | 1 Jan 2027 |
-| ui-ux-guidelines | v1.37 | 1 Jan 2027 |
+| implementation-guidelines | v1.15 | 1 Jan 2027 |
+| ui-ux-guidelines | v1.38 | 1 Jan 2027 |
 | brand-guidelines | v1.1.2 | 13 Sept 2026 |
 
 **Nothing is open across the suite.** The last item — the second template language — closed on 31 July 2026: **Sinhala** (UC §8, FL OQ-6, UI §16, BR §7).

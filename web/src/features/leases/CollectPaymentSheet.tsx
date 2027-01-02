@@ -1,4 +1,5 @@
 import {
+  format,
   parse,
   parseDueAmounts,
   splitAcrossDues,
@@ -14,12 +15,17 @@ import type {
 } from "@fleetsettle/shared/schemas";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
-import { AllocationPreview, type AllocationLine } from "../../components/AllocationPreview.js";
+import {
+  AllocationPreview,
+  standsAs,
+  type AllocationLine,
+} from "../../components/AllocationPreview.js";
 import { AmountPad } from "../../components/AmountPad.js";
 import { LastEntryNote } from "../../components/LastEntryNote.js";
 import { DateField } from "../../components/DateField.js";
 import { QueryStateFailure } from "../../components/QueryState.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
+import { useToast, type ToastOptions } from "../../design/primitives/Toast.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { ApiError } from "../../lib/api.js";
 import { OBLIGATION_KIND_LABEL } from "../../lib/obligationStatusLabel.js";
@@ -69,20 +75,18 @@ function previewLines(amountMinor: Minor, dues: LeaseObligationRow[]): Allocatio
   }));
 }
 
-const sameLines = (a: AllocationLine[], b: AllocationLine[]): boolean =>
+/** The same money on the same dues. */
+const sameSplit = (a: AllocationLine[], b: AllocationLine[]): boolean =>
   a.length === b.length &&
-  a.every((line, i) => {
-    const other = b[i];
-    return (
-      line.key === other?.key &&
-      line.amountMinor === other.amountMinor &&
-      line.clears === other.clears
-    );
-  });
+  a.every((line, i) => line.key === b[i]?.key && line.amountMinor === b[i].amountMinor);
+
+const sameLines = (a: AllocationLine[], b: AllocationLine[]): boolean =>
+  sameSplit(a, b) && a.every((line, i) => line.clears === b[i]?.clears);
 
 /** One tap on Confirm: what is sent, and what the person was shown. */
 interface PaymentTry {
   body: CollectPaymentWireRequest;
+  customerName: string;
   lines: AllocationLine[];
   /** One before it, from the same opening, got no answer: this may have been saved then. */
   again: boolean;
@@ -105,14 +109,36 @@ function toTell({ lines: shown, again }: PaymentTry, answer: PaymentAnswer) {
     dateLabel: dueLabel(share),
     amountMinor: parse(share.amountMinor),
     clears: share.status !== "part_paid",
+    ...(share.status === "waived" || share.status === "written_off" ? { rest: share.status } : {}),
   }));
-  const differs = !sameLines(lines, shown);
+  // A repeat is answered with each due as it stands by now. That it was waived
+  // or paid off since is not that the money went somewhere else (GAP-392).
+  const differs = again ? !sameSplit(lines, shown) : !sameLines(lines, shown);
   if (!differs && !again) return null;
   return {
     lines,
     differs,
     totalMinor: parse(answer.amountMinor),
     creditMinor: parse(answer.unallocatedMinor),
+  };
+}
+
+/**
+ * GAP-392: the same, for a payment whose sheet was closed before the answer
+ * came. It stays until it is put away, because nobody may be looking yet.
+ */
+function toldElsewhere(
+  customerName: string,
+  { lines, differs, totalMinor, creditMinor }: NonNullable<ReturnType<typeof toTell>>,
+): ToastOptions {
+  const parts = lines.map(
+    (line) => `${line.dateLabel}, Rs ${format(line.amountMinor)}, ${standsAs(line)}`,
+  );
+  if (creditMinor > 0n) parts.push(`Rs ${format(creditMinor)} held as credit`);
+  return {
+    title: `Rs ${format(totalMinor)} from ${customerName} was saved${differs ? ", but what was owed had changed" : ""}.`,
+    description: `It went to: ${parts.join("; ")}.`,
+    durationMs: null,
   };
 }
 
@@ -263,6 +289,7 @@ function PaymentEntry({
   }, [dues, step, sending]);
 
   const shown = unanswered?.lines ?? seen;
+  const movedSince = unanswered !== undefined && now !== null && !sameLines(now, unanswered.lines);
 
   const problem =
     error !== null ? <p className="text-body-sm text-critical-ink">{error.message}</p> : null;
@@ -314,26 +341,29 @@ function PaymentEntry({
           {problem}
         </>
       ) : amountMinor !== null && shown !== null ? (
-        <>
-          {/* Above, so that Confirm stays where it is. */}
-          {problem}
-          {unanswered !== undefined && now !== null && !sameLines(now, unanswered.lines) ? (
-            <p role="status" className="text-body-sm text-ink-secondary">
-              What is owed has changed since this was sent. This payment may be why.
-            </p>
-          ) : null}
-          <AllocationPreview
-            totalMinor={amountMinor}
-            partyLabel={customerName}
-            lines={shown}
-            onChangeAllocation={() => {
-              setStep("enter");
-            }}
-            onConfirm={() => onCollect(amountMinor, occurredOn, shown)}
-            confirmPending={saving}
-            confirmDisabled={unanswered === undefined && !isCurrent}
-          />
-        </>
+        <AllocationPreview
+          totalMinor={amountMinor}
+          partyLabel={customerName}
+          lines={shown}
+          onChangeAllocation={() => {
+            setStep("enter");
+          }}
+          onConfirm={() => onCollect(amountMinor, occurredOn, shown)}
+          confirmPending={saving}
+          confirmDisabled={unanswered === undefined && !isCurrent}
+          notice={
+            movedSince || problem !== null ? (
+              <>
+                {movedSince ? (
+                  <p className="text-body-sm text-ink-secondary">
+                    What is owed has changed since this was sent. This payment may be why.
+                  </p>
+                ) : null}
+                {problem}
+              </>
+            ) : null
+          }
+        />
       ) : (
         problem
       )}
@@ -350,7 +380,8 @@ function PaymentEntry({
  * the same thing because it runs the same function (`splitAcrossDues`) over
  * the same list, every open due the customer has (GAP-263). Where the money
  * went another way, or an answer was lost, `PaymentSaved` says what the server
- * recorded before the sheet closes. Party-level all the way down, which is also why this sheet takes no `leaseId`/`tripId` —
+ * recorded before the sheet closes, or a toast does if it was already closed.
+ * Party-level all the way down, which is also why this sheet takes no `leaseId`/`tripId` —
  * `LeaseHubScreen` and `TripDetailScreen` (GAP-57) both open it against a
  * customer, never against a specific record.
  */
@@ -364,6 +395,7 @@ export function CollectPaymentSheet({
   onCollected,
 }: CollectPaymentSheetProps) {
   const api = useApi();
+  const { showToast } = useToast();
   const requestKey = useRequestKey(open);
   const { dues, failure, opening, tick, readAt } = useCustomerDues(customerId, open);
   /** When a payment from this sheet was last saved, on `useCustomerDues`'s clock. */
@@ -378,7 +410,12 @@ export function CollectPaymentSheet({
     onSuccess: (payment, sent, onScreen) => {
       setSavedAt(tick());
       onCollected();
-      if (onScreen && toTell(sent, payment) === null) onOpenChange(false);
+      const where = toTell(sent, payment);
+      if (onScreen) {
+        if (where === null) onOpenChange(false);
+      } else if (where !== null) {
+        showToast(toldElsewhere(sent.customerName, where));
+      }
     },
   });
   const { earlier, lost } = mutation;
@@ -408,6 +445,7 @@ export function CollectPaymentSheet({
         occurredOn,
         requestKey: requestKey(),
       },
+      customerName,
       lines,
       again: lost.length > 0,
     });

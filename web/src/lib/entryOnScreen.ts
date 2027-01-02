@@ -276,6 +276,10 @@ export function workOnScreen(saving: boolean): "none" | "sheet" | "page" {
   return isUnsettled || sheets.some((sheet) => isEntry(inSheets.get(sheet))) ? "sheet" : "none";
 }
 
+/** A row that came at the foot of such a screen would lift its save button to where a field had been. */
+export const isEntryScreen = (entry: EntryOnScreen): boolean =>
+  entry === "page" || entry === "refused";
+
 export function entryOnScreen(): EntryOnScreen {
   const address = window.location.pathname;
   if (entryAddress !== address) entryAddress = null;

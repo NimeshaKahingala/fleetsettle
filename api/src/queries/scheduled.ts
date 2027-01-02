@@ -171,7 +171,7 @@ export interface LeaseDayFacts {
   /** The calendar's rows, in no order. A day can have a booking and holds together: `domain/day-holder.ts` says who has it. */
   holders: { vehicleId: string; businessDate: string; sourceId: string; isHold: boolean }[];
   /** The rentals themselves: their days are only reserved from the night the job first sees them. */
-  rentals: { vehicleId: string; startDate: string; endDate: string | null }[];
+  rentals: { id: string; vehicleId: string; startDate: string; endDate: string | null }[];
   skipped: { dailyLeaseId: string; businessDate: string }[];
   /** Voided cards included, except one whose skip was undone (GAP-281). `ran`: the vehicle worked that day. */
   cards: {
@@ -210,7 +210,12 @@ export async function readLeaseDayFacts(
         ),
       ),
     db
-      .select({ vehicleId: lease.vehicleId, startDate: lease.startDate, endDate: lease.endDate })
+      .select({
+        id: lease.id,
+        vehicleId: lease.vehicleId,
+        startDate: lease.startDate,
+        endDate: lease.endDate,
+      })
       .from(lease)
       .where(
         and(

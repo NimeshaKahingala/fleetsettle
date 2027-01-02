@@ -1,6 +1,13 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, sql, type SQL } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
-import { dailyLease, dayRecord, driver, obligation, vehicle } from "../db/schema.js";
+import {
+  accountingPeriod,
+  dailyLease,
+  dayRecord,
+  driver,
+  obligation,
+  vehicle,
+} from "../db/schema.js";
 import { IS_A_RENTAL_WITH_DAYS } from "./lease.js";
 
 type WriteDb = Writer | Tx;
@@ -383,6 +390,85 @@ export async function listLiveCardsForVehicle(
 export const cardThatRan = <T extends Pick<DayRecordRow, "state">>(
   cards: readonly T[],
 ): T | undefined => cards.find((card) => RAN.includes(card.state));
+
+/**
+ * GAP-396: the first of these days the vehicle ran for a driver, on whichever
+ * daily lease it was recorded. Asked of the card, because the calendar may have
+ * nothing for that day: the next driver's days can be other ones (F-4.7).
+ */
+export async function findFirstDayRan(
+  db: ReadDb,
+  vehicleId: string,
+  from: string,
+  to: string | null,
+): Promise<{ dailyLeaseId: string; businessDate: string } | undefined> {
+  const rows = await db
+    .select({ dailyLeaseId: dayRecord.dailyLeaseId, businessDate: dayRecord.businessDate })
+    .from(dayRecord)
+    .where(
+      and(
+        eq(dayRecord.vehicleId, vehicleId),
+        gte(dayRecord.businessDate, from),
+        to !== null ? lte(dayRecord.businessDate, to) : undefined,
+        inArray(dayRecord.state, RAN),
+        isNull(dayRecord.voidedAt),
+      ),
+    )
+    .orderBy(asc(dayRecord.businessDate))
+    .limit(1);
+  return rows[0];
+}
+
+export interface LeaseCardRow extends Pick<DayRecordRow, "businessDate" | "state"> {
+  /** The card is in a month already closed, where voiding it is refused (0008). */
+  inClosedMonth: boolean;
+}
+
+/** GAP-396: a daily lease's live cards from a date on, in the order of their days. */
+export async function listLiveCardsFrom(
+  db: ReadDb,
+  dailyLeaseId: string,
+  from: string,
+): Promise<LeaseCardRow[]> {
+  const rows = await db
+    .select({
+      businessDate: dayRecord.businessDate,
+      state: dayRecord.state,
+      inClosedMonth: sql<boolean>`${accountingPeriod.status} = 'closed'`,
+    })
+    .from(dayRecord)
+    .innerJoin(accountingPeriod, eq(accountingPeriod.id, dayRecord.postedPeriodId))
+    .where(
+      and(
+        eq(dayRecord.dailyLeaseId, dailyLeaseId),
+        gte(dayRecord.businessDate, from),
+        isNull(dayRecord.voidedAt),
+      ),
+    )
+    .orderBy(asc(dayRecord.businessDate));
+  return rows as LeaseCardRow[];
+}
+
+/** GAP-396: the days before a date whose live card of this daily lease nobody has recorded. */
+export async function listOpenCardDaysBefore(
+  db: ReadDb,
+  dailyLeaseId: string,
+  before: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ businessDate: dayRecord.businessDate })
+    .from(dayRecord)
+    .where(
+      and(
+        eq(dayRecord.dailyLeaseId, dailyLeaseId),
+        lt(dayRecord.businessDate, before),
+        eq(dayRecord.state, "open"),
+        isNull(dayRecord.voidedAt),
+      ),
+    )
+    .orderBy(asc(dayRecord.businessDate));
+  return rows.map((row) => row.businessDate);
+}
 
 /** F-4.8 (GAP-264): whether a day after `afterDate` already says what happened — confirmed, or did not run. A card still open, or paused for a trip, does not. */
 export async function hasRecordedDayAfter(

@@ -52,6 +52,14 @@ const lease: LeaseResponse = {
   reminderDaysBefore: 3,
 };
 
+/** A tap on a preview that has just appeared is not taken for it (GAP-392). */
+async function confirmOnceRead(page: Page) {
+  const confirm = page.getByRole("button", { name: "Confirm" });
+  await expect(confirm).toBeEnabled();
+  await page.waitForTimeout(600);
+  await confirm.click();
+}
+
 async function mockCustomer(page: Page) {
   await mockJson(page, "**/api/me", 200, ME_OPERATE);
   await mockJson(page, "**/api/session", 200, SESSION_OPERATE);
@@ -137,7 +145,7 @@ test("a due just collected cannot be collected again before the dues reload", as
   await openFromJuly();
   await expect(amount).toHaveText("Rs 7");
   await page.getByRole("button", { name: "Save" }).click();
-  await page.getByRole("button", { name: "Confirm" }).click();
+  await confirmOnceRead(page);
   await expect(page.getByRole("dialog")).toBeHidden();
 
   await openFromJuly();
@@ -237,7 +245,7 @@ test("a due closed before the dues were read does not fill in the next one opene
   for (const answer of reads.splice(0)) answer();
   await expect(amount).toHaveText("Rs 30,000");
   await page.getByRole("button", { name: "Save" }).click();
-  await page.getByRole("button", { name: "Confirm" }).click();
+  await confirmOnceRead(page);
   await expect.poll(() => sent.map((body) => body.amountMinor)).toEqual(["3000000"]);
 });
 
@@ -270,7 +278,7 @@ test("dues first asked for before a write-off never fill in the amount after it"
   await expect(page.getByRole("dialog").getByRole("listitem")).toHaveText([
     /Rent · 12 Jul\s*Rs 30,000\s*settled/,
   ]);
-  await page.getByRole("button", { name: "Confirm" }).click();
+  await confirmOnceRead(page);
   await expect.poll(() => sent.map((body) => body.amountMinor)).toEqual(["3000000"]);
 });
 

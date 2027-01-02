@@ -2,6 +2,7 @@ import { parse } from "@fleetsettle/shared";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import { byKey } from "../test/byKey.js";
 import { AllocationPreview } from "./AllocationPreview.js";
 
 const lines = [
@@ -67,10 +68,10 @@ test("Change allocation and Confirm fire their own callbacks", async () => {
     />,
   );
 
-  await user.click(screen.getByRole("button", { name: "Change allocation" }));
+  await byKey(user).click(screen.getByRole("button", { name: "Change allocation" }));
   expect(onChangeAllocation).toHaveBeenCalledOnce();
 
-  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await byKey(user).click(screen.getByRole("button", { name: "Confirm" }));
   expect(onConfirm).toHaveBeenCalledOnce();
 });
 
@@ -91,7 +92,7 @@ test("confirmPending disables Confirm and Change allocation", async () => {
 
   expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Change allocation" })).toBeDisabled();
-  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await byKey(user).click(screen.getByRole("button", { name: "Confirm" }));
   expect(onConfirm).not.toHaveBeenCalled();
 });
 
