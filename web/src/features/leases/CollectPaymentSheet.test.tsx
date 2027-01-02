@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { expect, test, vi } from "vitest";
+import { byKey } from "../../test/byKey.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { ReopenableSheet } from "../../test/ReopenableSheet.js";
 import {
@@ -99,7 +100,7 @@ test("allocates oldest-first before writing, and shows any remainder as held cre
   expect(lineTexts[1]).toContain("Rs 3,000");
   expect(screen.getByText(/held as credit/)).toHaveTextContent("held as credit: Rs 1,000");
 
-  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await byKey(user).click(screen.getByRole("button", { name: "Confirm" }));
 
   await vi.waitFor(() =>
     expect(post).toHaveBeenCalledWith("/api/payment", {
@@ -175,7 +176,7 @@ function renderCollect({
 test("GAP-274: every try of one entry carries the key taken at the first tap", async () => {
   const { user, unanswered } = renderCollect();
   await typeAmount(user, "500000");
-  await expectOneKeyPerEntry(user, "Confirm", unanswered);
+  await expectOneKeyPerEntry(byKey(user), "Confirm", unanswered);
 });
 
 // Not "still waiting": Confirm waits for the earlier payment, which decides
@@ -188,7 +189,7 @@ test.each(HELD_ENDINGS.filter((ending) => ending !== "still waiting"))(
 
     fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-07-14" } });
     await typeAmount(user, "500000");
-    await expectHeldEntryKeptApart(user, "Confirm", unanswered, {
+    await expectHeldEntryKeptApart(byKey(user), "Confirm", unanswered, {
       ending,
       fillSecond: async () => {
         await reopenSheet();
@@ -212,13 +213,13 @@ test.each(HELD_ENDINGS.filter((ending) => ending !== "still waiting"))(
 test("GAP-280: tried again after no answer and saved, it leaves no doubt behind", async () => {
   const { user, unanswered } = renderCollect();
   await typeAmount(user, "500000");
-  await expectNoDoubtLeft(user, "Confirm", unanswered);
+  await expectNoDoubtLeft(byKey(user), "Confirm", unanswered);
 });
 
 test("GAP-274: a sheet opened again during a save does not offer the same entry twice", async () => {
   const { user, unanswered } = renderCollect();
   await typeAmount(user, "500000");
-  await expectNothingLeftToSave(user, "Confirm", unanswered, {
+  await expectNothingLeftToSave(byKey(user), "Confirm", unanswered, {
     reopen: reopenSheet,
     expectEmpty: () => {
       expect(amountReceived()).toHaveTextContent(/^Rs 0$/);
@@ -240,7 +241,7 @@ test.each([
   async (_name, owed) => {
     const { user, unanswered } = renderCollect({ owed });
     await typeAmount(user, "700");
-    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    await byKey(user).click(screen.getByRole("button", { name: "Confirm" }));
     await reopenSheet();
     await typeAmount(user, "700");
     expect(screen.getByRole("listitem")).toHaveTextContent("12 Jul");
@@ -264,7 +265,7 @@ test("GAP-274: opened again from a due during a save, the sheet does not refill 
   });
   await waitFor(() => expect(amountReceived()).toHaveTextContent(/^Rs 7$/));
   await typeAmount(user, "");
-  await expectNothingLeftToSave(user, "Confirm", unanswered, {
+  await expectNothingLeftToSave(byKey(user), "Confirm", unanswered, {
     reopen: reopenSheet,
     expectEmpty: async () => {
       expect(amountReceived()).toHaveTextContent(/^Rs 0$/);
@@ -320,7 +321,7 @@ test("change allocation returns to the amount step without losing what was typed
   );
 
   await typeAmount(user, "500000");
-  await user.click(screen.getByRole("button", { name: "Change allocation" }));
+  await byKey(user).click(screen.getByRole("button", { name: "Change allocation" }));
 
   expect(screen.getByRole("textbox", { name: "Amount received" })).toHaveTextContent("Rs 5,000");
 });
@@ -367,7 +368,7 @@ test.each([
     await typeAmount(user, "");
     await waitFor(() => expect(confirm()).toBeEnabled());
     holdDues();
-    await user.click(confirm());
+    await byKey(user).click(confirm());
     if (beforeAnswer) {
       await reopenSheet();
       unanswered.answer({ id: "first" });
@@ -396,7 +397,7 @@ test("GAP-290: a preview made before the dues reload waits, then goes back when 
   await typeAmount(user, "700");
   await waitFor(() => expect(confirm()).toBeEnabled());
   holdDues();
-  await user.click(confirm());
+  await byKey(user).click(confirm());
   unanswered.answer({ id: "first" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.click(screen.getByText("toggle"));
@@ -650,7 +651,7 @@ test("GAP-290: a later write-off is not 'your last entry', and does not clear wh
   });
   await typeAmount(user, "700");
   await waitFor(() => expect(confirm()).toBeEnabled());
-  await user.click(confirm());
+  await byKey(user).click(confirm());
   unanswered.answer({ id: "first" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   // The dues are read again, so the payment is in them.
@@ -672,7 +673,7 @@ test("GAP-290: an amount typed after the last entry was answered, before the due
   const { user, unanswered, holdDues, releaseDues } = renderCollect({ owed: julyAndAugust });
   await typeAmount(user, "700");
   await waitFor(() => expect(confirm()).toBeEnabled());
-  await user.click(confirm());
+  await byKey(user).click(confirm());
   await reopenSheet();
   // This opening's own dues are read before the payment is answered.
   await act(() => new Promise((resolve) => setTimeout(resolve, 20)));

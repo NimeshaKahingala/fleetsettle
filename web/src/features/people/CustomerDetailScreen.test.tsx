@@ -8,6 +8,7 @@ import type {
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import { byKey } from "../../test/byKey.js";
 import { ApiError } from "../../lib/api.js";
 import {
   chooseAction,
@@ -269,7 +270,7 @@ test("collect payment reuses the party-level payment write and refreshes custome
     await user.click(screen.getByRole("button", { name: digit }));
   }
   await user.click(screen.getByRole("button", { name: "Save" }));
-  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await byKey(user).click(screen.getByRole("button", { name: "Confirm" }));
 
   await vi.waitFor(() =>
     expect(post).toHaveBeenCalledWith(
@@ -307,7 +308,7 @@ test("GAP-144: collecting payment here also invalidates Home's own receivables r
     await user.click(screen.getByRole("button", { name: digit }));
   }
   await user.click(screen.getByRole("button", { name: "Save" }));
-  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await byKey(user).click(screen.getByRole("button", { name: "Confirm" }));
 
   await vi.waitFor(() => expect(post).toHaveBeenCalled());
   expect(queryClient.getQueryState(["reports", "receivables"])?.isInvalidated).toBe(true);

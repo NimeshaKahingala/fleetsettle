@@ -15,13 +15,14 @@ import {
 } from "react";
 import { useAuthActions } from "../../lib/AuthActionsContext.js";
 import { cn } from "../../lib/cn.js";
-import { entryOnScreen, subscribeToPage, workOnScreen } from "../../lib/entryOnScreen.js";
+import { isEntryScreen, subscribeToPage, workOnScreen } from "../../lib/entryOnScreen.js";
 import { formatTimestamp } from "../../lib/formatTimestamp.js";
 import {
   readAgain,
   useNotRefreshed,
   type NotRefreshed as Note,
 } from "../../lib/useNotRefreshed.js";
+import { useEntryOnScreen } from "../../lib/useEntryOnScreen.js";
 import { useSavesHeld } from "../../lib/savesHeld.js";
 import { setCover, type Cover } from "../../lib/signedOutCover.js";
 import { useTapGuard } from "../../lib/useTapGuard.js";
@@ -131,11 +132,8 @@ export function NotRefreshed({ place, reads, lowest = false }: NotRefreshedProps
   const { old, saves } = useSavesHeld();
   const standing = useLeavesSlowly(note);
   const shown = standing !== null;
-  const watches = shown && place === "shell";
-  const entry = useSyncExternalStore(watches ? subscribeToPage : subscribeToNothing, () =>
-    watches ? entryOnScreen() : null,
-  );
-  const atTop = place === "sheet" || entry === "page" || entry === "refused";
+  const entry = useEntryOnScreen(shown && place === "shell");
+  const atTop = place === "sheet" || isEntryScreen(entry);
 
   return (
     <div

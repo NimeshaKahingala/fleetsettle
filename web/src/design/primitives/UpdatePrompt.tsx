@@ -8,12 +8,10 @@ import {
   subscribeToUploads,
 } from "../../lib/attachmentUploader.js";
 import { cn } from "../../lib/cn.js";
-import { entryOnScreen, subscribeToPage } from "../../lib/entryOnScreen.js";
+import { entryOnScreen } from "../../lib/entryOnScreen.js";
+import { useEntryOnScreen } from "../../lib/useEntryOnScreen.js";
 import { useTapGuard } from "../../lib/useTapGuard.js";
 import { Button } from "./Button.js";
-
-const subscribeToNothing = () => () => undefined;
-const nothing = () => null;
 
 const isOnline = () => navigator.onLine;
 function subscribeToOnline(listener: () => void): () => void {
@@ -82,10 +80,7 @@ export interface UpdatePromptProps {
  */
 export function UpdatePrompt({ lowest }: UpdatePromptProps) {
   const ready = useSyncExternalStore(subscribeToUpdate, isUpdateReady);
-  const entry = useSyncExternalStore(
-    ready ? subscribeToPage : subscribeToNothing,
-    ready ? entryOnScreen : nothing,
-  );
+  const entry = useEntryOnScreen(ready);
   const online = useSyncExternalStore(subscribeToOnline, isOnline);
   const failedPhoto = useSyncExternalStore(subscribeToUploads, failedPhotoSubject);
   const shown = ready && entry !== "page";
