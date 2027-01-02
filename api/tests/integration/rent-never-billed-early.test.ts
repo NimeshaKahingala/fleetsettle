@@ -68,7 +68,7 @@ afterEach(() => {
 afterAll(async () => {
   await ctx.cleanup();
   await db.$client.end();
-}, 120_000);
+});
 
 const { closeOn, setup, start } = rentals(db, ctx);
 const RENT = 7_000_000n;

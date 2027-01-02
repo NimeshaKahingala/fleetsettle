@@ -29,7 +29,7 @@ const ctx = new TestContext(db);
 afterAll(async () => {
   await ctx.cleanup();
   await db.$client.end();
-}, 120_000);
+});
 
 /** The last day the calendar is reserved to: 90 days, today included. */
 const HORIZON_END = day(89);

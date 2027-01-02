@@ -9,7 +9,7 @@ import { HORIZON_DAYS } from "./day-card-generation.js";
 import { planLeaseDays } from "./day-card-plan.js";
 
 /** The rental that asks. No `id` when nothing of it is saved. */
-interface AskingRental {
+export interface AskingRental {
   id?: string;
   businessId: string;
   vehicleId: string;
@@ -32,12 +32,19 @@ export async function findFirstDayTaken(
   today: BusinessDate,
 ): Promise<BookingOnDates | undefined> {
   const { vehicleId } = rental;
-  const found = [
-    await findBookingOnDates(db, vehicleId, from, to, addDays(today, HORIZON_DAYS - 1)),
-    await findDailyLeaseDayOnHold(db, rental, from, to, today),
-    dailyLeaseDay(await findFirstDayRan(db, vehicleId, from, to)),
-  ];
-  // On a day two of them name, the earlier of this list stands: a booked trip has its day.
+  const booked = await findBookingOnDates(
+    db,
+    vehicleId,
+    from,
+    to,
+    addDays(today, HORIZON_DAYS - 1),
+  );
+  const [onHold] = await listDailyLeaseDaysOnHold(db, rental, from, to, today);
+  const ran = dailyLeaseDay(await findFirstDayRan(db, vehicleId, from, to));
+  // On a day two of them name, the earlier of this list stands. A booked trip
+  // has its day. Then whoever the day is recorded for has it, though the
+  // calendar gives it to the next driver (F-4.7).
+  const found = booked?.sourceType === "trip" ? [booked, ran, onHold] : [ran, booked, onHold];
   return found.reduce<BookingOnDates | undefined>(
     (first, next) =>
       first === undefined || (next !== undefined && next.businessDate < first.businessDate)
@@ -53,6 +60,8 @@ const dailyLeaseDay = (
   day && { sourceType: "daily_lease", sourceId: day.dailyLeaseId, businessDate: day.businessDate };
 
 /**
+ * The days on hold that are a daily lease's, in order.
+ *
  * ST-5: a day on hold is still the daily lease's, when it is one the daily lease
  * operates on. `planLeaseDays` says which those are. It is asked with nothing on
  * the calendar, which makes it the days the daily lease gets back when the hold
@@ -62,17 +71,17 @@ const dailyLeaseDay = (
  * charge twice, and recording it so is how a person says the customer had the
  * vehicle. Once the daily lease has ended, the app offers no other way.
  */
-async function findDailyLeaseDayOnHold(
+export async function listDailyLeaseDaysOnHold(
   db: Tx | Writer,
   { id, businessId, vehicleId }: AskingRental,
   from: BusinessDate,
   to: BusinessDate | null,
   today: BusinessDate,
-): Promise<BookingOnDates | undefined> {
+): Promise<BookingOnDates[]> {
   const held = await listDaysWithAHold(db, vehicleId, from, to);
   const first = held[0] as BusinessDate | undefined;
   const last = held.at(-1) as BusinessDate | undefined;
-  if (first === undefined || last === undefined) return undefined;
+  if (first === undefined || last === undefined) return [];
 
   const leases = await listDailyLeasesWithDaysFrom(db, businessId, vehicleId, first);
   const facts = await readLeaseDayFacts(db, leases, first, last);
@@ -80,21 +89,24 @@ async function findDailyLeaseDayOnHold(
   const didNotRun = (await listLiveCardsForVehicle(db, businessId, vehicleId, first, last)).filter(
     (card) => card.state === "did_not_run",
   );
+  const found: BookingOnDates[] = [];
   // In the order of their days: no two daily leases of a vehicle overlap (DM §7).
   for (const lease of leases) {
     const days = new Set(
       planLeaseDays(lease, { ...facts, holders: [], rentals }, first, last).toReserve,
     );
-    for (const card of didNotRun) {
-      if (card.dailyLeaseId === lease.id) days.delete(card.businessDate as BusinessDate);
-    }
-    const businessDate = held.find((date) => days.has(date as BusinessDate));
-    if (businessDate === undefined) continue;
+    const notRun = new Set(
+      didNotRun.filter((card) => card.dailyLeaseId === lease.id).map((card) => card.businessDate),
+    );
+    const its = held.filter((date) => days.has(date as BusinessDate) && !notRun.has(date));
+    if (its.length === 0) continue;
     // A driver who has been archived gets back the days gone, not today's or
     // later ones (`restoreDailyLeaseOccupancy`), so those are free.
     const driver = await findDriverForBusiness(db, businessId, lease.driverId);
-    if (driver?.voidedAt && businessDate >= today) continue;
-    return { sourceType: "daily_lease", sourceId: lease.id, businessDate };
+    const stillIts = driver?.voidedAt ? its.filter((date) => date < today) : its;
+    for (const businessDate of stillIts) {
+      found.push({ sourceType: "daily_lease", sourceId: lease.id, businessDate });
+    }
   }
-  return undefined;
+  return found;
 }

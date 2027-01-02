@@ -1,5 +1,5 @@
 import { newId } from "@fleetsettle/shared";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql, type SQLWrapper } from "drizzle-orm";
 import type { Writer } from "../../src/db/client.js";
 import {
   accountingPeriod,
@@ -160,19 +160,30 @@ interface DayRecordOverrides {
  * reverse is always FK-safe (IG §8.3's "cascade-safe cleanup").
  *
  * `auth.ts`'s user/role fixtures register their own cleanup on the same
- * context via `track()`, so one `ctx.cleanup()` unwinds everything a test
+ * context via `trackUndo()`, so one `ctx.cleanup()` unwinds everything a test
  * created regardless of which factory module created it.
  */
 export class TestContext {
   readonly #db: Writer;
-  readonly #cleanups: Array<() => Promise<void>> = [];
+  readonly #undos: Array<(() => Promise<void>) | readonly SQLWrapper[]> = [];
 
   constructor(db: Writer) {
     this.#db = db;
   }
 
+  /**
+   * The statements that undo one write, in the order they must run. They are
+   * only described here — nothing is sent until `cleanup()`, which sends as
+   * many as it can together. Anything one needs to look up goes inside it as a
+   * subquery, so it sees the rows as they are at clean-up.
+   */
+  trackUndo(...statements: SQLWrapper[]): void {
+    this.#undos.push(statements);
+  }
+
+  /** For an undo that is not plain SQL. It costs its own round trips, and splits what is sent together: prefer `trackUndo`. */
   track(cleanup: () => Promise<void>): void {
-    this.#cleanups.push(cleanup);
+    this.#undos.push(cleanup);
   }
 
   async createBusiness(overrides: BusinessOverrides = {}): Promise<string> {
@@ -183,15 +194,15 @@ export class TestContext {
       currencyCode: overrides.currencyCode ?? "LKR",
       timezone: overrides.timezone ?? "Asia/Colombo",
     });
-    this.track(async () => {
+    this.trackUndo(
       // A7/GAP-16: attachment.business_id REFERENCES business(id), no
       // cascade. Swept by businessId, not tracked per-row, the same
       // reason trackCreatedBusinessMemberInvites sweeps rather than tracks
       // — tests that upload through the real endpoint have no factory
-      // call of their own to hang a per-row track() off.
-      await this.#db.delete(attachment).where(eq(attachment.businessId, id));
-      await this.#db.delete(business).where(eq(business.id, id));
-    });
+      // call of their own to hang a per-row trackUndo() off.
+      this.#db.delete(attachment).where(eq(attachment.businessId, id)),
+      this.#db.delete(business).where(eq(business.id, id)),
+    );
     return id;
   }
 
@@ -200,33 +211,33 @@ export class TestContext {
     await this.#db
       .insert(businessSettings)
       .values({ businessId, autoWaiveThresholdMinor: amountMinor });
-    this.track(async () => {
-      await this.#db.delete(businessSettings).where(eq(businessSettings.businessId, businessId));
-    });
+    this.trackUndo(
+      this.#db.delete(businessSettings).where(eq(businessSettings.businessId, businessId)),
+    );
   }
 
   /** UC-92: same reasoning as `setAutoWaiveThreshold` above, for a test that needs a paperwork-warning window narrower than the 30-day default. */
   async setPaperworkWarnDays(businessId: string, days: number): Promise<void> {
     await this.#db.insert(businessSettings).values({ businessId, paperworkWarnDays: days });
-    this.track(async () => {
-      await this.#db.delete(businessSettings).where(eq(businessSettings.businessId, businessId));
-    });
+    this.trackUndo(
+      this.#db.delete(businessSettings).where(eq(businessSettings.businessId, businessId)),
+    );
   }
 
   /** GAP-230: same reasoning as `setAutoWaiveThreshold` above, for a test that needs a hold window longer than the 30-day default — a deposit's `hold_release_date` far enough past "today" to prove an early release is genuinely early. */
   async setDepositHoldDays(businessId: string, days: number): Promise<void> {
     await this.#db.insert(businessSettings).values({ businessId, depositHoldDays: days });
-    this.track(async () => {
-      await this.#db.delete(businessSettings).where(eq(businessSettings.businessId, businessId));
-    });
+    this.trackUndo(
+      this.#db.delete(businessSettings).where(eq(businessSettings.businessId, businessId)),
+    );
   }
 
   /** GAP-240/F-1.13: the settings row F-0.1 always writes, at the schema's own column defaults — for tests that change settings through the real endpoint rather than seeding one figure directly like the three helpers above. */
   async createBusinessSettings(businessId: string): Promise<void> {
     await this.#db.insert(businessSettings).values({ businessId });
-    this.track(async () => {
-      await this.#db.delete(businessSettings).where(eq(businessSettings.businessId, businessId));
-    });
+    this.trackUndo(
+      this.#db.delete(businessSettings).where(eq(businessSettings.businessId, businessId)),
+    );
   }
 
   async createOpenPeriod(businessId: string, overrides: OpenPeriodOverrides = {}): Promise<string> {
@@ -238,9 +249,7 @@ export class TestContext {
       periodEnd: overrides.periodEnd ?? "2026-07-31",
       status: "open",
     });
-    this.track(async () => {
-      await this.#db.delete(accountingPeriod).where(eq(accountingPeriod.id, id));
-    });
+    this.trackUndo(this.#db.delete(accountingPeriod).where(eq(accountingPeriod.id, id)));
     return id;
   }
 
@@ -252,9 +261,7 @@ export class TestContext {
       registration: overrides.registration ?? `TEST-${id.slice(0, 8)}`,
       vehicleType: overrides.vehicleType ?? "car",
     });
-    this.track(async () => {
-      await this.#db.delete(vehicle).where(eq(vehicle.id, id));
-    });
+    this.trackUndo(this.#db.delete(vehicle).where(eq(vehicle.id, id)));
     return id;
   }
 
@@ -280,9 +287,7 @@ export class TestContext {
       effectiveFrom: overrides.effectiveFrom ?? "2026-01-01",
       effectiveTo: overrides.effectiveTo,
     });
-    this.track(async () => {
-      await this.#db.delete(vehicleArrangement).where(eq(vehicleArrangement.id, id));
-    });
+    this.trackUndo(this.#db.delete(vehicleArrangement).where(eq(vehicleArrangement.id, id)));
   }
 
   async createDriver(businessId: string, overrides: DriverOverrides = {}): Promise<string> {
@@ -300,9 +305,7 @@ export class TestContext {
         ? { settlementWeekday: overrides.settlementWeekday }
         : {}),
     });
-    this.track(async () => {
-      await this.#db.delete(driver).where(eq(driver.id, id));
-    });
+    this.trackUndo(this.#db.delete(driver).where(eq(driver.id, id)));
     return id;
   }
 
@@ -318,9 +321,7 @@ export class TestContext {
       docType: overrides.docType ?? "insurance",
       expiryDate: overrides.expiryDate ?? "2026-08-01",
     });
-    this.track(async () => {
-      await this.#db.delete(vehicleDocument).where(eq(vehicleDocument.id, id));
-    });
+    this.trackUndo(this.#db.delete(vehicleDocument).where(eq(vehicleDocument.id, id)));
     return id;
   }
 
@@ -333,9 +334,7 @@ export class TestContext {
       name: overrides.name ?? "Test Customer",
       mobile: overrides.mobile ?? "0770000000",
     });
-    this.track(async () => {
-      await this.#db.delete(customer).where(eq(customer.id, id));
-    });
+    this.trackUndo(this.#db.delete(customer).where(eq(customer.id, id)));
     return id;
   }
 
@@ -359,11 +358,11 @@ export class TestContext {
       mileageDailyLimitKm: overrides.mileageDailyLimitKm,
       mileageExcessRateMinor: overrides.mileageExcessRateMinor,
     });
-    this.track(async () => {
+    this.trackUndo(
       // GAP-320: extending it, or closing it late, reserves the days it adds.
-      await this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, id));
-      await this.#db.delete(lease).where(eq(lease.id, id));
-    });
+      this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, id)),
+      this.#db.delete(lease).where(eq(lease.id, id)),
+    );
     return id;
   }
 
@@ -382,9 +381,7 @@ export class TestContext {
       rentAmountMinor: overrides.rentAmountMinor ?? 50_000_00n,
       allowanceKm: overrides.allowanceKm,
     });
-    this.track(async () => {
-      await this.#db.delete(billingPeriod).where(eq(billingPeriod.id, id));
-    });
+    this.trackUndo(this.#db.delete(billingPeriod).where(eq(billingPeriod.id, id)));
     return id;
   }
 
@@ -406,9 +403,7 @@ export class TestContext {
       source: overrides.source ?? "in_person",
       leaseId: overrides.leaseId,
     });
-    this.track(async () => {
-      await this.#db.delete(odometerReading).where(eq(odometerReading.id, id));
-    });
+    this.trackUndo(this.#db.delete(odometerReading).where(eq(odometerReading.id, id)));
     return id;
   }
 
@@ -432,9 +427,7 @@ export class TestContext {
       excessAmountMinor: overrides.excessAmountMinor ?? 5_000_00n,
       postedPeriodId: periodId,
     });
-    this.track(async () => {
-      await this.#db.delete(mileageAssessment).where(eq(mileageAssessment.id, id));
-    });
+    this.trackUndo(this.#db.delete(mileageAssessment).where(eq(mileageAssessment.id, id)));
     return id;
   }
 
@@ -456,11 +449,11 @@ export class TestContext {
       effectiveFrom: overrides.effectiveFrom ?? "2026-07-01",
       effectiveTo: overrides.effectiveTo,
     });
-    this.track(async () => {
+    this.trackUndo(
       // GAP-277: confirming a day with no card reserves the vehicle for it first.
-      await this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, id));
-      await this.#db.delete(dailyLease).where(eq(dailyLease.id, id));
-    });
+      this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, id)),
+      this.#db.delete(dailyLease).where(eq(dailyLease.id, id)),
+    );
 
     await this.#db.insert(dailyLeaseRate).values({
       id: newId(),
@@ -468,9 +461,7 @@ export class TestContext {
       dailyLeaseAmountMinor: overrides.dailyLeaseAmountMinor ?? 5_000_00n,
       effectiveFrom: overrides.effectiveFrom ?? "2026-07-01",
     });
-    this.track(async () => {
-      await this.#db.delete(dailyLeaseRate).where(eq(dailyLeaseRate.dailyLeaseId, id));
-    });
+    this.trackUndo(this.#db.delete(dailyLeaseRate).where(eq(dailyLeaseRate.dailyLeaseId, id)));
 
     return id;
   }
@@ -490,9 +481,9 @@ export class TestContext {
       effectiveFrom: overrides.effectiveFrom ?? "2026-07-01",
       effectiveTo: overrides.effectiveTo,
     });
-    this.track(async () => {
-      await this.#db.delete(managementFeeAgreement).where(eq(managementFeeAgreement.id, id));
-    });
+    this.trackUndo(
+      this.#db.delete(managementFeeAgreement).where(eq(managementFeeAgreement.id, id)),
+    );
     return id;
   }
 
@@ -544,9 +535,7 @@ export class TestContext {
           }
         : {}),
     });
-    this.track(async () => {
-      await this.#db.delete(dayRecord).where(eq(dayRecord.id, id));
-    });
+    this.trackUndo(this.#db.delete(dayRecord).where(eq(dayRecord.id, id)));
     return id;
   }
 
@@ -613,11 +602,11 @@ export class TestContext {
       belongsToPeriodId: overrides.belongsToPeriodId,
       voidedAt: overrides.voidedAt,
     });
-    this.track(async () => {
-      await this.#db.delete(adjustment).where(eq(adjustment.obligationId, id));
-      await this.#db.delete(offsetAllocation).where(eq(offsetAllocation.obligationId, id));
-      await this.#db.delete(obligation).where(eq(obligation.id, id));
-    });
+    this.trackUndo(
+      this.#db.delete(adjustment).where(eq(adjustment.obligationId, id)),
+      this.#db.delete(offsetAllocation).where(eq(offsetAllocation.obligationId, id)),
+      this.#db.delete(obligation).where(eq(obligation.id, id)),
+    );
     return id;
   }
 
@@ -655,9 +644,7 @@ export class TestContext {
       postedPeriodId: periodId,
       ...(overrides.createdAt !== undefined ? { createdAt: overrides.createdAt } : {}),
     });
-    this.track(async () => {
-      await this.#db.delete(adjustment).where(eq(adjustment.id, id));
-    });
+    this.trackUndo(this.#db.delete(adjustment).where(eq(adjustment.id, id)));
     return id;
   }
 
@@ -695,9 +682,7 @@ export class TestContext {
       postedPeriodId: periodId,
       belongsToPeriodId: overrides.belongsToPeriodId,
     });
-    this.track(async () => {
-      await this.#db.delete(trip).where(eq(trip.id, id));
-    });
+    this.trackUndo(this.#db.delete(trip).where(eq(trip.id, id)));
     return id;
   }
 
@@ -725,10 +710,10 @@ export class TestContext {
       status: overrides.status ?? "open",
       postedPeriodId: periodId,
     });
-    this.track(async () => {
-      await this.#db.delete(advanceSettlement).where(eq(advanceSettlement.advanceId, id));
-      await this.#db.delete(advance).where(eq(advance.id, id));
-    });
+    this.trackUndo(
+      this.#db.delete(advanceSettlement).where(eq(advanceSettlement.advanceId, id)),
+      this.#db.delete(advance).where(eq(advance.id, id)),
+    );
     return id;
   }
 
@@ -750,10 +735,10 @@ export class TestContext {
       postedPeriodId: periodId,
       createdBy: createdByUserId,
     });
-    this.track(async () => {
-      await this.#db.delete(offsetAllocation).where(eq(offsetAllocation.offsetId, id));
-      await this.#db.delete(offsetRecord).where(eq(offsetRecord.id, id));
-    });
+    this.trackUndo(
+      this.#db.delete(offsetAllocation).where(eq(offsetAllocation.offsetId, id)),
+      this.#db.delete(offsetRecord).where(eq(offsetRecord.id, id)),
+    );
     return id;
   }
 
@@ -781,10 +766,10 @@ export class TestContext {
       status: overrides.status ?? "held",
       holdReleaseDate: overrides.holdReleaseDate,
     });
-    this.track(async () => {
-      await this.#db.delete(depositMovement).where(eq(depositMovement.depositId, id));
-      await this.#db.delete(deposit).where(eq(deposit.id, id));
-    });
+    this.trackUndo(
+      this.#db.delete(depositMovement).where(eq(depositMovement.depositId, id)),
+      this.#db.delete(deposit).where(eq(deposit.id, id)),
+    );
     return id;
   }
 
@@ -828,9 +813,7 @@ export class TestContext {
       sourceType,
       sourceId: sourceId ?? newId(),
     });
-    this.track(async () => {
-      await this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.id, id));
-    });
+    this.trackUndo(this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.id, id)));
     return id;
   }
 
@@ -838,9 +821,9 @@ export class TestContext {
    * F-0.1: `POST /api/business` writes `app_user`, `business`,
    * `business_member`, `business_settings` and `accounting_period` in one
    * transaction (domain/setup.ts) — this is that write's teardown, one
-   * `track()`ed function so it stays FK-safe (children before parents)
+   * `trackUndo()` call so it stays FK-safe (children before parents)
    * without depending on where it falls relative to a test's other
-   * `track()` calls.
+   * `trackUndo()` calls.
    *
    * `app_user` itself is never deleted here — see `mintUser`'s own comment
    * in `support/auth.ts`: once this user's writes are attributed in
@@ -851,17 +834,17 @@ export class TestContext {
    */
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- userId kept for call-site symmetry with mintUser; see the comment above for why it's no longer torn down
   trackCreatedBusiness(businessId: string, userId: string): void {
-    this.track(async () => {
+    this.trackUndo(
       // A7/GAP-16: attachment.business_id REFERENCES business(id), no cascade —
       // a test that uploads through the real endpoint (rather than a factory
-      // method with its own track()) leaves rows here that must clear before
+      // method with its own trackUndo()) leaves rows here that must clear before
       // the business itself can go.
-      await this.#db.delete(attachment).where(eq(attachment.businessId, businessId));
-      await this.#db.delete(accountingPeriod).where(eq(accountingPeriod.businessId, businessId));
-      await this.#db.delete(businessSettings).where(eq(businessSettings.businessId, businessId));
-      await this.#db.delete(businessMember).where(eq(businessMember.businessId, businessId));
-      await this.#db.delete(business).where(eq(business.id, businessId));
-    });
+      this.#db.delete(attachment).where(eq(attachment.businessId, businessId)),
+      this.#db.delete(accountingPeriod).where(eq(accountingPeriod.businessId, businessId)),
+      this.#db.delete(businessSettings).where(eq(businessSettings.businessId, businessId)),
+      this.#db.delete(businessMember).where(eq(businessMember.businessId, businessId)),
+      this.#db.delete(business).where(eq(business.id, businessId)),
+    );
   }
 
   /**
@@ -872,27 +855,23 @@ export class TestContext {
    * arrangement, for tests that don't care which arrangement it's in).
    */
   trackCreatedVehicle(vehicleId: string): void {
-    this.track(async () => {
-      await this.#db.delete(vehicleDocument).where(eq(vehicleDocument.vehicleId, vehicleId));
-      await this.#db.delete(vehicleArrangement).where(eq(vehicleArrangement.vehicleId, vehicleId));
-      await this.#db.delete(vehicle).where(eq(vehicle.id, vehicleId));
-    });
+    this.trackUndo(
+      this.#db.delete(vehicleDocument).where(eq(vehicleDocument.vehicleId, vehicleId)),
+      this.#db.delete(vehicleArrangement).where(eq(vehicleArrangement.vehicleId, vehicleId)),
+      this.#db.delete(vehicle).where(eq(vehicle.id, vehicleId)),
+    );
   }
 
   /** F-1.10/GAP-26: `POST /api/vehicle/{id}/unavailability` writes a single row with an FK to `vehicle` and no cascade — track before the vehicle's own teardown so this unwinds first. */
   trackCreatedVehicleUnavailability(unavailabilityId: string): void {
-    this.track(async () => {
-      await this.#db
-        .delete(vehicleUnavailability)
-        .where(eq(vehicleUnavailability.id, unavailabilityId));
-    });
+    this.trackUndo(
+      this.#db.delete(vehicleUnavailability).where(eq(vehicleUnavailability.id, unavailabilityId)),
+    );
   }
 
   /** F-1.6: `POST /api/driver` writes a single row — this is that write's teardown, for tests that go through the endpoint rather than `createDriver()` above. */
   trackCreatedDriver(driverId: string): void {
-    this.track(async () => {
-      await this.#db.delete(driver).where(eq(driver.id, driverId));
-    });
+    this.trackUndo(this.#db.delete(driver).where(eq(driver.id, driverId)));
   }
 
   /**
@@ -906,25 +885,21 @@ export class TestContext {
    * .business_id REFERENCES business(id)`, no cascade).
    */
   trackCreatedBusinessMemberInvites(businessId: string): void {
-    this.track(async () => {
-      await this.#db
-        .delete(businessMemberInvite)
-        .where(eq(businessMemberInvite.businessId, businessId));
-    });
+    this.trackUndo(
+      this.#db.delete(businessMemberInvite).where(eq(businessMemberInvite.businessId, businessId)),
+    );
   }
 
   /** A11/W-57/F-1.8: the `driver_link_invite` counterpart to `trackCreatedBusinessMemberInvites` above — same reasoning, swept by `driverId`, tracked after the driver is known to the context so it unwinds first (FK: `driver_link_invite.driver_id REFERENCES driver(id)`). */
   trackCreatedDriverLinkInvites(driverId: string): void {
-    this.track(async () => {
-      await this.#db.delete(driverLinkInvite).where(eq(driverLinkInvite.driverId, driverId));
-    });
+    this.trackUndo(
+      this.#db.delete(driverLinkInvite).where(eq(driverLinkInvite.driverId, driverId)),
+    );
   }
 
   /** F-2.1: `POST /api/customer` writes a single row — this is that write's teardown, for tests that go through the endpoint rather than `createCustomer()` above. */
   trackCreatedCustomer(customerId: string): void {
-    this.track(async () => {
-      await this.#db.delete(customer).where(eq(customer.id, customerId));
-    });
+    this.trackUndo(this.#db.delete(customer).where(eq(customer.id, customerId)));
   }
 
   /**
@@ -938,151 +913,108 @@ export class TestContext {
    * for tests that go through the endpoints rather than `createLease()`.
    */
   trackCreatedLease(leaseId: string): void {
-    this.track(async () => {
-      const assessments = await this.#db
-        .select({ id: mileageAssessment.id })
-        .from(mileageAssessment)
-        .where(eq(mileageAssessment.leaseId, leaseId));
-      const assessmentIds = assessments.map((a) => a.id);
+    const db = this.#db;
+    const assessments = db
+      .select({ id: mileageAssessment.id })
+      .from(mileageAssessment)
+      .where(eq(mileageAssessment.leaseId, leaseId));
+    const periods = db
+      .select({ id: billingPeriod.id })
+      .from(billingPeriod)
+      .where(eq(billingPeriod.leaseId, leaseId));
+    const sourcedObligations = db
+      .select({ id: obligation.id })
+      .from(obligation)
+      .where(
+        or(
+          and(
+            eq(obligation.sourceType, "mileage_assessment"),
+            inArray(obligation.sourceId, assessments),
+          ),
+          and(eq(obligation.sourceType, "billing_period"), inArray(obligation.sourceId, periods)),
+        ),
+      );
+    // F-2.1/F-2.6: a deposit taken at handover (`deposit.lease_id`) — not
+    // every lease takes one, but `deposit_lease_id_fkey` blocks deleting
+    // the lease first when one exists.
+    const deposits = db
+      .select({ id: deposit.id })
+      .from(deposit)
+      .where(eq(deposit.leaseId, leaseId));
 
-      const periods = await this.#db
-        .select({ id: billingPeriod.id })
-        .from(billingPeriod)
-        .where(eq(billingPeriod.leaseId, leaseId));
-      const periodIds = periods.map((p) => p.id);
-
-      if (assessmentIds.length > 0) {
-        await this.#db
-          .delete(mileageAssessmentSplit)
-          .where(inArray(mileageAssessmentSplit.assessmentId, assessmentIds));
-      }
-
-      const sourcedObligationIds: string[] = [];
-      if (assessmentIds.length > 0) {
-        const rows = await this.#db
-          .select({ id: obligation.id })
-          .from(obligation)
-          .where(
-            and(
-              eq(obligation.sourceType, "mileage_assessment"),
-              inArray(obligation.sourceId, assessmentIds),
-            ),
-          );
-        sourcedObligationIds.push(...rows.map((r) => r.id));
-      }
-      if (periodIds.length > 0) {
-        const rows = await this.#db
-          .select({ id: obligation.id })
-          .from(obligation)
-          .where(
-            and(
-              eq(obligation.sourceType, "billing_period"),
-              inArray(obligation.sourceId, periodIds),
-            ),
-          );
-        sourcedObligationIds.push(...rows.map((r) => r.id));
-      }
-
-      if (sourcedObligationIds.length > 0) {
-        await this.#db
-          .delete(adjustment)
-          .where(inArray(adjustment.obligationId, sourcedObligationIds));
-        await this.#db
-          .delete(paymentAllocation)
-          .where(inArray(paymentAllocation.obligationId, sourcedObligationIds));
-        // GAP-6: a deposit "applied" against one of these obligations leaves
-        // deposit_movement.obligation_id pointing at it — cleared here
-        // (the movement row itself still exists for the deposit's own
-        // cleanup below) rather than deleted, since `deposit_movement_obligation_id_fkey`
-        // otherwise blocks this delete.
-        await this.#db
-          .update(depositMovement)
-          .set({ obligationId: null })
-          .where(inArray(depositMovement.obligationId, sourcedObligationIds));
-        await this.#db.delete(obligation).where(inArray(obligation.id, sourcedObligationIds));
-      }
-
-      if (assessmentIds.length > 0) {
-        await this.#db
-          .delete(mileageAssessment)
-          .where(inArray(mileageAssessment.id, assessmentIds));
-      }
-      await this.#db.delete(odometerReading).where(eq(odometerReading.leaseId, leaseId));
-      if (periodIds.length > 0) {
-        await this.#db.delete(billingPeriod).where(inArray(billingPeriod.id, periodIds));
-      }
-
-      // F-2.1/F-2.6: a deposit taken at handover (`deposit.lease_id`) — not
-      // every lease takes one, but `deposit_lease_id_fkey` blocks deleting
-      // the lease first when one exists.
-      const deposits = await this.#db
-        .select({ id: deposit.id })
-        .from(deposit)
-        .where(eq(deposit.leaseId, leaseId));
-      const depositIds = deposits.map((d) => d.id);
-      if (depositIds.length > 0) {
-        await this.#db
-          .delete(depositMovement)
-          .where(inArray(depositMovement.depositId, depositIds));
-        await this.#db.delete(deposit).where(inArray(deposit.id, depositIds));
-      }
-
-      await this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, leaseId));
-      await this.#db.delete(lease).where(eq(lease.id, leaseId));
-    });
+    this.trackUndo(
+      db
+        .delete(mileageAssessmentSplit)
+        .where(inArray(mileageAssessmentSplit.assessmentId, assessments)),
+      db.delete(adjustment).where(inArray(adjustment.obligationId, sourcedObligations)),
+      db
+        .delete(paymentAllocation)
+        .where(inArray(paymentAllocation.obligationId, sourcedObligations)),
+      // GAP-6: a deposit "applied" against one of these obligations leaves
+      // deposit_movement.obligation_id pointing at it — cleared here
+      // (the movement row itself still exists for the deposit's own
+      // cleanup below) rather than deleted, since `deposit_movement_obligation_id_fkey`
+      // otherwise blocks this delete.
+      db
+        .update(depositMovement)
+        .set({ obligationId: null })
+        .where(inArray(depositMovement.obligationId, sourcedObligations)),
+      db.delete(obligation).where(inArray(obligation.id, sourcedObligations)),
+      db.delete(mileageAssessment).where(eq(mileageAssessment.leaseId, leaseId)),
+      db.delete(odometerReading).where(eq(odometerReading.leaseId, leaseId)),
+      db.delete(billingPeriod).where(eq(billingPeriod.leaseId, leaseId)),
+      db.delete(depositMovement).where(inArray(depositMovement.depositId, deposits)),
+      db.delete(deposit).where(eq(deposit.leaseId, leaseId)),
+      db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, leaseId)),
+      db.delete(lease).where(eq(lease.id, leaseId)),
+    );
   }
 
   /** F-2.2/UC-11: `POST /api/payment` writes `payment` and its allocations (domain/payment.ts) — this is that write's teardown. It does not touch the obligations it settled; a caller that created those with `createObligation()` (or its own lease/day-record teardown) still owns tearing them down. GAP-202/H-4, migration 0035: `incident_recovery.payment_id` can also reference this row (`recordRecoveryReceived`'s own receipt) — cleared first, or a payment `recordRecoveryReceived` minted trips that FK before the recovery row naming it is gone. A test that separately tears down the recovery's incident first (`trackCreatedIncident`, registered *before* this) never reaches this UPDATE with a live row to clear, since that row is already gone. */
   trackCreatedPayment(paymentId: string): void {
-    this.track(async () => {
-      await this.#db
+    this.trackUndo(
+      this.#db
         .update(incidentRecovery)
         .set({ paymentId: null })
-        .where(eq(incidentRecovery.paymentId, paymentId));
-      await this.#db.delete(paymentAllocation).where(eq(paymentAllocation.paymentId, paymentId));
-      await this.#db.delete(payment).where(eq(payment.id, paymentId));
-    });
+        .where(eq(incidentRecovery.paymentId, paymentId)),
+      this.#db.delete(paymentAllocation).where(eq(paymentAllocation.paymentId, paymentId)),
+      this.#db.delete(payment).where(eq(payment.id, paymentId)),
+    );
   }
 
   /** F-8.2/UC-93: `POST /api/payment/{id}/correct` writes a single row against an already-existing payment — this is that write's own teardown, registered after (so it unwinds before) the payment's own `trackCreatedPayment`. */
   trackCreatedPaymentCorrection(correctionId: string): void {
-    this.track(async () => {
-      await this.#db.delete(paymentCorrection).where(eq(paymentCorrection.id, correctionId));
-    });
+    this.trackUndo(
+      this.#db.delete(paymentCorrection).where(eq(paymentCorrection.id, correctionId)),
+    );
   }
 
   /** F-9.1/UC-98: `POST /api/accounting-period/close` opens a successor period that a test's own `ctx.createOpenPeriod()` never created — this is that row's own teardown. */
   trackCreatedPeriod(periodId: string): void {
-    this.track(async () => {
+    this.trackUndo(
       // GAP-276: a close makes the new month's day cards for every running daily lease.
-      await this.#db.delete(dayRecord).where(eq(dayRecord.postedPeriodId, periodId));
-      await this.#db.delete(accountingPeriod).where(eq(accountingPeriod.id, periodId));
-    });
+      this.#db.delete(dayRecord).where(eq(dayRecord.postedPeriodId, periodId)),
+      this.#db.delete(accountingPeriod).where(eq(accountingPeriod.id, periodId)),
+    );
   }
 
   /** F-1.7: `POST /api/daily-lease` writes `daily_lease`, its first `daily_lease_rate`, and — since D-9/GAP-88 — the synchronous `vehicle_day_allocation`/`day_record` horizon (domain/dailyLease.ts) — this is that write's teardown, children before the `daily_lease` row `day_record`'s own FK requires. */
   trackCreatedDailyLease(dailyLeaseId: string): void {
-    this.track(async () => {
+    this.trackUndo(
       // GAP-20: lease_day_exception FKs to daily_lease and has no cascade —
       // cleared before the parent row, the same ordering every other child
       // here already follows.
-      await this.#db
-        .delete(leaseDayException)
-        .where(eq(leaseDayException.dailyLeaseId, dailyLeaseId));
-      await this.#db.delete(dayRecord).where(eq(dayRecord.dailyLeaseId, dailyLeaseId));
-      await this.#db
-        .delete(vehicleDayAllocation)
-        .where(eq(vehicleDayAllocation.sourceId, dailyLeaseId));
-      await this.#db.delete(dailyLeaseRate).where(eq(dailyLeaseRate.dailyLeaseId, dailyLeaseId));
-      await this.#db.delete(dailyLease).where(eq(dailyLease.id, dailyLeaseId));
-    });
+      this.#db.delete(leaseDayException).where(eq(leaseDayException.dailyLeaseId, dailyLeaseId)),
+      this.#db.delete(dayRecord).where(eq(dayRecord.dailyLeaseId, dailyLeaseId)),
+      this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, dailyLeaseId)),
+      this.#db.delete(dailyLeaseRate).where(eq(dailyLeaseRate.dailyLeaseId, dailyLeaseId)),
+      this.#db.delete(dailyLease).where(eq(dailyLease.id, dailyLeaseId)),
+    );
   }
 
   /** F-1.7/GAP-20: `POST /api/daily-lease/{id}/exception` — a test that creates one directly against `createDailyLease()`'s bare lease (not `trackCreatedDailyLease`'s own API-driven teardown) tracks it separately, before the lease itself. */
   trackCreatedLeaseDayException(exceptionId: string): void {
-    this.track(async () => {
-      await this.#db.delete(leaseDayException).where(eq(leaseDayException.id, exceptionId));
-    });
+    this.trackUndo(this.#db.delete(leaseDayException).where(eq(leaseDayException.id, exceptionId)));
   }
 
   /**
@@ -1093,60 +1025,57 @@ export class TestContext {
    * fixed shape, then unwinds child-before-parent.
    */
   trackCreatedDayRecord(dayRecordId: string): void {
-    this.track(async () => {
-      const obligationRows = await this.#db
-        .select({ id: obligation.id })
-        .from(obligation)
-        .where(and(eq(obligation.sourceType, "day_record"), eq(obligation.sourceId, dayRecordId)));
-
-      for (const { id: obligationId } of obligationRows) {
-        const allocationRows = await this.#db
-          .select({ paymentId: paymentAllocation.paymentId })
-          .from(paymentAllocation)
-          .where(eq(paymentAllocation.obligationId, obligationId));
-
-        await this.#db
+    const db = this.#db;
+    const obligations = db
+      .select({ id: obligation.id })
+      .from(obligation)
+      .where(and(eq(obligation.sourceType, "day_record"), eq(obligation.sourceId, dayRecordId)));
+    const gone = db
+      .$with("gone")
+      .as(
+        db
           .delete(paymentAllocation)
-          .where(eq(paymentAllocation.obligationId, obligationId));
-        for (const { paymentId } of allocationRows) {
-          await this.#db.delete(payment).where(eq(payment.id, paymentId));
-        }
-        await this.#db.delete(obligation).where(eq(obligation.id, obligationId));
-      }
-
-      await this.#db.delete(dayRecord).where(eq(dayRecord.id, dayRecordId));
-    });
+          .where(inArray(paymentAllocation.obligationId, obligations))
+          .returning({ paymentId: paymentAllocation.paymentId }),
+      );
+    this.trackUndo(
+      // The payment is known only from its allocation, so both go in one statement.
+      db
+        .with(gone)
+        .delete(payment)
+        .where(inArray(payment.id, db.select({ id: gone.paymentId }).from(gone))),
+      db.delete(obligation).where(inArray(obligation.id, obligations)),
+      db.delete(dayRecord).where(eq(dayRecord.id, dayRecordId)),
+    );
   }
 
   /** P13/`generate-day-cards`: the cron's own bulk writes for one daily lease — pre-generated `day_record` rows (still `open`, no obligation to unwind yet) plus their `vehicle_day_allocation` counterparts. */
   trackGeneratedDailyLeaseCards(dailyLeaseId: string): void {
-    this.track(async () => {
-      await this.#db.delete(dayRecord).where(eq(dayRecord.dailyLeaseId, dailyLeaseId));
-      await this.#db
-        .delete(vehicleDayAllocation)
-        .where(eq(vehicleDayAllocation.sourceId, dailyLeaseId));
-    });
+    this.trackUndo(
+      this.#db.delete(dayRecord).where(eq(dayRecord.dailyLeaseId, dailyLeaseId)),
+      this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, dailyLeaseId)),
+    );
   }
 
   /** P13/`generate-day-cards`: the cron's own bulk `vehicle_day_allocation` writes for one lease — arrangement A has no `day_record` to unwind alongside it. */
   trackGeneratedLeaseCalendar(leaseId: string): void {
-    this.track(async () => {
-      await this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, leaseId));
-    });
+    this.trackUndo(
+      this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, leaseId)),
+    );
   }
 
   /** A10a/`generate-management-fee`: the generator's own obligation write for one agreement — `source_id` is the agreement id, one row per period it has run against. */
   trackGeneratedManagementFeeObligations(agreementId: string): void {
-    this.track(async () => {
-      await this.#db
+    this.trackUndo(
+      this.#db
         .delete(obligation)
         .where(
           and(
             eq(obligation.sourceType, "management_fee_agreement"),
             eq(obligation.sourceId, agreementId),
           ),
-        );
-    });
+        ),
+    );
   }
 
   /**
@@ -1159,24 +1088,19 @@ export class TestContext {
    * the `odometer_reading` rows it references via `opening/closing_odometer_id`.
    */
   trackCreatedTrip(tripId: string): void {
-    this.track(async () => {
-      const sourcedObligations = await this.#db
-        .select({ id: obligation.id })
-        .from(obligation)
-        .where(and(eq(obligation.sourceType, "trip"), eq(obligation.sourceId, tripId)));
-      const obligationIds = sourcedObligations.map((o) => o.id);
-      if (obligationIds.length > 0) {
-        await this.#db.delete(adjustment).where(inArray(adjustment.obligationId, obligationIds));
-        await this.#db
-          .delete(paymentAllocation)
-          .where(inArray(paymentAllocation.obligationId, obligationIds));
-        await this.#db.delete(obligation).where(inArray(obligation.id, obligationIds));
-      }
-
-      await this.#db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, tripId));
-      await this.#db.delete(trip).where(eq(trip.id, tripId));
-      await this.#db.delete(odometerReading).where(eq(odometerReading.tripId, tripId));
-    });
+    const db = this.#db;
+    const obligations = db
+      .select({ id: obligation.id })
+      .from(obligation)
+      .where(and(eq(obligation.sourceType, "trip"), eq(obligation.sourceId, tripId)));
+    this.trackUndo(
+      db.delete(adjustment).where(inArray(adjustment.obligationId, obligations)),
+      db.delete(paymentAllocation).where(inArray(paymentAllocation.obligationId, obligations)),
+      db.delete(obligation).where(inArray(obligation.id, obligations)),
+      db.delete(vehicleDayAllocation).where(eq(vehicleDayAllocation.sourceId, tripId)),
+      db.delete(trip).where(eq(trip.id, tripId)),
+      db.delete(odometerReading).where(eq(odometerReading.tripId, tripId)),
+    );
   }
 
   /**
@@ -1193,52 +1117,35 @@ export class TestContext {
    * itself a tracked posting, only the movement it corrects is.
    */
   trackCreatedOpeningBalance(batchId: string): void {
-    this.track(async () => {
-      const postings = await this.#db
-        .select({
-          targetTable: openingBalancePosting.targetTable,
-          targetId: openingBalancePosting.targetId,
-          depositId: openingBalancePosting.depositId,
-        })
+    const db = this.#db;
+    const posted = (table: "obligation" | "advance" | "payment") =>
+      db
+        .select({ id: openingBalancePosting.targetId })
         .from(openingBalancePosting)
-        .where(eq(openingBalancePosting.batchId, batchId));
-
-      const idsFor = (table: string) =>
-        postings.filter((p) => p.targetTable === table).map((p) => p.targetId);
-      const obligationIds = idsFor("obligation");
-      const advanceIds = idsFor("advance");
-      const paymentIds = idsFor("payment");
-      const depositIds = [
-        ...new Set(postings.filter((p) => p.depositId !== null).map((p) => p.depositId as string)),
-      ];
-
-      if (obligationIds.length > 0) {
-        await this.#db
-          .delete(paymentAllocation)
-          .where(inArray(paymentAllocation.obligationId, obligationIds));
-        await this.#db.delete(obligation).where(inArray(obligation.id, obligationIds));
-      }
-      if (advanceIds.length > 0) {
-        await this.#db
-          .delete(advanceSettlement)
-          .where(inArray(advanceSettlement.advanceId, advanceIds));
-        await this.#db.delete(advance).where(inArray(advance.id, advanceIds));
-      }
-      if (paymentIds.length > 0)
-        await this.#db.delete(payment).where(inArray(payment.id, paymentIds));
-      if (depositIds.length > 0) {
-        await this.#db
-          .delete(depositMovement)
-          .where(inArray(depositMovement.depositId, depositIds));
-        await this.#db.delete(deposit).where(inArray(deposit.id, depositIds));
-      }
-
-      await this.#db
-        .delete(openingBalancePosting)
-        .where(eq(openingBalancePosting.batchId, batchId));
-      await this.#db.delete(openingBalanceEntry).where(eq(openingBalanceEntry.batchId, batchId));
-      await this.#db.delete(openingBalanceBatch).where(eq(openingBalanceBatch.id, batchId));
-    });
+        .where(
+          and(
+            eq(openingBalancePosting.batchId, batchId),
+            eq(openingBalancePosting.targetTable, table),
+          ),
+        );
+    const deposits = db
+      .select({ id: openingBalancePosting.depositId })
+      .from(openingBalancePosting)
+      .where(eq(openingBalancePosting.batchId, batchId));
+    this.trackUndo(
+      db
+        .delete(paymentAllocation)
+        .where(inArray(paymentAllocation.obligationId, posted("obligation"))),
+      db.delete(obligation).where(inArray(obligation.id, posted("obligation"))),
+      db.delete(advanceSettlement).where(inArray(advanceSettlement.advanceId, posted("advance"))),
+      db.delete(advance).where(inArray(advance.id, posted("advance"))),
+      db.delete(payment).where(inArray(payment.id, posted("payment"))),
+      db.delete(depositMovement).where(inArray(depositMovement.depositId, deposits)),
+      db.delete(deposit).where(inArray(deposit.id, deposits)),
+      db.delete(openingBalancePosting).where(eq(openingBalancePosting.batchId, batchId)),
+      db.delete(openingBalanceEntry).where(eq(openingBalanceEntry.batchId, batchId)),
+      db.delete(openingBalanceBatch).where(eq(openingBalanceBatch.id, batchId)),
+    );
   }
 
   /**
@@ -1248,81 +1155,71 @@ export class TestContext {
    * before a tracked vehicle's own teardown runs (LIFO order).
    */
   trackCreatedExpense(expenseId: string, odometerReadingId?: string | null): void {
-    this.track(async () => {
-      await this.#db.delete(expense).where(eq(expense.id, expenseId));
-      if (odometerReadingId) {
-        await this.#db.delete(odometerReading).where(eq(odometerReading.id, odometerReadingId));
-      }
-    });
+    this.trackUndo(
+      this.#db.delete(expense).where(eq(expense.id, expenseId)),
+      ...(odometerReadingId
+        ? [this.#db.delete(odometerReading).where(eq(odometerReading.id, odometerReadingId))]
+        : []),
+    );
   }
 
   /** F-1.9/UC-18: `POST /api/mileage-package` writes a single row — no lease ever references it by id (its own copy lives on `lease` itself), so this is a leaf-table teardown, nothing to cascade. */
   trackCreatedMileagePackage(id: string): void {
-    this.track(async () => {
-      await this.#db.delete(mileagePackage).where(eq(mileagePackage.id, id));
-    });
+    this.trackUndo(this.#db.delete(mileagePackage).where(eq(mileagePackage.id, id)));
   }
 
   /** F-6.3/UC-53: `POST /api/advance` + `.../settle` write `advance` and its settlements (domain/advance.ts) — this is that write's teardown. */
   trackCreatedAdvance(advanceId: string): void {
-    this.track(async () => {
-      await this.#db.delete(advanceSettlement).where(eq(advanceSettlement.advanceId, advanceId));
-      await this.#db.delete(advance).where(eq(advance.id, advanceId));
-    });
+    this.trackUndo(
+      this.#db.delete(advanceSettlement).where(eq(advanceSettlement.advanceId, advanceId)),
+      this.#db.delete(advance).where(eq(advance.id, advanceId)),
+    );
   }
 
   /** F-6.7/UC-58: `POST /api/deposit` + `.../movement` write `deposit` and its movements (domain/deposit.ts) — this is that write's teardown. */
   trackCreatedDeposit(depositId: string): void {
-    this.track(async () => {
-      await this.#db.delete(depositMovement).where(eq(depositMovement.depositId, depositId));
-      await this.#db.delete(deposit).where(eq(deposit.id, depositId));
-    });
+    this.trackUndo(
+      this.#db.delete(depositMovement).where(eq(depositMovement.depositId, depositId)),
+      this.#db.delete(deposit).where(eq(deposit.id, depositId)),
+    );
   }
 
   /** F-6.4/UC-56: `POST /api/offset` writes `offset_record` and its allocations on both sides (domain/offset.ts) — this is that write's teardown. */
   trackCreatedOffset(offsetId: string): void {
-    this.track(async () => {
-      await this.#db.delete(offsetAllocation).where(eq(offsetAllocation.offsetId, offsetId));
-      await this.#db.delete(offsetRecord).where(eq(offsetRecord.id, offsetId));
-    });
+    this.trackUndo(
+      this.#db.delete(offsetAllocation).where(eq(offsetAllocation.offsetId, offsetId)),
+      this.#db.delete(offsetRecord).where(eq(offsetRecord.id, offsetId)),
+    );
   }
 
   /** F-1.3/UC-02: `POST /api/ownership-share` writes one row per owner (domain/partner.ts) — this is that write's teardown, for every share a test created in one call. */
   trackCreatedOwnershipShares(shareIds: string[]): void {
-    this.track(async () => {
-      if (shareIds.length === 0) return;
-      await this.#db.delete(ownershipShare).where(inArray(ownershipShare.id, shareIds));
-    });
+    if (shareIds.length === 0) return;
+    this.trackUndo(this.#db.delete(ownershipShare).where(inArray(ownershipShare.id, shareIds)));
   }
 
   /** F-1.3/UC-02: `POST /api/capital-contribution` writes a single row — this is that write's teardown. */
   trackCreatedCapitalContribution(contributionId: string): void {
-    this.track(async () => {
-      await this.#db.delete(capitalContribution).where(eq(capitalContribution.id, contributionId));
-    });
+    this.trackUndo(
+      this.#db.delete(capitalContribution).where(eq(capitalContribution.id, contributionId)),
+    );
   }
 
   /** F-1.4/UC-03: `POST /api/management-fee-agreement` (+ `.../revoke`) writes a single row, revoked in place — this is that write's teardown. */
   trackCreatedManagementFeeAgreement(agreementId: string): void {
-    this.track(async () => {
-      await this.#db
-        .delete(managementFeeAgreement)
-        .where(eq(managementFeeAgreement.id, agreementId));
-    });
+    this.trackUndo(
+      this.#db.delete(managementFeeAgreement).where(eq(managementFeeAgreement.id, agreementId)),
+    );
   }
 
   /** F-7.4/UC-65: `POST /api/banking-event` writes a single row — this is that write's teardown. */
   trackCreatedBankingEvent(bankingEventId: string): void {
-    this.track(async () => {
-      await this.#db.delete(bankingEvent).where(eq(bankingEvent.id, bankingEventId));
-    });
+    this.trackUndo(this.#db.delete(bankingEvent).where(eq(bankingEvent.id, bankingEventId)));
   }
 
   /** F-7.2/UC-63: `POST /api/partner-payout` writes a single row — this is that write's teardown. */
   trackCreatedPartnerPayout(payoutId: string): void {
-    this.track(async () => {
-      await this.#db.delete(partnerPayout).where(eq(partnerPayout.id, payoutId));
-    });
+    this.trackUndo(this.#db.delete(partnerPayout).where(eq(partnerPayout.id, payoutId)));
   }
 
   /**
@@ -1334,20 +1231,27 @@ export class TestContext {
    * payments the test added along the way without needing their ids.
    */
   trackCreatedVehicleLoan(loanId: string): void {
-    this.track(async () => {
-      const payments = await this.#db
-        .select({ expenseId: loanPayment.expenseId, partnerPayoutId: loanPayment.partnerPayoutId })
-        .from(loanPayment)
-        .where(eq(loanPayment.loanId, loanId));
-      await this.#db.delete(loanPayment).where(eq(loanPayment.loanId, loanId));
-      for (const { expenseId, partnerPayoutId } of payments) {
-        if (expenseId !== null) await this.#db.delete(expense).where(eq(expense.id, expenseId));
-        if (partnerPayoutId !== null) {
-          await this.#db.delete(partnerPayout).where(eq(partnerPayout.id, partnerPayoutId));
-        }
-      }
-      await this.#db.delete(vehicleLoan).where(eq(vehicleLoan.id, loanId));
-    });
+    const db = this.#db;
+    const gone = db.$with("gone").as(
+      db.delete(loanPayment).where(eq(loanPayment.loanId, loanId)).returning({
+        expenseId: loanPayment.expenseId,
+        partnerPayoutId: loanPayment.partnerPayoutId,
+      }),
+    );
+    const expenses = db.$with("expenses").as(
+      db
+        .delete(expense)
+        .where(inArray(expense.id, db.select({ id: gone.expenseId }).from(gone)))
+        .returning({ id: expense.id }),
+    );
+    this.trackUndo(
+      // What a payment wrote is known only from the payment, so all three go in one statement.
+      db
+        .with(gone, expenses)
+        .delete(partnerPayout)
+        .where(inArray(partnerPayout.id, db.select({ id: gone.partnerPayoutId }).from(gone))),
+      db.delete(vehicleLoan).where(eq(vehicleLoan.id, loanId)),
+    );
   }
 
   /**
@@ -1359,24 +1263,28 @@ export class TestContext {
    * same convention `trackCreatedIncident` already uses.
    */
   trackCreatedWriteOff(writeOffId: string): void {
-    this.track(async () => {
-      const recoveries = await this.#db
-        .select({ paymentId: writeOffRecovery.paymentId })
-        .from(writeOffRecovery)
-        .where(eq(writeOffRecovery.writeOffId, writeOffId));
-      await this.#db.delete(writeOffRecovery).where(eq(writeOffRecovery.writeOffId, writeOffId));
-      for (const { paymentId } of recoveries) {
-        await this.#db.delete(payment).where(eq(payment.id, paymentId));
-      }
-      await this.#db.delete(writeOff).where(eq(writeOff.id, writeOffId));
-    });
+    const db = this.#db;
+    const gone = db
+      .$with("gone")
+      .as(
+        db
+          .delete(writeOffRecovery)
+          .where(eq(writeOffRecovery.writeOffId, writeOffId))
+          .returning({ paymentId: writeOffRecovery.paymentId }),
+      );
+    this.trackUndo(
+      // The payment is known only from the recovery, so both go in one statement.
+      db
+        .with(gone)
+        .delete(payment)
+        .where(inArray(payment.id, db.select({ id: gone.paymentId }).from(gone))),
+      db.delete(writeOff).where(eq(writeOff.id, writeOffId)),
+    );
   }
 
   /** F-8.4/UC-91: `POST /api/post-closure-charge` writes a single `obligation` row (`kind='post_closure_charge'`) — this is that write's teardown. */
   trackCreatedPostClosureCharge(obligationId: string): void {
-    this.track(async () => {
-      await this.#db.delete(obligation).where(eq(obligation.id, obligationId));
-    });
+    this.trackUndo(this.#db.delete(obligation).where(eq(obligation.id, obligationId)));
   }
 
   /**
@@ -1395,47 +1303,55 @@ export class TestContext {
    * `obligation` itself are unwound first, grandchildren before children.
    */
   trackCreatedIncident(incidentId: string): void {
-    this.track(async () => {
-      const recoveries = await this.#db
-        .select({ obligationId: incidentRecovery.obligationId })
-        .from(incidentRecovery)
-        .where(eq(incidentRecovery.incidentId, incidentId));
-      const obligationIds = recoveries
-        .map((r) => r.obligationId)
-        .filter((id): id is string => id !== null);
-
-      let paymentIds: string[] = [];
-      if (obligationIds.length > 0) {
-        const allocations = await this.#db
-          .select({ paymentId: paymentAllocation.paymentId })
-          .from(paymentAllocation)
-          .where(inArray(paymentAllocation.obligationId, obligationIds));
-        paymentIds = allocations.map((a) => a.paymentId);
-        await this.#db
+    const db = this.#db;
+    const recoveries = db
+      .$with("recoveries")
+      .as(
+        db
+          .delete(incidentRecovery)
+          .where(eq(incidentRecovery.incidentId, incidentId))
+          .returning({ obligationId: incidentRecovery.obligationId }),
+      );
+    const charged = db.select({ id: recoveries.obligationId }).from(recoveries);
+    const allocations = db
+      .$with("allocations")
+      .as(
+        db
           .delete(paymentAllocation)
-          .where(inArray(paymentAllocation.obligationId, obligationIds));
-      }
-
-      // incident_recovery.obligation_id (migration 0012) must clear before
-      // the obligation row it points to can go.
-      await this.#db.delete(incidentRecovery).where(eq(incidentRecovery.incidentId, incidentId));
-      await this.#db.delete(insuranceClaim).where(eq(insuranceClaim.incidentId, incidentId));
-      await this.#db.delete(leaseExtension).where(eq(leaseExtension.incidentId, incidentId));
-
-      for (const paymentId of paymentIds) {
-        await this.#db.delete(payment).where(eq(payment.id, paymentId));
-      }
-      if (obligationIds.length > 0) {
-        // A recovery's obligation is adjustable like any other — nothing in
-        // `applyAdjustment` filters by kind — so a waiver against one holds
-        // `adjustment_obligation_id_fkey` and the DELETE below fails. Nothing
-        // exercised that until M-10's own test; `createObligation` and the
-        // lease teardown both already sweep adjustments the same way.
-        await this.#db.delete(adjustment).where(inArray(adjustment.obligationId, obligationIds));
-        await this.#db.delete(obligation).where(inArray(obligation.id, obligationIds));
-      }
-      await this.#db.delete(incident).where(eq(incident.id, incidentId));
-    });
+          .where(inArray(paymentAllocation.obligationId, charged))
+          .returning({ paymentId: paymentAllocation.paymentId }),
+      );
+    const payments = db.$with("payments").as(
+      db
+        .delete(payment)
+        .where(inArray(payment.id, db.select({ id: allocations.paymentId }).from(allocations)))
+        .returning({ id: payment.id }),
+    );
+    // A recovery's obligation is adjustable like any other — nothing in
+    // `applyAdjustment` filters by kind — so a waiver against one holds
+    // `adjustment_obligation_id_fkey` and the obligation's own DELETE fails.
+    // Nothing exercised that until M-10's own test; `createObligation` and the
+    // lease teardown both already sweep adjustments the same way.
+    const adjustments = db
+      .$with("adjustments")
+      .as(
+        db
+          .delete(adjustment)
+          .where(inArray(adjustment.obligationId, charged))
+          .returning({ id: adjustment.id }),
+      );
+    this.trackUndo(
+      // Only the recovery names its obligation, and only the allocation its
+      // payment, so all five go in one statement: each reads what the one
+      // before it removed, and the foreign keys are checked when it ends.
+      db
+        .with(recoveries, allocations, payments, adjustments)
+        .delete(obligation)
+        .where(inArray(obligation.id, charged)),
+      db.delete(insuranceClaim).where(eq(insuranceClaim.incidentId, incidentId)),
+      db.delete(leaseExtension).where(eq(leaseExtension.incidentId, incidentId)),
+      db.delete(incident).where(eq(incident.id, incidentId)),
+    );
   }
 
   /**
@@ -1444,29 +1360,29 @@ export class TestContext {
    * just before `cleanup()`, so these go before the rows they point at.
    */
   trackAllMoneyOf(businessId: string): void {
-    this.track(async () => {
-      const db = this.#db;
-      const vehicles = db
-        .select({ id: vehicle.id })
-        .from(vehicle)
-        .where(eq(vehicle.businessId, businessId));
-      const offsets = db
-        .select({ id: offsetRecord.id })
-        .from(offsetRecord)
-        .where(eq(offsetRecord.businessId, businessId));
-      const payments = db
-        .select({ id: payment.id })
-        .from(payment)
-        .where(eq(payment.businessId, businessId));
+    const db = this.#db;
+    const vehicles = db
+      .select({ id: vehicle.id })
+      .from(vehicle)
+      .where(eq(vehicle.businessId, businessId));
+    const offsets = db
+      .select({ id: offsetRecord.id })
+      .from(offsetRecord)
+      .where(eq(offsetRecord.businessId, businessId));
+    const payments = db
+      .select({ id: payment.id })
+      .from(payment)
+      .where(eq(payment.businessId, businessId));
 
-      await db.delete(loanPayment).where(eq(loanPayment.businessId, businessId));
-      await db.delete(vehicleLoan).where(inArray(vehicleLoan.vehicleId, vehicles));
-      await db.delete(writeOffRecovery).where(eq(writeOffRecovery.businessId, businessId));
-      await db.delete(writeOff).where(eq(writeOff.businessId, businessId));
-      await db.delete(paymentCorrection).where(eq(paymentCorrection.businessId, businessId));
-      await db.delete(paymentAllocation).where(inArray(paymentAllocation.paymentId, payments));
-      await db.delete(offsetAllocation).where(inArray(offsetAllocation.offsetId, offsets));
-      for (const table of [
+    this.trackUndo(
+      db.delete(loanPayment).where(eq(loanPayment.businessId, businessId)),
+      db.delete(vehicleLoan).where(inArray(vehicleLoan.vehicleId, vehicles)),
+      db.delete(writeOffRecovery).where(eq(writeOffRecovery.businessId, businessId)),
+      db.delete(writeOff).where(eq(writeOff.businessId, businessId)),
+      db.delete(paymentCorrection).where(eq(paymentCorrection.businessId, businessId)),
+      db.delete(paymentAllocation).where(inArray(paymentAllocation.paymentId, payments)),
+      db.delete(offsetAllocation).where(inArray(offsetAllocation.offsetId, offsets)),
+      ...[
         payment,
         offsetRecord,
         adjustment,
@@ -1478,18 +1394,47 @@ export class TestContext {
         partnerPayout,
         capitalContribution,
         obligation,
-      ]) {
-        await db.delete(table).where(eq(table.businessId, businessId));
-      }
-      await db.delete(odometerReading).where(inArray(odometerReading.vehicleId, vehicles));
-    });
+      ].map((table) => db.delete(table).where(eq(table.businessId, businessId))),
+      db.delete(odometerReading).where(inArray(odometerReading.vehicleId, vehicles)),
+    );
   }
 
-  /** Unwinds every tracked row, most-recently-created first. */
+  /**
+   * Unwinds every tracked row, most-recently-created first.
+   *
+   * All the tracked statements go to the database together, because a wait for
+   * each answer is what clean-up spends its time on: one file's 1,470
+   * statements took two minutes from a runner far from the database, and the
+   * hook timed out with every test passed (GAP-391). The order is unchanged.
+   *
+   * They travel as one `DO` block, which Postgres runs as a single statement:
+   * if one delete fails, this rejects with that delete's own error, which
+   * quotes the statement in `where`, and none of the block's deletes is kept.
+   */
   async cleanup(): Promise<void> {
-    for (const fn of this.#cleanups.reverse()) {
-      await fn();
+    let together: SQLWrapper[] = [];
+    const send = async () => {
+      if (together.length === 0) return;
+      const statements = together.map((statement) => sql`${statement.getSQL()};`);
+      together = [];
+      // A DO block takes no parameters, so the ids are written into it.
+      const body = sql.join(statements, sql`\n`).inlineParams();
+      try {
+        await this.#db.execute(sql`DO $unwind$ BEGIN\n${body}\nEND $unwind$`);
+      } catch (failed) {
+        // Drizzle's own message is the whole block. Postgres's, its cause, is the one that says what went wrong.
+        throw failed instanceof Error && failed.cause instanceof Error ? failed.cause : failed;
+      }
+    };
+    for (const undo of this.#undos.toReversed()) {
+      if (typeof undo === "function") {
+        await send();
+        await undo();
+      } else {
+        together.push(...undo);
+      }
     }
-    this.#cleanups.length = 0;
+    await send();
+    this.#undos.length = 0;
   }
 }

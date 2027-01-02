@@ -7,21 +7,23 @@ import { startDailyLease } from "../../src/domain/dailyLease.js";
 import { post } from "../support/client.js";
 import {
   changeDriver,
-  confirmPaid,
   day,
   daysBetween,
-  didNotRun,
-  fleet,
   idOf,
   liveCards,
   skipDay,
   SLOW,
   startLease as startDaily,
-  type Fleet,
 } from "../support/day-cards.js";
 import { TEST_DATABASE_URL } from "../support/env.js";
 import { TestContext } from "../support/factories.js";
-import { rentals, type RentalSetup } from "../support/rentals.js";
+import {
+  close,
+  moveToRentals,
+  rentalOverDailyLease,
+  type Setup,
+} from "../support/rental-over-daily-lease.js";
+import { rentals } from "../support/rentals.js";
 
 /**
  * GAP-396: a hold takes a daily lease's day off the calendar and leaves the day
@@ -39,75 +41,8 @@ afterAll(async () => {
   await db.$client.end();
 }, 120_000);
 
-const { daysOf, refused, rentalOf, holderOn } = rentals(db, ctx);
-type Setup = Fleet & RentalSetup;
-
-async function setUp(): Promise<Setup> {
-  const f = await fleet(db, ctx, { periodStart: day(-20), periodEnd: day(300) });
-  ctx.trackCreatedVehicle(f.vehicleId);
-  const nimal = await ctx.createCustomer(f.businessId, { name: "Nimal Perera" });
-  const kamala = await ctx.createCustomer(f.businessId, { name: "Kamala Silva" });
-  const driverId = await ctx.createDriver(f.businessId, { name: "Sunil Fernando" });
-  return { ...f, driverId, nimal, kamala };
-}
-
-/** The daily lease, every day from one date to another. */
-const daily = (f: Setup, from: number, to: number) =>
-  startDaily(db, ctx, f, day(from), day(0), day(to));
-
-async function book(f: Setup, from: number, to: number, asHold: boolean) {
-  const res = await post("/api/trip", f.token, {
-    vehicleId: f.vehicleId,
-    customerId: f.kamala,
-    startDate: day(from),
-    endDate: day(to),
-    agreedAmountMinor: "0",
-    asHold,
-  });
-  if (res.status !== 201) throw new Error(`the trip was refused: ${await res.text()}`);
-  const id = await idOf(res);
-  ctx.trackCreatedTrip(id);
-  return id;
-}
-const hold = (f: Setup, from: number, to: number) => book(f, from, to, true);
-
-/** From the day after its last daily lease ends, the vehicle is for rentals. */
-async function moveToRentals(f: Setup, from: number) {
-  const res = await post(`/api/vehicle/${f.vehicleId}/arrangement`, f.token, {
-    arrangement: "A",
-    effectiveFrom: day(from),
-  });
-  if (!res.ok) throw new Error(`the move was refused: ${await res.text()}`);
-}
-
-const tryRental = (f: Setup, from: number, to?: number) =>
-  post("/api/lease", f.token, {
-    ...rentalOf(f, f.nimal, to === undefined ? [day(from)] : [day(from), day(to)]),
-    // eslint-disable-next-line no-restricted-syntax -- a day of the month, not money
-    billingDay: Math.min(28, Number(day(from).slice(8))),
-  });
-async function rental(f: Setup, from = -10, to: number | undefined = -5) {
-  const res = await tryRental(f, from, to);
-  if (res.status !== 201) throw new Error(`the rental was refused: ${await res.text()}`);
-  const id = await idOf(res);
-  ctx.trackCreatedLease(id);
-  return id;
-}
-
-const close = (f: Setup, id: string, on: number) =>
-  post(`/api/lease/${id}/close`, f.token, { closingDate: day(on), finalPeriodMode: "days_used" });
-
-async function paid(f: Setup, dailyLeaseId: string, on: number) {
-  const res = await confirmPaid(f, dailyLeaseId, day(on));
-  if (res.status !== 201) throw new Error(`the day was refused: ${await res.text()}`);
-  ctx.trackCreatedDayRecord(await idOf(res));
-}
-
-async function notRun(f: Setup, dailyLeaseId: string, on: number) {
-  const res = await didNotRun(f, dailyLeaseId, day(on));
-  if (res.status !== 201) throw new Error(`the day was refused: ${await res.text()}`);
-  ctx.trackCreatedDayRecord(await idOf(res));
-}
+const { daysOf, refused, holderOn } = rentals(db, ctx);
+const { setUp, daily, book, hold, tryRental, rental, paid, notRun } = rentalOverDailyLease(db, ctx);
 
 const stored = async (id: string) =>
   (
@@ -129,7 +64,7 @@ const dues = async (f: Setup) =>
 async function closesNoLaterThan(f: Setup, id: string, latest: number, driver = "Sunil Fernando") {
   const body = await refused(await close(f, id, 0));
   expect(body.code).toBe("VEHICLE_DOUBLE_BOOKED");
-  expect(body.error).toContain(`on a daily lease with ${driver} from`);
+  expect(body.error).toContain(`on a daily lease with ${driver} `);
   expect(body.error).toContain(
     `not closed on ${day(0)}. Choose ${day(latest)} or earlier as the closing date`,
   );
@@ -313,6 +248,17 @@ describe("closing a rental late over a daily lease that is on hold", SLOW, () =>
     await closesNoLaterThan(f, id, -3);
   });
 
+  it("names a trip booked over a day that had already run, not the driver", async () => {
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -3, -1);
+    await paid(f, dailyLeaseId, -3);
+    await book(f, -3, -3, false);
+    await moveToRentals(f, 0);
+    expect((await refused(await close(f, await rental(f), 0))).details).toMatchObject({
+      conflict: { sourceType: "trip", from: day(-3) },
+    });
+  });
+
   it("names the driver of a day on hold before a trip, not the trip", async () => {
     const f = await setUp();
     await daily(f, -3, -1);
@@ -420,7 +366,10 @@ describe("starting a rental over a daily lease that is on hold", SLOW, () => {
     const body = await refused(await tryRental(f, 1, to));
     expect(body.error).toBe(
       `This vehicle is on a daily lease with Sunil Fernando from ${day(3)} to ${day(5)}, so the ` +
-        "rental was not started. Choose other dates, or end the daily lease first",
+        `rental was not started. ${day(3)} is taken. Choose other dates, or skip ` +
+        (to === 3
+          ? `${day(3)} on the daily lease first`
+          : `each daily lease day from ${day(3)} to ${day(5)} first`),
     );
     expect(await dues(f)).toEqual([]);
     await rental(f, 1, 2);
