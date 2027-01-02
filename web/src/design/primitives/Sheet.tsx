@@ -1,11 +1,13 @@
 import type { QueryKey } from "@tanstack/react-query";
 import { X } from "lucide-react";
+import { useCallback, useRef } from "react";
 import { Drawer } from "vaul";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
 import { useIsCovered } from "../../lib/signedOutCover.js";
 import { useCloseWatcherDismiss } from "../../lib/useCloseWatcherDismiss.js";
+import { useMovedGuard } from "../../lib/useTapGuard.js";
 import { HoldsSaves } from "./HoldsSaves.js";
 import { NotRefreshed } from "./NotRefreshed.js";
 
@@ -26,6 +28,61 @@ export interface SheetProps {
   heldBy?: readonly QueryKey[];
   /** For a sheet that is a list to look at: the reads it shows. It says when they are old, and nothing waits. */
   showsFrom?: readonly QueryKey[];
+  /**
+   * What must stay where it is, at the foot of the sheet: buttons that record
+   * money, under a list that changes by itself. The rest, with the row that
+   * says it is old, scrolls in what the foot leaves. All of that gives way
+   * first, so nothing in it can move the foot (M-50).
+   */
+  foot?: React.ReactNode;
+  /**
+   * With `foot`: a tap above it was let go, because the list had just moved.
+   * What was chosen before must go too: the next tap, on the foot, is meant
+   * for what the person believes they have just chosen.
+   */
+  onLetGo?: () => void;
+}
+
+/**
+ * What scrolls above a sheet's `foot`. Nothing in it is `sticky`: on a small
+ * screen the row would cover the list it is about. The row comes in at the
+ * top, so that is scrolled to when it does. Right after anything there has
+ * moved the rest, a tap is let go.
+ */
+function AboveFoot({
+  reads,
+  onLetGo,
+  children,
+}: Readonly<{
+  reads: readonly QueryKey[] | undefined;
+  onLetGo: (() => void) | undefined;
+  children: React.ReactNode;
+}>) {
+  const part = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const isMeant = useMovedGuard(content);
+  const showRow = useCallback(() => {
+    if (part.current !== null) part.current.scrollTop = 0;
+  }, []);
+  return (
+    <div
+      ref={part}
+      data-above-foot
+      className="min-h-24 overflow-y-auto"
+      onClickCapture={(event) => {
+        if (isMeant(event)) return;
+        event.stopPropagation();
+        onLetGo?.();
+      }}
+    >
+      <div ref={content}>
+        {reads !== undefined ? (
+          <NotRefreshed place="sheet" reads={reads} onComes={showRow} />
+        ) : null}
+        <div className="px-4">{children}</div>
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -65,6 +122,8 @@ export function Sheet({
   className,
   heldBy,
   showsFrom,
+  foot,
+  onLetGo,
 }: SheetProps) {
   // Signed out, what it shows goes with the screen's figures (M-28).
   const open = useIsCovered() ? false : isOpen;
@@ -113,10 +172,23 @@ export function Sheet({
             </Drawer.Close>
           </div>
           <HoldsSaves heldBy={heldBy}>
-            {reads !== undefined ? <NotRefreshed place="sheet" reads={reads} /> : null}
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
-              {children}
-            </div>
+            {foot === undefined ? (
+              <>
+                {reads !== undefined ? <NotRefreshed place="sheet" reads={reads} /> : null}
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
+                  {children}
+                </div>
+              </>
+            ) : (
+              // All of it scrolls only when even the least of the upper part does not fit.
+              // That part is then at its least with the row and without, so nothing moves either.
+              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [overflow-anchor:none] pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
+                <AboveFoot reads={reads} onLetGo={onLetGo}>
+                  {children}
+                </AboveFoot>
+                <div className="shrink-0 px-4">{foot}</div>
+              </div>
+            )}
           </HoldsSaves>
         </Drawer.Content>
       </Drawer.Portal>

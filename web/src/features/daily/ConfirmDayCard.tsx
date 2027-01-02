@@ -40,8 +40,15 @@ export interface ConfirmDayCardProps {
    * with the write, for a Home that is opened again before the answer.
    */
   onSending?: (height: number) => unknown;
-  onFailed?: () => void;
-  onRecorded?: () => Promise<void>;
+  onFailed?: (error: Error) => void;
+  onRecorded?: (record: DayRecordResponse) => Promise<void>;
+  /**
+   * GAP-398: the day as the caller last had it, for a card opened later than
+   * the list it is on, perhaps with no connection since. It is read again all
+   * the same. `at` is when the caller's was read. The caller also says why a
+   * tap was not saved: there, a card that grew would move its buttons.
+   */
+  known?: { record: DayRecordResponse; at: number };
   /** Draw a blank card while this day is being read. The caller gives it the height of the one before it. */
   keepsPlace?: boolean;
 }
@@ -68,6 +75,7 @@ export function ConfirmDayCard({
   onSending,
   onFailed,
   onRecorded,
+  known,
   keepsPlace = false,
 }: ConfirmDayCardProps) {
   const api = useApi();
@@ -88,11 +96,15 @@ export function ConfirmDayCard({
         throw err;
       }
     },
+    ...(known !== undefined ? { initialData: known.record, initialDataUpdatedAt: known.at } : {}),
   });
 
+  // The lease's amount is for a day with no card of its own. One already known has its own.
+  const needsLease = known === undefined;
   const leaseQuery = useQuery({
     queryKey: ["daily-lease", dailyLeaseId],
     queryFn: () => api.get<DailyLeaseResponse>(`/api/daily-lease/${dailyLeaseId}`),
+    enabled: needsLease,
   });
 
   const confirmMutation = useKeptMutation({
@@ -103,14 +115,14 @@ export function ConfirmDayCard({
       const height = cardRef.current?.getBoundingClientRect().height ?? 0;
       return { height, held: onSending?.(height) };
     },
-    onError: () => {
-      onFailed?.();
+    onError: (error) => {
+      onFailed?.(error);
     },
     onSuccess: async (data) => {
       // A read already on its way may predate this write; it must not land on top of it.
       await queryClient.cancelQueries({ queryKey: dayQueryKey });
       queryClient.setQueryData(dayQueryKey, data);
-      await onRecorded?.();
+      await onRecorded?.(data);
     },
   });
 
@@ -129,14 +141,10 @@ export function ConfirmDayCard({
   // later re-read fails: that answer is still the last thing known.
   const recordedHere =
     confirmMutation.isSuccess && dayQuery.data != null && dayQuery.data.state !== "open";
-  const failedState = recordedHere
-    ? null
-    : dayState.kind === "error"
-      ? dayState
-      : leaseState.kind === "error"
-        ? leaseState
-        : null;
-  if (failedState !== null) {
+  const failedState = [dayState, ...(needsLease ? [leaseState] : [])].find(
+    (state) => state.kind === "error",
+  );
+  if (failedState !== undefined && !recordedHere) {
     return (
       <Card elevated={elevated}>
         <QueryStateFailure
@@ -148,7 +156,10 @@ export function ConfirmDayCard({
     );
   }
 
-  if (dayQuery.data === undefined || leaseQuery.data === undefined) {
+  const leaseAmount = needsLease
+    ? leaseQuery.data?.dailyLeaseAmountMinor
+    : (dayQuery.data ?? known.record).expectedMinor;
+  if (dayQuery.data === undefined || leaseAmount === undefined) {
     return keepsPlace ? <Card elevated={elevated} aria-busy /> : null;
   }
 
@@ -160,9 +171,7 @@ export function ConfirmDayCard({
   // about to UPDATE over generating a fresh one.
   const openRecord =
     dayQuery.data !== null && dayQuery.data.state === "open" ? dayQuery.data : null;
-  const expectedMinor = openRecord
-    ? parse(openRecord.expectedMinor)
-    : parse(leaseQuery.data.dailyLeaseAmountMinor);
+  const expectedMinor = openRecord ? parse(openRecord.expectedMinor) : parse(leaseAmount);
 
   // Optimistic: while the mutation is in flight, the values it was called
   // with already determine the outcome (the same derivation domain/confirmDay.ts
@@ -220,7 +229,9 @@ export function ConfirmDayCard({
         amountMinor={expectedMinor}
         elevated={elevated}
         errorMessage={
-          confirmMutation.error !== null ? writeErrorMessage(confirmMutation.error) : undefined
+          confirmMutation.error !== null && known === undefined
+            ? writeErrorMessage(confirmMutation.error)
+            : undefined
         }
         cardRef={cardRef}
         onPaidInFull={() => {

@@ -27,6 +27,9 @@ const SHEETS: Record<string, string> = {
   "features/cash/PartnerSetupScreen.tsx: Set ownership shares": 'held by [["business-member"]]',
   "features/costs/ReceiptSheet.tsx: Receipts":
     'list from [["attachments", subjectType, subjectId]]',
+  // Waits for nothing, as on Home itself: the days of a day's work save while old (M-28, M-61).
+  "features/daily/RecordOneDaySheet.tsx: Record a day by itself":
+    'list from [listKey, ["day-record", dailyLeaseId, chosen?.businessDate ?? null]]',
   "features/history/EntityHistorySheet.tsx: Change history":
     'list from [["audit-log", table, recordId]]',
   "features/home/HomeScreen.tsx: What needs attention":

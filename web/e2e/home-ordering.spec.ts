@@ -168,6 +168,14 @@ const writeButtons = (page: Page): Promise<Spot[]> =>
     WRITES.source,
   );
 
+/**
+ * Today's cards show one by one, each once its own day is read, and `nth` is
+ * counted anew at every use: until all are there it can name one card and then
+ * click another.
+ */
+const allFourShown = (page: Page) =>
+  expect(page.getByRole("button", { name: /^(Paid in full|Confirm all)/ })).toHaveCount(4);
+
 const CLICKS = [
   {
     what: "one earlier day of two drivers",
@@ -204,6 +212,7 @@ for (const { width, height } of [
     }) => {
       await page.setViewportSize({ width, height });
       await openRecordableHome(page, work);
+      await allFourShown(page);
       const tapped = page.getByRole("button", { name: button }).nth(nth);
       await tapped.scrollIntoViewIfNeeded();
       const box = await tapped.boundingBox();
@@ -275,6 +284,7 @@ for (const { what, work, button, nth, says } of CLICKS) {
       answer = resolve;
     });
     await openRecordableHome(page, work, () => held);
+    await allFourShown(page);
     const tapped = page.getByRole("button", { name: button }).nth(nth);
     const card = await tapped.evaluate(
       (el) => el.closest(".rounded-md.border")?.querySelector("p")?.textContent ?? "",
@@ -401,7 +411,7 @@ for (const { width, height } of [
       { earlier: [earlierDay(1, 2, "Nimal Silva"), earlierDay(2, 2, "Kamal Fernando")] },
       wait,
     );
-    await expect(page.getByText("Expected from Kamal Fernando")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Didn't run" })).toHaveCount(2);
     const point = await centre(page, "Didn't run", 0);
     await page.mouse.click(point.x, point.y);
     await page.getByRole("button", { name: "Breakdown" }).click();
@@ -442,7 +452,7 @@ for (const { width, height } of [
     );
     const all = page.getByRole("button", { name: "Confirm all 2 at expected amount" });
     await expect(all).toBeVisible();
-    await expect(page.getByText("Expected from Kamal Fernando")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Didn't run" })).toHaveCount(2);
     const point = await centre(page, "Didn't run", 0);
     await page.mouse.click(point.x, point.y);
     await page.getByRole("button", { name: "Breakdown" }).click();

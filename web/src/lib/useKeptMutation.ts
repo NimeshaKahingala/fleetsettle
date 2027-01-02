@@ -31,7 +31,7 @@ export function useKeptMutation<TData, TVariables extends object, TContext>(opti
   mutationFn: (variables: TVariables) => Promise<TData>;
   onMutate: (variables: TVariables) => TContext;
   onSuccess: (data: TData) => Promise<void>;
-  onError: () => void;
+  onError: (error: Error) => void;
 }): KeptMutation<TData, TVariables, TContext> {
   const queryClient = useQueryClient();
   const cache = queryClient.getMutationCache();

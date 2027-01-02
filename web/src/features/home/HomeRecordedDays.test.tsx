@@ -9,7 +9,7 @@ import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { ApiError } from "../../lib/api.js";
+import { ApiError, NoAnswerError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { HomeScreen } from "./HomeScreen.js";
 
@@ -46,8 +46,10 @@ const recordOf = (lease: string, businessDate: string): DayRecordResponse => ({
 /** A Worker small enough to read: a list of waiting days, and the days recorded so far. */
 function server(rows: UnconfirmedDayRecordRow[], leases: ActiveDailyLeaseRow[] = []) {
   const state = { waiting: rows, recorded: new Map<string, DayRecordResponse>() };
-  const record = (lease: string, date: string): DayRecordResponse => {
-    const day = recordOf(lease, date);
+  const record = (lease: string, date: string, ran = true): DayRecordResponse => {
+    const day: DayRecordResponse = ran
+      ? recordOf(lease, date)
+      : { ...recordOf(lease, date), state: "did_not_run", earnedMinor: "0", receivedMinor: "0" };
     state.recorded.set(`${lease}/${date}`, day);
     state.waiting = state.waiting.filter(
       (row) => row.dailyLeaseId !== lease || row.businessDate !== date,
@@ -70,8 +72,8 @@ function server(rows: UnconfirmedDayRecordRow[], leases: ActiveDailyLeaseRow[] =
   });
   const post = vi.fn().mockImplementation((path: string, body: unknown): Promise<unknown> => {
     if (path === CONFIRM_ONE) {
-      const { dailyLeaseId, businessDate } = body as DayRecordResponse;
-      return Promise.resolve(record(dailyLeaseId, businessDate));
+      const { dailyLeaseId, businessDate, action } = body as DayRecordResponse & { action: string };
+      return Promise.resolve(record(dailyLeaseId, businessDate, action !== "did_not_run"));
     }
     const lease = path.split("/")[3] ?? "";
     const { dates } = body as ConfirmDaysBulkRequest;
@@ -107,6 +109,14 @@ function leaveAndReturn(rerender: ReturnType<typeof openHome>["rerender"]) {
   rerender(home());
 }
 
+/** Every card with a day to record. A day's comes once it is read, so that the last is there does not mean the first is. */
+const allShown = (count: number) =>
+  waitFor(() => {
+    expect(screen.getAllByRole("button", { name: /^Paid in full|^Confirm all/ })).toHaveLength(
+      count,
+    );
+  });
+
 /** What each card under "Earlier days" says, in order. */
 const cards = () => {
   const section = screen.getByRole("heading", { name: /^Earlier days/ }).closest("section");
@@ -124,7 +134,7 @@ afterEach(() => {
 test("one day of two drivers: the recorded card stays first after a refetch, with no button on it", async () => {
   const user = userEvent.setup();
   const { queryClient } = openHome(server([waiting("A", 2), waiting("B", 1)]));
-  await screen.findByText("Expected from Driver B");
+  await allShown(2);
   await user.click(screen.getAllByRole("button", { name: "Paid in full" })[0] as HTMLElement);
 
   expect(await screen.findByText("Earlier days · 1")).toBeInTheDocument();
@@ -335,7 +345,7 @@ test("a list read before the write but answered after it does not put the day ba
   const user = userEvent.setup();
   const worker = server([waiting("A", 1), waiting("B", 1)]);
   const { queryClient } = openHome(worker);
-  await screen.findByText("Expected from Driver B");
+  await allShown(2);
 
   const before = worker.state.waiting;
   let answer: (rows: UnconfirmedDayRecordRow[]) => void = () => {};
@@ -440,7 +450,7 @@ test.each(LEAVE)(
         }),
     );
     const { rerender, queryClient } = openHome(worker);
-    await screen.findByText("Expected from Driver B");
+    await allShown(2);
     await user.click(screen.getAllByRole("button", { name: button })[0] as HTMLElement);
     await screen.findByText("Not yet saved");
 
@@ -520,7 +530,7 @@ test("the first tap after midnight, on a Home left open since before it, keeps i
         { ...waiting("C", 1), businessDate: "2026-12-24" },
       ]),
     );
-    await screen.findByText("Expected from Driver C");
+    await allShown(3);
     await user.click(screen.getAllByRole("button", { name: "Paid in full" })[0] as HTMLElement);
     await screen.findByText("Earlier days · 2");
 
@@ -543,7 +553,7 @@ test("a new business date ends it", async () => {
       { ...waiting("B", 1), businessDate: "2026-12-24" },
     ]);
     const { queryClient } = openHome(worker);
-    await screen.findByText("Expected from Driver B");
+    await allShown(2);
     await user.click(screen.getAllByRole("button", { name: "Paid in full" })[0] as HTMLElement);
     await screen.findByText("Earlier days · 1");
     expect(cards()).toHaveLength(2);
@@ -752,4 +762,394 @@ test("GAP-349: recording a day after midnight has the new day's list read, and t
   expect((await screen.findAllByText(/CAB-b/)).length).toBeGreaterThan(0);
   expect(screen.queryByText(/CAB-c/)).not.toBeInTheDocument();
   vi.useRealTimers();
+});
+
+/** GAP-398: one of several waiting days, answered by itself from the group's card. */
+const OPEN = "Record a day by itself";
+const sheet = () => screen.getByRole("dialog", { name: OPEN });
+const rowsOfSheet = () =>
+  within(within(sheet()).getByRole("list", { name: "Days" })).getAllByRole("button");
+const dayRow = (nth: number) => rowsOfSheet()[nth] as HTMLElement;
+const dateOf = (daysAgo: number) => addDays(today, -daysAgo);
+const closeSheet = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(within(sheet()).getByRole("button", { name: "Close" }));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+};
+const threeDays = () => [waiting("A", 3), waiting("A", 2), waiting("A", 1)];
+
+test("GAP-398: the days are listed by date and driver with their amounts, and no day's buttons show until one is chosen", async () => {
+  const user = userEvent.setup();
+  openHome(server(threeDays()));
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  expect(rowsOfSheet()).toHaveLength(3);
+  for (const row of rowsOfSheet()) {
+    expect(row).toHaveAccessibleName(/\d.*, Driver A,?\s?Rs 5,000$/);
+    expect(row).toHaveAttribute("aria-pressed", "false");
+  }
+  expect(within(sheet()).queryByRole("button", { name: "Paid in full" })).not.toBeInTheDocument();
+  // Room for the card of every day, not of the first only.
+  expect(within(sheet()).getAllByText("Expected from Driver A")).toHaveLength(3);
+
+  await user.click(dayRow(1));
+  expect(dayRow(1)).toHaveAttribute("aria-pressed", "true");
+  expect(
+    await within(sheet()).findByRole("button", { name: "Paid in full" }),
+  ).toHaveAccessibleDescription(/^CAB-A · .*Expected from Driver A$/);
+});
+
+test('GAP-398: one day of three "Didn\'t run": it leaves the count, the total and the request, and the sheet stays', async () => {
+  const user = userEvent.setup();
+  const worker = server([...threeDays(), waiting("B", 1)]);
+  openHome(worker);
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  await user.click(dayRow(1));
+  await user.click(await within(sheet()).findByRole("button", { name: "Didn't run" }));
+  await user.click(await screen.findByRole("button", { name: "Breakdown" }));
+  await waitFor(() => {
+    expect(dayRow(1)).toHaveTextContent("Didn't run");
+  });
+  expect(within(sheet()).queryByRole("button", { name: "Paid in full" })).not.toBeInTheDocument();
+  await closeSheet(user);
+
+  expect(screen.getByText("Earlier days · 3")).toBeInTheDocument();
+  expect(cards()).toHaveLength(2);
+  expect(cards()[0]).toMatch(/^CAB-A · Driver A2 days waiting.*Rs 10,000Confirm all 2/);
+  await user.click(screen.getByRole("button", { name: /^Confirm all 2/ }));
+  expect(await screen.findByText("3 days recorded")).toBeInTheDocument();
+  expect(worker.post).toHaveBeenLastCalledWith("/api/day-record/A/confirm-week", {
+    dates: [dateOf(3), dateOf(1)],
+  });
+  // One card for the three, saying what the server recorded of each.
+  expect(cards()).toHaveLength(2);
+  expect(cards()[0]).toMatch(/Received Rs 10,000.*Didn't run: 1 · Paid in full: 2$/);
+});
+
+test('GAP-398: offline, a day is answered with nothing read for it, "Confirm all" waits, and both go through once back', async () => {
+  const user = userEvent.setup();
+  const worker = server(threeDays());
+  openHome(worker);
+  const open = await screen.findByRole("button", { name: OPEN });
+  onlineManager.setOnline(false);
+  await user.click(open);
+  await user.click(dayRow(0));
+  await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+  await waitFor(() => {
+    expect(dayRow(0)).toHaveTextContent("Not yet saved");
+  });
+  expect(within(sheet()).queryByRole("button", { name: "Paid in full" })).not.toBeInTheDocument();
+  // Another day can be answered meanwhile.
+  await user.click(dayRow(2));
+  expect(await within(sheet()).findByRole("button", { name: "Paid in full" })).toBeInTheDocument();
+  await closeSheet(user);
+  expect(screen.getByText(/has to be saved first$/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Confirm/ })).not.toBeInTheDocument();
+  // Its words stay, unseen, for the height they took.
+  expect(screen.getByText(/^Confirm all 2 at/)).toHaveAttribute("aria-hidden", "true");
+  expect(screen.getByText("Earlier days · 3")).toBeInTheDocument();
+  expect(worker.post).not.toHaveBeenCalled();
+
+  act(() => {
+    onlineManager.setOnline(true);
+  });
+  expect(await screen.findByRole("button", { name: /^Confirm all 2/ })).toBeInTheDocument();
+  expect(worker.post).toHaveBeenCalledOnce();
+});
+
+test("GAP-398: refused after the sheet was closed: Home says which day, the sheet says why, and a second try settles it", async () => {
+  const user = userEvent.setup();
+  const worker = server(threeDays());
+  let refuse = () => {};
+  worker.post.mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      refuse = () => {
+        reject(new ApiError(409, "PERIOD_CLOSED", "That month is already closed.", "req-1"));
+      };
+    }),
+  );
+  openHome(worker);
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  await user.click(dayRow(2));
+  await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+  await closeSheet(user);
+  refuse();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    /^\d+ \w+ was not saved\. Open it to see why\.$/,
+  );
+  expect(screen.queryByRole("button", { name: /^Confirm/ })).not.toBeInTheDocument();
+  expect(screen.getByText("2 days waiting", { exact: false })).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: OPEN }));
+  expect(dayRow(2)).toHaveTextContent("Not saved");
+  await user.click(dayRow(2));
+  expect(await within(sheet()).findByRole("alert")).toHaveTextContent(
+    "That month is already closed.",
+  );
+  // Under that day, by its date, whichever is chosen: if it went, the days below would move.
+  await user.click(dayRow(1));
+  expect(await within(sheet()).findByRole("button", { name: "Paid in full" })).toBeInTheDocument();
+  const day = dayRow(2).closest("li") as HTMLElement;
+  expect(within(day).getByRole("alert")).toHaveTextContent(/^\w+,? \d+ \w+: That month is/);
+  await user.click(dayRow(2));
+  await user.click(within(sheet()).getByRole("button", { name: "Paid in full" }));
+  await waitFor(() => {
+    expect(dayRow(2)).toHaveTextContent("Paid in full");
+  });
+  await closeSheet(user);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Confirm all 2/ })).toBeInTheDocument();
+});
+
+test("GAP-398: the last day of the group is confirmed from the same button, by its date", async () => {
+  const user = userEvent.setup();
+  const worker = server([waiting("A", 2), waiting("A", 1)]);
+  openHome(worker);
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  await user.click(dayRow(0));
+  await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+  await waitFor(() => {
+    expect(dayRow(0)).toHaveTextContent("Paid in full");
+  });
+  await closeSheet(user);
+  // Not another day card, whose "Paid in full" would land on this one's buttons.
+  expect(screen.queryByRole("button", { name: "Paid in full" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /^Confirm \d+ \w+ at expected amount$/ }));
+  expect(await screen.findByText("2 days recorded")).toBeInTheDocument();
+  expect(worker.post).toHaveBeenLastCalledWith("/api/day-record/A/confirm-week", {
+    dates: [dateOf(1)],
+  });
+});
+
+test("GAP-398: every day answered by itself: the sheet stays open over it, and the card then says what was recorded", async () => {
+  const user = userEvent.setup();
+  const { queryClient } = openHome(server([waiting("A", 2), waiting("A", 1)]));
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  for (const nth of [0, 1]) {
+    await user.click(dayRow(nth));
+    await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+    await waitFor(() => {
+      expect(dayRow(nth)).toHaveTextContent("Paid in full");
+    });
+  }
+  await refetch(queryClient);
+  expect(rowsOfSheet()).toHaveLength(2);
+  await closeSheet(user);
+  expect(screen.getByText("Earlier days · 0")).toBeInTheDocument();
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0]).toMatch(/2 days recorded.*Received Rs 10,000/);
+  expect(screen.queryByRole("button", { name: OPEN })).not.toBeInTheDocument();
+});
+
+test("GAP-398: Home left and opened again before the answer: still the group's card, still waiting, and it settles", async () => {
+  const user = userEvent.setup();
+  const worker = server([waiting("A", 2), waiting("A", 1)]);
+  const { rerender } = openHome(worker);
+  const open = await screen.findByRole("button", { name: OPEN });
+  onlineManager.setOnline(false);
+  await user.click(open);
+  await user.click(dayRow(0));
+  await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+  await closeSheet(user);
+  leaveAndReturn(rerender);
+
+  expect(await screen.findByText(/has to be saved first$/)).toBeInTheDocument();
+  expect(cards()).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Paid in full" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: OPEN }));
+  await user.click(dayRow(0));
+  expect(within(sheet()).queryByRole("button", { name: "Paid in full" })).not.toBeInTheDocument();
+  await closeSheet(user);
+  act(() => {
+    onlineManager.setOnline(true);
+  });
+  expect(
+    await screen.findByRole("button", { name: /^Confirm \d+ \w+ at expected amount$/ }),
+  ).toBeInTheDocument();
+  expect(worker.post).toHaveBeenCalledOnce();
+});
+
+test("GAP-398: the other days go while the sheet is open: it stays, with the day being answered", async () => {
+  const user = userEvent.setup();
+  const worker = server([waiting("A", 2), waiting("A", 1)]);
+  const { queryClient } = openHome(worker);
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  await user.click(dayRow(1));
+  await user.click(await within(sheet()).findByRole("button", { name: "Something else" }));
+  worker.state.waiting = [waiting("A", 1)];
+  await refetch(queryClient);
+  expect(screen.getByRole("dialog", { name: "Something else" })).toBeInTheDocument();
+  worker.state.waiting = [];
+  await refetch(queryClient);
+  expect(screen.getByRole("dialog", { name: "Something else" })).toBeInTheDocument();
+});
+
+test("GAP-398: midnight passes with the sheet open and a day answered: nothing goes from under it", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T18:28:00Z") });
+  try {
+    const user = userEvent.setup();
+    const on = (date: string) => ({ ...waiting("A", 0), id: `A-${date}`, businessDate: date });
+    const worker = server([on("2026-12-23"), on("2026-12-24")]);
+    const { queryClient } = openHome(worker);
+    await user.click(await screen.findByRole("button", { name: OPEN }));
+    await user.click(dayRow(0));
+    await user.click(await within(sheet()).findByRole("button", { name: "Didn't run" }));
+    await user.click(await screen.findByRole("button", { name: "Breakdown" }));
+    await waitFor(() => {
+      expect(dayRow(0)).toHaveTextContent("Didn't run");
+    });
+
+    vi.setSystemTime(new Date("2026-12-25T18:32:00Z"));
+    worker.state.waiting = [...worker.state.waiting, on("2026-12-25")];
+    await refetch(queryClient);
+    await waitFor(() => {
+      expect(rowsOfSheet().map((row) => row.textContent)).toEqual([
+        expect.stringMatching(/23 Dec.*Didn't run$/),
+        expect.stringMatching(/24 Dec.*Rs 5,000$/),
+        expect.stringMatching(/25 Dec.*Rs 5,000$/),
+      ]);
+    });
+    await closeSheet(user);
+    // Closing is not what lets go of the day answered before midnight.
+    await user.click(screen.getByRole("button", { name: /^Confirm all 2/ }));
+    expect(await screen.findByText("3 days recorded")).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('GAP-398: "Confirm all" refused, then each day answered by itself: one card, not a second for the days it named', async () => {
+  const user = userEvent.setup();
+  const worker = server([waiting("A", 2), waiting("A", 1)]);
+  worker.post.mockRejectedValueOnce(new ApiError(500, "INTERNAL_ERROR", "Not saved.", "req-1"));
+  openHome(worker);
+  await user.click(await screen.findByRole("button", { name: /^Confirm all 2/ }));
+  await screen.findByRole("alert");
+  await user.click(screen.getByRole("button", { name: OPEN }));
+  for (const nth of [0, 1]) {
+    await user.click(dayRow(nth));
+    await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+    await waitFor(() => {
+      expect(dayRow(nth)).toHaveTextContent("Paid in full");
+    });
+  }
+  await closeSheet(user);
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0]).toMatch(/2 days recorded/);
+});
+
+test("GAP-398: a day whose answer was lost may have been saved, on its row, on Home and in the sheet alike", async () => {
+  const user = userEvent.setup();
+  const worker = server(threeDays());
+  worker.post.mockRejectedValueOnce(new NoAnswerError(new TypeError("Failed to fetch")));
+  openHome(worker);
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  await user.click(dayRow(0));
+  await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+  expect(await within(sheet()).findByRole("alert")).toHaveTextContent(/may have been saved/);
+  expect(dayRow(0)).toHaveTextContent("May have been saved");
+  expect(dayRow(0)).not.toHaveTextContent("Not saved");
+  await closeSheet(user);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    /^\d+ \w+ may have been saved\. Open it to check\.$/,
+  );
+});
+
+test("GAP-398: a day on its way does not show on the card of the next one chosen", async () => {
+  const user = userEvent.setup();
+  const worker = server(threeDays());
+  worker.post.mockReturnValueOnce(new Promise(() => undefined));
+  openHome(worker);
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  await user.click(dayRow(0));
+  await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+  await user.click(dayRow(1));
+  await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+  expect(worker.post).toHaveBeenCalledTimes(2);
+  expect(worker.post).toHaveBeenLastCalledWith(
+    CONFIRM_ONE,
+    expect.objectContaining({ businessDate: dateOf(2) }),
+  );
+});
+
+test("GAP-398: both buttons of a group's card say whose days they are for", async () => {
+  openHome(server([...threeDays(), waiting("B", 2), waiting("B", 1)]));
+  await screen.findAllByRole("button", { name: OPEN });
+  for (const name of [OPEN, /^Confirm all/]) {
+    const [first, second] = screen.getAllByRole("button", { name });
+    expect(first).toHaveAccessibleDescription("CAB-A · Driver A");
+    expect(second).toHaveAccessibleDescription("CAB-B · Driver B");
+  }
+});
+
+test("GAP-398: once on screen as a group, a refresh that leaves one day does not make it a day card, until Home is left", async () => {
+  const worker = server([waiting("A", 2), waiting("A", 1)]);
+  const { queryClient, rerender } = openHome(worker);
+  await screen.findByRole("button", { name: /^Confirm all 2/ });
+  worker.state.waiting = [waiting("A", 1)];
+  await refetch(queryClient);
+  expect(await screen.findByText("Earlier days · 1")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: OPEN })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Confirm \d+ \w+ at/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Paid in full" })).not.toBeInTheDocument();
+
+  rerender(<p>Vehicles</p>);
+  rerender(home());
+  expect(await screen.findByRole("button", { name: "Paid in full" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: OPEN })).not.toBeInTheDocument();
+});
+
+test('GAP-398: an older day arriving takes neither the open sheet nor its card, and "Show all" opens nothing', async () => {
+  const user = userEvent.setup();
+  const two = (n: string) => [waiting(n, 3), waiting(n, 2)];
+  const worker = server([...two("A"), ...two("B"), ...two("C")]);
+  const { queryClient } = openHome(worker);
+  await user.click((await screen.findAllByRole("button", { name: OPEN }))[2] as HTMLElement);
+  await user.click(dayRow(0));
+  worker.state.waiting = [waiting("D", 9), ...worker.state.waiting];
+  await refetch(queryClient);
+  expect(within(sheet()).getByText("CAB-C · Driver C")).toBeInTheDocument();
+  expect(dayRow(0)).toHaveAttribute("aria-pressed", "true");
+  await closeSheet(user);
+  expect(cards()).toHaveLength(3);
+  expect(cards()[2]).toMatch(/^CAB-C/);
+  await user.click(screen.getByRole("button", { name: /^Show all/ }));
+  expect(cards()).toHaveLength(4);
+  expect(cards()[3]).toMatch(/^CAB-D/);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+test("GAP-398: the sheet of a fourth card stays when a recorded day waits again and leaves room for three", async () => {
+  const user = userEvent.setup();
+  const two = (n: string) => [waiting(n, 3), waiting(n, 2)];
+  const all = [waiting("A", 4), ...two("B"), ...two("C"), ...two("D")];
+  const worker = server(all);
+  const { queryClient } = openHome(worker);
+  await user.click(await screen.findByRole("button", { name: "Paid in full" }));
+  await waitFor(() => {
+    expect(cards()).toHaveLength(4);
+  });
+  await user.click(screen.getAllByRole("button", { name: OPEN })[2] as HTMLElement);
+  worker.state.waiting = all;
+  await refetch(queryClient);
+  expect(await screen.findByText("Earlier days · 7")).toBeInTheDocument();
+  expect(within(sheet()).getByText("CAB-D · Driver D")).toBeInTheDocument();
+});
+
+test("GAP-398: a group with every day answered keeps its place when the next card is recorded", async () => {
+  const user = userEvent.setup();
+  openHome(server([waiting("A", 3), waiting("A", 2), waiting("B", 1)]));
+  await user.click(await screen.findByRole("button", { name: OPEN }));
+  for (const nth of [0, 1]) {
+    await user.click(dayRow(nth));
+    await user.click(await within(sheet()).findByRole("button", { name: "Paid in full" }));
+    await waitFor(() => {
+      expect(dayRow(nth)).toHaveTextContent("Paid in full");
+    });
+  }
+  await closeSheet(user);
+  await user.click(screen.getByRole("button", { name: "Paid in full" }));
+  expect(await screen.findByText("Earlier days · 0")).toBeInTheDocument();
+  expect(cards()[0]).toMatch(/^CAB-A/);
+  expect(cards()[1]).toMatch(/^CAB-B/);
 });

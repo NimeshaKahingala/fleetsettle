@@ -38,6 +38,7 @@ import { Section } from "../../design/primitives/Section.js";
 import { Sheet } from "../../design/primitives/Sheet.js";
 import { useApi } from "../../lib/ApiContext.js";
 import { cn } from "../../lib/cn.js";
+import { formatDayDate } from "../../lib/formatDayDate.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
 import { useQueryState } from "../../lib/useQueryState.js";
 import { PAPERWORK_DOC_TYPE_LABEL } from "../../lib/paperworkDocTypeLabel.js";
@@ -46,9 +47,14 @@ import { ConfirmWeekGroupCard } from "../daily/ConfirmWeekGroupCard.js";
 import { RecordedDaysCard } from "../daily/RecordedDaysCard.js";
 import { KeepsHeight } from "./KeepsHeight.js";
 import { todayPlaces, type TodayPlace } from "./todayPlaces.js";
-import { settledCount, type EarlierCard } from "./earlierDays.js";
+import { daysOn, settledCount, type EarlierCard } from "./earlierDays.js";
 import { homeLayoutClass, paneHasContent, waitingWorkBeside } from "./homeLayout.js";
-import { UNCONFIRMED_DAYS_KEY, useEarlierDays, type EarlierDays } from "./useEarlierDays.js";
+import {
+  UNCONFIRMED_DAYS_KEY,
+  useEarlierDays,
+  type EarlierDays,
+  type Tapped,
+} from "./useEarlierDays.js";
 
 export interface HomeScreenProps {
   onSelectVehicle: (vehicleId: string) => void;
@@ -66,15 +72,6 @@ export interface HomeScreenProps {
   onSelectParty: (partyType: "customer" | "driver" | "partner", partyId: string) => void;
   /** GAP-183: the bell's "Deposits to release" row — the list screen this gap adds. */
   onOpenDepositReleases: () => void;
-}
-
-function formatHomeDate(date: string): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  }).format(new Date(`${date}T00:00:00Z`));
 }
 
 function formatShortDate(date: string): string {
@@ -163,10 +160,17 @@ function HomeSummaryItem({
   );
 }
 
+const oneOfGroup = (day: UnconfirmedDayRecordRow): Tapped => ({
+  key: day.id,
+  days: [day],
+  from: "group",
+});
+
 /** One card of "Earlier days": still to do, or recorded a moment ago and held in its place (M-50). */
 function EarlierDaysCard({ card, earlier }: { card: EarlierCard; earlier: EarlierDays }) {
-  const [first] = card.days;
+  const [first] = daysOn(card);
   if (first === undefined) return null;
+  const tapped = { key: card.key, days: card.days };
   const labels = { vehicleLabel: first.vehicleRegistration, driverLabel: first.driverName };
   switch (card.kind) {
     case "day":
@@ -174,14 +178,14 @@ function EarlierDaysCard({ card, earlier }: { card: EarlierCard; earlier: Earlie
         <ConfirmDayCard
           {...labels}
           dailyLeaseId={first.dailyLeaseId}
-          dateLabel={formatHomeDate(first.businessDate)}
+          dateLabel={formatDayDate(first.businessDate)}
           today={asBusinessDate(first.businessDate)}
           elevated={false}
-          onSending={(height) => earlier.onSending(card, height)}
-          onFailed={() => {
-            earlier.onFailed(card);
+          onSending={(height) => earlier.onSending({ ...tapped, from: "day" }, height)}
+          onFailed={(error) => {
+            earlier.onFailed({ ...tapped, from: "day" }, error);
           }}
-          onRecorded={() => earlier.onRecorded(card, null)}
+          onRecorded={(record) => earlier.onRecorded({ ...tapped, from: "day" }, record)}
         />
       );
     case "group":
@@ -189,13 +193,23 @@ function EarlierDaysCard({ card, earlier }: { card: EarlierCard; earlier: Earlie
         <ConfirmWeekGroupCard
           {...labels}
           dailyLeaseId={first.dailyLeaseId}
-          days={card.days}
-          waitsFor={card.waitsFor}
-          onSending={(height) => earlier.onSending(card, height)}
-          onFailed={() => {
-            earlier.onFailed(card);
+          group={card}
+          oneDay={{
+            open: earlier.open === first.dailyLeaseId,
+            onOpenChange: (open) => {
+              earlier.onOpen(open ? { dailyLeaseId: first.dailyLeaseId, days: card.listed } : null);
+            },
+            onSending: (day, height) => earlier.onSending(oneOfGroup(day), height),
+            onFailed: (day, error) => {
+              earlier.onFailed(oneOfGroup(day), error);
+            },
+            onRecorded: (day, record) => earlier.onRecorded(oneOfGroup(day), record),
           }}
-          onRecorded={(recorded) => earlier.onRecorded(card, recorded)}
+          onSending={(height) => earlier.onSending({ ...tapped, from: "all" }, height)}
+          onFailed={(error) => {
+            earlier.onFailed({ ...tapped, from: "all" }, error);
+          }}
+          onRecorded={(recorded) => earlier.onRecorded({ ...tapped, from: "all" }, recorded)}
         />
       );
     case "recorded-group":
@@ -266,7 +280,7 @@ function TodayPlaces({
     <div className="flex flex-col gap-3">
       {places.map((place, index) => {
         const day = place.lease === null ? place.day : todayRow(place.lease, today);
-        const tapped = { key: day.id, days: [day], ofToday: true };
+        const tapped: Tapped = { key: day.id, days: [day], from: "day", ofToday: true };
         const height = place.lease === null ? undefined : place.height;
         return (
           <KeepsHeight
@@ -281,15 +295,15 @@ function TodayPlaces({
               dailyLeaseId={day.dailyLeaseId}
               vehicleLabel={day.vehicleRegistration}
               driverLabel={day.driverName}
-              dateLabel={formatHomeDate(day.businessDate)}
+              dateLabel={formatDayDate(day.businessDate)}
               today={asBusinessDate(day.businessDate)}
               elevated={firstElevated && index === 0}
               keepsPlace={today !== openedOn || height !== undefined}
               onSending={(tappedHeight) => earlier.onSending(tapped, tappedHeight)}
-              onFailed={() => {
-                earlier.onFailed(tapped);
+              onFailed={(error) => {
+                earlier.onFailed(tapped, error);
               }}
-              onRecorded={() => earlier.onRecorded(tapped, null)}
+              onRecorded={(record) => earlier.onRecorded(tapped, record)}
             />
           </KeepsHeight>
         );
@@ -550,7 +564,7 @@ export function HomeScreen({
           {/* The empty message is centred across the page; it has no button to keep in place. */}
           <div className={cn("flex min-w-0 flex-col gap-4", nothingToday && "lg:col-span-2")}>
             {nothingToday ? (
-              <EmptyState message="Nothing needs you today" detail={formatHomeDate(today)} />
+              <EmptyState message="Nothing needs you today" detail={formatDayDate(today)} />
             ) : null}
             {!anySectionHasContent && !anySectionErrored && !allSectionsReady ? (
               <p className="p-4 text-body-sm text-ink-muted">Loading…</p>
@@ -720,7 +734,11 @@ export function HomeScreen({
                   <Section
                     title="Earlier days"
                     count={earlier.waiting}
-                    maxVisible={3 + settledCount(earlier.cards)}
+                    // Never less than the card whose sheet is open: it would go with it.
+                    maxVisible={Math.max(
+                      3 + settledCount(earlier.cards),
+                      earlier.cards.findIndex((card) => card.key === earlier.open) + 1,
+                    )}
                     items={earlier.cards.map((card) => (
                       <EarlierDaysCard key={card.key} card={card} earlier={earlier} />
                     ))}

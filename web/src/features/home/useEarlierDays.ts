@@ -6,13 +6,19 @@ import type {
 } from "@fleetsettle/shared/schemas";
 import { useQueryClient, type Mutation, type MutationCache } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { NoAnswerError } from "../../lib/api.js";
+import { writeErrorMessage } from "../../lib/writeErrorMessage.js";
 import {
   dayKey,
   daysWaitingAgain,
+  daysOn,
   earlierCards,
+  leasesShownAsGroup,
+  openRecord,
   releaseWaitingAgain,
   type EarlierCard,
   type HeldCard,
+  type OpenGroup,
 } from "./earlierDays.js";
 
 export const UNCONFIRMED_DAYS_KEY = ["day-record", "unconfirmed"];
@@ -22,6 +28,8 @@ interface Held {
   on: BusinessDate;
   cards: HeldCard[];
   order: string[];
+  /** The group whose sheet is open (GAP-398). */
+  open: OpenGroup | null;
 }
 
 /** What a tap leaves on its own write, so a Home opened again before the answer can hold the card. */
@@ -38,23 +46,45 @@ export interface EarlierDays {
   waiting: number;
   /** At the tap: the card keeps its place, and its height, from here on. */
   onSending: (card: Tapped, height: number) => Tap;
-  onFailed: (card: Tapped) => void;
-  /** `bulk` is the server's answer to "Confirm all"; `null` for a single day. */
-  onRecorded: (card: Tapped, bulk: ConfirmDaysBulkResponse | null) => Promise<void>;
+  onFailed: (card: Tapped, error: Error) => void;
+  onRecorded: (card: Tapped, answer: Answer) => Promise<void>;
+  /** The lease whose group has its sheet open. */
+  open: string | null;
+  /** `null`: closed. */
+  onOpen: (group: OpenGroup | null) => void;
 }
 
-/** A card that was tapped: one of "Earlier days", or one of today's. */
-export type Tapped = Pick<HeldCard, "key" | "days"> & { ofToday?: boolean };
+type Answer = ConfirmDaysBulkResponse | DayRecordResponse;
+
+/** What was tapped: a card of "Earlier days", one of today's, or one day of a group. */
+export type Tapped = Pick<HeldCard, "key" | "days" | "from"> & { ofToday?: boolean };
+
+const recordedAs = (from: HeldCard["from"], answer: Answer): Partial<HeldCard> => ({
+  status: "recorded",
+  ...(from === "all"
+    ? { bulk: answer as ConfirmDaysBulkResponse }
+    : { record: answer as DayRecordResponse }),
+});
+const failedFor = (error: Error): Partial<HeldCard> => ({
+  status: "failed",
+  problem: writeErrorMessage(error),
+  inDoubt: error instanceof NoAnswerError,
+});
 
 /**
  * What is still held on `date`. A new date lets go of everything, unless an
  * answer is awaited: then nothing goes, or the card would leave from under the
  * finger as the answer lands. Today's cards are the exception. The new day's
  * take their places, except where the write itself is unanswered.
+ *
+ * An open sheet keeps everything as well: it is drawn by its group's card, and
+ * would go with it from under the finger.
  */
 function heldOn(date: BusinessDate, was: Held): Held {
   if (was.on === date) return was;
-  if (!was.cards.some((h) => h.status === "sending")) return { on: date, cards: [], order: [] };
+  if (was.open === null && !was.cards.some((h) => h.status === "sending")) {
+    return { on: date, cards: [], order: [], open: null };
+  }
   return turnedTo(date, was);
 }
 
@@ -101,10 +131,14 @@ export function useEarlierDays(
         ofToday: card.ofToday && card.days[0]?.businessDate === today,
       })),
       order: taps.at(-1)?.order ?? [],
+      open: null,
     };
   });
+  const [groups, setGroups] = useState<readonly string[]>([]);
   const held = heldOn(today, stored);
-  const cards = earlierCards(rows ?? [], held.cards, held.order);
+  const cards = earlierCards(rows ?? [], held.cards, held.order, held.open, groups);
+  const nowGroups = leasesShownAsGroup(groups, cards);
+  if (nowGroups !== groups) setGroups(nowGroups);
 
   // The callbacks of a write sent by an earlier visit end in that visit's
   // state. Its answer reaches this one through the mutation itself.
@@ -114,11 +148,12 @@ export function useEarlierDays(
     const settle = (mutation: Mutation) => {
       const tap = takenUp.get(mutation.mutationId);
       if (tap === undefined) return;
-      const { status, data } = mutation.state;
-      if (status === "error") setStored(change(tap.card.key, { status: "failed" }));
+      const { status, data, error } = mutation.state;
+      if (status === "error" && error !== null) {
+        setStored(change(tap.card.key, failedFor(error)));
+      }
       if (status === "success") {
-        const bulk = tap.card.days.length > 1 ? (data as ConfirmDaysBulkResponse) : null;
-        setStored(change(tap.card.key, { status: "recorded", bulk }));
+        setStored(change(tap.card.key, recordedAs(tap.card.from, data as Answer)));
       }
     };
     // Answered between this screen's first render and now.
@@ -139,19 +174,7 @@ export function useEarlierDays(
     setStored((was) => ({ ...was, cards: releaseWaitingAgain(was.cards, rows) }));
     for (const day of again) {
       const queryKey = ["day-record", day.dailyLeaseId, day.businessDate];
-      queryClient.setQueryData<DayRecordResponse>(queryKey, {
-        id: day.id,
-        dailyLeaseId: day.dailyLeaseId,
-        vehicleId: day.vehicleId,
-        driverId: day.driverId,
-        businessDate: day.businessDate,
-        state: "open",
-        earnedMinor: "0",
-        expectedMinor: day.expectedMinor,
-        receivedMinor: "0",
-        lostReason: null,
-        note: null,
-      });
+      queryClient.setQueryData<DayRecordResponse>(queryKey, openRecord(day));
       void queryClient.invalidateQueries({ queryKey });
     }
   }, [rows, stored.cards, queryClient]);
@@ -167,12 +190,18 @@ export function useEarlierDays(
     heldFromToday,
     waiting: (rows ?? []).filter((row) => !elsewhere.has(dayKey(row))).length,
     onSending: (card, height) => {
-      const order = cards.flatMap((shown) => shown.days.map(dayKey));
+      const order = cards.flatMap((shown) => daysOn(shown).map(dayKey));
+      const group = cards.find((shown) => shown.kind === "group" && shown.key === card.key);
       const tapped: HeldCard = {
         key: card.key,
         days: card.days,
+        from: card.from,
         status: "sending",
         bulk: null,
+        record: null,
+        problem: null,
+        inDoubt: false,
+        after: group?.kind === "group" ? group.answered.map(({ day }) => dayKey(day)) : [],
         height,
         ofToday: card.ofToday ?? false,
       };
@@ -182,9 +211,10 @@ export function useEarlierDays(
       const on = businessToday();
       setStored((was) => ({
         on,
+        open: was.open,
         cards: [
           ...turnedTo(on, heldOn(today, was)).cards.filter(
-            (h) => h.key !== card.key || h.status === "recorded",
+            (h) => h.status === "recorded" || !isTriedAgain(h, tapped),
           ),
           tapped,
         ],
@@ -192,10 +222,22 @@ export function useEarlierDays(
       }));
       return { card: tapped, order };
     },
-    onFailed: (card) => {
-      setStored(change(card.key, { status: "failed" }));
+    onFailed: (card, error) => {
+      setStored(change(card.key, failedFor(error)));
     },
-    onRecorded: async (card, bulk) => {
+    open: held.open?.dailyLeaseId ?? null,
+    // As at a tap: the cards keep the order they have, so that an older day
+    // arriving cannot put this one behind "Show all", its sheet with it; and on
+    // a Home left open past midnight nothing goes at this moment.
+    onOpen: (group) => {
+      const on = businessToday();
+      setStored((was) => ({
+        ...turnedTo(on, heldOn(today, was)),
+        open: group,
+        order: cards.flatMap((shown) => daysOn(shown).map(dayKey)),
+      }));
+    },
+    onRecorded: async (card, answer) => {
       // One of today's days is not on the list until midnight.
       const listed = card.days.some((day) => day.businessDate < businessToday());
       const reading = queryClient.isFetching({ queryKey: UNCONFIRMED_DAYS_KEY }) > 0;
@@ -206,12 +248,21 @@ export function useEarlierDays(
       queryClient.setQueryData<UnconfirmedDayRecordRow[]>(UNCONFIRMED_DAYS_KEY, (list) =>
         list?.filter((row) => !recorded.has(dayKey(row))),
       );
-      setStored(change(card.key, { status: "recorded", bulk }));
+      setStored(change(card.key, recordedAs(card.from, answer)));
       // The read given up above may have been bringing new days.
       if (listed && reading) void queryClient.invalidateQueries({ queryKey: UNCONFIRMED_DAYS_KEY });
     },
   };
 }
+
+/** The same card again, or a day out of a "Confirm all" that failed. */
+const isTriedAgain = (held: HeldCard, tapped: HeldCard): boolean => {
+  const days = new Set(tapped.days.map(dayKey));
+  return (
+    held.key === tapped.key ||
+    (held.status === "failed" && held.days.some((day) => days.has(dayKey(day))))
+  );
+};
 
 /** The card that is waiting for an answer, not one already recorded under the same key. */
 const change =

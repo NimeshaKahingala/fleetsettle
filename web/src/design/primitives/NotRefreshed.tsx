@@ -114,6 +114,8 @@ export interface NotRefreshedProps {
   place: "shell" | "sheet";
   /** In a sheet: the reads it is about. The screen's row is about them all. */
   reads?: readonly QueryKey[];
+  /** Called as the row comes, and not while it stands, whatever it says. Keep it the same function. */
+  onComes?: () => void;
   /** True when no tab bar follows it, as for `UpdatePrompt`. */
   lowest?: boolean;
 }
@@ -127,11 +129,14 @@ export interface NotRefreshedProps {
  * the top of a screen that takes an entry, where it leaves the save button in
  * its place. In a sheet it is at the top: a sheet grows upwards.
  */
-export function NotRefreshed({ place, reads, lowest = false }: NotRefreshedProps) {
+export function NotRefreshed({ place, reads, onComes, lowest = false }: NotRefreshedProps) {
   const note = useNotRefreshed(reads);
   const { old, saves } = useSavesHeld();
   const standing = useLeavesSlowly(note);
   const shown = standing !== null;
+  useLayoutEffect(() => {
+    if (shown) onComes?.();
+  }, [shown, onComes]);
   const entry = useEntryOnScreen(shown && place === "shell");
   const atTop = place === "sheet" || isEntryScreen(entry);
 

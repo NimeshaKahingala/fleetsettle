@@ -21,7 +21,20 @@ const card = (...dates: string[]) => (
     dailyLeaseId="dl1"
     vehicleLabel="CAB-1111"
     driverLabel="Sunil"
-    days={dates.map(day)}
+    group={{
+      days: dates.map(day),
+      answered: [],
+      listed: dates.map(day),
+      waitsFor: null,
+      height: 0,
+    }}
+    oneDay={{
+      open: false,
+      onOpenChange: vi.fn(),
+      onSending: vi.fn(),
+      onFailed: vi.fn(),
+      onRecorded: vi.fn(),
+    }}
   />
 );
 
