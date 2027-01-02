@@ -481,6 +481,8 @@ export interface BookingOnDates {
  * far off. A trip reserves all its days when it is booked, so the calendar
  * answers for it at any distance. A daily lease reserves only as far as
  * `horizonEnd`; past that its own dates answer. A hold is not a booking (ST-5).
+ *
+ * What the calendar does not say, `domain/first-day-taken.ts` adds. Ask there.
  */
 export async function findBookingOnDates(
   db: ReadDb,
@@ -533,4 +535,27 @@ export async function findBookingOnDates(
     sourceId: id,
     businessDate: effectiveFrom > from ? effectiveFrom : from,
   };
+}
+
+/** GAP-396: the days of these dates that have a hold on them, each once and in order, whatever else they have. */
+export async function listDaysWithAHold(
+  db: ReadDb,
+  vehicleId: string,
+  from: string,
+  to: string | null,
+): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ businessDate: vehicleDayAllocation.businessDate })
+    .from(vehicleDayAllocation)
+    .where(
+      and(
+        eq(vehicleDayAllocation.vehicleId, vehicleId),
+        eq(vehicleDayAllocation.isHold, true),
+        isNull(vehicleDayAllocation.voidedAt),
+        gte(vehicleDayAllocation.businessDate, from),
+        to !== null ? lte(vehicleDayAllocation.businessDate, to) : undefined,
+      ),
+    )
+    .orderBy(asc(vehicleDayAllocation.businessDate));
+  return rows.map((r) => r.businessDate);
 }

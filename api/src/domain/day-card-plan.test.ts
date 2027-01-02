@@ -114,7 +114,7 @@ describe("planLeaseDays (GAP-276)", () => {
 
   it("a rental's days are the rental's, whether or not the calendar shows them", () => {
     const rental = (startDate: string, endDate: string | null) => ({
-      rentals: [{ vehicleId: "van", startDate, endDate }],
+      rentals: [{ id: "rental", vehicleId: "van", startDate, endDate }],
     });
     const lastDayOnly = { toReserve: [d(3)], needsCard: [d(3)] };
     expect(plan(rental("2026-11-20", d(2)))).toMatchObject(lastDayOnly);
@@ -126,7 +126,7 @@ describe("planLeaseDays (GAP-276)", () => {
 
   it("another vehicle's days say nothing about this one", () => {
     const facts = {
-      rentals: [{ vehicleId: "car", startDate: d(1), endDate: null }],
+      rentals: [{ id: "rental", vehicleId: "car", startDate: d(1), endDate: null }],
       holders: [holder(1, { vehicleId: "car", sourceId: "trip" })],
       cards: [card(2, { vehicleId: "car", dailyLeaseId: "other", ran: true })],
     };
