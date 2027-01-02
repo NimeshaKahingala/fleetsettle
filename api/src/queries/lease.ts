@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
-import { customer, dailyLease, lease, trip, vehicleDayAllocation } from "../db/schema.js";
+import { customer, dailyLease, lease, vehicleDayAllocation } from "../db/schema.js";
 
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
@@ -540,26 +540,21 @@ export async function findBookingOnDates(
 /**
  * GAP-396: every day of these dates a trip or a daily lease has on the calendar,
  * in order. `findBookingOnDates` gives the first; a refusal that says what to do
- * needs them all. `tripClosed`: that trip can no longer be cancelled.
+ * needs them all.
  */
 export async function listBookedDays(
   db: ReadDb,
   vehicleId: string,
   from: string,
   to: string | null,
-): Promise<(BookingOnDates & { tripClosed: boolean })[]> {
+): Promise<BookingOnDates[]> {
   const rows = await db
     .select({
       sourceType: vehicleDayAllocation.sourceType,
       sourceId: vehicleDayAllocation.sourceId,
       businessDate: vehicleDayAllocation.businessDate,
-      tripClosed: sql<boolean>`${trip.status} IS NOT DISTINCT FROM 'closed'`,
     })
     .from(vehicleDayAllocation)
-    .leftJoin(
-      trip,
-      and(eq(vehicleDayAllocation.sourceType, "trip"), eq(trip.id, vehicleDayAllocation.sourceId)),
-    )
     .where(
       and(
         eq(vehicleDayAllocation.vehicleId, vehicleId),
@@ -571,7 +566,7 @@ export async function listBookedDays(
       ),
     )
     .orderBy(asc(vehicleDayAllocation.businessDate));
-  return rows as (BookingOnDates & { tripClosed: boolean })[];
+  return rows as BookingOnDates[];
 }
 
 /**

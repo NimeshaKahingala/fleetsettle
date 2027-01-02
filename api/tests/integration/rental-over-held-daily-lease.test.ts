@@ -248,6 +248,17 @@ describe("closing a rental late over a daily lease that is on hold", SLOW, () =>
     await closesNoLaterThan(f, id, -3);
   });
 
+  it("names a trip booked over a day that had already run, not the driver", async () => {
+    const f = await setUp();
+    const dailyLeaseId = await daily(f, -3, -1);
+    await paid(f, dailyLeaseId, -3);
+    await book(f, -3, -3, false);
+    await moveToRentals(f, 0);
+    expect((await refused(await close(f, await rental(f), 0))).details).toMatchObject({
+      conflict: { sourceType: "trip", from: day(-3) },
+    });
+  });
+
   it("names the driver of a day on hold before a trip, not the trip", async () => {
     const f = await setUp();
     await daily(f, -3, -1);
