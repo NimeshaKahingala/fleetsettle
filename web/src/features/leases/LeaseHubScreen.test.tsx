@@ -586,3 +586,66 @@ test("GAP-263: a part-paid due shows what is still owed, out of what it was", as
   // A finished due keeps its amount: Rs 0 would say nothing about it.
   expect(screen.getByText("Rs 500")).toBeInTheDocument();
 });
+
+describe("GAP-310: a rental closed after rent was raised for later months", () => {
+  const months: BillingPeriodResponse[] = [
+    ...billingPeriods,
+    {
+      id: "bp2",
+      leaseId: "l1",
+      seq: 2,
+      periodStart: "2026-02-12",
+      periodEnd: "2026-03-11",
+      daysCount: 28,
+      rentAmountMinor: "7000000",
+      allowanceKm: 2800,
+    },
+  ];
+  const later: LeaseObligationRow = {
+    ...rentDue,
+    id: "o3",
+    dueOn: "2026-02-12",
+    effectiveDueOn: "2026-02-12",
+  };
+  const show = (rental: LeaseResponse, laterDue: LeaseObligationRow) =>
+    renderWithProviders(<LeaseHubScreen leaseId="l1" onBack={() => {}} onCloseLease={() => {}} />, {
+      get: baseGet({
+        "/api/lease/l1": rental,
+        "/api/lease/l1/billing-period": months,
+        "/api/lease/l1/obligation": [rentDue, laterDue],
+      }),
+    });
+  const closed: LeaseResponse = { ...lease, status: "closed", endDate: "2026-02-11" };
+
+  test("says the later month was not charged, never that it was paid, and does not list it", async () => {
+    show(closed, { ...later, amountMinor: "0", status: "paid" });
+    expect(await screen.findByText(/12 Feb 2026 · Not charged/)).toBeVisible();
+    expect(screen.queryByText(/Paid/)).not.toBeInTheDocument();
+    expect(await screen.findByText("Billing periods · 1")).toBeVisible();
+  });
+
+  test("a later month partly let off before the close reads the same, and not as Rs 10,000", async () => {
+    show(closed, { ...later, amountMinor: "1000000", waivedMinor: "1000000", status: "waived" });
+    expect(await screen.findByText(/12 Feb 2026 · Not charged/)).toBeVisible();
+    expect(screen.queryByText("Rs 10,000")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Waived/)).not.toBeInTheDocument();
+    expect(await screen.findByText("Billing periods · 1")).toBeVisible();
+  });
+
+  test("a later month with a loss left on it still shows the loss", async () => {
+    show(closed, {
+      ...later,
+      amountMinor: "3000000",
+      writtenOffMinor: "3000000",
+      status: "written_off",
+    });
+    expect(await screen.findByText(/12 Feb 2026 · Written off/)).toBeVisible();
+    expect(await screen.findByText("Billing periods · 2")).toBeVisible();
+  });
+
+  test("a later month still owed, on one closed before this, keeps showing as owed", async () => {
+    show(closed, later);
+    expect(await screen.findByText(/12 Feb 2026 · Due/)).toBeVisible();
+    expect(await screen.findByText("Billing periods · 2")).toBeVisible();
+  });
+});

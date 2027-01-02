@@ -1,4 +1,10 @@
-import { businessToday, neverRan, parse, stillOwedOnWire } from "@fleetsettle/shared";
+import {
+  businessToday,
+  isAfterRentalEnded,
+  neverRan,
+  parse,
+  stillOwedOnWire,
+} from "@fleetsettle/shared";
 import type {
   BillingPeriodResponse,
   CustomerResponse,
@@ -131,8 +137,17 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
   // GAP-278: cancelled before it started, or still to start.
   const cancelled = lease !== undefined && neverRan(lease);
   const toStart = lease?.status === "active" && lease.startDate > today;
-  const billingPeriods = billingPeriodsQuery.data ?? [];
   const dues = duesQuery.data ?? [];
+  // GAP-310: rent for a month that began after the rental's last day, with
+  // nothing left of it but what was let off before the close (M-62).
+  const notCharged = (due: LeaseObligationRow) =>
+    lease !== undefined &&
+    isAfterRentalEnded(lease, due.dueOn) &&
+    parse(due.amountMinor) === parse(due.waivedMinor);
+  const monthsNotCharged = new Set(dues.filter(notCharged).map((due) => due.dueOn));
+  const billingPeriods = (billingPeriodsQuery.data ?? []).filter(
+    (period) => !monthsNotCharged.has(period.periodStart),
+  );
   const session = queryClient.getQueryData<SessionResponse>(["session"]);
   const selectedRole = session !== undefined ? resolveSelectedMembership(session)?.role : undefined;
   const canRecordPostClosureCharge =
@@ -329,13 +344,19 @@ export function LeaseHubScreen({ leaseId, onBack, onCloseLease }: LeaseHubScreen
                       </p>
                       <p className="text-caption text-ink-muted">
                         {formatShortDate(due.dueOn)} ·{" "}
-                        {/* The cancellation left nothing owed; nobody paid it. */}
+                        {/* Nothing was left owed; nobody paid it. */}
                         {cancelled && parse(due.amountMinor) === 0n
                           ? "Cancelled"
-                          : (OBLIGATION_STATUS_LABEL[due.status] ?? due.status)}
+                          : notCharged(due)
+                            ? "Not charged"
+                            : (OBLIGATION_STATUS_LABEL[due.status] ?? due.status)}
                       </p>
                     </div>
-                    <StillOwed due={due} />
+                    {notCharged(due) ? (
+                      <Money value={stillOwedOnWire(due)} />
+                    ) : (
+                      <StillOwed due={due} />
+                    )}
                   </Card>
                 );
                 return actionable ? (

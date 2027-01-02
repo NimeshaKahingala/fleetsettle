@@ -6,10 +6,11 @@ import type {
   LeaseDepositResponse,
   LeaseResponse,
 } from "@fleetsettle/shared/schemas";
+import { onlineManager } from "@tanstack/react-query";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
-import { ApiError } from "../../lib/api.js";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { ApiError, NoAnswerError } from "../../lib/api.js";
 import { renderWithProviders } from "../../test/renderWithProviders.js";
 import { CloseLeaseScreen } from "./CloseLeaseScreen.js";
 
@@ -22,6 +23,11 @@ vi.mock("../../lib/photo-pipeline.js", () => ({
 }));
 
 const today = asBusinessDate("2026-07-15");
+
+afterEach(() => {
+  onlineManager.setOnline(true);
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView"); // jsdom has none
+});
 
 const lease: LeaseResponse = {
   id: "l1",
@@ -62,6 +68,8 @@ const finalPeriod: ClosedLeaseFinalPeriodResponse = {
   allowanceKm: 400,
   amountMinor: "900000",
 };
+
+const noop = () => {};
 
 /** Every scoped read this screen fetches defaults to the lease/customer pair, the same `baseGet` convention `LeaseHubScreen.test.tsx` already established. */
 /** The screen for lease `l1` with no-op callbacks — extracted 23 Dec 2026 for SonarCloud's duplication gate. */
@@ -390,6 +398,24 @@ test("reading the closing odometer now requires both a reading and a source befo
       finalPeriodMode: "days_used",
       closingOdometerKm: 45200,
       odometerSource: "in_person",
+    }),
+  );
+});
+
+test("a rental with no mileage limit is not asked for a closing reading", async () => {
+  const user = userEvent.setup();
+  const free = { ...lease, mileageDailyLimitKm: null, mileageExcessRateMinor: null };
+  const get = baseGet({ "/api/lease/l1": free });
+  const post = vi.fn().mockResolvedValue({ finalPeriod });
+  renderCloseLease(get, post);
+
+  const stop = await screen.findByRole("button", { name: "Stop the clock" });
+  expect(screen.queryByText("Read the closing odometer now")).not.toBeInTheDocument();
+  await user.click(stop);
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith("/api/lease/l1/close", {
+      closingDate: today,
+      finalPeriodMode: "days_used",
     }),
   );
 });
@@ -742,4 +768,232 @@ test("GAP-346: a closing date over a booked trip says what is in the way, and no
   // Still on the first step, with the date there to be changed.
   expect(screen.getByLabelText("Closing date")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Stop the clock" })).toBeEnabled();
+});
+
+test.each([
+  [1, "7000000", "Rs 70,000 of rent for the month after the closing date is no longer owed."],
+  [3, "9300000", "Rs 93,000 of rent for the 3 months after the closing date is no longer owed."],
+])(
+  "GAP-310: rent already raised for %i later month(s) is said to be gone",
+  async (periodCount, amountMinor, said) => {
+    const user = userEvent.setup();
+    const post = vi
+      .fn()
+      .mockResolvedValue({ finalPeriod, laterRentNotOwed: { periodCount, amountMinor } });
+    renderCloseLease(baseGet(), post);
+    await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(said);
+    expect(screen.getByText("Rs 9,000")).toBeVisible();
+  },
+);
+
+test("GAP-310: money already paid, a deposit used and a loss are each said in their own line", async () => {
+  const user = userEvent.setup();
+  const post = vi.fn().mockResolvedValue({
+    finalPeriod,
+    creditUsedMinor: "1500000",
+    keptAsCreditMinor: "7000000",
+    depositPutBackMinor: "2000000",
+    laterRentWrittenOffMinor: "3000000",
+    laterRentLostMinor: "1000000",
+  });
+  renderCloseLease(baseGet(), post);
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+  const said = await screen.findByRole("status");
+  expect([...said.children].map((line) => line.textContent)).toEqual([
+    "Rs 15,000 already paid now covers what else they owed.",
+    "Rs 70,000 already paid is not needed for this rent now. It is kept as the customer's credit, and goes towards whatever they are charged next.",
+    "Rs 20,000 of a deposit had been used for rent no longer owed, and is held again.",
+    "Rs 30,000 of rent for after the closing date was written off earlier. That was left as it is.",
+    "Rs 10,000 of rent for after the closing date was a payment you took the loss on. That was left as it is.",
+  ]);
+});
+
+test("GAP-310: an ordinary close says nothing about later months", async () => {
+  const user = userEvent.setup();
+  renderCloseLease(baseGet(), vi.fn().mockResolvedValue({ finalPeriod }));
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+  expect(await screen.findByText("This final period")).toBeVisible();
+  expect(screen.queryByText(/no longer owed/)).not.toBeInTheDocument();
+});
+
+test("GAP-354: a refused close stays on the form and is read out, in the server's words", async () => {
+  const user = userEvent.setup();
+  const post = vi
+    .fn()
+    .mockRejectedValue(new ApiError(409, "PERIOD_CLOSED", "That accounting period is closed", "r"));
+  renderCloseLease(baseGet(), post);
+  await user.click(await screen.findByRole("button", { name: "Stop the clock" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("That accounting period is closed");
+  expect(screen.getByRole("button", { name: "Stop the clock" })).toBeEnabled();
+});
+
+test("GAP-354: a refused deposit step and a refused close-out are read out and brought into view too", async () => {
+  const seen = vi.fn();
+  Element.prototype.scrollIntoView = seen;
+  const user = userEvent.setup();
+  let refuse = true;
+  const post = vi.fn((path: string): unknown =>
+    refuse
+      ? Promise.reject(new ApiError(409, "PERIOD_CLOSED", `Refused: ${path}`, "r"))
+      : Promise.resolve({ depositId: "d1", status: "refunded", heldMinor: "0" }),
+  ) as ReturnType<typeof vi.fn>;
+  const get = baseGet({
+    "/api/lease/l1": { ...lease, status: "closing" },
+    "/api/lease/l1/deposit": { id: "d1", status: "held", heldMinor: "5", holdReleaseDate: null },
+  });
+  renderCloseLease(get, post);
+  await user.click(await screen.findByRole("button", { name: "Next" }));
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  await user.click(await screen.findByRole("button", { name: "Refund" }));
+  await user.click(screen.getByRole("button", { name: "Settle deposit" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("settle-deposit");
+  expect(seen).toHaveBeenCalledTimes(1);
+
+  refuse = false;
+  await user.click(screen.getByRole("button", { name: "Settle deposit" }));
+  refuse = true;
+  await user.click(await screen.findByRole("button", { name: "Close out" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("close-out");
+  expect(seen).toHaveBeenCalledTimes(2);
+});
+
+/** GAP-280 (M-61) with GAP-310: what the close did is said to whoever is still there to read it. */
+describe("a close saved with no connection", () => {
+  const screenOf = <CloseLeaseScreen leaseId="l1" today={today} onBack={noop} onClosed={noop} />;
+  const later = { finalPeriod, laterRentNotOwed: { periodCount: 1, amountMinor: "7000000" } };
+  const WAITING = /^Your last entry is waiting for a connection/;
+
+  async function stopTheClockOffline(post: ReturnType<typeof vi.fn>, get = baseGet()) {
+    const user = userEvent.setup();
+    const rendered = renderWithProviders(screenOf, { get, post });
+    const readAgain = vi.spyOn(rendered.queryClient, "invalidateQueries");
+    const stop = await screen.findByRole("button", { name: "Stop the clock" });
+    onlineManager.setOnline(false);
+    await user.click(stop);
+    expect(await screen.findByText(WAITING)).toBeInTheDocument();
+    expect(stop).toBeDisabled();
+    expect(post).not.toHaveBeenCalled();
+    return { user, get, readAgain, ...rendered };
+  }
+  const keysOf = (readAgain: { mock: { calls: unknown[][] } }) =>
+    readAgain.mock.calls.map(([filters]) => (filters as { queryKey: unknown }).queryKey);
+  const everythingItChanged = [["lease", "l1"], ["reports"], ["customer"]];
+
+  test("still on the screen: once sent, the summary says what it did", async () => {
+    const { readAgain } = await stopTheClockOffline(vi.fn().mockResolvedValue(later));
+    onlineManager.setOnline(true);
+    expect(await screen.findByText("Step 2 of 5 · Closure summary")).toBeInTheDocument();
+    expect(screen.getByText(/^Rs 70,000 of rent for the month after/)).toBeInTheDocument();
+    expect(screen.queryByText(WAITING)).not.toBeInTheDocument();
+    expect(keysOf(readAgain)).toEqual(everythingItChanged);
+  });
+
+  test("after the screen was left: everything it changed is read again all the same", async () => {
+    const post = vi.fn().mockResolvedValue(later);
+    const { readAgain, rerender } = await stopTheClockOffline(post);
+    rerender(<p>elsewhere</p>);
+    onlineManager.setOnline(true);
+    await waitFor(() => expect(keysOf(readAgain)).toEqual(everythingItChanged));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  test("opened again before it was sent: it goes on to the summary as the rental now is, with nothing of the last visit", async () => {
+    let status: LeaseResponse["status"] = "active";
+    const read = baseGet();
+    const get = vi.fn((path: string): unknown =>
+      path === "/api/lease/l1" ? Promise.resolve({ ...lease, status }) : read(path),
+    );
+    const post = vi.fn().mockImplementation(() => {
+      status = "closing";
+      return Promise.resolve(later);
+    });
+    const { rerender } = await stopTheClockOffline(post, get);
+    rerender(<p>elsewhere</p>);
+    rerender(screenOf);
+    expect(await screen.findByText(WAITING)).toBeInTheDocument();
+
+    onlineManager.setOnline(true);
+    expect(await screen.findByText("Step 2 of 5 · Closure summary")).toBeInTheDocument();
+    expect(await screen.findByText("Total unpaid")).toBeInTheDocument();
+    expect(screen.queryByText("This final period")).not.toBeInTheDocument();
+    expect(screen.queryByText(/no longer owed/)).not.toBeInTheDocument();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  test("refused once it is sent: the reason is read out and brought into view, each time", async () => {
+    const seen = vi.fn();
+    Element.prototype.scrollIntoView = seen;
+    const refusal = new ApiError(409, "PERIOD_CLOSED", "That accounting period is closed", "r");
+    // An answer takes a moment, and the last reason goes while it is awaited.
+    const post = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          setTimeout(() => reject(refusal), 20);
+        }),
+    );
+    const { user } = await stopTheClockOffline(post);
+    expect(seen).not.toHaveBeenCalled();
+    onlineManager.setOnline(true);
+    expect(await screen.findByRole("alert")).toHaveTextContent("That accounting period is closed");
+    expect(seen.mock.contexts).toEqual([screen.getByRole("alert")]);
+
+    await user.click(screen.getByRole("button", { name: "Stop the clock" }));
+    await waitFor(() => expect(seen).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("alert")).toHaveTextContent("That accounting period is closed");
+  });
+
+  test.each([
+    [
+      "refused",
+      new ApiError(409, "PERIOD_CLOSED", "That accounting period is closed", "r"),
+      "An earlier entry was not saved: That accounting period is closed",
+    ],
+    [
+      "never answered",
+      new NoAnswerError("lost"),
+      /^About an earlier entry: .*may have been saved/i,
+    ],
+  ])("%s after the screen was left: told when it is opened again", async (_how, error, said) => {
+    const post = vi.fn().mockRejectedValue(error);
+    const { rerender } = await stopTheClockOffline(post);
+    rerender(<p>elsewhere</p>);
+    onlineManager.setOnline(true);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    rerender(screenOf);
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop the clock" })).toBeEnabled();
+  });
+});
+
+test("GAP-280: a close-out sent after the screen was left takes nobody anywhere", async () => {
+  const user = userEvent.setup();
+  const onClosed = vi.fn();
+  const post = vi.fn().mockResolvedValue({ ...lease, status: "closed" });
+  const { rerender, queryClient } = renderWithProviders(
+    <CloseLeaseScreen leaseId="l1" today={today} onBack={noop} onClosed={onClosed} />,
+    { get: baseGet({ "/api/lease/l1": { ...lease, status: "closing" } }), post },
+  );
+  for (const step of ["Condition", "Deposit", "Close out"]) {
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByText(new RegExp(`^Step . of 5 · ${step}$`));
+  }
+  onlineManager.setOnline(false);
+  await user.click(screen.getByRole("button", { name: "Close out" }));
+  rerender(<p>elsewhere</p>);
+  expect(post).not.toHaveBeenCalled();
+
+  onlineManager.setOnline(true);
+  await waitFor(() =>
+    expect(
+      queryClient
+        .getMutationCache()
+        .getAll()
+        .map(({ state }) => state.status),
+    ).toEqual(["success"]),
+  );
+  expect(post.mock.calls).toEqual([["/api/lease/l1/close-out", {}]]);
+  expect(onClosed).not.toHaveBeenCalled();
 });

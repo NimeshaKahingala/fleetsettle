@@ -1,6 +1,11 @@
-import { asBusinessDate, toWire, type Minor } from "@fleetsettle/shared";
+import { asBusinessDate, businessToday, toWire, type Minor } from "@fleetsettle/shared";
 import type { RouteHandler } from "@hono/zod-openapi";
-import { requireBusinessId, requireCapability, requireUserId } from "../auth/context.js";
+import {
+  requireBusinessId,
+  requireBusinessTimezone,
+  requireCapability,
+  requireUserId,
+} from "../auth/context.js";
 import {
   recordWriteOff,
   recordWriteOffRecovery,
@@ -214,6 +219,7 @@ export const voidWriteOffHandler: RouteHandler<typeof voidWriteOffRoute, Env> = 
     writeOffId: id,
     reason: body.reason,
     userId,
+    today: businessToday(requireBusinessTimezone(c)),
   });
 
   return c.json(result, 200);

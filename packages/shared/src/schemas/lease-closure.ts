@@ -41,8 +41,27 @@ export const closedLeaseFinalPeriodSchema = z.object({
 });
 export type ClosedLeaseFinalPeriodResponse = z.infer<typeof closedLeaseFinalPeriodSchema>;
 
+/** GAP-310: rent already raised for billing periods after the closing date, which nobody owes now. */
+export const laterRentNotOwedSchema = z.object({
+  // eslint-disable-next-line no-restricted-syntax -- how many periods, not money
+  periodCount: z.number().int().positive(),
+  amountMinor: z.string(),
+});
+
 export const closeLeaseResponseSchema = z.object({
   finalPeriod: closedLeaseFinalPeriodSchema,
+  /** Each of these is left out when there was none, which is the ordinary close. */
+  laterRentNotOwed: laterRentNotOwedSchema.optional(),
+  /** Credit of theirs that went to dues they still owed, on this rental or another. */
+  creditUsedMinor: z.string().optional(),
+  /** Paid beyond everything they owe now, of what this close gave back. Their credit (F-2.2). */
+  keptAsCreditMinor: z.string().optional(),
+  /** Taken from a deposit for those later periods, and held again. */
+  depositPutBackMinor: z.string().optional(),
+  /** Already recorded as a loss on those later periods, and still is. Never one figure (W-28). */
+  laterRentWrittenOffMinor: z.string().optional(),
+  /** Settled by a payment since corrected as a loss taken (W-37), and left so. */
+  laterRentLostMinor: z.string().optional(),
 });
 export type CloseLeaseResponse = z.infer<typeof closeLeaseResponseSchema>;
 

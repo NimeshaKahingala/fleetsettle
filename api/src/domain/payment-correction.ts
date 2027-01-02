@@ -8,7 +8,7 @@ import {
   ValidationError,
 } from "../errors/app-error.js";
 import { resolvePeriodLinkage } from "../queries/accounting-period.js";
-import { findObligationForBusiness, updateObligationSettled } from "../queries/obligation.js";
+import { lockObligations, updateObligationSettled } from "../queries/obligation.js";
 import {
   findPaymentAllocationsForPayment,
   findPaymentForBusiness,
@@ -223,12 +223,21 @@ async function unwindAllocations(
   const unallocatedMinor =
     paymentAmountMinor > allocatedMinor ? paymentAmountMinor - allocatedMinor : 0n;
   let remaining = differenceMinor > unallocatedMinor ? differenceMinor - unallocatedMinor : 0n;
+  if (remaining === 0n) return;
+
+  // GAP-310: undone newest first, but locked oldest first like every other save
+  // that takes more than one due, so this and a close cannot wait on each other.
+  const dues = await lockObligations(
+    tx,
+    businessId,
+    allocations.map((alloc) => alloc.obligationId),
+  );
 
   for (const alloc of allocations) {
     if (remaining <= 0n) break;
     const take = remaining < alloc.amountMinor ? remaining : alloc.amountMinor;
 
-    const obligationRow = await findObligationForBusiness(tx, businessId, alloc.obligationId, true);
+    const obligationRow = dues.find((due) => due.id === alloc.obligationId);
     if (obligationRow) {
       const newSettled = obligationRow.settledMinor - take;
       const status = computeObligationStatus(

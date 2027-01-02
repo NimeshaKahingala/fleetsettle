@@ -11,7 +11,7 @@ import {
   offsetAllocation,
   paymentAllocation,
 } from "../db/schema.js";
-import { RENTAL_NEVER_RAN } from "./lease.js";
+import type { LeaseRow } from "./lease.js";
 
 type WriteDb = Writer | Tx;
 type ReadDb = Reader | Writer | Tx;
@@ -181,14 +181,21 @@ export function findBillingPeriodRentObligation(
   return findObligationBySource(db, "billing_period", billingPeriodId, "rent", "owed_to_us");
 }
 
-/** GAP-278/F-2.6: is this the rent due of a rental cancelled before it started? */
-export async function isRentOfCancelledRental(
+/** F-2.6: the rental a rent due was raised for, and the first day of the month it is for. Nothing for any other due. */
+export async function findRentalBehindRent(
   db: ReadDb,
   businessId: string,
   obligationId: string,
-): Promise<boolean> {
+): Promise<
+  (Pick<LeaseRow, "status" | "startDate" | "endDate"> & { periodStart: string }) | undefined
+> {
   const rows = await db
-    .select({ id: obligation.id })
+    .select({
+      status: lease.status,
+      startDate: lease.startDate,
+      endDate: lease.endDate,
+      periodStart: billingPeriod.periodStart,
+    })
     .from(obligation)
     .innerJoin(billingPeriod, eq(billingPeriod.id, obligation.sourceId))
     .innerJoin(lease, eq(lease.id, billingPeriod.leaseId))
@@ -197,11 +204,11 @@ export async function isRentOfCancelledRental(
         eq(obligation.id, obligationId),
         eq(obligation.businessId, businessId),
         eq(obligation.sourceType, "billing_period"),
-        RENTAL_NEVER_RAN,
       ),
     )
     .limit(1);
-  return rows.length > 0;
+  const row = rows[0];
+  return row === undefined ? undefined : { ...row, status: row.status as LeaseRow["status"] };
 }
 
 export interface ObligationForAdjustment {
@@ -245,6 +252,33 @@ export async function findObligationForBusiness(
     .limit(1);
   const rows = await (forUpdate ? query.for("update") : query);
   return rows[0] as ObligationForAdjustment | undefined;
+}
+
+/**
+ * Several dues at once, oldest first: the order a payment, an offset and a
+ * deposit lock them in, so no two saves can each wait for the other.
+ */
+export async function lockObligations(
+  db: Tx,
+  businessId: string,
+  obligationIds: string[],
+): Promise<ObligationForAdjustment[]> {
+  if (obligationIds.length === 0) return [];
+  const rows = await db
+    .select({
+      id: obligation.id,
+      amountMinor: obligation.amountMinor,
+      settledMinor: obligation.settledMinor,
+      waivedMinor: obligation.waivedMinor,
+      writtenOffMinor: obligation.writtenOffMinor,
+      status: obligation.status,
+      voidedAt: obligation.voidedAt,
+    })
+    .from(obligation)
+    .where(and(inArray(obligation.id, obligationIds), eq(obligation.businessId, businessId)))
+    .orderBy(asc(obligation.dueOn), asc(obligation.id))
+    .for("update");
+  return rows as ObligationForAdjustment[];
 }
 
 export interface ObligationForDepositApply {

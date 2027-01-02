@@ -714,6 +714,7 @@ describe("void cascades (GAP-12/W-61/INV-36)", () => {
           writeOffId: createdBody.id,
           reason: "entered in error",
           userId: owner.userId,
+          today: "2026-07-25" as BusinessDate,
         });
 
       const [a, b] = await Promise.all([outcome(recover), outcome(voidIt)]);

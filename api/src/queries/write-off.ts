@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import type { Reader, Tx, Writer } from "../db/client.js";
 import { payment, writeOff, writeOffRecovery } from "../db/schema.js";
 
@@ -319,4 +319,18 @@ export async function voidWriteOffRecoveryRow(
     .where(and(eq(writeOffRecovery.id, recoveryId), isNull(writeOffRecovery.voidedAt)))
     .returning({ voidedAt: writeOffRecovery.voidedAt });
   return rows[0] as { voidedAt: string } | undefined;
+}
+
+/**
+ * INV-15: which of these payments are money back on a written-off debt. Their
+ * whole amount is (`recordWriteOffRecovery` mints one for each), so none of it
+ * is the customer's to spend.
+ */
+export async function findRecoveryPayments(db: ReadDb, paymentIds: string[]): Promise<string[]> {
+  if (paymentIds.length === 0) return [];
+  const rows = await db
+    .select({ paymentId: writeOffRecovery.paymentId })
+    .from(writeOffRecovery)
+    .where(and(inArray(writeOffRecovery.paymentId, paymentIds), isNull(writeOffRecovery.voidedAt)));
+  return rows.map((row) => row.paymentId);
 }

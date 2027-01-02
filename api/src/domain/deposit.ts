@@ -536,132 +536,7 @@ export async function voidDepositMovement(
   input: VoidDepositMovementInput,
 ): Promise<VoidedDepositMovement> {
   try {
-    return await writer.transaction(async (tx) => {
-      const movement = await findDepositMovementForBusiness(tx, input.businessId, input.movementId);
-      if (!movement) throw new NotFoundError("No such deposit movement in this business");
-
-      // NL-5: the URL's own parent segment (`/{id}/movement/{movementId}/void`)
-      // is otherwise decorative — `findDepositMovementForBusiness` only
-      // scopes by business, so a movement belonging to a different deposit
-      // would still be voided if this check were skipped. Before the
-      // already-voided branch, so a parent mismatch always looks like
-      // absence rather than leaking the row's existence and state as a 409.
-      if (movement.depositId !== input.depositId) {
-        throw new NotFoundError("No such deposit movement in this business");
-      }
-      if (movement.voidedAt !== null) throw new DepositMovementAlreadyVoidedError();
-
-      // GAP-178/B10: same parent lock, same order as `recordDepositMovementTx`
-      // — voiding a movement changes the held balance a concurrent draw is
-      // checking against, so the two must serialize on the same row.
-      const dep = await findDepositForBusiness(tx, input.businessId, movement.depositId, true);
-      if (!dep) throw new NotFoundError("No such deposit in this business");
-
-      // GAP-231 review (F1)/INV-35: voiding a draw puts money back into the
-      // deposit; an archived party must not end up holding money.
-      if (movement.movementType !== "taken" && movement.movementType !== "topped_up") {
-        await refuseIfPartyArchived(tx, dep, "void");
-      }
-
-      // GAP-234/INV-36 "cascade or refuse": money already paid out, applied
-      // or retained came out of what this movement put in. Voiding it would
-      // leave the deposit holding less than nothing, so it is refused, naming
-      // every live draw — each was entered in its own right, and is voided
-      // first if it was the mistake.
-      if (movement.movementType === "taken" || movement.movementType === "topped_up") {
-        const heldNow = await sumDepositMovements(tx, movement.depositId);
-        if (heldNow - movement.amountMinor < 0n) {
-          const history = await listDepositMovementsForDeposit(
-            tx,
-            input.businessId,
-            movement.depositId,
-          );
-          const blocking = history
-            .filter(
-              (m) =>
-                m.voidedAt === null && m.movementType !== "taken" && m.movementType !== "topped_up",
-            )
-            .map((m) => ({
-              kind: "deposit_movement",
-              id: m.id,
-              amountMinor: m.amountMinor.toString(),
-            }));
-          throw new VoidBlockedError(
-            "Money has already been drawn out of this deposit against this amount — void those first",
-            blocking,
-          );
-        }
-      }
-
-      if (movement.obligationId !== null) {
-        const ob = await findObligationForDepositApply(
-          tx,
-          input.businessId,
-          movement.obligationId,
-          true,
-        );
-        if (ob && ob.voidedAt === null) {
-          const settledMinor = ob.settledMinor - movement.amountMinor;
-          const status = computeObligationStatus(
-            ob.amountMinor,
-            settledMinor,
-            ob.waivedMinor,
-            ob.writtenOffMinor,
-          );
-          await updateObligationSettled(tx, input.businessId, ob.id, { settledMinor, status });
-        }
-      }
-
-      const voided = await voidDepositMovementRow(tx, input.movementId, {
-        voidedReason: input.reason,
-        voidedBy: input.userId,
-      });
-      if (!voided) throw new DepositMovementAlreadyVoidedError();
-
-      // GAP-232: the balance decides first — anything still held keeps the
-      // deposit open; only an emptied one takes its status from the newest
-      // live draw (`depositStatusFor`, the same rule the forward write uses).
-      const heldMinor = await sumDepositMovements(tx, movement.depositId);
-      const newestDraw = await findNewestLiveDrawMovement(tx, movement.depositId);
-      const newStatus = depositStatusFor(
-        heldMinor,
-        newestDraw?.movementType,
-        dep.holdReleaseDate !== null ? "hold_window" : "held",
-      );
-      // Second-round review of GAP-232 (2): reopening a finished driver
-      // deposit as `held` collides with `deposit_one_held_per_driver` if he
-      // holds another one (older or newer) — a raw 23505 before. Refused here, in
-      // words he can act on, naming the deposit he holds; the catch below maps
-      // the constraint itself too, should a concurrent take slip past this.
-      // GAP-231: a driver's deposit only. `deposit_one_held_per_driver` is
-      // `WHERE party_type = 'driver'` (migration 0038) and DM §10.4 makes no
-      // one-held promise for a customer, who may hold one per lease — so a
-      // customer's deposit reopens beside another held one without refusal.
-      if (
-        newStatus === "held" &&
-        dep.status !== "held" &&
-        dep.partyType === "driver" &&
-        dep.partyDriverId !== null
-      ) {
-        const other = await findHeldDepositForDriver(tx, input.businessId, dep.partyDriverId);
-        if (other !== undefined && other.id !== dep.id) {
-          const otherHeld = await sumDepositMovements(tx, other.id);
-          throw new VoidBlockedError(OTHER_DEPOSIT_HELD, [
-            { kind: "deposit", id: other.id, amountMinor: otherHeld.toString() },
-          ]);
-        }
-      }
-      if (newStatus !== dep.status) {
-        await updateDepositStatus(tx, movement.depositId, newStatus);
-      }
-
-      return {
-        id: input.movementId,
-        voidedAt: voided.voidedAt,
-        deposit: { ...dep, status: newStatus },
-        heldMinor: heldMinor as Minor,
-      };
-    });
+    return await writer.transaction((tx) => voidDepositMovementTx(tx, input));
   } catch (err) {
     if (isPeriodClosedViolation(err)) throw new PeriodClosedError();
     if (isUniqueViolation(err, "deposit_one_held_per_driver")) {
@@ -669,6 +544,137 @@ export async function voidDepositMovement(
     }
     throw err;
   }
+}
+
+/** The transactional core, for a caller that voids one as part of a larger save (`rent-paid-ahead.ts`). The caller maps a closed month. */
+export async function voidDepositMovementTx(
+  tx: Tx,
+  input: VoidDepositMovementInput,
+): Promise<VoidedDepositMovement> {
+  const movement = await findDepositMovementForBusiness(tx, input.businessId, input.movementId);
+  if (!movement) throw new NotFoundError("No such deposit movement in this business");
+
+  // NL-5: the URL's own parent segment (`/{id}/movement/{movementId}/void`)
+  // is otherwise decorative — `findDepositMovementForBusiness` only
+  // scopes by business, so a movement belonging to a different deposit
+  // would still be voided if this check were skipped. Before the
+  // already-voided branch, so a parent mismatch always looks like
+  // absence rather than leaking the row's existence and state as a 409.
+  if (movement.depositId !== input.depositId) {
+    throw new NotFoundError("No such deposit movement in this business");
+  }
+  if (movement.voidedAt !== null) throw new DepositMovementAlreadyVoidedError();
+
+  // GAP-178/B10: same parent lock, same order as `recordDepositMovementTx`
+  // — voiding a movement changes the held balance a concurrent draw is
+  // checking against, so the two must serialize on the same row.
+  const dep = await findDepositForBusiness(tx, input.businessId, movement.depositId, true);
+  if (!dep) throw new NotFoundError("No such deposit in this business");
+
+  // GAP-231 review (F1)/INV-35: voiding a draw puts money back into the
+  // deposit; an archived party must not end up holding money.
+  if (movement.movementType !== "taken" && movement.movementType !== "topped_up") {
+    await refuseIfPartyArchived(tx, dep, "void");
+  }
+
+  // GAP-234/INV-36 "cascade or refuse": money already paid out, applied
+  // or retained came out of what this movement put in. Voiding it would
+  // leave the deposit holding less than nothing, so it is refused, naming
+  // every live draw — each was entered in its own right, and is voided
+  // first if it was the mistake.
+  if (movement.movementType === "taken" || movement.movementType === "topped_up") {
+    const heldNow = await sumDepositMovements(tx, movement.depositId);
+    if (heldNow - movement.amountMinor < 0n) {
+      const history = await listDepositMovementsForDeposit(
+        tx,
+        input.businessId,
+        movement.depositId,
+      );
+      const blocking = history
+        .filter(
+          (m) =>
+            m.voidedAt === null && m.movementType !== "taken" && m.movementType !== "topped_up",
+        )
+        .map((m) => ({
+          kind: "deposit_movement",
+          id: m.id,
+          amountMinor: m.amountMinor.toString(),
+        }));
+      throw new VoidBlockedError(
+        "Money has already been drawn out of this deposit against this amount — void those first",
+        blocking,
+      );
+    }
+  }
+
+  if (movement.obligationId !== null) {
+    const ob = await findObligationForDepositApply(
+      tx,
+      input.businessId,
+      movement.obligationId,
+      true,
+    );
+    if (ob && ob.voidedAt === null) {
+      const settledMinor = ob.settledMinor - movement.amountMinor;
+      const status = computeObligationStatus(
+        ob.amountMinor,
+        settledMinor,
+        ob.waivedMinor,
+        ob.writtenOffMinor,
+      );
+      await updateObligationSettled(tx, input.businessId, ob.id, { settledMinor, status });
+    }
+  }
+
+  const voided = await voidDepositMovementRow(tx, input.movementId, {
+    voidedReason: input.reason,
+    voidedBy: input.userId,
+  });
+  if (!voided) throw new DepositMovementAlreadyVoidedError();
+
+  // GAP-232: the balance decides first — anything still held keeps the
+  // deposit open; only an emptied one takes its status from the newest
+  // live draw (`depositStatusFor`, the same rule the forward write uses).
+  const heldMinor = await sumDepositMovements(tx, movement.depositId);
+  const newestDraw = await findNewestLiveDrawMovement(tx, movement.depositId);
+  const newStatus = depositStatusFor(
+    heldMinor,
+    newestDraw?.movementType,
+    dep.holdReleaseDate !== null ? "hold_window" : "held",
+  );
+  // Second-round review of GAP-232 (2): reopening a finished driver
+  // deposit as `held` collides with `deposit_one_held_per_driver` if he
+  // holds another one (older or newer) — a raw 23505 before. Refused here, in
+  // words he can act on, naming the deposit he holds; the catch below maps
+  // the constraint itself too, should a concurrent take slip past this.
+  // GAP-231: a driver's deposit only. `deposit_one_held_per_driver` is
+  // `WHERE party_type = 'driver'` (migration 0038) and DM §10.4 makes no
+  // one-held promise for a customer, who may hold one per lease — so a
+  // customer's deposit reopens beside another held one without refusal.
+  if (
+    newStatus === "held" &&
+    dep.status !== "held" &&
+    dep.partyType === "driver" &&
+    dep.partyDriverId !== null
+  ) {
+    const other = await findHeldDepositForDriver(tx, input.businessId, dep.partyDriverId);
+    if (other !== undefined && other.id !== dep.id) {
+      const otherHeld = await sumDepositMovements(tx, other.id);
+      throw new VoidBlockedError(OTHER_DEPOSIT_HELD, [
+        { kind: "deposit", id: other.id, amountMinor: otherHeld.toString() },
+      ]);
+    }
+  }
+  if (newStatus !== dep.status) {
+    await updateDepositStatus(tx, movement.depositId, newStatus);
+  }
+
+  return {
+    id: input.movementId,
+    voidedAt: voided.voidedAt,
+    deposit: { ...dep, status: newStatus },
+    heldMinor: heldMinor as Minor,
+  };
 }
 
 export interface TakeCustomerDepositInput {

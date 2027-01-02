@@ -1,10 +1,19 @@
 import { newId, type BusinessDate } from "@fleetsettle/shared";
-import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, notExists } from "drizzle-orm";
 import type { Tx } from "../db/client.js";
-import { payment, paymentAllocation } from "../db/schema.js";
-import { insertPaymentAllocation } from "../queries/payment.js";
-import { updateObligationSettled } from "../queries/obligation.js";
-import { computeObligationStatus } from "./obligation-status.js";
+import { payment, writeOffRecovery } from "../db/schema.js";
+import {
+  findPaymentAllocationsForObligation,
+  insertPaymentAllocation,
+  sumCreditOnPayments,
+  voidPaymentAllocation,
+  type PaymentAllocationWithPaymentRow,
+} from "../queries/payment.js";
+import {
+  findOutstandingObligationsForParty,
+  updateObligationSettled,
+} from "../queries/obligation.js";
+import { computeObligationStatus, stillOwed } from "./obligation-status.js";
 
 /**
  * GAP-5b: on-write forward allocation. F-2.2/F-4.5 already describe an
@@ -72,6 +81,38 @@ export async function applyCreditForward(
   } as const;
   if (outstandingMinor <= 0n) return noCredit;
 
+  const candidates = await lockCredit(tx, businessId, partyType, partyId, obligationDirection);
+  const drawnFromCredit = await drawCredit(
+    tx,
+    candidates,
+    obligationId,
+    outstandingMinor,
+    allocatedOn,
+  );
+  if (drawnFromCredit === 0n) return noCredit;
+
+  const settledMinor = alreadySettledMinor + drawnFromCredit;
+  const amountMinor = outstandingMinor + alreadySettledMinor;
+  const status = computeObligationStatus(amountMinor, settledMinor, 0n);
+  await updateObligationSettled(tx, businessId, obligationId, { settledMinor, status });
+  return { settledMinor, status };
+}
+
+/**
+ * Every payment this party's credit can be on, locked, oldest first. The one
+ * answer to whose money may pay a due.
+ *
+ * INV-15: money back on a written-off debt is not on it. That payment settles no
+ * due, so it looks like a surplus, but it pays for a loss already taken: spent
+ * here as well, it would clear a second debt nobody paid.
+ */
+export async function lockCredit(
+  tx: Tx,
+  businessId: string,
+  partyType: "customer" | "driver" | "partner",
+  partyId: string,
+  obligationDirection: "owed_to_us" | "owed_by_us",
+): Promise<string[]> {
   const paymentDirection = obligationDirection === "owed_to_us" ? "received" : "paid";
   const partyColumn =
     partyType === "customer"
@@ -80,8 +121,8 @@ export async function applyCreditForward(
         ? payment.partyDriverId
         : payment.partyUserId;
 
-  const candidates = await tx
-    .select({ id: payment.id, amountMinor: payment.amountMinor })
+  const rows = await tx
+    .select({ id: payment.id })
     .from(payment)
     .where(
       and(
@@ -93,40 +134,112 @@ export async function applyCreditForward(
         // already holds the true remaining figure (DM §10.2/§14). Only
         // 'reversed' means none of this payment counts any more.
         ne(payment.status, "reversed"),
+        notExists(
+          tx
+            .select({ id: writeOffRecovery.id })
+            .from(writeOffRecovery)
+            .where(
+              and(eq(writeOffRecovery.paymentId, payment.id), isNull(writeOffRecovery.voidedAt)),
+            ),
+        ),
       ),
     )
     .orderBy(asc(payment.occurredOn), asc(payment.id))
     .for("update");
+  return rows.map((row) => row.id);
+}
 
+/**
+ * Pays as much of one due as these payments have credit for, and answers how
+ * much that was. A payment has one live allocation per due
+ * (`payment_allocation_live_pair`), so when one of them already pays part of this
+ * due, that row is voided and a new one says the total (W-50). `already` is those
+ * rows, and what their voiding is put down to.
+ */
+async function drawCredit(
+  tx: Tx,
+  candidates: string[],
+  obligationId: string,
+  outstandingMinor: bigint,
+  allocatedOn: BusinessDate,
+  already?: { rows: PaymentAllocationWithPaymentRow[]; reason: string; userId: string },
+): Promise<bigint> {
   let remaining = outstandingMinor;
-  for (const p of candidates) {
+  for (const paymentId of candidates) {
     if (remaining <= 0n) break;
 
-    const [allocatedRow] = await tx
-      .select({ allocated: sql<string>`COALESCE(SUM(${paymentAllocation.amountMinor}), 0)` })
-      .from(paymentAllocation)
-      .where(and(eq(paymentAllocation.paymentId, p.id), isNull(paymentAllocation.voidedAt)));
-    // eslint-disable-next-line no-restricted-syntax -- the SQL COALESCE already guarantees a row with '0', never missing data standing in for zero
-    const creditMinor = p.amountMinor - BigInt(allocatedRow?.allocated ?? "0");
+    const creditMinor = await sumCreditOnPayments(tx, [paymentId]);
     if (creditMinor <= 0n) continue;
 
     const take = remaining < creditMinor ? remaining : creditMinor;
+    let amountMinor = take;
+    const before = already?.rows.find((row) => row.paymentId === paymentId);
+    if (already !== undefined && before !== undefined) {
+      await voidPaymentAllocation(tx, before.id, {
+        voidedReason: already.reason,
+        voidedBy: already.userId,
+      });
+      amountMinor += before.amountMinor;
+    }
     await insertPaymentAllocation(tx, {
       id: newId(),
-      paymentId: p.id,
+      paymentId,
       obligationId,
-      amountMinor: take,
+      amountMinor,
       allocatedOn,
     });
     remaining -= take;
   }
+  return outstandingMinor - remaining;
+}
 
-  if (remaining >= outstandingMinor) return noCredit;
-
-  const drawnFromCredit = outstandingMinor - remaining;
-  const settledMinor = alreadySettledMinor + drawnFromCredit;
-  const amountMinor = outstandingMinor + alreadySettledMinor;
-  const status = computeObligationStatus(amountMinor, settledMinor, 0n);
-  await updateObligationSettled(tx, businessId, obligationId, { settledMinor, status });
-  return { settledMinor, status };
+/**
+ * F-2.6, GAP-310: a close can put a customer in credit while they still owe. No
+ * new due will come to use it, so it is put against what they owe now: the same
+ * credit, and the same dues it would have paid had it been there when each was
+ * raised. That is every due of this customer, on any rental or trip, oldest
+ * first, as a payment handed over today would pay them (F-2.2).
+ */
+export async function applyCreditToUnpaid(
+  tx: Tx,
+  input: {
+    businessId: string;
+    customerId: string;
+    allocatedOn: BusinessDate;
+    /** Kept on an earlier part payment that this one adds to. */
+    reason: string;
+    userId: string;
+  },
+): Promise<{ usedMinor: bigint; leftMinor: bigint }> {
+  const { businessId, customerId } = input;
+  const payments = await lockCredit(tx, businessId, "customer", customerId, "owed_to_us");
+  const unpaid = await findOutstandingObligationsForParty(
+    tx,
+    businessId,
+    "customer",
+    customerId,
+    "owed_to_us",
+    true,
+  );
+  let usedMinor = 0n;
+  for (const due of unpaid) {
+    const drawn = await drawCredit(tx, payments, due.id, stillOwed(due), input.allocatedOn, {
+      rows: await findPaymentAllocationsForObligation(tx, due.id),
+      reason: input.reason,
+      userId: input.userId,
+    });
+    if (drawn === 0n) continue;
+    const settledMinor = due.settledMinor + drawn;
+    await updateObligationSettled(tx, businessId, due.id, {
+      settledMinor,
+      status: computeObligationStatus(
+        due.amountMinor,
+        settledMinor,
+        due.waivedMinor,
+        due.writtenOffMinor,
+      ),
+    });
+    usedMinor += drawn;
+  }
+  return { usedMinor, leftMinor: await sumCreditOnPayments(tx, payments) };
 }
