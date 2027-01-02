@@ -789,6 +789,8 @@ test("GAP-398: the days are listed by date and driver with their amounts, and no
     expect(row).toHaveAttribute("aria-pressed", "false");
   }
   expect(within(sheet()).queryByRole("button", { name: "Paid in full" })).not.toBeInTheDocument();
+  // Room for the card of every day, not of the first only.
+  expect(within(sheet()).getAllByText("Expected from Driver A")).toHaveLength(3);
 
   await user.click(dayRow(1));
   expect(dayRow(1)).toHaveAttribute("aria-pressed", "true");
@@ -843,6 +845,8 @@ test('GAP-398: offline, a day is answered with nothing read for it, "Confirm all
   await closeSheet(user);
   expect(screen.getByText(/has to be saved first$/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Confirm/ })).not.toBeInTheDocument();
+  // Its words stay, unseen, for the height they took.
+  expect(screen.getByText(/^Confirm all 2 at/)).toHaveAttribute("aria-hidden", "true");
   expect(screen.getByText("Earlier days · 3")).toBeInTheDocument();
   expect(worker.post).not.toHaveBeenCalled();
 

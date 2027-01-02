@@ -4,6 +4,7 @@ import {
   dayKey,
   daysWaitingAgain,
   earlierCards,
+  leasesShownAsGroup,
   releaseWaitingAgain,
   settledCount,
   type EarlierCard,
@@ -224,4 +225,15 @@ test("GAP-398: while the sheet is open the group stays, and so does each day it 
   ]);
   expect(earlierCards([], [], [], open)).toMatchObject([{ kind: "group", days: [] }]);
   expect(summary(earlierCards([a2], [], []))).toEqual(["day a-2026-12-22"]);
+});
+
+test("GAP-398: a lease shown as a group stays one while it waits, and starts afresh once its group is recorded", () => {
+  const shown = leasesShownAsGroup([], earlierCards([a1, a2, b1], [], []));
+  expect(shown).toEqual(["a"]);
+  const oneLeft = earlierCards([a2, b1], [], [], null, shown);
+  expect(summary(oneLeft)).toEqual(["group a-2026-12-22", "day b-2026-12-22"]);
+  // No change is the same array, or Home would be drawn for ever.
+  expect(leasesShownAsGroup(shown, oneLeft)).toBe(shown);
+  const done = earlierCards([b1], [held([a1, a2], "recorded")], []);
+  expect(leasesShownAsGroup(shown, done)).toEqual([]);
 });

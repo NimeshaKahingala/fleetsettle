@@ -1,11 +1,13 @@
 import type { QueryKey } from "@tanstack/react-query";
 import { X } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 import { Drawer } from "vaul";
 import { cn } from "../../lib/cn.js";
 import { iconButton } from "../../lib/iconButton.js";
 import { rememberOpener, returnFocus } from "../../lib/returnFocus.js";
 import { useIsCovered } from "../../lib/signedOutCover.js";
 import { useCloseWatcherDismiss } from "../../lib/useCloseWatcherDismiss.js";
+import { useNotRefreshed } from "../../lib/useNotRefreshed.js";
 import { HoldsSaves } from "./HoldsSaves.js";
 import { NotRefreshed } from "./NotRefreshed.js";
 
@@ -33,6 +35,28 @@ export interface SheetProps {
    * first, so nothing in it can move the foot (M-50).
    */
   foot?: React.ReactNode;
+}
+
+/**
+ * What scrolls above a sheet's `foot`. Nothing in it is `sticky`: on a small
+ * screen the row would cover the list it is about. The row comes in at the
+ * top, so that is scrolled to when it does.
+ */
+function AboveFoot({
+  reads,
+  children,
+}: Readonly<{ reads: readonly QueryKey[] | undefined; children: React.ReactNode }>) {
+  const part = useRef<HTMLDivElement>(null);
+  const isOld = useNotRefreshed(reads) !== null && reads !== undefined;
+  useLayoutEffect(() => {
+    if (isOld && part.current !== null) part.current.scrollTop = 0;
+  }, [isOld]);
+  return (
+    <div ref={part} data-above-foot className="min-h-24 overflow-y-auto">
+      {reads !== undefined ? <NotRefreshed place="sheet" reads={reads} /> : null}
+      <div className="px-4">{children}</div>
+    </div>
+  );
 }
 
 /**
@@ -132,15 +156,7 @@ export function Sheet({
               // All of it scrolls only when even the least of the upper part does not fit.
               // That part is then at its least with the row and without, so nothing moves either.
               <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [overflow-anchor:none] pb-[max(16px,env(safe-area-inset-bottom))] pt-2">
-                <div className="min-h-24 overflow-y-auto">
-                  {reads !== undefined ? (
-                    // In sight however far the rest is scrolled, if the screen is tall enough for both.
-                    <div className="z-10 bg-surface [@media(min-height:37.5rem)]:sticky [@media(min-height:37.5rem)]:top-0">
-                      <NotRefreshed place="sheet" reads={reads} />
-                    </div>
-                  ) : null}
-                  <div className="px-4">{children}</div>
-                </div>
+                <AboveFoot reads={reads}>{children}</AboveFoot>
                 <div className="shrink-0 px-4">{foot}</div>
               </div>
             )}

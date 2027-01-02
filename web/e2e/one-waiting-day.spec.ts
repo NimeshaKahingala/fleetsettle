@@ -158,51 +158,84 @@ const refusal = (status: number) => ({
   json: { code: "REFUSED", error: "That month is already closed.", requestId: "r1" },
 });
 
-test("the chosen day's buttons stay where they are when the list is old, whatever it says, or the day is refused", async ({
-  page,
-}) => {
-  const where = () => tops(page, /^(Paid in full|Something else|Didn't run)$/);
-  await page.clock.install();
-  for (const { width, height } of [
-    { width: 320, height: 568 },
-    { width: 360, height: 640 },
-    { width: 1280, height: 800 },
-  ]) {
+/** The sheet has slid in. */
+const atRest = (page: Page) =>
+  sheet(page).evaluate(async (dialog) => {
+    await Promise.all(dialog.getAnimations().map((animation) => animation.finished));
+  });
+/** How many days are not wholly in sight when the keyboard reaches them, so that no scrolling shows them either. */
+const daysHidden = (page: Page) =>
+  rows(page).evaluateAll((all) => {
+    const isSeen = (day: HTMLElement) => {
+      day.focus();
+      const { x, width, top, bottom } = day.getBoundingClientRect();
+      return [top + 3, bottom - 3].every((y) =>
+        day.contains(document.elementFromPoint(x + width / 2, y)),
+      );
+    };
+    return (all as HTMLElement[]).filter((day) => !isSeen(day)).length;
+  });
+
+for (const { width, height } of [
+  { width: 320, height: 568 },
+  { width: 360, height: 640 },
+  { width: 1280, height: 800 },
+]) {
+  test(`at ${width.toString()}px, a long name, the list old in any words, an answer lost: the chosen day's buttons stay, and every day can be reached`, async ({
+    page,
+  }) => {
+    const where = () => tops(page, /^(Paid in full|Something else|Didn't run)$/);
+    const old = (why: string) => sheet(page).getByText(`${why} What is shown was read on`);
+    const name = "Wickramasinghe Mudiyanselage Lakshan Priyadarshana Bandara";
+    await page.clock.install();
     await page.setViewportSize({ width, height });
-    await openRecordableHome(page, waitingFor(9));
+    await openRecordableHome(page, {
+      earlier: Array.from({ length: 9 }, (_, i) => earlierDay(1, 9 - i, name)),
+    });
     await opener(page).click();
-    await rows(page).nth(0).click();
-    await expect(sheet(page).getByRole("button", { name: "Paid in full" })).toBeInViewport();
-    // Opened and come to rest.
-    await expect.poll(async () => (await where())[0]).toBeLessThan(height);
-    await page.waitForTimeout(600);
+    await atRest(page);
+    await rows(page).nth(8).click();
+    const paid = sheet(page).getByRole("button", { name: "Paid in full" });
+    // On the smallest the card does not fit, and the whole sheet scrolls: part of the way.
+    await paid.evaluate((button) => {
+      const all = button.closest(".overflow-y-auto");
+      if (all !== null) all.scrollTop = 30;
+    });
     const before = await where();
     expect(before).toHaveLength(3);
 
     await goOffline(page);
     await comeBack(page);
-    await expect(sheet(page).getByText(/^No connection\. What/)).toBeVisible();
+    await expect(old("No connection.")).toBeInViewport();
     expect(await where()).toEqual(before);
     await goOnline(page);
+    // Read again, and not still on its way: coming back asks for nothing that is.
+    await expect(sheet(page).getByText(/may have changed/)).toBeHidden();
 
     await page.route(/\/api\/day-record/, (route) =>
-      route.fulfill(refusal(route.request().method() === "GET" ? 500 : 409)),
+      route.request().method() === "GET" ? route.fulfill(refusal(500)) : route.abort(),
     );
     await comeBack(page);
-    // Past the three tries a read has.
-    for (const ms of [2_000, 3_000, 5_000]) {
-      await page.waitForTimeout(100);
-      await page.clock.fastForward(ms);
-    }
-    await expect(sheet(page).getByText(/^Couldn't refresh\. What/)).toBeVisible();
+    await expect
+      .poll(
+        async () => {
+          // A read is tried three times more, each later than the last.
+          await page.clock.fastForward(1_000);
+          return old("Couldn't refresh.").isVisible();
+        },
+        { intervals: [50] },
+      )
+      .toBe(true);
     expect(await where()).toEqual(before);
 
-    await sheet(page).getByRole("button", { name: "Paid in full" }).click();
-    await expect(sheet(page).getByRole("alert")).toHaveText("That month is already closed.");
-    await expect(sheet(page).getByRole("alert")).toBeInViewport({ ratio: 1 });
+    await paid.click();
+    const reason = sheet(page).getByRole("alert");
+    await expect(reason).toHaveText(/may have been saved/);
+    await expect(reason).toBeInViewport({ ratio: 1 });
     expect(await where()).toEqual(before);
-  }
-});
+    expect(await daysHidden(page)).toBe(0);
+  });
+}
 
 test("at 320px no button of Home or of an open sheet moves when the list changes by itself, or a day is refused", async ({
   page,
@@ -231,7 +264,7 @@ test("at 320px no button of Home or of an open sheet moves when the list changes
   await page.getByRole("button", { name: OPEN }).nth(2).click();
   await rows(page).nth(0).click();
   await expect(sheet(page).getByRole("button", { name: "Paid in full" })).toBeVisible();
-  await page.waitForTimeout(600);
+  await atRest(page);
   const inSheet = await tops(page, "Paid in full");
   list = [earlierDay(4, 9, "Ravi Perera"), ...list];
   await comeBack(page);

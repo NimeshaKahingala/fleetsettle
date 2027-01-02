@@ -11,6 +11,7 @@ import { Sheet } from "../../design/primitives/Sheet.js";
 import { cn } from "../../lib/cn.js";
 import { formatDayDate } from "../../lib/formatDayDate.js";
 import { rowButtonFocus } from "../../lib/rowButtonFocus.js";
+import { scrollAboveFoot } from "../../lib/scrollAboveFoot.js";
 import { dayKey, openRecord, type AnsweredDay } from "../home/earlierDays.js";
 import { ConfirmDayCard } from "./ConfirmDayCard.js";
 import { recordedStateLabel } from "./RecordedDaysCard.js";
@@ -179,21 +180,27 @@ export function RecordOneDaySheet({
                   answer={answerOf(day)}
                 />
               </button>
+              {isChosen && chosenAnswer?.problem != null ? (
+                // Here and not on the card, which it would make taller: its buttons would move.
+                <p
+                  ref={showReason}
+                  role="alert"
+                  className="px-3 pt-1 text-body-sm text-critical-ink"
+                >
+                  {chosenAnswer.problem}
+                </p>
+              ) : null}
             </li>
           );
         })}
       </ul>
-      {/* Over the end of the list and not on the card, which it would make taller: its buttons would move. */}
-      {chosenAnswer?.problem != null ? (
-        <p
-          role="alert"
-          className="sticky bottom-0 z-20 bg-surface pt-2 text-body-sm text-critical-ink"
-        >
-          {chosenAnswer.problem}
-        </p>
-      ) : null}
     </Sheet>
   );
 }
 
 const noTap = () => undefined;
+
+/** The day with its reason under it, which can be out of sight when the answer comes. */
+function showReason(reason: HTMLElement | null) {
+  if (reason?.parentElement) scrollAboveFoot(reason.parentElement);
+}
