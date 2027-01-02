@@ -98,7 +98,9 @@ jobs:
     # `!cancelled()` for the same reason as `gate`.
     if: ${{ !cancelled() && inputs.browser != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 817 tests took 14 to 19 minutes on 1 Jan 2027. At 20, a deploy was
+    # cancelled with every test passed (GAP-388).
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
 

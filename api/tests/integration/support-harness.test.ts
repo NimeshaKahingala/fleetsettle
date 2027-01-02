@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { writer } from "../../src/db/client.js";
 import { business, businessMember, driver } from "../../src/db/schema.js";
@@ -50,6 +50,14 @@ describe("tests/support harness", () => {
       .from(driver)
       .where(eq(driver.id, driverId));
     expect(linked[0]?.linkedUserId).toBeTruthy();
+
+    // A delete that fails is reported as itself, never swallowed: the business still has its vehicle.
+    const tooSoon = new TestContext(db);
+    tooSoon.trackUndo(sql`DELETE FROM business WHERE id = ${businessId}`);
+    await expect(tooSoon.cleanup()).rejects.toMatchObject({
+      code: "23503",
+      where: expect.stringContaining("DELETE FROM business") as string,
+    });
 
     await ctx.cleanup();
 

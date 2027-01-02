@@ -29,7 +29,7 @@ const ctx = new TestContext(db);
 afterAll(async () => {
   await ctx.cleanup();
   await db.$client.end();
-}, 120_000);
+});
 
 /** Said by everything that would change a cancelled rental. */
 const CANCELLED = "This rental was cancelled before it started";
